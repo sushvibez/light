@@ -672,9 +672,10 @@ func (l *idolLoader) linear(name string) *nn.Linear {
 	if sc, ok := l.hf[name+".weight_scale_inv"]; ok && l.fp8Block[0] > 0 && w.DType() == dtype.F8E4M3 {
 		bs := l.fp8Block
 		ragged := w.Dim(0)%bs[0] != 0 || w.Dim(1)%bs[1] != 0
-		if ragged || hasB || !(device.IsCPU(l.dev) || device.IsCUDA(l.dev)) {
-			// Block-scaled FP8 runs on CPU and CUDA for whole blocks;
-			// otherwise widen on the host now (W = fp8 · scale_inv per block).
+		if ragged || hasB || !(device.IsCPU(l.dev) || device.IsCUDA(l.dev) || device.IsWebGPU(l.dev)) {
+			// Block-scaled FP8 runs on CPU, CUDA and WebGPU (ops.MatMulF8W)
+			// for whole blocks; otherwise widen on the host now
+			// (W = fp8 · scale_inv per block).
 			d, err := dequantFP8BlockHost(w, sc, bs)
 			if err != nil {
 				l.err = err
