@@ -209,3 +209,45 @@ func TestMappedMisaligned(t *testing.T) {
 		t.Error("still unaligned after a full read")
 	}
 }
+
+// Write pads the header to 8 bytes and orders tensors by element size, so
+// each tensor starts aligned for its dtype and maps in place, whatever the
+// mix of dtypes and odd lengths.
+func TestWriteAlignsForMapping(t *testing.T) {
+	cpu := device.CPU()
+	mk := func(dt dtype.DType, n int) *tensor.Tensor {
+		x, err := tensor.Zeros(dt, []int{n}, cpu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	ts := map[string]*tensor.Tensor{"a_u8": mk(dtype.U8, 3), "b_f16": mk(dtype.F16, 5), "c_f32": mk(dtype.F32, 7), "d_i64": mk(dtype.I64, 1), "e_bf16": mk(dtype.BF16, 1)}
+	var buf bytes.Buffer
+	if err := safetensors.Write(&buf, ts, map[string]string{"k": "v"}); err != nil {
+		t.Fatal(err)
+	}
+	hlen := binary.LittleEndian.Uint64(buf.Bytes()[:8])
+	if hlen%8 != 0 {
+		t.Fatalf("header length %d not a multiple of 8", hlen)
+	}
+	path := filepath.Join(t.TempDir(), "aligned.safetensors")
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, meta, err := safetensors.LoadFiles([]string{path}, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta["k"] != "v" || len(got) != len(ts) {
+		t.Fatalf("metadata %v, %d tensors", meta, len(got))
+	}
+	for n, x := range got {
+		if x.Storage().Unaligned() {
+			t.Errorf("%s: misaligned", n)
+		}
+		if x.DType() != ts[n].DType() || !x.Shape().Equal(ts[n].Shape()) {
+			t.Errorf("%s: %v %v", n, x.DType(), x.Shape())
+		}
+	}
+}
