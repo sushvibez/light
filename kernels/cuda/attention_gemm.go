@@ -5,6 +5,7 @@ package cuda
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"time"
 	"unsafe"
@@ -158,6 +159,8 @@ func AttentionGEMMF32(q, k, v, out *tensor.Tensor, scale float32) error {
 		}
 		mark(&tS, t0)
 	}
+	runtime.KeepAlive(scores) // the queued GEMMs read it after its last use here
+	runtime.KeepAlive(sums)
 	return nil
 }
 

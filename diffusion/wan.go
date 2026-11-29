@@ -44,12 +44,18 @@ type Wan struct {
 // WanLoadOptions adjust LoadWan.
 type WanLoadOptions struct {
 	TokenizerJSON string        // overrides <repo>/tokenizer/tokenizer.json
-	Storage16     bool          // BF16 weight storage for the text encoder and transformer
+	Storage16     bool          // BF16 weight storage for the text encoder and transformer (BF16 compute on CUDA)
+	EncoderF32    bool          // with Storage16: keep the text encoder at F32
 	EncoderDevice device.Device // the text encoder's device (nil: dev)
 	// Sequential keeps only the tokenizer, VAE and scheduler resident: the
 	// text encoder is loaded, run and freed before the transformer loads,
 	// and the transformer is freed before decoding.
 	Sequential bool
+	// VAEConv16 runs the VAE's convolutions at BF16 (models.WanVAE.SetConv16:
+	// F32 accumulation, the rest F32). On an L4 a 480 x 832 x 17 decode
+	// takes 6.6 s instead of 14.9 s; the clip moves by 8.3e-4 on average
+	// (max 0.046) of its [0, 1] range. Meant for CUDA (cuDNN tensor cores).
+	VAEConv16 bool
 }
 
 // LoadWan loads a WanPipeline folder (or Hub repo) such as
@@ -108,6 +114,9 @@ func LoadWan(repo string, dev device.Device, o WanLoadOptions) (*Wan, error) {
 	if p.VAE, err = models.LoadWanVAE(sub("vae"), dev); err != nil {
 		return nil, fmt.Errorf("wan vae: %w", err)
 	}
+	if o.VAEConv16 {
+		p.VAE.SetConv16(dtype.BF16)
+	}
 	if p.Scheduler, err = LoadFlowUniPC(sub("scheduler")); err != nil {
 		return nil, fmt.Errorf("wan scheduler: %w", err)
 	}
@@ -122,7 +131,11 @@ func (p *Wan) load16(f func() error) error {
 }
 
 func (p *Wan) loadEncoder() error {
-	return p.load16(func() (err error) {
+	load := p.load16
+	if p.opts.EncoderF32 {
+		load = func(f func() error) error { return f() }
+	}
+	return load(func() (err error) {
 		if p.TextEncoder, err = models.LoadT5EncoderFromHF(filepath.Join(p.dir, "text_encoder"), p.encDev, dtype.F32); err != nil {
 			return fmt.Errorf("wan text_encoder: %w", err)
 		}

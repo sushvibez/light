@@ -75,7 +75,8 @@ type WanTransformer struct {
 	ProjOut        *nn.Linear
 	ones, zeros    *tensor.Tensor
 
-	rope *wanRoPE // the last grid's tables (the same every step)
+	rope     *wanRoPE                          // the last grid's tables (the same every step)
+	f32Cache map[*tensor.Tensor]*tensor.Tensor // F32 copies of 16-bit biases for the fused path
 }
 
 type wanRoPE struct {
@@ -476,6 +477,16 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 	}
 	if ctx, err = m.TextL2.Forward(ctx); err != nil {
 		return nil, err
+	}
+	if dt, ok := m.fusedDType(x); ok {
+		// CUDA: fused block kernels (models/wan_fused.go), the output norm included.
+		if x, err = m.forwardFused(dt, x, tproj, temb, ctx, cos, sin); err != nil {
+			return nil, err
+		}
+		if x, err = m.ProjOut.Forward(x); err != nil {
+			return nil, err
+		}
+		return m.unpatchify(x, F, h, w)
 	}
 	for i, b := range m.Blocks {
 		if x, err = m.block(b, x, ctx, tproj, cos, sin); err != nil {
