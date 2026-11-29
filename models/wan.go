@@ -282,6 +282,50 @@ func wanChunks(table, mod *tensor.Tensor, n int) ([]*tensor.Tensor, error) {
 	return out, nil
 }
 
+// perGroup applies f to x (B, S, D) viewed as (B·g, S/g, D) — g token
+// groups (latent frames) per batch element, each with its own modulation
+// row — and returns f's result as (B, S, D).
+func perGroup(x *tensor.Tensor, g int, f func(*tensor.Tensor) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
+	if g == 1 {
+		return f(x)
+	}
+	B, S, D := x.Dim(0), x.Dim(1), x.Dim(2)
+	xc, err := x.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	if xc, err = xc.Reshape(B*g, S/g, D); err != nil {
+		return nil, err
+	}
+	y, err := f(xc)
+	if err != nil {
+		return nil, err
+	}
+	return y.Reshape(B, S, D)
+}
+
+// groupedGateAdd is gateAdd with gate (B·g, 1, D) over g token groups.
+func groupedGateAdd(x, gate, y *tensor.Tensor, g int) (*tensor.Tensor, error) {
+	if g == 1 {
+		return gateAdd(x, gate, y)
+	}
+	B, S, D := y.Dim(0), y.Dim(1), y.Dim(2)
+	yc, err := y.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	if yc, err = yc.Reshape(B*g, S/g, D); err != nil {
+		return nil, err
+	}
+	if yc, err = ops.Mul(gate, yc); err != nil {
+		return nil, err
+	}
+	if yc, err = yc.Reshape(B, S, D); err != nil {
+		return nil, err
+	}
+	return ops.Add(x, yc)
+}
+
 // modNorm is LayerNorm(x) (no affine) · (1 + scale) + shift.
 func (m *WanTransformer) modNorm(x, shift, scale *tensor.Tensor) (*tensor.Tensor, error) {
 	n, err := ops.LayerNorm(x, m.ones, m.zeros, m.Cfg.Eps)
@@ -374,7 +418,8 @@ func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.T
 	if err != nil {
 		return nil, err
 	}
-	n, err := m.modNorm(x, c[0], c[1])
+	g := tproj.Dim(0) / x.Dim(0) // modulation groups (latent frames) per batch element
+	n, err := perGroup(x, g, func(x *tensor.Tensor) (*tensor.Tensor, error) { return m.modNorm(x, c[0], c[1]) })
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +427,7 @@ func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.T
 	if err != nil {
 		return nil, err
 	}
-	if x, err = gateAdd(x, c[2], a); err != nil {
+	if x, err = groupedGateAdd(x, c[2], a, g); err != nil {
 		return nil, err
 	}
 	n = x
@@ -397,7 +442,7 @@ func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.T
 	if x, err = ops.Add(x, a); err != nil {
 		return nil, err
 	}
-	if n, err = m.modNorm(x, c[3], c[4]); err != nil {
+	if n, err = perGroup(x, g, func(x *tensor.Tensor) (*tensor.Tensor, error) { return m.modNorm(x, c[3], c[4]) }); err != nil {
 		return nil, err
 	}
 	f, err := b.FF1.Forward(n)
@@ -410,13 +455,16 @@ func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.T
 	if f, err = b.FF2.Forward(f); err != nil {
 		return nil, err
 	}
-	return gateAdd(x, c[5], f)
+	return groupedGateAdd(x, c[5], f, g)
 }
 
 // Forward predicts the flow velocity (B, out_channels, F, H, W) for latents
-// (B, in_channels, F, H, W) at timesteps (one per batch element, or one for
-// all, on the 0..1000 scale) given text states (B, L, text_dim): Wan's
-// UMT5 states, zero-padded to the pipeline's max_sequence_length.
+// (B, in_channels, F, H, W) at timesteps on the 0..1000 scale — one for
+// all, one per batch element, or B·F, one per latent frame of each batch
+// element (Wan2.2 TI2V's expand_timesteps: diffusers' per-token timesteps,
+// which its pipelines set per frame, the conditioning first frame at 0) —
+// given text states (B, L, text_dim): Wan's UMT5 states, zero-padded to the
+// pipeline's max_sequence_length.
 func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, text *tensor.Tensor) (*tensor.Tensor, error) {
 	cfg := m.Cfg
 	if latents.Rank() != 5 || latents.Dim(1) != cfg.InChannels {
@@ -433,8 +481,11 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 		}
 		timesteps = ts
 	}
-	if len(timesteps) != B {
-		return nil, fmt.Errorf("wan: %d timesteps for a batch of %d", len(timesteps), B)
+	G := 1 // timestep groups (latent frames) per batch element
+	if len(timesteps) == B*F && F > 1 {
+		G = F
+	} else if len(timesteps) != B {
+		return nil, fmt.Errorf("wan: %d timesteps for a batch of %d (%d frames)", len(timesteps), B, F)
 	}
 	dev := latents.Device()
 	D := cfg.inner()
@@ -465,7 +516,7 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 	if err != nil {
 		return nil, err
 	}
-	if tproj, err = tproj.Reshape(B, 6, D); err != nil {
+	if tproj, err = tproj.Reshape(B*G, 6, D); err != nil {
 		return nil, err
 	}
 	ctx, err := m.TextL1.Forward(text)
@@ -493,7 +544,7 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 			return nil, fmt.Errorf("wan block %d: %w", i, err)
 		}
 	}
-	te, err := temb.Reshape(B, 1, D)
+	te, err := temb.Reshape(B*G, 1, D)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +552,7 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 	if err != nil {
 		return nil, err
 	}
-	if x, err = m.modNorm(x, so[0], so[1]); err != nil {
+	if x, err = perGroup(x, G, func(x *tensor.Tensor) (*tensor.Tensor, error) { return m.modNorm(x, so[0], so[1]) }); err != nil {
 		return nil, err
 	}
 	if x, err = m.ProjOut.Forward(x); err != nil {

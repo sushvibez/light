@@ -57,7 +57,9 @@ func wanOut(op string, dt dtype.DType, shape []int, dev device.Device) (*tensor.
 
 // WanMod is a per-batch modulation row set: Mod (B, n, C) F32 (the block's
 // scale_shift_table plus the timestep projection), chunk i of batch b
-// being Mod[b, i, :].
+// being Mod[b, i, :]. Mod may also hold B·G row sets for G equal groups of
+// each batch element's rows (Wan2.2 TI2V's per-frame timesteps: group g of
+// batch b takes Mod[b·G + g]).
 type WanMod struct {
 	Mod *tensor.Tensor
 }
@@ -108,13 +110,17 @@ func WanResLN(x, y, bias *tensor.Tensor, mod WanMod, g int, ln WanLN) (xo, n *te
 		return nil, nil, fmt.Errorf("WanResLN: scale and shift go together")
 	}
 	var strides [3]int // gate, scale, shift: batch row distance
+	groups := 0        // modulation row sets per batch element
 	for i, m := range []*tensor.Tensor{gate, scale, shift} {
 		if m == nil {
 			continue
 		}
-		if m.Dim(0) != B || m.Dim(2) != C || m.DType() != dtype.F32 || !m.Device().SameAs(x.Device()) {
+		g := m.Dim(0) / B
+		if g < 1 || m.Dim(0)%B != 0 || S%g != 0 || (groups != 0 && g != groups) || m.Dim(2) != C ||
+			m.DType() != dtype.F32 || !m.Device().SameAs(x.Device()) {
 			return nil, nil, fmt.Errorf("WanResLN: modulation %v for x %v", m.Shape(), x.Shape())
 		}
+		groups = g
 		s := m.Strides().Slice()
 		if s[2] != 1 {
 			return nil, nil, fmt.Errorf("WanResLN: modulation rows must be contiguous")
@@ -149,7 +155,7 @@ func WanResLN(x, y, bias *tensor.Tensor, mod WanMod, g int, ln WanLN) (xo, n *te
 		xout = xo
 	}
 	ctx := &registry.Context{Inputs: []*tensor.Tensor{in[0], in[1], in[2], gate, in[4], in[5], scale, shift, xout}, Output: n,
-		Attrs: map[string]any{"rows": B * S, "cols": C, "rpb": S, "gate_stride": strides[0], "mod_stride": strides[1], "eps": eps}}
+		Attrs: map[string]any{"rows": B * S, "cols": C, "rpb": S / max(groups, 1), "gate_stride": strides[0], "mod_stride": strides[1], "eps": eps}}
 	if err := k(ctx); err != nil {
 		return nil, nil, err
 	}

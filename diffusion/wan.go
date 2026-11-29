@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"light/device"
@@ -21,12 +22,13 @@ import (
 	"light/video"
 )
 
-// Wan is diffusers' WanPipeline for Wan2.1 text-to-video (one
-// transformer; Wan2.2's two-stage boundary_ratio and expand_timesteps are
-// not supported yet): UMT5 states of the prompt's tokens zero-padded to
-// max_sequence_length, the Wan video DiT with classifier-free guidance
-// (cond and uncond run in turn, as diffusers does), flow UniPC, and the Wan
-// causal 3D VAE.
+// Wan is diffusers' WanPipeline with one transformer: Wan2.1 text-to-video
+// and Wan2.2-TI2V (expand_timesteps: text-to-video, and image-to-video as
+// WanImageToVideoPipeline runs it on the same folder; Wan2.2's two-stage
+// boundary_ratio / transformer_2 is not supported): UMT5 states of the
+// prompt's tokens zero-padded to max_sequence_length, the Wan video DiT
+// with classifier-free guidance (cond and uncond as one batch of two, or
+// in turn as diffusers runs them), flow UniPC, and the Wan causal 3D VAE.
 type Wan struct {
 	TextEncoder *models.T5Encoder
 	Tok         tokenizer.Tokenizer // nil when the folder has none (WanOptions.PromptIDs then)
@@ -34,6 +36,11 @@ type Wan struct {
 	VAE         *models.WanVAE
 	Scheduler   *FlowUniPC
 	Dev         device.Device
+
+	// ExpandTimesteps is Wan2.2-TI2V's per-token timesteps (model_index
+	// expand_timesteps): image-to-video conditions the first latent frame,
+	// whose timestep is 0.
+	ExpandTimesteps bool
 
 	encDev device.Device
 	inC    int
@@ -84,10 +91,10 @@ func LoadWan(repo string, dev device.Device, o WanLoadOptions) (*Wan, error) {
 	if idx.Class != "WanPipeline" {
 		return nil, fmt.Errorf("wan: %s is a %s, not a WanPipeline", repo, idx.Class)
 	}
-	if idx.Boundary != nil || idx.ExpandTS || (len(idx.Transformer2) > 0 && idx.Transformer2[0] != nil) {
-		return nil, fmt.Errorf("wan: Wan2.2 pipelines (boundary_ratio / transformer_2 / expand_timesteps) are not supported yet")
+	if idx.Boundary != nil || (len(idx.Transformer2) > 0 && idx.Transformer2[0] != nil) {
+		return nil, fmt.Errorf("wan: two-stage Wan2.2 pipelines (boundary_ratio / transformer_2) are not supported yet")
 	}
-	p := &Wan{Dev: dev, encDev: dev, dir: dir, opts: o}
+	p := &Wan{Dev: dev, encDev: dev, dir: dir, opts: o, ExpandTimesteps: idx.ExpandTS}
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
 	}
@@ -164,13 +171,17 @@ type WanOptions struct {
 	// PromptIDs / NegativeIDs, when set, replace the tokenized prompts
 	// (special tokens included, as the tokenizer's template adds them).
 	PromptIDs, NegativeIDs []int64
-	Width, Height          int     // pixels, default 832 x 480 (multiples of 16)
-	Frames                 int     // default 81 (1 + 4k)
-	Steps                  int     // default 50
-	Guidance               float32 // default 5; <= 1 runs without guidance
-	MaxSequenceLength      int     // default 512
-	Seed                   uint64
-	Latents                *tensor.Tensor // (1, C, 1 + (Frames−1)/4, H/8, W/8) initial noise, to match a reference run
+	// Image, with a Wan2.2-TI2V pipeline, runs image-to-video: the image,
+	// resized to Width x Height (Pillow Lanczos, as diffusers' video
+	// processor), is the first frame.
+	Image             image.Image
+	Width, Height     int     // pixels, default DefaultSize (multiples of 16; Wan2.2: 32)
+	Frames            int     // default DefaultFrames (1 + 4k)
+	Steps             int     // default 50
+	Guidance          float32 // default 5; <= 1 runs without guidance
+	MaxSequenceLength int     // default 512
+	Seed              uint64
+	Latents           *tensor.Tensor // (1, C, 1 + (Frames−1)/4, H/s, W/s) initial noise, to match a reference run
 	// SeparateCFG runs the conditional and unconditional DiT passes one
 	// after the other (as diffusers does) instead of as one batch of two.
 	SeparateCFG bool
@@ -191,6 +202,33 @@ type WanResult struct {
 
 // DefaultSteps is the step count Generate uses for Steps 0.
 func (p *Wan) DefaultSteps() int { return 50 }
+
+// DefaultSize is the width and height Generate uses for 0: 832 x 480 for
+// Wan2.1, 1280 x 704 (Wan2.2-TI2V-5B's 720p) with expand_timesteps.
+func (p *Wan) DefaultSize() (w, h int) {
+	if p.ExpandTimesteps {
+		return 1280, 704
+	}
+	return 832, 480
+}
+
+// DefaultFrames is the frame count Generate uses for 0: 81 for Wan2.1,
+// 121 for Wan2.2-TI2V.
+func (p *Wan) DefaultFrames() int {
+	if p.ExpandTimesteps {
+		return 121
+	}
+	return 81
+}
+
+// FPS is the frame rate the model was trained at: 16 (Wan2.1), 24
+// (Wan2.2-TI2V).
+func (p *Wan) FPS() float64 {
+	if p.ExpandTimesteps {
+		return 24
+	}
+	return 16
+}
 
 var wanSpaces = regexp.MustCompile(`\s+`)
 
@@ -260,14 +298,18 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if o.Steps == 0 {
 		o.Steps = p.DefaultSteps()
 	}
+	dw, dh := p.DefaultSize()
 	if o.Width == 0 {
-		o.Width = 832
+		o.Width = dw
 	}
 	if o.Height == 0 {
-		o.Height = 480
+		o.Height = dh
 	}
 	if o.Frames == 0 {
-		o.Frames = 81
+		o.Frames = p.DefaultFrames()
+	}
+	if o.Image != nil && !p.ExpandTimesteps {
+		return nil, fmt.Errorf("wan: image-to-video needs a Wan2.2-TI2V pipeline (expand_timesteps); Wan2.1 I2V (a CLIP image encoder) is not supported")
 	}
 	if o.Guidance == 0 {
 		o.Guidance = 5
@@ -340,6 +382,29 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if x.Rank() != 5 || x.Dim(0) != 1 || x.Dim(1) != C || x.Dim(2) != F || x.Dim(3) != h || x.Dim(4) != w {
 		return nil, fmt.Errorf("wan: latents %v, want (1, %d, %d, %d, %d)", x.Shape(), C, F, h, w)
 	}
+	// Image-to-video (Wan2.2-TI2V): the image's normalised latent is the
+	// first latent frame of every DiT input and of the result, at timestep
+	// 0 (diffusers' first_frame_mask); the scheduler steps all frames.
+	var cond *tensor.Tensor
+	if o.Image != nil {
+		if cond, err = p.imageLatent(o.Image, o.Width, o.Height); err != nil {
+			return nil, err
+		}
+		pt.mark("encode image", cond)
+	}
+	withCond := func(x *tensor.Tensor) (*tensor.Tensor, error) {
+		if cond == nil {
+			return x, nil
+		}
+		if F == 1 {
+			return cond, nil
+		}
+		rest, err := x.Narrow(2, 1, F-1)
+		if err != nil {
+			return nil, err
+		}
+		return ops.Concat([]*tensor.Tensor{cond, rest}, 2)
+	}
 	// Batched CFG: one forward over [cond, uncond] (B = 2).
 	var both *tensor.Tensor
 	if cfg && !o.SeparateCFG {
@@ -350,7 +415,18 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	p.Scheduler.SetTimesteps(o.Steps)
 	for i, t := range p.Scheduler.Timesteps {
 		endProfile := stepProfile(i, p.Dev)
-		v, err := p.guided(x, float32(t), embeds, negEmbeds, both, o.Guidance)
+		in, err := withCond(x)
+		if err != nil {
+			return nil, err
+		}
+		ts := []float32{float32(t)}
+		if cond != nil { // one per latent frame: the conditioning frame at 0
+			ts = make([]float32, F)
+			for f := 1; f < F; f++ {
+				ts[f] = float32(t)
+			}
+		}
+		v, err := p.guided(in, ts, embeds, negEmbeds, both, o.Guidance)
 		if err != nil {
 			return nil, fmt.Errorf("wan step %d: %w", i, err)
 		}
@@ -366,6 +442,9 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if p.opts.Sequential {
 		p.Transformer = nil
 		releaseMemory()
+	}
+	if x, err = withCond(x); err != nil {
+		return nil, err
 	}
 	res := &WanResult{Latents: x, IDs: ids}
 	z, err := p.VAE.DenormalizeLatents(x)
@@ -394,11 +473,11 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	return res, nil
 }
 
-// guided is one step's velocity: the conditional prediction, or with
-// unconditional states uncond + g·(cond − uncond), from one batch-of-two
-// forward when both ([cond, uncond]) is set, else from two passes.
-func (p *Wan) guided(x *tensor.Tensor, t float32, cond, uncond, both *tensor.Tensor, g float32) (*tensor.Tensor, error) {
-	tt := []float32{t}
+// guided is one step's velocity at timesteps tt (one, or one per latent
+// frame): the conditional prediction, or with unconditional states
+// uncond + g·(cond − uncond), from one batch-of-two forward when both
+// ([cond, uncond]) is set, else from two passes.
+func (p *Wan) guided(x *tensor.Tensor, tt []float32, cond, uncond, both *tensor.Tensor, g float32) (*tensor.Tensor, error) {
 	if uncond == nil {
 		return p.Transformer.Forward(x, tt, cond)
 	}
@@ -409,7 +488,7 @@ func (p *Wan) guided(x *tensor.Tensor, t float32, cond, uncond, both *tensor.Ten
 		if err != nil {
 			return nil, err
 		}
-		vu, err := p.Transformer.Forward(x2, []float32{t, t}, both)
+		vu, err := p.Transformer.Forward(x2, append(slices.Clone(tt), tt...), both)
 		if err != nil {
 			return nil, err
 		}
@@ -432,6 +511,41 @@ func (p *Wan) guided(x *tensor.Tensor, t float32, cond, uncond, both *tensor.Ten
 		return nil, err
 	}
 	return axpy(u, g, d)
+}
+
+// imageLatent is the TI2V conditioning frame: img resized to w x h
+// (Pillow Lanczos on 8 bits, as diffusers' VideoProcessor), in [-1, 1],
+// through the VAE encoder's mean, normalised: (1, z, 1, h/s, w/s).
+func (p *Wan) imageLatent(img image.Image, w, h int) (*tensor.Tensor, error) {
+	px, err := wanImagePixels(img, w, h, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	if px, err = px.Reshape(1, 3, 1, h, w); err != nil {
+		return nil, err
+	}
+	z, err := p.VAE.EncodeMean(px)
+	if err != nil {
+		return nil, err
+	}
+	return p.VAE.NormalizeLatents(z)
+}
+
+// wanImagePixels is VideoProcessor.preprocess for one image: RGB resized to
+// w x h with Pillow's Lanczos (none when the size matches), / 255 · 2 − 1,
+// as (1, 3, h, w).
+func wanImagePixels(img image.Image, w, h int, dev device.Device) (*tensor.Tensor, error) {
+	rgb, iw, ih := models.ImageRGB(img)
+	if iw != w || ih != h {
+		rgb = models.ResizeRGBLanczos(rgb, iw, ih, w, h)
+	}
+	px := make([]float32, 3*h*w)
+	for c := range 3 {
+		for i := range h * w {
+			px[c*h*w+i] = float32(rgb[i*3+c])/255*2 - 1
+		}
+	}
+	return tensor.New(px, []int{1, 3, h, w}, dev)
 }
 
 // WanFrames converts a (1, 3, F, H, W) clip in [0, 1] to F RGBA images

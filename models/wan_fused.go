@@ -204,7 +204,7 @@ func (f *wanFused) block(b *wanDiTBlock, x, n, ctx *tensor.Tensor, mod ops.WanMo
 func (m *WanTransformer) forwardFused(dt dtype.DType, x, tproj, temb, ctx, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
 	f := &wanFused{m: m, dt: dt, cos: cos, sin: sin}
 	o := &f.o
-	B, D := x.Dim(0), m.Cfg.inner()
+	D := m.Cfg.inner()
 	eps := m.Cfg.Eps
 	if dt != dtype.F32 {
 		ctx = o.do(func() (*tensor.Tensor, error) { return ops.Cast(ctx, dt) })
@@ -213,7 +213,7 @@ func (m *WanTransformer) forwardFused(dt dtype.DType, x, tproj, temb, ctx, cos, 
 	for i, b := range m.Blocks {
 		mods[i] = ops.WanMod{Mod: o.do(func() (*tensor.Tensor, error) { return ops.Add(tproj, b.Table) })}
 	}
-	te := o.do(func() (*tensor.Tensor, error) { return temb.Reshape(B, 1, D) })
+	te := o.do(func() (*tensor.Tensor, error) { return temb.Reshape(temb.Dim(0), 1, D) }) // B, or B·frames
 	outMod := ops.WanMod{Mod: o.do(func() (*tensor.Tensor, error) { return ops.Add(te, m.OutTable) })}
 	if o.err != nil {
 		return nil, o.err
