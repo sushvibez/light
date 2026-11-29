@@ -14,21 +14,24 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/cudart"
+	"light/models"
+	"light/nn"
 	"light/safetensors"
 	"light/tensor"
 )
 
 // Wan2.2-TI2V-5B against diffusers (scripts/colab/wan22_check.py writes
-// <dir>/pipe, wan22.ref.* and wan22_image.png), stage by stage on CUDA:
-// the token ids, the UMT5 embeddings (CPU, F32), the DiT forward with one
-// timestep and with the first latent frame at 0, text-to-video and
-// image-to-video from the reference's noise (latents and decoded clip), and
-// the image's conditioning latent. LIGHT_WAN_STORAGE16=1 runs the DiT with
-// BF16 weights and compute and also compares with diffusers' BF16 run
-// (wan22_bf16.ref.safetensors; WAN_DTYPE=bf16): the forward error relative
-// to diffusers F32 is held to 1.5x diffusers BF16's. LIGHT_WAN_VAE16=1
-// decodes with BF16 convolutions. Writes <dir>/wan22_{t2v,i2v}_light*.mp4.
-// Runs when LIGHT_WAN22_REF names that folder.
+// <dir>/pipe, wan22.ref.* and wan22_image.png; sized for an L4), stage by
+// stage on CUDA: the DiT forward with one timestep and with the first
+// latent frame at 0, at F32 (the DiT alone: 20 GB) against diffusers F32
+// and with BF16 weights and compute, whose error relative to diffusers F32
+// is held to 1.5x diffusers BF16's; the token ids and UMT5 embeddings (CPU,
+// F32); the image's conditioning latent (F32 VAE); text-to-video and
+// image-to-video with the BF16 DiT from the reference's noise against
+// diffusers' BF16-DiT runs (latents, video); and the VAE alone on
+// diffusers' latents at F32 / BF16 convolutions. LIGHT_WAN_VAE16=1 decodes
+// the pipelines with BF16 convolutions. Writes <dir>/wan22_{t2v,i2v}_light
+// .mp4. Runs when LIGHT_WAN22_REF names that folder.
 func TestWan22RealMatchesDiffusers(t *testing.T) {
 	dir := os.Getenv("LIGHT_WAN22_REF")
 	if dir == "" {
@@ -58,23 +61,6 @@ func TestWan22RealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Skip("no CUDA device")
 	}
-	s16 := os.Getenv("LIGHT_WAN_STORAGE16") == "1"
-	var ref16 map[string]*tensor.Tensor
-	if s16 {
-		if ref16, _, err = safetensors.LoadFiles([]string{filepath.Join(dir, "wan22_bf16.ref.safetensors")}, device.CPU()); err != nil {
-			t.Logf("no diffusers BF16 reference (%v)", err)
-		}
-	}
-	t0 := time.Now()
-	p, err := LoadWan(filepath.Join(dir, "pipe"), dev, WanLoadOptions{Storage16: s16, EncoderF32: true,
-		EncoderDevice: device.CPU(), Sequential: true, VAEConv16: os.Getenv("LIGHT_WAN_VAE16") == "1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !p.ExpandTimesteps {
-		t.Fatal("expand_timesteps not detected")
-	}
-	t.Logf("loaded (VAE, tokenizer) in %v", time.Since(t0))
 	compare := func(name string, got, want *tensor.Tensor) (mean, max float64) {
 		t.Helper()
 		c, err := got.To(device.CPU())
@@ -94,6 +80,82 @@ func TestWan22RealMatchesDiffusers(t *testing.T) {
 		t.Logf("%s %v: mean |diff| %.3g, max %.3g", name, c.Shape(), mean, max)
 		return
 	}
+	on := func(name string) *tensor.Tensor {
+		x, err := ref[name].To(dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	pipeDir := filepath.Join(dir, "pipe")
+
+	// The DiT: one timestep for all frames, then frame 0 at 0 (image-to-video),
+	// F32 first (before the VAE takes its 2.8 GB), then BF16.
+	x, re := on("fwd_latents"), on("embeds")
+	F := x.Dim(2)
+	frameTS := make([]float32, F)
+	for f := 1; f < F; f++ {
+		frameTS[f] = meta.FwdTimestep
+	}
+	for _, s16 := range []bool{false, true} {
+		t0 := time.Now()
+		var m *models.WanTransformer
+		load := func() (err error) {
+			m, err = models.LoadWanTransformer(filepath.Join(pipeDir, "transformer"), dev)
+			return
+		}
+		if s16 {
+			err = nn.WithWeightStorage16Mixed(dtype.BF16, load)
+		} else {
+			err = load()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("transformer (BF16 %v) loaded in %v", s16, time.Since(t0))
+		for _, c := range []struct {
+			name string
+			ts   []float32
+			key  string
+		}{{"forward", []float32{meta.FwdTimestep}, "fwd_out"}, {"forward, frame 0 at t = 0", frameTS, "fwd_i2v_out"}} {
+			t0 = time.Now()
+			v, err := m.Forward(x, c.ts, re)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = cudart.DeviceSynchronize()
+			name := c.name
+			if s16 {
+				name += " (BF16)"
+			}
+			t.Logf("%s in %v", name, time.Since(t0))
+			e, _ := compare(name+" vs diffusers F32", v, ref[c.key])
+			if !s16 {
+				if e > 1e-3 {
+					t.Errorf("%s differs", name)
+				}
+				continue
+			}
+			e16, _ := compare("  diffusers BF16 vs F32 (its own error)", ref[c.key+"_bf16"], ref[c.key])
+			compare("  vs diffusers BF16", v, ref[c.key+"_bf16"])
+			if e > 1.5*e16 {
+				t.Errorf("%s: error %.3g > 1.5x diffusers BF16's %.3g", name, e, e16)
+			}
+		}
+		m = nil
+		releaseMemory()
+	}
+
+	t0 := time.Now()
+	p, err := LoadWan(pipeDir, dev, WanLoadOptions{Storage16: true, EncoderF32: true, EncoderDevice: device.CPU(),
+		Sequential: true, VAEConv16: os.Getenv("LIGHT_WAN_VAE16") == "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.ExpandTimesteps {
+		t.Fatal("expand_timesteps not detected")
+	}
+	t.Logf("loaded (VAE, tokenizer) in %v", time.Since(t0))
 	ids, neg := tensor.MustSlice[int64](ref["ids"]), tensor.MustSlice[int64](ref["neg_ids"])
 	for _, c := range []struct {
 		text string
@@ -121,50 +183,6 @@ func TestWan22RealMatchesDiffusers(t *testing.T) {
 	}
 	p.TextEncoder = nil
 	releaseMemory()
-
-	// The DiT: one timestep for all frames, then frame 0 at 0 (image-to-video).
-	t0 = time.Now()
-	if err := p.loadTransformer(); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("transformer loaded in %v", time.Since(t0))
-	on := func(name string) *tensor.Tensor {
-		x, err := ref[name].To(dev)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return x
-	}
-	x, re := on("fwd_latents"), on("embeds")
-	F := x.Dim(2)
-	frameTS := make([]float32, F)
-	for f := 1; f < F; f++ {
-		frameTS[f] = meta.FwdTimestep
-	}
-	for _, c := range []struct {
-		name string
-		ts   []float32
-		key  string
-	}{{"forward", []float32{meta.FwdTimestep}, "fwd_out"}, {"forward, frame 0 at t = 0", frameTS, "fwd_i2v_out"}} {
-		t0 = time.Now()
-		v, err := p.Transformer.Forward(x, c.ts, re)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = cudart.DeviceSynchronize()
-		t.Logf("%s in %v", c.name, time.Since(t0))
-		m, _ := compare(c.name, v, ref[c.key])
-		switch {
-		case !s16 && m > 1e-3:
-			t.Errorf("%s differs", c.name)
-		case s16 && ref16 != nil:
-			m16, _ := compare("  diffusers BF16 vs F32 (its own error)", ref16[c.key], ref[c.key])
-			compare("  vs diffusers BF16", v, ref16[c.key])
-			if m > 1.5*m16 {
-				t.Errorf("%s: BF16 error %.3g > 1.5x diffusers BF16's %.3g", c.name, m, m16)
-			}
-		}
-	}
 
 	f, err := os.Open(filepath.Join(dir, "wan22_image.png"))
 	if err != nil {
@@ -208,17 +226,11 @@ func TestWan22RealMatchesDiffusers(t *testing.T) {
 				mode, stepAt[0].Sub(t0), n, stepAt[n-1].Sub(stepAt[0])/time.Duration(n-1), end.Sub(stepAt[n-1]))
 		}
 		compare(mode+" latents", res.Latents, ref[mode+"_latents"])
-		if m, _ := compare(mode+" video", res.Video, ref[mode+"_video"]); m > 0.02 && !s16 {
+		// Both BF16 DiTs: on Wan2.1 Light BF16 and diffusers BF16 were 0.023 apart.
+		if m, _ := compare(mode+" video (BF16 DiTs)", res.Video, ref[mode+"_video"]); m > 0.06 {
 			t.Errorf("%s video differs: mean %.3g of the [0, 1] range", mode, m)
 		}
-		if ref16 != nil {
-			compare("  diffusers BF16 "+mode+" video vs F32", ref16[mode+"_video"], ref[mode+"_video"])
-			compare("  "+mode+" video vs diffusers BF16", res.Video, ref16[mode+"_video"])
-		}
-		name := "wan22_" + mode + "_light"
-		if s16 {
-			name += "_bf16"
-		}
+		name := "wan22_" + mode + "_light_bf16"
 		out := filepath.Join(dir, name+".mp4")
 		if err := SaveWanVideo(out, res.Video, p.FPS()); err != nil {
 			out = filepath.Join(dir, name+".avi")

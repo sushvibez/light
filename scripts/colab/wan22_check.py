@@ -6,26 +6,25 @@ diffusion/wan22_real_test.go.
 
 Downloads Wan-AI/Wan2.2-TI2V-5B-Diffusers (~34 GB: UMT5-XXL 11 GB, DiT
 20 GB at F32, VAE 2.8 GB) to <out_dir>/pipe and runs diffusers with TF32
-off (true F32; the text encoder at F32 on the CPU):
+off (true F32; the text encoder at F32 on the CPU). Sized for an L4
+(23 GB): the 20 GB F32 DiT runs only the forwards, the pipelines run the
+DiT in BF16 (as diffusers does on such a GPU) with the VAE at F32.
 
   1. the prompt and negative prompt token ids and their UMT5 embeddings
      (512 tokens, zero-padded as the pipeline pads them);
   2. transformer forwards on fixed latents (1, 48, 5, H/16, W/16) at the
-     schedule's first timestep: one timestep for all tokens (fwd_out), and
-     per-token timesteps that are 0 on the first latent frame (fwd_i2v_out,
-     what image-to-video passes);
-  3. text-to-video (WanPipeline, expand_timesteps): WAN_FRAMES (17) frames
-     at WAN_HEIGHT x WAN_WIDTH (704 x 1280), WAN_STEPS (20) steps,
-     guidance 5, from saved noise: the latents and the decoded video;
+     schedule's first timestep, F32 and BF16 (fwd_out[_bf16]): one
+     timestep for all tokens, and per-token timesteps that are 0 on the
+     first latent frame (fwd_i2v_out[_bf16], what image-to-video passes);
+  3. text-to-video (WanPipeline, expand_timesteps, BF16 DiT): WAN_FRAMES
+     (17) frames at WAN_HEIGHT x WAN_WIDTH (704 x 1280), WAN_STEPS (20)
+     steps, guidance 5, from saved noise: the latents and the video;
   4. image-to-video (WanImageToVideoPipeline on the same components) from
      the text-to-video clip's first frame (saved as wan22_image.png at the
      output size, so no resize), other saved noise: the image's normalised
-     latent, the latents and the video.
+     latent (F32 VAE), the latents and the video.
 
-WAN_DTYPE=bf16 runs the DiT in BF16 instead (diffusers' BF16 run, for the
-BF16 comparison) and writes wan22_bf16.ref.* (the encoder stays F32; the
-image comes from the F32 run when wan22_image.png exists).
-<out_dir>/wan22[_bf16].ref.safetensors holds the tensors, .ref.json the
+<out_dir>/wan22.ref.safetensors holds the tensors, wan22.ref.json the
 settings and timings. Then, with Light on the same machine:
 
     LIGHT_WAN22_REF=<out_dir> go test ./diffusion -run TestWan22RealMatchesDiffusers -v -timeout 3h
@@ -37,7 +36,7 @@ import torch
 from huggingface_hub import snapshot_download
 from PIL import Image
 from safetensors.torch import save_file
-from diffusers import WanImageToVideoPipeline, WanPipeline
+from diffusers import WanImageToVideoPipeline, WanPipeline, WanTransformer3DModel
 
 REPO = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
 out = sys.argv[1]
@@ -45,9 +44,7 @@ os.makedirs(out, exist_ok=True)
 dev = "cuda"
 torch.backends.cudnn.allow_tf32 = False
 torch.backends.cuda.matmul.allow_tf32 = False
-BF16 = os.environ.get("WAN_DTYPE", "f32") == "bf16"
-tag = "wan22_bf16" if BF16 else "wan22"
-dt = torch.bfloat16 if BF16 else torch.float32
+tag = "wan22"
 F = int(os.environ.get("WAN_FRAMES", 17))
 H = int(os.environ.get("WAN_HEIGHT", 704))
 W = int(os.environ.get("WAN_WIDTH", 1280))
@@ -78,8 +75,7 @@ ids, emb = encode(PROMPT)
 neg_ids, neg_emb = encode(NEG)
 t_enc = time.time() - t0
 print(f"text: {len(ids)} / {len(neg_ids)} tokens, encode {t_enc:.1f}s on the CPU", flush=True)
-pipe.transformer.to(dev, dt)
-pipe.vae.to(dev)
+pipe.transformer.to(dev)
 refs = {"ids": ids.long(), "neg_ids": neg_ids.long(), "embeds": emb.contiguous(), "neg_embeds": neg_emb.contiguous()}
 secs = {"encode": t_enc}
 
@@ -91,17 +87,28 @@ h, w = H // 16, W // 16
 fwd_x = torch.randn(1, 48, 5, h, w, generator=g)
 mask = torch.ones(5, h // 2, w // 2)
 mask[0] = 0
-with torch.no_grad():
-    t0 = time.time()
-    fwd = pipe.transformer(hidden_states=fwd_x.to(dev, dt), timestep=t_first.view(1).to(dev),
-                           encoder_hidden_states=emb.to(dev, dt), return_dict=False)[0].float().cpu()
-    torch.cuda.synchronize()
-    secs["forward"] = time.time() - t0
-    ts = (mask * t_first).flatten().unsqueeze(0).to(dev)
-    fwd2 = pipe.transformer(hidden_states=fwd_x.to(dev, dt), timestep=ts, encoder_hidden_states=emb.to(dev, dt),
-                            return_dict=False)[0].float().cpu()
-print(f"forward {tuple(fwd.shape)} at t={int(t_first)}: {secs['forward']:.1f}s", flush=True)
-refs.update(fwd_latents=fwd_x, fwd_out=fwd, fwd_i2v_out=fwd2)
+refs["fwd_latents"] = fwd_x
+for dt, sfx in ((torch.float32, ""), (torch.bfloat16, "_bf16")):
+    if dt == torch.bfloat16:
+        # Reload at BF16 as diffusers' BF16 run loads it (time embedder,
+        # scale_shift_tables and norms stay F32: _keep_in_fp32_modules).
+        pipe.register_modules(transformer=None)
+        torch.cuda.empty_cache()
+        pipe.register_modules(transformer=WanTransformer3DModel.from_pretrained(
+            local, subfolder="transformer", torch_dtype=torch.bfloat16).to(dev))
+    with torch.no_grad():
+        t0 = time.time()
+        fwd = pipe.transformer(hidden_states=fwd_x.to(dev, dt), timestep=t_first.view(1).to(dev),
+                               encoder_hidden_states=emb.to(dev, dt), return_dict=False)[0].float().cpu()
+        torch.cuda.synchronize()
+        secs["forward" + sfx] = time.time() - t0
+        ts = (mask * t_first).flatten().unsqueeze(0).to(dev)
+        fwd2 = pipe.transformer(hidden_states=fwd_x.to(dev, dt), timestep=ts, encoder_hidden_states=emb.to(dev, dt),
+                                return_dict=False)[0].float().cpu()
+    print(f"forward{sfx} {tuple(fwd.shape)} at t={int(t_first)}: {secs['forward' + sfx]:.1f}s", flush=True)
+    refs["fwd_out" + sfx], refs["fwd_i2v_out" + sfx] = fwd, fwd2
+dt = torch.bfloat16
+pipe.vae.to(dev)
 
 kw = dict(prompt_embeds=emb.to(dev, dt), negative_prompt_embeds=neg_emb.to(dev, dt), height=H, width=W,
           num_frames=F, num_inference_steps=STEPS, guidance_scale=G, max_sequence_length=L)
@@ -145,7 +152,7 @@ vid = run(pipe, "t2v", torch.randn(1, 48, (F - 1) // 4 + 1, h, w, generator=g))
 
 # 4. Image-to-video from the clip's first frame.
 img_path = os.path.join(out, "wan22_image.png")
-if not (BF16 and os.path.exists(img_path)):
+if True:
     fr = (vid[0, :, 0].permute(1, 2, 0).numpy() * 255).round().astype(np.uint8)
     Image.fromarray(fr).save(img_path)
 img = Image.open(img_path).convert("RGB")
@@ -163,6 +170,6 @@ for k in refs:
 save_file(refs, os.path.join(out, tag + ".ref.safetensors"))
 json.dump({"repo": REPO, "prompt": PROMPT, "negative_prompt": NEG, "frames": F, "height": H, "width": W,
            "steps": STEPS, "guidance": G, "fwd_timestep": int(t_first), "max_sequence_length": L,
-           "dtype": "bf16" if BF16 else "f32", "gpu": torch.cuda.get_device_name(0), "seconds": secs},
+           "pipeline_dit_dtype": "bf16", "gpu": torch.cuda.get_device_name(0), "seconds": secs},
           open(os.path.join(out, tag + ".ref.json"), "w"), indent=1)
 print("wrote", tag)
