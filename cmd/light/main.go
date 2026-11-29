@@ -12,7 +12,6 @@
 //	light info qwen2.5-0.5b
 //	light rm qwen2.5-0.5b
 //	light serve -model qwen2.5-0.5b    OpenAI-compatible API on :8129
-//	light video Wan-AI/Wan2.1-T2V-1.3B-Diffusers "a fox in the snow"
 //
 // Models are named by catalog id (`light list`) or any unique part of one.
 package main
@@ -42,7 +41,6 @@ func init() {
 		{"bench", "<model>", "measure load / RAM / GPU memory / prefill / decode on each device", cmdBench},
 		{"perf", "[model]", "this host's measured performance table", cmdPerf},
 		{"image", "<org/repo> <prompt>", "generate or edit an image (FLUX.2 klein, Z-Image, FLUX.1) into a PNG", cmdImage},
-		{"video", "<org/repo> <prompt>", "text-to-video (Wan2.1 T2V) into an .mp4 / .avi / .gif", cmdVideo},
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol},
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis},
 		{"energraft", "<prompt>", "continue a prompt with Energraft-EBT, an energy-based LM (gradient-refined next tokens)", cmdEnergraft},
