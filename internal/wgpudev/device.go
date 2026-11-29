@@ -54,7 +54,20 @@ type Device struct {
 	ring    *gpu.Buffer
 	stage   []byte
 	Submits uint64 // command buffers submitted (for tests and profiling)
+	// staged counts bytes written by Write since the queue last drained.
+	staged uint64
 }
+
+// uploadWindow bounds the bytes Write leaves in wgpu's staging memory
+// before it waits for the GPU to copy them out, so a multi-GB weight load
+// does not pile up staging allocations on a shared-memory GPU (1 GiB;
+// $LIGHT_WGPU_UPLOAD_WINDOW_MB overrides, 0 never waits).
+var uploadWindow = func() uint64 {
+	if n, err := strconv.Atoi(os.Getenv("LIGHT_WGPU_UPLOAD_WINDOW_MB")); err == nil && n >= 0 {
+		return uint64(n) << 20
+	}
+	return 1 << 30
+}()
 
 // Batching limits: dispatches per command buffer, and the parameter ring
 // (256-byte slots: WebGPU's default uniform / storage offset alignment).
@@ -511,6 +524,11 @@ func (d *Device) Write(buf *gpu.Buffer, off uint64, data []byte) error {
 	defer d.mu.Unlock()
 	d.submitLocked() // recorded work comes before this write on the queue
 	d.Queue.WriteBuffer(buf, int(off), padded)
+	if d.staged += uint64(len(padded)); uploadWindow > 0 && d.staged >= uploadWindow {
+		d.Queue.Flush() // hand the staged writes to the GPU and wait for them
+		d.Device.Poll(true)
+		d.staged = 0
+	}
 	return nil
 }
 

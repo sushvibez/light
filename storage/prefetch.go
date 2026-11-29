@@ -15,13 +15,27 @@ import (
 // in in ~1.3 s this way, and its decision pass, which otherwise faults them
 // itself, gets ~2.5 s faster. Nothing is copied or written.
 func Prefetch(ss []*Storage) {
-	const page, chunk = 4096, 64 << 20
-	var spans [][]byte
+	var bs [][]byte
 	for _, s := range ss {
-		if s == nil || s.device.Kind() != device.KindCPU {
-			continue
+		if s != nil && s.device.Kind() == device.KindCPU {
+			bs = append(bs, s.RawCPUBytes())
 		}
-		b := s.RawCPUBytes()
+	}
+	PrefetchBytes(bs...)
+}
+
+// PrefetchBytes is Prefetch over byte ranges (a mapped tensor about to be
+// copied, for one); ranges are split into chunk-sized spans across the
+// goroutines.
+func PrefetchBytes(bs ...[]byte) {
+	PrefetchChunked(64<<20, bs...)
+}
+
+// PrefetchChunked is PrefetchBytes with spans of at most chunk bytes.
+func PrefetchChunked(chunk int, bs ...[]byte) {
+	const page = 4096
+	var spans [][]byte
+	for _, b := range bs {
 		for len(b) > chunk {
 			spans = append(spans, b[:chunk])
 			b = b[chunk:]
