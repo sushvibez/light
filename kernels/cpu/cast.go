@@ -153,7 +153,14 @@ func castFloatFast(from, to dtype.DType, in, out []byte, n int) bool {
 	case from == dtype.F32 && to == dtype.F16:
 		a, o := asSliceBytes[float32](in)[:n], asSliceBytes[uint16](out)[:n]
 		fn = func(lo, hi int) {
-			for i := lo; i < hi; i++ {
+			i := lo
+			if decodeF16C {
+				if m := (hi - lo) &^ 7; m > 0 {
+					f32RowF16C(&a[lo], &o[lo], m)
+					i += m
+				}
+			}
+			for ; i < hi; i++ {
 				o[i] = uint16(dtype.HalfFromF32(a[i]))
 			}
 		}
@@ -175,7 +182,17 @@ func castFloatFast(from, to dtype.DType, in, out []byte, n int) bool {
 		// Through F32 (exact for BF16), as the generic path rounds it.
 		a, o := asSliceBytes[uint16](in)[:n], asSliceBytes[uint16](out)[:n]
 		fn = func(lo, hi int) {
-			for i := lo; i < hi; i++ {
+			i := lo
+			if decodeF16C && decodeAVX2 {
+				var buf [1024]float32
+				for hi-i >= 8 {
+					m := min(len(buf), (hi-i)&^7)
+					bf16RowAVX2(&a[i], &buf[0], m)
+					f32RowF16C(&buf[0], &o[i], m)
+					i += m
+				}
+			}
+			for ; i < hi; i++ {
 				o[i] = uint16(dtype.HalfFromF32(dtype.BFloat16(a[i]).ToF32()))
 			}
 		}

@@ -40,8 +40,10 @@ func HalfFromF32(f float32) Half {
 		return Half(sign<<15 | 0x7c00)
 	}
 
-	// Underflow to zero (smaller than smallest F16 subnormal).
-	if realExp < -24 {
+	// Underflow to zero: below half the smallest F16 subnormal (2^-24).
+	// [2^-25, 2^-24) still rounds (to nearest even) in the subnormal path,
+	// as IEEE / VCVTPS2PH / torch do.
+	if realExp < -25 {
 		return Half(sign << 15)
 	}
 

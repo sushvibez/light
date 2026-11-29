@@ -337,3 +337,22 @@ f16tail:
 f16done:
 	VZEROUPPER
 	RET
+
+// func f32RowF16C(src *float32, dst *uint16, n int)
+// F32 → F16 with VCVTPS2PH, round to nearest even; n a multiple of 8.
+TEXT ·f32RowF16C(SB), NOSPLIT, $0-24
+	MOVQ src+0(FP), SI
+	MOVQ dst+8(FP), DI
+	MOVQ n+16(FP), CX
+f32h_loop:
+	CMPQ CX, $8
+	JL   f32h_done
+	VMOVUPS   (SI), Y1
+	VCVTPS2PH $0, Y1, (DI)
+	ADDQ $32, SI
+	ADDQ $16, DI
+	SUBQ $8, CX
+	JMP  f32h_loop
+f32h_done:
+	VZEROUPPER
+	RET
