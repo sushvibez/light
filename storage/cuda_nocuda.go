@@ -14,3 +14,10 @@ func (s *Storage) CUDAPtr() uintptr { panic("storage.CUDAPtr: CUDA support not c
 
 // CUDAPoolStats reports zeros without CUDA.
 func CUDAPoolStats() PoolStats { return PoolStats{} }
+
+// PoolCapBytes and FreshBytesPerGC tune the CUDA caching allocator (see
+// storage/cuda.go); without CUDA they do nothing.
+var (
+	PoolCapBytes          = 0
+	FreshBytesPerGC int64 = 1 << 30
+)
