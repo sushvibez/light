@@ -5,6 +5,7 @@
 
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
+#include "index_check.cuh"
 
 static __device__ __forceinline__ float bf16_to_f(__nv_bfloat16 x) {
   return __bfloat162float(x);
@@ -128,15 +129,21 @@ extern "C" __global__ void rope_bf16(
 
 // index_select_dim0_bf16: gather rows from a (V, D) BF16 table by I64 indices.
 // Plain memcpy semantics with element-wise copy; compute happens elsewhere.
+// An index outside [0, srcRows) yields a zero row and a fault record
+// (index_check.cuh).
 extern "C" __global__ void index_select_dim0_bf16(
     const __nv_bfloat16 *src, const long long *indices, __nv_bfloat16 *out,
-    unsigned long outRows, unsigned long rowSize) {
+    unsigned long outRows, unsigned long rowSize, unsigned long srcRows, long long *err) {
   unsigned long i = (unsigned long)blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= outRows * rowSize) return;
   unsigned long outRow = i / rowSize;
   unsigned long col = i % rowSize;
   long long srcRow = indices[outRow];
-  out[i] = src[srcRow * rowSize + col];
+  if (!light_index_ok(srcRow, srcRows, err, LIGHT_IDX_INDEX_SELECT)) {
+    out[i] = light_zero<__nv_bfloat16>();
+    return;
+  }
+  out[i] = src[(unsigned long)srcRow * rowSize + col];
 }
 
 // Strided binary BF16 kernels. Same meta layout as add_strided_f32 et al.:
