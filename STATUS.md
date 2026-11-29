@@ -105,7 +105,7 @@ status are in the commits (and, up to 2026-11-09, the
 | **FLUX.2 [dev]** | `diffusion/flux2.go` (Flux2Pipeline) | ✅ Tiny-verified 2026-11-11; real weights (Colab A100 40 GB) 2026-11-21 | Mistral-Small-3 encoder with BFL's system message, guidance embedding; tiny pipeline within 7.2e-6 (CPU, WebGPU). Real FLUX.2-dev vs diffusers (512², 8 steps, same noise): BF16 transformer streamed block by block with the 24B encoder on the CPU, mean pixel Δ 0.010 in 12.1 min; weight-only FP8 cast (30.7 GB) resident, Δ 0.018 in 6.4 min (`gpu_batch.sh flux2dev`) |
 | **FLUX.2 klein** | `models/flux2.go`, `diffusion/flux2.go` | ✅ Tiny-verified 2026-11-09; real klein-4B on CUDA 2026-11-19 | Qwen3 encoder + FLUX.2 DiT; text-to-image within 7.4e-6, multi-reference editing within 8.9e-6 (CPU, WebGPU). klein-4B BF16 vs diffusers on the RTX 5060 Ti (512², 4 steps, same noise): mean pixel Δ 0.025, 57 s with sequential loads; weight-only FP8 transformer folder (3.7 GB) Δ 0.029, 37 s |
 | **Qwen-Image 2.1** | `models/qwenimage21.go`, `qwenimage_vae.go`, `diffusion/qwenimage21.go` | ✅ Tiny-verified 2026-11-12 | Block-causal single-stream DiT, Qwen3-VL pre-norm text states, Wan-2.2-style RGBA VAE, exponential shift + terminal stretch; text-to-image within 5.4e-6 (CPU, WebGPU). Editing and the prefix KV cache not wired |
-| **Wan causal 3D VAE** (AutoencoderKLWan) | `models/wan_vae.go`, `ops/conv3d.go` | ✅ Tiny-verified 2026-11-29 | Wan2.1 (16-ch, 4×8×8) and Wan2.2-TI2V (48-ch residual, patch 2) encoder + decoder with diffusers' chunked feature cache (encode 1 + 4·k, decode frame by frame; memory flat in clip length); tiny 9-frame clips within 7e-6 (encode 3e-7) on CPU and WebGPU, chunk sizes agree to 2e-6; Qwen-Image 2.1's VAE now runs on it. Conv3d: CPU im2col F32 + BF16/F16 (F32 accumulate), WebGPU F32. Real weights: `scripts/colab/wan_vae_check.py` |
+| **Wan causal 3D VAE** (AutoencoderKLWan) | `models/wan_vae.go`, `ops/conv3d.go` | ✅ Tiny-verified 2026-11-29 | Wan2.1 (16-ch, 4×8×8) and Wan2.2-TI2V (48-ch residual, patch 2) encoder + decoder with diffusers' chunked feature cache (encode 1 + 4·k, decode frame by frame; memory flat in clip length); tiny 9-frame clips within 7e-6 (encode 3e-7) on CPU and WebGPU, chunk sizes agree to 2e-6; Qwen-Image 2.1's VAE now runs on it. Conv3d: CPU im2col F32 + BF16/F16 (F32 accumulate), WebGPU F32, CUDA cuDNN N-d F32 / BF16 / F16 (10x / 60x the old naive kernel on an L4). Real weights: `scripts/colab/wan_vae_check.py` |
 | **Wan2.1 T2V** (WanTransformer3DModel + WanPipeline) | `models/wan.go`, `diffusion/wan.go` | ✅ Tiny-verified 2026-11-29 | Video DiT (patch matmul, 3-axis RoPE, AdaLN blocks, UMT5 cross-attention): tiny batch-2 forward within 5.3e-6 on CPU and WebGPU; pipeline (UMT5 → DiT + flow UniPC, CFG 5 → Wan VAE → AVI / GIF / MP4) latents 1.6e-5, video 2.9e-5. I2V and Wan2.2 (two-stage, per-token timesteps) not wired. Real 1.3B: `scripts/colab/wan_t2v_check.py` |
 | **Flow UniPC scheduler** (Wan) | `diffusion/unipc.go` | ✅ Verified 2026-11-29 | diffusers' UniPCMultistepScheduler on the flow path (and the Wan repo's FlowUniPCMultistepScheduler spacing): sigmas and timesteps exact, toy-model trajectories (order 2 at shift 3 / 5 over 10 / 50 steps, order 3) within 3e-7 on CPU and WebGPU |
 | **Video writer** | `video/` | ✅ Verified 2026-11-29 | Pure Go: MJPEG AVI (RIFF AVI 1.0, idx1; VLC / ffmpeg / Windows players, not browsers) and animated GIF (median-cut palette, dithered); H.264 MP4 through an ffmpeg pipe when ffmpeg is on PATH (not run locally). PyAV / FFmpeg 9 decodes both: 24 of 24 frames, 16 fps, mean |Δ| 1.3 / 255 (AVI) and 3.4 / 255 (GIF) |
@@ -199,7 +199,7 @@ are listed in ROADMAP.md.
 - [x] Conv1d (CPU + CUDA F32 forward; no backward), causal depthwise Conv1d with carried state (`ops.CausalConv1dDepthwise`, CPU + CUDA F32)
 - [x] Conv2d (cuDNN on CUDA incl. BF16; forward + backward; grouped / depthwise)
 - [x] Modulated deformable Conv2d (`ops.DeformConv2d`, torchvision's deform_conv2d; host gather + GEMM; within 2.9e-6) — 2026-11-15
-- [x] Conv3d (CPU + CUDA F32 forward)
+- [x] Conv3d (CPU, WebGPU, CUDA cuDNN forward)
 - [x] ConvTranspose1d / 2d (`ops.ConvTranspose2d`, `nn.ConvTranspose2d`; CUDA `conv_transpose.cu`, 2026-10-28; matches `F.conv_transpose2d`)
 - [x] MaxPool2d / AvgPool2d (forward + backward, CPU + CUDA F32)
 - [x] AdaptiveAvgPool2d (composed on CPU/CUDA; native WebGPU)
@@ -367,7 +367,7 @@ CPU/CUDA and only appear as native kernels on WebGPU.
 | `concat` | F16 BF16 F32 F64 U8 U32 I64 U16 I32 I8 U64 I16 | F16 BF16 F32 F64 U8 U32 I64 I32 I8 U16 I16 U64 | F32 F64 U32 I64 U64 I32 |
 | `conv1d` | F32 F64 | F32 | — |
 | `conv2d` | F32 F64 | BF16 F32 | F32 |
-| `conv3d` | F32 F64 | F32 | — |
+| `conv3d` | F32 F64 | F16 BF16 F32 | — |
 | `conv_transpose2d` | F32 F64 | BF16 F32 | — |
 | `cos` | F16 BF16 F32 F64 | F32 F64 | F32 |
 | `cumprod` | F32 F64 I64 I32 | F32 | — |
