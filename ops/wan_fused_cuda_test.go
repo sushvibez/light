@@ -279,3 +279,70 @@ func TestWanAttentionBenchCUDA(t *testing.T) {
 		}
 	}
 }
+
+// WanChanRMS (the Wan VAE's channel RMSNorm, + SiLU) against an F64
+// reference on (N, C, T, H, W), F32 and BF16 outputs.
+func TestWanChanRMSCUDA(t *testing.T) {
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Skip("no CUDA device")
+	}
+	rng := rand.New(rand.NewPCG(3, 4))
+	for _, sh := range [][]int{{1, 96, 3, 17, 23}, {2, 384, 2, 5, 7}, {1, 5, 1, 1, 3}} {
+		N, C := sh[0], sh[1]
+		S := sh[2] * sh[3] * sh[4]
+		x := make([]float32, N*C*S)
+		for i := range x {
+			x[i] = float32(rng.NormFloat64() * 2)
+		}
+		g := make([]float32, C)
+		for i := range g {
+			g[i] = float32(1 + 0.3*rng.NormFloat64())
+		}
+		xt, _ := tensor.New(x, sh, dev)
+		gt, _ := tensor.New(g, []int{C, 1, 1, 1}, dev)
+		for _, silu := range []bool{false, true} {
+			want := make([]float64, len(x))
+			for n := range N {
+				for s := range S {
+					var ss float64
+					for c := range C {
+						v := float64(x[(n*C+c)*S+s])
+						ss += v * v
+					}
+					r := 1 / math.Sqrt(ss/float64(C)+1e-24)
+					for c := range C {
+						v := float64(x[(n*C+c)*S+s]) * r * float64(g[c])
+						if silu {
+							v /= 1 + math.Exp(-v)
+						}
+						want[(n*C+c)*S+s] = v
+					}
+				}
+			}
+			for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
+				y, err := ops.WanChanRMS(xt, gt, 1e-24, silu, dt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if y, err = ops.Cast(y, dtype.F32); err != nil {
+					t.Fatal(err)
+				}
+				c, _ := y.To(device.CPU())
+				got := tensor.MustSlice[float32](c)
+				md, mx := 0.0, 0.0
+				for i := range want {
+					md, mx = math.Max(md, math.Abs(float64(got[i])-want[i])), math.Max(mx, math.Abs(want[i]))
+				}
+				tol := 2e-6
+				if dt == dtype.BF16 {
+					tol = 8e-3
+				}
+				t.Logf("%v silu %v %v: max diff %.3g (relative to max |y| %.3g)", sh, silu, dt, md, md/mx)
+				if md/mx > tol {
+					t.Errorf("%v silu %v %v: max diff %.3g", sh, silu, dt, md)
+				}
+			}
+		}
+	}
+}

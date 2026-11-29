@@ -212,6 +212,35 @@ func WanBias(y, bias *tensor.Tensor, gelu bool, out dtype.DType) (*tensor.Tensor
 	return o, k(&registry.Context{Inputs: in, Output: o, Attrs: map[string]any{"n": y.NumElements(), "cols": C, "gelu": gelu}})
 }
 
+// WanChanRMSOK reports whether WanChanRMS runs on x's device (CUDA).
+func WanChanRMSOK(x *tensor.Tensor) bool {
+	if x == nil || !device.IsCUDA(x.Device()) {
+		return false
+	}
+	_, err := registry.Lookup(registry.Key{Op: "wan_chan_rms", Dev: x.Device().Kind(), DType: dtype.F32})
+	return err == nil
+}
+
+// WanChanRMS is the Wan VAE's channel RMSNorm on x (N, C, ...) F32:
+// x · rsqrt(mean over C of x² + eps) · gamma (C), then SiLU with silu set,
+// at out (F32 or BF16), with no permute to channels-last (CUDA).
+func WanChanRMS(x, gamma *tensor.Tensor, eps float64, silu bool, out dtype.DType) (*tensor.Tensor, error) {
+	if x.Rank() < 2 || gamma.NumElements() != x.Dim(1) {
+		return nil, fmt.Errorf("WanChanRMS: x %v, gamma %v", x.Shape(), gamma.Shape())
+	}
+	in, err := wanContig("WanChanRMS", x, gamma)
+	if err != nil {
+		return nil, err
+	}
+	o, k, err := wanOut("wan_chan_rms", out, x.Shape().Dims(), x.Device())
+	if err != nil {
+		return nil, err
+	}
+	N, C := x.Dim(0), x.Dim(1)
+	return o, k(&registry.Context{Inputs: in, Output: o, Attrs: map[string]any{"n": N, "c": C, "s": x.NumElements() / max(N*C, 1),
+		"eps": eps, "silu": silu}})
+}
+
 // WanAttention is softmax(q·kᵀ/√D)·v per head, exact F32, on the
 // projections' layout: q (B, Sq, H, D), k, v (B, Sk, H, D) F32 on CUDA;
 // returns (B, Sq, H, D). Two cuBLAS GEMMs per head around an in-place

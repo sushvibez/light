@@ -14,6 +14,7 @@
 // wan_bias_gelu       tanh-GELU(y + bias) (the FFN's middle).
 // wan_attn_scale_rows the deferred softmax division of wan's F32
 //                     attention, on (B, S, H, Dh) outputs.
+// wan_chan_rms        the Wan VAE's channel RMSNorm (+ SiLU) on NCDHW.
 //
 // Arithmetic follows the unfused ops (F32 throughout, elementwise.cu's
 // tanh-GELU, round-to-nearest casts).
@@ -380,4 +381,43 @@ wan_flash_f32(const float *Q, const float *K, const float *V, float *O, int Sq, 
     *reinterpret_cast<float4 *>(o + 64 + 4 * tx) =
         make_float4(acc[i][4] * inv, acc[i][5] * inv, acc[i][6] * inv, acc[i][7] * inv);
   }
+}
+
+// The Wan VAE's channel RMSNorm (WanRMS_norm: F.normalize over dim 1 ·
+// √C · gamma) on (N, C, S) with S = T·H·W, without the permutes to and from
+// channels-last: one thread per (n, s) walks the C channels S apart (warps
+// read consecutive s, coalesced), out = x · rsqrt(mean_c x² + eps) · gamma
+// [c], then SiLU with silu set (the res blocks' and the head's norm ->
+// SiLU), at F32 or BF16 (the next convolution's input). Grid (S / 256, N).
+template <typename T>
+__device__ __forceinline__ void wan_chan_rms(const float *x, const float *gamma, T *out, long S, int C, float eps,
+                                             int silu) {
+  long s = (long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (s >= S) return;
+  long base = (long)blockIdx.y * C * S + s;
+  float ss = 0.f;
+  for (int c = 0; c < C; c++) {
+    float v = x[base + (long)c * S];
+    ss += v * v;
+  }
+  float r = rsqrtf(ss / (float)C + eps);
+  for (int c = 0; c < C; c++) {
+    long i = base + (long)c * S;
+    float v = x[i] * r * gamma[c];
+    if (silu) v = v / (1.0f + expf(-v));
+    if constexpr (sizeof(T) == 4) {
+      out[i] = v;
+    } else {
+      out[i] = __float2bfloat16_rn(v);
+    }
+  }
+}
+
+extern "C" __global__ void wan_chan_rms_f32(const float *x, const float *gamma, float *out, long S, int C, float eps,
+                                            int silu) {
+  wan_chan_rms<float>(x, gamma, out, S, C, eps, silu);
+}
+extern "C" __global__ void wan_chan_rms_bf16(const float *x, const float *gamma, __nv_bfloat16 *out, long S, int C,
+                                             float eps, int silu) {
+  wan_chan_rms<__nv_bfloat16>(x, gamma, out, S, C, eps, silu);
 }
