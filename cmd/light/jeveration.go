@@ -23,9 +23,18 @@ func cmdJeveration(args []string) error {
 	dev := fs.String("device", "cpu", "cpu (AVX2/FMA) or webgpu")
 	out := fs.String("o", "jeveration.png", "output PNG")
 	seed := fs.Uint64("seed", 0, "reproducible Go random seed (not torch-compatible)")
-	f32 := fs.Bool("f32", false, "F32 weight storage instead of F16")
+	f32 := fs.Bool("f32", false, "F32 weight storage instead of 16-bit (BF16 backbone, F16 decoder / CLIP)")
+	convert := fs.Bool("convert", false, "only write the converted snapshot (aligned 16-bit safetensors, ~4.8 GB under ~/.cache/light/jeveration or $LIGHT_JEVERATION_CACHE; otherwise written on first use) and print its folder")
+	noConvert := fs.Bool("no-convert", false, "read the released checkpoints instead of the converted snapshot")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *convert {
+		dir, err := diffusion.ConvertJeveration(context.Background(), diffusion.JeverationOptions{Weights: *weights, Tokenizer: *tok, CLIP: *clip, CLIPTokenizer: *clipTok, Backbone: *backbone})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"converted": dir})
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: light jeveration [flags] PROMPT (model folders default to the Hugging Face cache)")
@@ -38,7 +47,7 @@ func cmdJeveration(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	started := time.Now()
-	res, err := diffusion.GenerateJeveration(ctx, diffusion.JeverationOptions{Weights: *weights, Backbone: *backbone, Tokenizer: *tok, CLIP: *clip, CLIPTokenizer: *clipTok, Device: d, Storage16: !*f32, Progress: func(s string) {
+	res, err := diffusion.GenerateJeveration(ctx, diffusion.JeverationOptions{Weights: *weights, Backbone: *backbone, Tokenizer: *tok, CLIP: *clip, CLIPTokenizer: *clipTok, Device: d, Storage16: !*f32, NoConvert: *noConvert, Progress: func(s string) {
 		fmt.Fprintf(os.Stderr, "jeveration: %s (%.1f s, RSS %.0f MiB)\n", s, time.Since(started).Seconds(), float64(processRSS())/(1<<20))
 	}}, fs.Arg(0), *seed)
 	if err != nil {
@@ -48,5 +57,5 @@ func cmdJeveration(args []string) error {
 	if err = res.Image.SavePNG(*out); err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"output": *out, "device": d.String(), "generator_load_s": tm.GeneratorLoad.Seconds(), "decision_s": tm.Decision.Seconds(), "decoder_load_s": tm.DecoderLoad.Seconds(), "decode_s": tm.Decode.Seconds()})
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"output": *out, "device": d.String(), "convert_s": tm.Convert.Seconds(), "generator_load_s": tm.GeneratorLoad.Seconds(), "decision_s": tm.Decision.Seconds(), "decoder_load_s": tm.DecoderLoad.Seconds(), "decode_s": tm.Decode.Seconds()})
 }
