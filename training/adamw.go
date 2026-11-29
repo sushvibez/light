@@ -25,8 +25,10 @@ import (
 //
 // Weight decay is applied directly to the parameter (not rolled into the
 // gradient estimate); this is the key behavioural difference from Adam.
-// Device-agnostic: every update is expressed via ops.* so parameters on CPU
-// or CUDA all take the same code path.
+// Contiguous F32 parameters update in one fused pass: on the CPU in Go, on
+// CUDA and WebGPU through ops.AdamWUpdate (one kernel per parameter, the
+// step's constants as kernel arguments). Anything else (other layouts, a
+// device without the kernel) takes the device-agnostic tensor-op path.
 type AdamW struct {
 	params []*tensor.Tensor
 	lr     float32
@@ -170,6 +172,20 @@ func (o *AdamW) Step() error {
 		if !o.forceGeneric && o.stepCPU(i, g, biasCorr1, biasCorr2, decay) {
 			p.SetGradFn(nil, 0)
 			continue
+		}
+		if !o.forceGeneric && !device.IsCPU(p.Device()) {
+			h := ops.AdamWHyper{
+				Beta1: o.beta1, Beta2: o.beta2, OneMinusBeta1: 1 - o.beta1, OneMinusBeta2: 1 - o.beta2,
+				BiasCorr1: biasCorr1, BiasCorr2: biasCorr2, Eps: o.eps, LR: o.lr, Decay: decay, WeightDecay: o.wd != 0,
+			}
+			done, err := ops.AdamWUpdate(p, g, o.m[i], o.v[i], &h)
+			if err != nil {
+				return fmt.Errorf("training.AdamW: param %d: %w", i, err)
+			}
+			if done {
+				p.SetGradFn(nil, 0)
+				continue
+			}
 		}
 
 		dev := p.Device()
