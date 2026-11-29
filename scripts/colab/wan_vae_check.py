@@ -28,6 +28,10 @@ out = sys.argv[1]
 names = sys.argv[2:] or list(REPOS)
 os.makedirs(out, exist_ok=True)
 dev = "cuda" if torch.cuda.is_available() else "cpu"
+# True F32: PyTorch lets cuDNN convolutions use TF32 by default (10-bit
+# mantissa inputs), which moves the VAE's moments by ~3e-2.
+torch.backends.cudnn.allow_tf32 = False
+torch.backends.cuda.matmul.allow_tf32 = False
 SRC = os.environ.get("WAN_VAE_SRC")
 
 

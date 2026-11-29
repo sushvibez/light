@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"light/device"
+	"light/dtype"
+	"light/internal/cudart"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -92,10 +94,12 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 			t.Errorf("token ids for %q:\n got %v\nwant %v", c.text, got, c.want)
 		}
 	}
+	t0 = time.Now()
 	emb, err := p.EncodeIDs(ids, meta.MaxSeqLength)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("encode %d tokens on %v in %v", len(ids), p.encDev, time.Since(t0))
 	if m, _ := compare("prompt embeds", emb, ref["embeds"]); m > 1e-3 {
 		t.Errorf("prompt embeds differ")
 	}
@@ -121,13 +125,22 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 = time.Now()
+	var stepAt []time.Time
 	res, err := p.Generate(WanOptions{PromptIDs: ids, NegativeIDs: neg, Width: meta.Width, Height: meta.Height,
 		Frames: meta.Frames, Steps: meta.Steps, Guidance: meta.Guidance, MaxSequenceLength: meta.MaxSeqLength,
-		Latents: init})
+		Latents: init, OnStep: func(int, *tensor.Tensor) {
+			_ = cudart.DeviceSynchronize() // per-step times, not launch times (an error on the CPU)
+			stepAt = append(stepAt, time.Now())
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("text-to-video (%d steps + decode) in %v", meta.Steps, time.Since(t0))
+	end := time.Now()
+	t.Logf("text-to-video (%d steps + decode) in %v", meta.Steps, end.Sub(t0))
+	if n := len(stepAt); n > 1 {
+		t.Logf("timing: encode both prompts + first step %v, steps 2..%d %v / step, VAE decode + to CPU %v",
+			stepAt[0].Sub(t0), n, stepAt[n-1].Sub(stepAt[0])/time.Duration(n-1), end.Sub(stepAt[n-1]))
+	}
 	compare("latents", res.Latents, ref["latents"])
 	if m, _ := compare("video", res.Video, ref["video"]); m > 0.02 {
 		t.Errorf("video differs: mean %.3g of the [0, 1] range", m)
@@ -140,4 +153,36 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 		}
 	}
 	t.Logf("wrote %s", out)
+
+	// The VAE alone: diffusers' denoised latents through Light's decoder,
+	// with F32 and with BF16 convolutions (WanVAE.SetConv16).
+	refLat, err := ref["latents"].To(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
+		p.VAE.SetConv16(dt)
+		t0 := time.Now()
+		z, err := p.VAE.DenormalizeLatents(refLat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vid, err := p.VAE.Decode(z)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vid, err = toUnitRange(vid); err != nil {
+			t.Fatal(err)
+		}
+		if vid, err = vid.To(device.CPU()); err != nil {
+			t.Fatal(err)
+		}
+		el := time.Since(t0)
+		m, _ := compare("video from the reference latents, "+dt.String()+" convolutions", vid, ref["video"])
+		t.Logf("  decode in %v", el)
+		if m > 0.01 {
+			t.Errorf("decode of the reference latents (%v convolutions) differs: mean %.3g", dt, m)
+		}
+	}
+	p.VAE.SetConv16(dtype.F32)
 }
