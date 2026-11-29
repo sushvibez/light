@@ -116,7 +116,21 @@ func pickDevice(name string) (device.Device, error) {
 
 // Load reads the tokenizer and weights for spec. GGUF weights take
 // precedence over safetensors when both are given.
-func Load(spec Spec) (*Model, error) {
+func Load(spec Spec) (*Model, error) { return LoadContext(context.Background(), spec) }
+
+// LoadContext is Load with a context. The Hub files the load needs are
+// fetched first under ctx (see prefetchSpec), so canceling ctx aborts a
+// download in progress (the partial stays behind for a resume); ctx is
+// checked again before the weights are read. Reading the weights itself
+// (models.LoadChatModelFromHF / LoadChatModelGGUF) is not interruptible.
+func LoadContext(ctx context.Context, spec Spec) (*Model, error) {
+	if err := prefetchSpec(ctx, spec); err != nil {
+		return nil, err
+	}
+	return loadSpec(ctx, spec)
+}
+
+func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 	t0 := time.Now()
 	dev, err := pickDevice(spec.Device)
 	if err != nil {
@@ -171,6 +185,9 @@ func Load(spec Spec) (*Model, error) {
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("engine: load %s: %w", spec.ID, err)
+	}
 	var lm models.CausalLM
 	switch {
 	case spec.GGUF != "":

@@ -122,7 +122,7 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 		}
 		// The lease pins the selected model (no other request can replace
 		// it or generate on it) until the response is written.
-		lease, err := acquireModel(rt, req.Model)
+		lease, err := acquireModel(r.Context(), rt, req.Model)
 		if err != nil {
 			httpErr(w, 503, err.Error())
 			return
@@ -401,8 +401,10 @@ type chatRequest struct {
 // acquireModel leases the chat model a request names (a catalog id, or
 // ""/"default" for whatever is loaded), loading it first when another
 // model is loaded. Selection and lease are atomic: the returned lease's
-// model is the requested one and stays loaded until Release.
-func acquireModel(rt *Runtime, id string) (*Lease, error) {
+// model is the requested one and stays loaded until Release. A load runs
+// under ctx (the request's), so a client that disconnects stops waiting
+// and, if no other request waits on the same load, cancels it.
+func acquireModel(ctx context.Context, rt *Runtime, id string) (*Lease, error) {
 	anyModel := id == "" || strings.EqualFold(id, "default")
 	l, err := rt.Acquire(func(m *Model) bool { return anyModel || id == m.Spec.ID })
 	if !errors.Is(err, ErrNoModel) {
@@ -414,7 +416,7 @@ func acquireModel(rt *Runtime, id string) (*Lease, error) {
 	entries, _ := Catalog()
 	for _, e := range entries {
 		if e.Spec.ID == id {
-			return rt.LoadAndAcquire(e.Spec)
+			return rt.LoadAndAcquireContext(ctx, e.Spec)
 		}
 	}
 	if m := rt.Model(); m != nil {
