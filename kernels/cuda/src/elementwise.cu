@@ -10,6 +10,7 @@
 #include <cuda_fp16.h>
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
+#include "index_check.cuh"
 
 #define BIN_OP(NAME, T, EXPR)                                                        \
   extern "C" __global__ void NAME(const T *a, const T *b, T *out, unsigned long n) { \
@@ -382,16 +383,21 @@ extern "C" __global__ void layernorm_f32(
 
 // ------------------- IndexSelect (dim=0) -------------------
 // out[i, ...] = src[indices[i], ...]
-// indices is a 1-D I64 tensor; src is (numRows, rowSize).
+// indices is a 1-D I64 tensor; src is (srcRows, rowSize). An index outside
+// [0, srcRows) yields a zero row and a fault record (index_check.cuh).
 extern "C" __global__ void index_select_dim0_f32(
     const float *src, const long long *indices, float *out,
-    unsigned long outRows, unsigned long rowSize) {
+    unsigned long outRows, unsigned long rowSize, unsigned long srcRows, long long *err) {
   unsigned long i = (unsigned long)blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= outRows * rowSize) return;
   unsigned long outRow = i / rowSize;
   unsigned long col = i % rowSize;
   long long srcRow = indices[outRow];
-  out[i] = src[srcRow * rowSize + col];
+  if (!light_index_ok(srcRow, srcRows, err, LIGHT_IDX_INDEX_SELECT)) {
+    out[i] = 0.0f;
+    return;
+  }
+  out[i] = src[(unsigned long)srcRow * rowSize + col];
 }
 
 // ------------------- Missing elementwise (float) -------------------
@@ -739,31 +745,40 @@ extern "C" __global__ void logical_not_u8(
 // ------------------- Gather (arbitrary dim) -------------------
 // out[i0, ..., ik, ..., iN-1] = src[i0, ..., indices[i0, ..., ik, ..., iN-1], ..., iN-1]
 // outer = prod(out_dims[0..dim]), axis_size = src_dims[dim], inner = prod(out_dims[dim+1..]).
+// An index outside [0, srcAxis) yields 0 and a fault record (index_check.cuh).
 extern "C" __global__ void gather_f32(
     const float *src, const long long *indices, float *out,
-    unsigned long outer, unsigned long outAxis, unsigned long srcAxis, unsigned long inner) {
+    unsigned long outer, unsigned long outAxis, unsigned long srcAxis, unsigned long inner,
+    long long *err) {
   unsigned long i = (unsigned long)blockIdx.x * blockDim.x + threadIdx.x;
   unsigned long total = outer * outAxis * inner;
   if (i >= total) return;
   unsigned long innerIdx = i % inner;
   unsigned long outerIdx = i / (outAxis * inner);
   long long srcIdx = indices[i];
+  if (!light_index_ok(srcIdx, srcAxis, err, LIGHT_IDX_GATHER)) {
+    out[i] = 0.0f;
+    return;
+  }
   unsigned long srcOff = outerIdx * srcAxis * inner + (unsigned long)srcIdx * inner + innerIdx;
   out[i] = src[srcOff];
 }
 
 // ------------------- ScatterAdd -------------------
 // out[outer, indices[outer, j, inner], inner] += src[outer, j, inner]
-// atomicAdd for race safety.
+// atomicAdd for race safety. An index outside [0, outAxis) is skipped and
+// recorded (index_check.cuh).
 extern "C" __global__ void scatter_add_f32(
     const float *src, const long long *indices, float *out,
-    unsigned long outer, unsigned long srcAxis, unsigned long outAxis, unsigned long inner) {
+    unsigned long outer, unsigned long srcAxis, unsigned long outAxis, unsigned long inner,
+    long long *err) {
   unsigned long i = (unsigned long)blockIdx.x * blockDim.x + threadIdx.x;
   unsigned long total = outer * srcAxis * inner;
   if (i >= total) return;
   unsigned long innerIdx = i % inner;
   unsigned long outerIdx = i / (srcAxis * inner);
   long long idx = indices[i];
+  if (!light_index_ok(idx, outAxis, err, LIGHT_IDX_SCATTER_ADD)) return;
   unsigned long outOff = outerIdx * outAxis * inner + (unsigned long)idx * inner + innerIdx;
   atomicAdd(&out[outOff], src[i]);
 }

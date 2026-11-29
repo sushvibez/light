@@ -56,11 +56,36 @@ func indexSelectBytesLauncher(ctx *registry.Context) error {
 		return err
 	}
 	srcPtr, idxPtr, outPtr := src.Storage().CUDAPtr(), indices.Storage().CUDAPtr(), out.Storage().CUDAPtr()
-	args := []unsafe.Pointer{unsafe.Pointer(&srcPtr), unsafe.Pointer(&idxPtr), unsafe.Pointer(&outPtr), unsafe.Pointer(&rowBytes), unsafe.Pointer(&total)}
-	if err := Launch1D(fn, total, args); err != nil {
+	rows := uint64(srcDims[0])
+	args := []unsafe.Pointer{unsafe.Pointer(&srcPtr), unsafe.Pointer(&idxPtr), unsafe.Pointer(&outPtr), unsafe.Pointer(&rowBytes), unsafe.Pointer(&total), unsafe.Pointer(&rows)}
+	return launchIndex(fn, total, args)
+}
+
+// launchIndex runs one of the bounds-checked index kernels (gather,
+// scatter, scatter_add, index_add, index_select): args are the kernel's
+// arguments without the trailing fault record, which it appends. An
+// out-of-range index is reported at the next sync (cudart.CheckIndexError),
+// or right here with LIGHT_CUDA_CHECK_INDICES=1.
+func launchIndex(fn *cudart.Function, n uint64, args []unsafe.Pointer) error {
+	errPtr := cudart.IndexErrorPtr()
+	if err := Launch1D(fn, n, append(args, unsafe.Pointer(&errPtr))); err != nil {
 		return err
 	}
+	if cudart.IndexCheckSync() {
+		return cudart.DeviceSynchronize()
+	}
 	return nil
+}
+
+// sameOffDim reports whether a and b agree on every axis but dim: the
+// (outer, axis, inner) kernels address both tensors with one outer / inner.
+func sameOffDim(a, b []int, dim int) bool {
+	for i := range a {
+		if i != dim && a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func scatterAddF32Launcher(ctx *registry.Context) error {
@@ -74,8 +99,8 @@ func scatterAddF32Launcher(ctx *registry.Context) error {
 	}
 	srcDims := src.Shape().Dims()
 	outDims := out.Shape().Dims()
-	if len(srcDims) != len(outDims) {
-		return fmt.Errorf("cuda scatter_add: rank mismatch")
+	if len(srcDims) != len(outDims) || !sameOffDim(srcDims, outDims, dim) {
+		return fmt.Errorf("cuda scatter_add: src %v and out %v must match off dim %d", srcDims, outDims, dim)
 	}
 	outer := 1
 	for i := 0; i < dim; i++ {
@@ -109,11 +134,7 @@ func scatterAddF32Launcher(ctx *registry.Context) error {
 		unsafe.Pointer(&outAxis),
 		unsafe.Pointer(&innerU),
 	}
-	n := outerU * srcAxis * innerU
-	if err := Launch1D(fn, n, args); err != nil {
-		return err
-	}
-	return nil
+	return launchIndex(fn, outerU*srcAxis*innerU, args)
 }
 
 func gatherF32Launcher(ctx *registry.Context) error {
@@ -127,8 +148,8 @@ func gatherF32Launcher(ctx *registry.Context) error {
 	}
 	srcDims := src.Shape().Dims()
 	outDims := out.Shape().Dims()
-	if len(srcDims) != len(outDims) {
-		return fmt.Errorf("cuda gather: rank mismatch")
+	if len(srcDims) != len(outDims) || !sameOffDim(srcDims, outDims, dim) {
+		return fmt.Errorf("cuda gather: src %v and out %v must match off dim %d", srcDims, outDims, dim)
 	}
 	// outer = product of out dims before `dim`; inner = product after.
 	outer := 1
@@ -163,11 +184,7 @@ func gatherF32Launcher(ctx *registry.Context) error {
 		unsafe.Pointer(&srcAxis),
 		unsafe.Pointer(&innerU),
 	}
-	n := outerU * outAxis * innerU
-	if err := Launch1D(fn, n, args); err != nil {
-		return err
-	}
-	return nil
+	return launchIndex(fn, outerU*outAxis*innerU, args)
 }
 
 // ---- scatter / index_add and the wider dtype set (src/index_ops.cu) ----
@@ -195,8 +212,8 @@ func indexOpLauncher(name string, gatherShapedByOut bool) registry.Kernel {
 			return fmt.Errorf("cuda %s: indices must be I64", name)
 		}
 		srcDims, outDims := src.Shape().Dims(), out.Shape().Dims()
-		if len(srcDims) != len(outDims) {
-			return fmt.Errorf("cuda %s: rank mismatch", name)
+		if len(srcDims) != len(outDims) || !sameOffDim(srcDims, outDims, dim) {
+			return fmt.Errorf("cuda %s: src %v and out %v must match off dim %d", name, srcDims, outDims, dim)
 		}
 		outer, inner := uint64(1), uint64(1)
 		for i := 0; i < dim; i++ {
@@ -225,9 +242,6 @@ func indexOpLauncher(name string, gatherShapedByOut bool) registry.Kernel {
 			unsafe.Pointer(&srcPtr), unsafe.Pointer(&idxPtr), unsafe.Pointer(&outPtr),
 			unsafe.Pointer(&outer), unsafe.Pointer(&first), unsafe.Pointer(&second), unsafe.Pointer(&inner),
 		}
-		if err := Launch1D(fn, outer*first*inner, args); err != nil {
-			return err
-		}
-		return nil
+		return launchIndex(fn, outer*first*inner, args)
 	}
 }

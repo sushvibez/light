@@ -174,7 +174,9 @@ func MemcpyHtoD(dst uintptr, src []byte) error {
 	return nil
 }
 
-// MemcpyDtoH copies from device pointer src to host slice dst.
+// MemcpyDtoH copies from device pointer src to host slice dst. Having
+// waited for the device it also reports an out-of-range index seen by an
+// earlier index kernel (CheckIndexError); dst is filled either way.
 func MemcpyDtoH(dst []byte, src uintptr) error {
 	tally(&counters.DtoH)
 	if len(dst) == 0 {
@@ -185,7 +187,10 @@ func MemcpyDtoH(dst []byte, src uintptr) error {
 		if rc != C.cudaSuccess {
 			return runtimeError(rc, "cudaMemcpyAsync DtoH")
 		}
-		return StreamSynchronize(cur)
+		if err := StreamSynchronize(cur); err != nil {
+			return err
+		}
+		return CheckIndexError()
 	}
 	rc := C.cudaMemcpy(
 		unsafe.Pointer(&dst[0]),
@@ -196,7 +201,7 @@ func MemcpyDtoH(dst []byte, src uintptr) error {
 	if rc != C.cudaSuccess {
 		return runtimeError(rc, "cudaMemcpy DtoH")
 	}
-	return nil
+	return CheckIndexError() // the copy waited for the kernels before it
 }
 
 // MemcpyDtoD copies between two device pointers (same or different devices
@@ -285,12 +290,14 @@ func Memset(ptr uintptr, value byte, bytes uintptr) error {
 
 // DeviceSynchronize blocks until all work on the current device's default
 // stream has completed. Use after launches for correctness during testing.
+// It also reports an out-of-range index seen by an index kernel
+// (CheckIndexError).
 func DeviceSynchronize() error {
 	tally(&counters.Syncs)
 	if rc := C.cudaDeviceSynchronize(); rc != C.cudaSuccess {
 		return runtimeError(rc, "cudaDeviceSynchronize")
 	}
-	return nil
+	return CheckIndexError()
 }
 
 // MemInfo returns (free, total) device-memory bytes on the current device.

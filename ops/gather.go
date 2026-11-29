@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 
+	"light/device"
 	"light/dtype"
 	"light/internal/registry"
 	"light/tensor"
@@ -19,9 +20,16 @@ import (
 // (k = dim)
 //
 // Index values are checked on the CPU (one pass over the indices before any
-// element moves). Device-resident indices (CUDA, WebGPU) are not read back
-// to check them: that would add a device→host sync to hot paths, so their
-// bounds stay the caller's and the kernel's responsibility.
+// element moves); an out-of-range index is an error and nothing is written.
+// Device-resident indices are not read back (that would add a device→host
+// sync to hot paths). The CUDA kernels check every index against its axis
+// instead, so memory outside the indexed rows is never touched: a bad index
+// gathers 0 (Gather, IndexSelect) or its write is skipped (Scatter,
+// ScatterAdd, IndexAdd), and the fault is reported as an error wrapping
+// cudart.ErrIndexOutOfRange by the next call that waits for the device
+// (a Tensor.To(CPU) copy, cudart.DeviceSynchronize).
+// LIGHT_CUDA_CHECK_INDICES=1 makes each CUDA index op synchronise and
+// return that error itself (debugging).
 func Gather(src, indices *tensor.Tensor, dim int) (*tensor.Tensor, error) {
 	if indices.DType() != dtype.I64 {
 		return nil, fmt.Errorf("gather: indices must be I64")
@@ -39,6 +47,17 @@ func Gather(src, indices *tensor.Tensor, dim int) (*tensor.Tensor, error) {
 	for i := range src.Rank() {
 		if i != d && indices.Dim(i) > src.Dim(i) {
 			return nil, fmt.Errorf("gather: indices %v exceed src %v along dim %d (only dim %d may be larger)", indices.Shape(), src.Shape(), i, d)
+		}
+	}
+	// The device kernels address src and out with one (outer, inner)
+	// split, so they need src narrowed to the index shape off dim.
+	if src.Device().Kind() != device.KindCPU {
+		for i := range src.Rank() {
+			if i != d && indices.Dim(i) < src.Dim(i) {
+				if src, err = src.Narrow(i, 0, indices.Dim(i)); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	srcC, err := ensureContig(src)
@@ -80,8 +99,8 @@ func ScatterAdd(base *tensor.Tensor, indices, src *tensor.Tensor, dim int) (*ten
 
 // indexOp validates the shared contract of the scatter-style ops (dtypes,
 // devices, shapes) and runs the kernel on a copy of base. The CPU kernels
-// also check every index lies in [0, base.dim(dim)) before writing;
-// device-resident indices are not read back (see Gather).
+// also check every index lies in [0, base.dim(dim)) before writing; the
+// CUDA kernels skip and report out-of-range writes (see Gather).
 func indexOp(op string, base, indices, src *tensor.Tensor, dim int, oneD bool) (*tensor.Tensor, error) {
 	if indices.DType() != dtype.I64 {
 		return nil, fmt.Errorf("%s: indices must be I64", op)

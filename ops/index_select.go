@@ -12,7 +12,9 @@ import (
 //
 //	src: (N, ...)  indices: (K,)  →  out: (K, ...)
 //
-// Currently axis 0 only; generalised indexing lands later.
+// Currently axis 0 only; generalised indexing lands later. Every index must
+// lie in [0, src.dim(0)): the CPU checks before copying; on CUDA a bad
+// index yields a zero row and an error at the next sync (see Gather).
 func IndexSelect(src, indices *tensor.Tensor) (*tensor.Tensor, error) {
 	if src.Rank() < 1 {
 		return nil, fmt.Errorf("IndexSelect: src must have rank >= 1")

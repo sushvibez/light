@@ -181,6 +181,7 @@ func indexSelectBF16CUDA(ctx *registry.Context) error {
 	}
 	srcDims := src.Shape().Dims()
 	outRows := uint64(indices.Dim(0))
+	srcRows := uint64(srcDims[0])
 	rowSize := uint64(1)
 	for _, d := range srcDims[1:] {
 		rowSize *= uint64(d)
@@ -201,12 +202,9 @@ func indexSelectBF16CUDA(ctx *registry.Context) error {
 		unsafe.Pointer(&outPtr),
 		unsafe.Pointer(&outRows),
 		unsafe.Pointer(&rowSize),
+		unsafe.Pointer(&srcRows),
 	}
-	n := outRows * rowSize
-	if err := Launch1D(fn, n, args); err != nil {
-		return err
-	}
-	return nil
+	return launchIndex(fn, outRows*rowSize, args)
 }
 
 func indexSelectF32CUDA(ctx *registry.Context) error {
@@ -218,6 +216,7 @@ func indexSelectF32CUDA(ctx *registry.Context) error {
 	}
 	srcDims := src.Shape().Dims()
 	outRows := uint64(indices.Dim(0))
+	srcRows := uint64(srcDims[0])
 	rowSize := uint64(1)
 	for _, d := range srcDims[1:] {
 		rowSize *= uint64(d)
@@ -239,10 +238,7 @@ func indexSelectF32CUDA(ctx *registry.Context) error {
 		unsafe.Pointer(&outPtr),
 		unsafe.Pointer(&outRows),
 		unsafe.Pointer(&rowSize),
+		unsafe.Pointer(&srcRows),
 	}
-	n := outRows * rowSize
-	if err := Launch1D(fn, n, args); err != nil {
-		return err
-	}
-	return nil
+	return launchIndex(fn, outRows*rowSize, args)
 }
