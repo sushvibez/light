@@ -94,6 +94,7 @@ LIGHT_JEVERATION_WEBGPU=1 go test -tags nocuda ./models -run '^TestJeverationWeb
 | Laptop CPU, warm cache, 4 runs back to back (2026-11-29): F16 cast from released files² | F16 | 10.2 + 1.7 | 8.7 | 5.1 | 21 GB (20.6 private) |
 | same: converted snapshot, mapped (BF16 backbone)² | 16-bit³ | 1.5 + 0.2 | 8.7 | 5.6 | 11.3 GB (0.6 private) |
 | Laptop WebGPU, same two configurations² | F16 / 16-bit³ | 16–24 + 2 / 27–35 + 2 | 10–11 | 6–7 | 20 / 22 GB |
+| Laptop WebGPU, 16-bit, uploads fixed⁴ (2026-11-29) | 16-bit³ | 9.6–12.2 + 1.5 (before: 20–21 + 1.4 that session) | 12–14 | 7–8 | — |
 
 ¹ The whole check process (upstream also runs `text_to_image` once more;
 Light runs twice). Light's decision pass is ~4x slower than torch's on that
@@ -103,10 +104,15 @@ No GPU VM was free for a CUDA comparison (2026-11-29).
 ² After 2041df7 / 01654e8; medians (totals 25.5 vs 15.9 s). The first run
 writes the snapshot (11.6 s from warm sources, 4.8 GB); right after a run
 that evicted its pages, the mapped load takes 6–7 s. Peak is the working set
-(mapped file pages included); private bytes in brackets. On WebGPU the
-uploads from BF16 / F32 mapped pages are slower than from the F16 heap copy
-(the same with `-no-convert`): still to investigate.
+(mapped file pages included); private bytes in brackets.
 ³ BF16 backbone, F32 heads + LoRA, F16 decoder / CLIP.
+⁴ The slow uploads from mapped pages were page faults taken inside wgpu's
+single-threaded memcpy into staging memory (2.15 GB from a mapped file:
+1.0 GB/s, from the heap 5.7 GB/s); uploads now fault the next 8 MB on
+several threads while the current 8 MB is written (3.7 GB/s), the token
+embedding stays on the host (1.27 GB not uploaded) and at most 1 GiB of
+writes is left staged. Queue-write time 17–30 s → 3.5 s for the load;
+logits vs upstream unchanged (3.1e-4, 128/128).
 
 Upstream reports 78 ms on an H200. `scripts/bench_jeveration.py matrix.json
 --light light.exe` runs a JSON list of `{"name", "args": [light arguments]}`

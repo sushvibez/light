@@ -287,7 +287,14 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, snap, prompt stri
 	}
 	res.PromptIDs = ids
 	var m *models.Qwen35
-	load := func() error { var e error; m, e = models.LoadQwen35FromHF(o.Backbone, o.Device, dtype.F32); return e }
+	// Only the prompt's embedding rows are read: on a device the table stays
+	// on the host (mapped) instead of being uploaded.
+	lo := models.Qwen35LoadOptions{HostEmbedding: !device.IsCPU(o.Device)}
+	load := func() error {
+		var e error
+		m, e = models.LoadQwen35FromHFWith(o.Backbone, o.Device, dtype.F32, lo)
+		return e
+	}
 	if o.Storage16 {
 		err = nn.WithWeightStorage16(dtype.BF16, load)
 	} else {

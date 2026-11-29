@@ -7,6 +7,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/gpu"
 	"light/internal/wgpudev"
 )
 
@@ -40,7 +41,7 @@ func newWebGPU(dev device.Device, dt dtype.DType, nelems int, data []byte) (*Sto
 		return nil, err
 	}
 	if len(data) > 0 {
-		if err := d.Write(buf.Buf, 0, data); err != nil {
+		if err := writeWebGPU(d, buf.Buf, data); err != nil {
 			d.Free(buf)
 			return nil, err
 		}
@@ -53,6 +54,39 @@ func newWebGPU(dev device.Device, dt dtype.DType, nelems int, data []byte) (*Sto
 		gpuHandle: buf,
 		release:   func() { d.Free(buf) },
 	}, nil
+}
+
+// uploadPiece is the span writeWebGPU hands to one queue write while the
+// next span's pages are faulted in.
+const uploadPiece = 8 << 20
+
+// writeWebGPU uploads data into buf. Large sources (a mapped checkpoint
+// tensor) go in uploadPiece spans whose pages are faulted in on several
+// goroutines one span ahead of the copy: wgpu's single-threaded memcpy into
+// its staging memory otherwise takes every page fault itself, which made
+// uploads from mapped files several times slower than from the heap.
+func writeWebGPU(d *wgpudev.Device, buf *gpu.Buffer, data []byte) error {
+	if len(data) <= uploadPiece {
+		return d.Write(buf, 0, data)
+	}
+	next := make(chan struct{})
+	go func() { PrefetchChunked(1<<20, data[:uploadPiece]); close(next) }()
+	for off := 0; off < len(data); off += uploadPiece {
+		<-next
+		end := min(off+uploadPiece, len(data))
+		if end < len(data) {
+			next = make(chan struct{})
+			span := data[end:min(end+uploadPiece, len(data))]
+			go func() { PrefetchChunked(1<<20, span); close(next) }()
+		}
+		if err := d.Write(buf, uint64(off), data[off:end]); err != nil {
+			if end < len(data) {
+				<-next
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // WebGPUBuffer returns the pooled device buffer backing this Storage.

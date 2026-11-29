@@ -195,6 +195,22 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 // experts; a LoRA adapter next to the weights (see findLoRA) is applied as
 // a side path.
 func LoadQwen35FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Qwen35, error) {
+	return LoadQwen35FromHFWith(repo, dev, weightDT, Qwen35LoadOptions{})
+}
+
+// Qwen35LoadOptions adjusts LoadQwen35FromHFWith.
+type Qwen35LoadOptions struct {
+	// HostEmbedding keeps a dense token embedding in host memory (the
+	// mapped checkpoint table itself when its dtype is kept) under a device
+	// model: lookups gather the rows there and ship only them (see
+	// nn.Embedding). For callers that use the backbone's hidden states
+	// only (Jeveration): a tied LM head shares the host table and cannot
+	// run on the device. Saves uploading the table (1.3 GB on Qwen3.5-4B).
+	HostEmbedding bool
+}
+
+// LoadQwen35FromHFWith is LoadQwen35FromHF with options.
+func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, o Qwen35LoadOptions) (*Qwen35, error) {
 	cfg, err := fetchQwen35Config(repo)
 	if err != nil {
 		return nil, err
@@ -269,8 +285,25 @@ func LoadQwen35FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Qw
 			}
 			m.TokenEmb = nn.NewEmbeddingPacked(tab, tab.Codes, tab.N, tab.K, act)
 		}
-	} else if emb, err = toDev(embMod+".weight", nn.WeightStorageDType(act, cfg.HiddenSize)); err != nil {
-		return nil, err
+	} else {
+		embDev := dev
+		if o.HostEmbedding {
+			embDev = device.CPU()
+		}
+		dt := nn.WeightStorageDType(act, cfg.HiddenSize)
+		src, ok := hf[embMod+".weight"]
+		if !ok {
+			return nil, fmt.Errorf("LoadQwen35FromHF: missing tensor %q", embMod+".weight")
+		}
+		delete(hf, embMod+".weight")
+		if src.DType() != dt {
+			if src, err = ops.Cast(src, dt); err != nil {
+				return nil, fmt.Errorf("%s: %w", embMod, err)
+			}
+		}
+		if emb, err = src.To(embDev); err != nil {
+			return nil, err
+		}
 	}
 	if emb != nil {
 		if m.TokenEmb, err = nn.NewEmbeddingFromWeight(emb); err != nil {
