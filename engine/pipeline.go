@@ -238,9 +238,11 @@ func probeLibraryFile(f *LibraryFile) {
 			f.Family = ggufFamily(arch)
 		}
 	}
+	// The dtype holding the most bytes; ties go to the smaller name so the
+	// answer does not depend on map order.
 	var best string
 	for dt, n := range bytesBy {
-		if best == "" || n > bytesBy[best] {
+		if best == "" || n > bytesBy[best] || n == bytesBy[best] && dt < best {
 			best = dt
 		}
 	}
