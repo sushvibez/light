@@ -31,6 +31,7 @@ func init() {
 			"wan_qk":        wanQKCUDA,
 			"wan_bias":      wanBiasCUDA,
 			"wan_bias_gelu": wanBiasCUDA,
+			"wan_chan_rms":  wanChanRMSCUDA,
 		} {
 			registry.Register(registry.Key{Op: op, Dev: device.KindCUDA, DType: dt}, fn)
 		}
@@ -169,6 +170,33 @@ func wanBiasCUDA(ctx *registry.Context) error {
 		return nil
 	}
 	return Launch1D(fn, uint64(n+3)/4, args)
+}
+
+// wanChanRMSCUDA: Inputs x (N, C, S) F32, gamma (C); Attrs n, c, s, eps,
+// silu.
+func wanChanRMSCUDA(ctx *registry.Context) error {
+	in, out := ctx.Inputs, ctx.Output
+	fn, err := wanKernel(out, "wan_chan_rms")
+	if err != nil {
+		return err
+	}
+	N, S := wanAttr(ctx, "n"), wanAttr(ctx, "s")
+	C := int32(wanAttr(ctx, "c"))
+	eps := wanF32Attr(ctx, "eps")
+	var silu int32
+	if v, _ := ctx.Attrs["silu"].(bool); v {
+		silu = 1
+	}
+	x, g, o := wanPtr(in[0]), wanPtr(in[1]), wanPtr(out)
+	args := []unsafe.Pointer{unsafe.Pointer(&x), unsafe.Pointer(&g), unsafe.Pointer(&o), unsafe.Pointer(&S), unsafe.Pointer(&C),
+		unsafe.Pointer(&eps), unsafe.Pointer(&silu)}
+	if N == 0 || S == 0 {
+		return nil
+	}
+	if N > 65535 {
+		return fmt.Errorf("cuda wan_chan_rms: batch %d", N)
+	}
+	return cudart.LaunchKernel(fn, uint32((S+255)/256), uint32(N), 1, 256, 1, 1, 0, 0, args)
 }
 
 // wanAttentionCUDA: softmax(Q Kᵀ/√D) V for contiguous F32 q (B, Sq, H,

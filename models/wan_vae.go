@@ -179,9 +179,18 @@ func lastFrames(x *tensor.Tensor, n int) (*tensor.Tensor, error) {
 	return narrowContig(x, 2, T-n, n)
 }
 
+// inDType is the dtype conv computes at, which a producer of its input
+// may write directly (chanRMSAct).
+func (c *wanConv) inDType() dtype.DType {
+	if c.use16 {
+		return c.dt16
+	}
+	return dtype.F32
+}
+
 func (c *wanConv) conv(x *tensor.Tensor) (*tensor.Tensor, error) {
 	pad := [3]int{0, c.padHW[0], c.padHW[1]}
-	if !c.use16 || x.DType() != dtype.F32 {
+	if !c.use16 {
 		return ops.Conv3d(x, c.W, c.B, c.stride, pad)
 	}
 	var err error
@@ -195,9 +204,11 @@ func (c *wanConv) conv(x *tensor.Tensor) (*tensor.Tensor, error) {
 			}
 		}
 	}
-	xh, err := ops.Cast(x, c.dt16)
-	if err != nil {
-		return nil, err
+	xh := x
+	if x.DType() != c.dt16 {
+		if xh, err = ops.Cast(x, c.dt16); err != nil {
+			return nil, err
+		}
 	}
 	y, err := ops.Conv3d(xh, c.w16, c.b16, c.stride, pad)
 	if err != nil {
@@ -234,8 +245,18 @@ func (c *wanConv) forward(x *tensor.Tensor, s *wanStream) (*tensor.Tensor, error
 		}
 		pad -= prev.Dim(2)
 	}
-	if pad > 0 {
+	if pad > 0 && in.DType() == dtype.F32 {
 		if in, err = ops.Pad(in, 2, pad, 0); err != nil {
+			return nil, err
+		}
+	} else if pad > 0 { // 16-bit input (chanRMSAct): zero frames in front by concatenation
+		sh := in.Shape().Dims()
+		sh[2] = pad
+		z, err := tensor.Zeros(in.DType(), sh, in.Device())
+		if err != nil {
+			return nil, err
+		}
+		if in, err = ops.Concat([]*tensor.Tensor{z, in}, 2); err != nil {
 			return nil, err
 		}
 	}
@@ -246,6 +267,9 @@ func (c *wanConv) forward(x *tensor.Tensor, s *wanStream) (*tensor.Tensor, error
 // chanRMS is WanRMS_norm over the channels (dim 1) of an (N, C, ...)
 // tensor: F.normalize(x, dim=1) · √C · γ, i.e. x / rms(x) · γ.
 func chanRMS(x, gamma *tensor.Tensor) (*tensor.Tensor, error) {
+	if ops.WanChanRMSOK(x) && x.DType() == dtype.F32 {
+		return ops.WanChanRMS(x, gamma, 1e-24, false, dtype.F32)
+	}
 	r := x.Rank()
 	fwd, back := make([]int, r), make([]int, r)
 	fwd[0], back[0] = 0, 0
@@ -267,6 +291,21 @@ func chanRMS(x, gamma *tensor.Tensor) (*tensor.Tensor, error) {
 	return permuteContig(p, back...)
 }
 
+// chanRMSAct is chanRMS then SiLU, written at out (the next convolution's
+// dtype). On CUDA one kernel without the permutes (ops.WanChanRMS: they
+// were half of a BF16 decode's GPU time); elsewhere chanRMS and SiLU at F32
+// (the convolution casts).
+func chanRMSAct(x, gamma *tensor.Tensor, out dtype.DType) (*tensor.Tensor, error) {
+	if ops.WanChanRMSOK(x) && x.DType() == dtype.F32 && (out == dtype.F32 || out == dtype.BF16) {
+		return ops.WanChanRMS(x, gamma, 1e-24, true, out)
+	}
+	y, err := chanRMS(x, gamma)
+	if err != nil {
+		return nil, err
+	}
+	return ops.SiLU(y)
+}
+
 func (b *wanRes) forward(x *tensor.Tensor, s *wanStream, _ bool) (*tensor.Tensor, error) {
 	h := x
 	var err error
@@ -275,20 +314,14 @@ func (b *wanRes) forward(x *tensor.Tensor, s *wanStream, _ bool) (*tensor.Tensor
 			return nil, err
 		}
 	}
-	y, err := chanRMS(x, b.Norm1)
+	y, err := chanRMSAct(x, b.Norm1, b.Conv1.inDType())
 	if err != nil {
-		return nil, err
-	}
-	if y, err = ops.SiLU(y); err != nil {
 		return nil, err
 	}
 	if y, err = b.Conv1.forward(y, s); err != nil {
 		return nil, err
 	}
-	if y, err = chanRMS(y, b.Norm2); err != nil {
-		return nil, err
-	}
-	if y, err = ops.SiLU(y); err != nil {
+	if y, err = chanRMSAct(y, b.Norm2, b.Conv2.inDType()); err != nil {
 		return nil, err
 	}
 	if y, err = b.Conv2.forward(y, s); err != nil {
@@ -567,10 +600,7 @@ func (v *WanVAE) encodeChunk(x *tensor.Tensor, s *wanStream) (*tensor.Tensor, er
 	if x, err = v.EncMid.forward(x, s); err != nil {
 		return nil, err
 	}
-	if x, err = chanRMS(x, v.EncNormOut); err != nil {
-		return nil, err
-	}
-	if x, err = ops.SiLU(x); err != nil {
+	if x, err = chanRMSAct(x, v.EncNormOut, v.EncConvOut.inDType()); err != nil {
 		return nil, err
 	}
 	if x, err = v.EncConvOut.forward(x, s); err != nil {
@@ -657,10 +687,7 @@ func (v *WanVAE) decodeChunk(z *tensor.Tensor, s *wanStream, first bool) (*tenso
 			return nil, fmt.Errorf("wan vae up block %d: %w", i, err)
 		}
 	}
-	if x, err = chanRMS(x, v.DecNormOut); err != nil {
-		return nil, err
-	}
-	if x, err = ops.SiLU(x); err != nil {
+	if x, err = chanRMSAct(x, v.DecNormOut, v.DecConvOut.inDType()); err != nil {
 		return nil, err
 	}
 	if x, err = v.DecConvOut.forward(x, s); err != nil {
