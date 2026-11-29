@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/cudart"
+	"light/ops"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -128,7 +130,7 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 	var stepAt []time.Time
 	res, err := p.Generate(WanOptions{PromptIDs: ids, NegativeIDs: neg, Width: meta.Width, Height: meta.Height,
 		Frames: meta.Frames, Steps: meta.Steps, Guidance: meta.Guidance, MaxSequenceLength: meta.MaxSeqLength,
-		Latents: init, OnStep: func(int, *tensor.Tensor) {
+		Latents: init, SeparateCFG: os.Getenv("LIGHT_WAN_SEPARATE_CFG") == "1", OnStep: func(int, *tensor.Tensor) {
 			_ = cudart.DeviceSynchronize() // per-step times, not launch times (an error on the CPU)
 			stepAt = append(stepAt, time.Now())
 		}})
@@ -185,4 +187,80 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 		}
 	}
 	p.VAE.SetConv16(dtype.F32)
+}
+
+// TestWanRealStepTimes times guided DiT steps on the real Wan2.1 DiT at
+// the reference's size (LIGHT_WAN_REF, as above; LIGHT_WAN_BENCH=1):
+// batched and separate CFG, F32 or LIGHT_WAN_STORAGE16=1, steps 2..n
+// synchronized (LIGHT_WAN_BENCH_STEPS, default 4). The text encoder is
+// not loaded: the reference's embeddings are used. LIGHT_PROFILE_GPU=1
+// prints the per-kernel trace of the second batched step.
+func TestWanRealStepTimes(t *testing.T) {
+	dir := os.Getenv("LIGHT_WAN_REF")
+	if dir == "" || os.Getenv("LIGHT_WAN_BENCH") == "" {
+		t.Skip("LIGHT_WAN_REF / LIGHT_WAN_BENCH not set")
+	}
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Skip("no CUDA device")
+	}
+	ref, _, err := safetensors.LoadFiles([]string{filepath.Join(dir, "wan21.ref.safetensors")}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadWan(filepath.Join(dir, "pipe"), dev, WanLoadOptions{Storage16: os.Getenv("LIGHT_WAN_STORAGE16") == "1",
+		Sequential: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.loadTransformer(); err != nil {
+		t.Fatal(err)
+	}
+	on := func(name string) *tensor.Tensor {
+		x, err := ref[name].To(dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	cond, uncond, x := on("embeds"), on("neg_embeds"), on("init")
+	both, err := ops.Concat([]*tensor.Tensor{cond, uncond}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 4
+	if s := os.Getenv("LIGHT_WAN_BENCH_STEPS"); s != "" {
+		fmt.Sscan(s, &n)
+	}
+	p.Scheduler.SetTimesteps(20)
+	var outs [2]*tensor.Tensor
+	for mode, b := range []*tensor.Tensor{both, nil} {
+		var at []time.Time
+		var v *tensor.Tensor
+		for i := range n {
+			end := func() {}
+			if b != nil {
+				end = stepProfile(i, dev)
+			}
+			if v, err = p.guided(x, float32(p.Scheduler.Timesteps[i]), cond, uncond, b, 5); err != nil {
+				t.Fatal(err)
+			}
+			end()
+			if err := cudart.DeviceSynchronize(); err != nil {
+				t.Fatal(err)
+			}
+			at = append(at, time.Now())
+		}
+		outs[mode] = v
+		t.Logf("%s CFG: %v / guided step (steps 2..%d, 7800 tokens a pass)", []string{"batched", "separate"}[mode],
+			at[n-1].Sub(at[0])/time.Duration(n-1), n)
+	}
+	a, _ := outs[0].To(device.CPU())
+	b, _ := outs[1].To(device.CPU())
+	ga, gb := tensor.MustSlice[float32](a), tensor.MustSlice[float32](b)
+	var mx float64
+	for i := range ga {
+		mx = math.Max(mx, math.Abs(float64(ga[i]-gb[i])))
+	}
+	t.Logf("batched vs separate velocity: max |diff| %.3g", mx)
 }
