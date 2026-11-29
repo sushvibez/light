@@ -143,7 +143,8 @@ Light already has. Sizes are BF16 safetensors.
 12. **Wan2.1-T2V-1.3B**, then **Wan2.2-TI2V-5B** (text / image to video;
    Apache-2.0; UMT5 encoder): the video DiT + 3D VAE path.
    Before it: UMT5 (T5 with per-layer relative bias, 256k vocab), Conv3d
-   at 16-bit / WebGPU and a causal 3D VAE with chunked decoding, flow
+   at 16-bit / WebGPU and a causal 3D VAE with chunked decoding (Qwen-Image
+   2.1's Wan-2.2-style VAE decoder exists, one frame only), flow
    UniPC, a video writer (frames → MP4 / WebP), Qwen3-VL deepstack.
    Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
    audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
