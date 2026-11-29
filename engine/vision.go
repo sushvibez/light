@@ -130,6 +130,11 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	if m.Template.Source != "jinja" {
 		return nil, nil, errors.New("engine: images need the checkpoint's chat template")
 	}
+	if l, ok := m.LM.(*models.Llama); ok && l.IsQwen3VL() {
+		return m.multimodalQwen(l.Cfg.ImageTokenID, msgs, ids, cache, func(x, img *tensor.Tensor, deep []*tensor.Tensor, p [3][]int64) (*tensor.Tensor, error) {
+			return l.ForwardQwen3VL(x, img, deep, p, cache)
+		})
+	}
 	if l, ok := m.LM.(*models.Llama); ok {
 		return m.multimodalPixtral(l, msgs, ids, cache)
 	}
@@ -140,6 +145,17 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	if !ok || lm.Cfg.ImageTokenID == 0 || len(lm.Cfg.MRoPESection) != 3 {
 		return nil, nil, fmt.Errorf("engine: %s does not take images", m.Spec.ID)
 	}
+	return m.multimodalQwen(lm.Cfg.ImageTokenID, msgs, ids, cache, func(x, img *tensor.Tensor, _ []*tensor.Tensor, p [3][]int64) (*tensor.Tensor, error) {
+		return lm.ForwardMultimodal(x, img, p, cache)
+	})
+}
+
+// multimodalQwen is multimodal for the Qwen3.5 / Qwen3-VL tower: patches
+// and tower features per image (deepstack features too for Qwen3-VL), each
+// placeholder tok expanded to its merged-patch count, three-stream MRoPE
+// positions; lmForward runs the LM (image / deep nil after the prefill).
+func (m *Model) multimodalQwen(tok int64, msgs []Message, ids []int32, cache *models.KVCache,
+	lmForward func(x, img *tensor.Tensor, deep []*tensor.Tensor, pos [3][]int64) (*tensor.Tensor, error)) (func([]int64) ([]float32, error), []int64, error) {
 	if m.vision == nil {
 		var v *models.Qwen35Vision
 		err := m.loadTower(func() (err error) { v, err = models.LoadQwen35VisionFromHF(m.Spec.Repo, m.Dev); return })
@@ -156,6 +172,7 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	merge := cfg.MergeSize
 	var grids [][3]int
 	var feats []*tensor.Tensor
+	var deeps [][]*tensor.Tensor // per image, per deepstack layer
 	for _, img := range imgs {
 		px, grid, err := models.Qwen35ImagePatches(img, cfg)
 		if err != nil {
@@ -165,14 +182,13 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 		if err != nil {
 			return nil, nil, err
 		}
-		f, err := m.vision.Forward(pt, [][3]int{grid})
+		f, deep, err := m.vision.ForwardDeepstack(pt, [][3]int{grid})
 		if err != nil {
 			return nil, nil, fmt.Errorf("engine: vision tower: %w", err)
 		}
-		grids, feats = append(grids, grid), append(feats, f)
+		grids, feats, deeps = append(grids, grid), append(feats, f), append(deeps, deep)
 	}
 	// Expand each placeholder to its image's token count.
-	tok := lm.Cfg.ImageTokenID
 	var out []int64
 	g := 0
 	for _, id := range ids {
@@ -204,16 +220,30 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 			return nil, nil, err
 		}
 	}
+	// Deepstack layer j over all images, in prompt order.
+	deep := make([]*tensor.Tensor, len(deeps[0]))
+	for j := range deep {
+		parts := make([]*tensor.Tensor, len(deeps))
+		for i, d := range deeps {
+			parts[i] = d[j]
+		}
+		deep[j] = parts[0]
+		if len(parts) > 1 {
+			if deep[j], err = concatRows(parts); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	first := true
 	forward := func(tokens []int64) ([]float32, error) {
 		x, err := tensor.New(tokens, []int{1, len(tokens)}, m.Dev)
 		if err != nil {
 			return nil, err
 		}
-		p, im := pos, img
+		p, im, ds := pos, img, deep
 		if !first {
 			p0 := int64(cache.Len) + delta
-			p, im = [3][]int64{}, nil
+			p, im, ds = [3][]int64{}, nil, nil
 			for s := range 3 {
 				for i := range tokens {
 					p[s] = append(p[s], p0+int64(i))
@@ -221,7 +251,7 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 			}
 		}
 		first = false
-		logits, err := lm.ForwardMultimodal(x, im, p, cache)
+		logits, err := lmForward(x, im, ds, p)
 		if err != nil {
 			return nil, err
 		}

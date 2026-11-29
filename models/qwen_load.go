@@ -56,9 +56,11 @@ type qwenHFConfig struct {
 	DecoderSparseStep   int   `json:"decoder_sparse_step"`
 	MLPOnlyLayers       []int `json:"mlp_only_layers"`
 	RopeParameters      *struct {
-		RopeTheta float64 `json:"rope_theta"`
+		RopeTheta    float64 `json:"rope_theta"`
+		MRoPESection []int   `json:"mrope_section"` // Qwen3-VL text
 	} `json:"rope_parameters"` // transformers ≥ 5 nests rope_theta here
-	TextConfig json.RawMessage `json:"text_config"` // multimodal wrappers (qwen3_asr) nest the decoder config
+	ImageTokenID int64           `json:"image_token_id"` // Qwen3-VL
+	TextConfig   json.RawMessage `json:"text_config"`    // multimodal wrappers (qwen3_asr) nest the decoder config
 }
 
 // LoadQwen2FromHF downloads a pretrained Qwen2 model (e.g. `Qwen/Qwen2-0.5B-Instruct`,
@@ -154,6 +156,15 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 	if hf.NumExperts == 0 {
 		hf.NumExperts = hf.NumLocalExperts
 	}
+	var mropeSection []int
+	var imageToken int64
+	vl := hf.ModelType == "qwen3_vl_text" || hf.ModelType == "qwen3_vl_moe_text"
+	if vl && hf.RopeParameters != nil && len(hf.RopeParameters.MRoPESection) == 3 {
+		mropeSection, imageToken = hf.RopeParameters.MRoPESection, hf.ImageTokenID
+	}
+	if hf.ModelType == "qwen3_vl_moe_text" {
+		hf.NormTopKProb = true // Qwen3VLMoeTextTopKRouter always renormalises the top-k
+	}
 	headDim := hf.HeadDim
 	if headDim == 0 {
 		headDim = hf.HiddenSize / hf.NumAttentionHeads
@@ -180,13 +191,15 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 		TieEmbed:            hf.TieWordEmbed,
 		PartialRotary:       hf.PartialRotary,
 		QKVBias:             qkvBias,
-		QKNorm:              hf.ModelType == "qwen3" || hf.ModelType == "qwen3_moe" || hf.ModelType == "mellum" || hf.ModelType == "sdar" || hf.ModelType == "qwen3_vl_text",
+		QKNorm:              hf.ModelType == "qwen3" || hf.ModelType == "qwen3_moe" || hf.ModelType == "mellum" || hf.ModelType == "sdar" || vl,
 		NumExperts:          hf.NumExperts,
 		NumExpertsPerTok:    hf.NumExpertsPerTok,
 		MoEIntermediateSize: hf.MoEIntermediateSize,
 		NormTopKProb:        hf.NormTopKProb,
 		DecoderSparseStep:   hf.DecoderSparseStep,
 		MLPOnlyLayers:       hf.MLPOnlyLayers,
+		MRoPESection:        mropeSection,
+		ImageTokenID:        imageToken,
 	}, nil
 }
 

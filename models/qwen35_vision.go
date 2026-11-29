@@ -32,11 +32,14 @@ type Qwen35VisionConfig struct {
 	DeepstackIndexes  []int  `json:"deepstack_visual_indexes"`
 }
 
-// Qwen35Vision is the Qwen3.5 vision tower (Qwen3-VL ViT without deepstack):
-// a linear patch embedding over temporal × spatial patches, a learned 2D
-// position table bilinearly resampled to each image's grid, pre-LayerNorm
-// blocks with 2D axial RoPE attention inside each image, and a merger that
-// concatenates each 2 × 2 patch block into one LM-width token.
+// Qwen35Vision is the Qwen3.5 / Qwen3-VL vision tower: a linear patch
+// embedding over temporal × spatial patches, a learned 2D position table
+// bilinearly resampled to each image's grid, pre-LayerNorm blocks with 2D
+// axial RoPE attention inside each image, and a merger that concatenates
+// each 2 × 2 patch block into one LM-width token. Qwen3-VL adds deepstack:
+// the outputs of blocks Cfg.DeepstackIndexes go through their own mergers
+// (LayerNorm after the 2 × 2 concat) and the LM adds them to its hidden
+// states at the image positions after its first layers.
 type Qwen35Vision struct {
 	Cfg        Qwen35VisionConfig
 	PatchEmbed *nn.Linear // (C·T·P·P → hidden), the Conv3d with kernel = stride
@@ -45,6 +48,14 @@ type Qwen35Vision struct {
 	MergeNorm  *nn.LayerNorm
 	MergeFC1   *nn.Linear
 	MergeFC2   *nn.Linear
+	Deepstack  []*qwen3VLDeepMerger // one per Cfg.DeepstackIndexes entry (Qwen3-VL)
+}
+
+// qwen3VLDeepMerger is a deepstack patch merger: merge² patches → one row,
+// LayerNorm over the concatenated row, MLP (exact GELU).
+type qwen3VLDeepMerger struct {
+	Norm     *nn.LayerNorm
+	FC1, FC2 *nn.Linear
 }
 
 type qwen35VisionBlock struct {
@@ -59,8 +70,10 @@ func (c Qwen35VisionConfig) patchDim() int {
 }
 
 func newQwen35Vision(cfg Qwen35VisionConfig, dev device.Device) (*Qwen35Vision, error) {
-	if len(cfg.DeepstackIndexes) > 0 {
-		return nil, fmt.Errorf("qwen3.5 vision: deepstack layers %v not supported", cfg.DeepstackIndexes)
+	for _, i := range cfg.DeepstackIndexes {
+		if i < 0 || i >= cfg.Depth {
+			return nil, fmt.Errorf("qwen3-vl vision: deepstack layer %d outside depth %d", i, cfg.Depth)
+		}
 	}
 	if cfg.HiddenAct != "gelu_pytorch_tanh" {
 		return nil, fmt.Errorf("qwen3.5 vision: hidden_act %q not supported", cfg.HiddenAct)
@@ -90,6 +103,9 @@ func newQwen35Vision(cfg Qwen35VisionConfig, dev device.Device) (*Qwen35Vision, 
 	}
 	mergeIn := D * cfg.SpatialMergeSize * cfg.SpatialMergeSize
 	m.MergeNorm, m.MergeFC1, m.MergeFC2 = ln(D), lin(mergeIn, mergeIn), lin(mergeIn, cfg.OutHiddenSize)
+	for range cfg.DeepstackIndexes {
+		m.Deepstack = append(m.Deepstack, &qwen3VLDeepMerger{Norm: ln(mergeIn), FC1: lin(mergeIn, mergeIn), FC2: lin(mergeIn, cfg.OutHiddenSize)})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -247,8 +263,59 @@ func (m *Qwen35Vision) Forward(pixels *tensor.Tensor, grid [][3]int) (*tensor.Te
 	return m.merge(h)
 }
 
+// ForwardDeepstack is Forward that also returns the deepstack features
+// (Qwen3-VL): one (N / merge², out_hidden_size) tensor per
+// Cfg.DeepstackIndexes entry, in that order. Without deepstack layers deep
+// is empty.
+func (m *Qwen35Vision) ForwardDeepstack(pixels *tensor.Tensor, grid [][3]int) (merged *tensor.Tensor, deep []*tensor.Tensor, err error) {
+	deep = make([]*tensor.Tensor, len(m.Deepstack))
+	h, err := m.encodeTap(pixels, grid, len(m.Blocks), func(i int, h *tensor.Tensor) error {
+		for j, idx := range m.Cfg.DeepstackIndexes {
+			if idx == i {
+				f, err := m.Deepstack[j].forward(h, m.Cfg.SpatialMergeSize)
+				if err != nil {
+					return err
+				}
+				deep[j] = f
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if merged, err = m.merge(h); err != nil {
+		return nil, nil, err
+	}
+	return merged, deep, nil
+}
+
+// forward is the deepstack merger on block output h (N, D).
+func (d *qwen3VLDeepMerger) forward(h *tensor.Tensor, merge int) (*tensor.Tensor, error) {
+	N, D := h.Dim(0), h.Dim(1)
+	n, err := h.Reshape(N/(merge*merge), D*merge*merge)
+	if err != nil {
+		return nil, err
+	}
+	if n, err = d.Norm.Forward(n); err != nil {
+		return nil, err
+	}
+	if n, err = d.FC1.Forward(n); err != nil {
+		return nil, err
+	}
+	if n, err = ops.GeluErf(n); err != nil {
+		return nil, err
+	}
+	return d.FC2.Forward(n)
+}
+
 // encode runs the patch embedding and the first nBlocks blocks.
 func (m *Qwen35Vision) encode(pixels *tensor.Tensor, grid [][3]int, nBlocks int) (*tensor.Tensor, error) {
+	return m.encodeTap(pixels, grid, nBlocks, nil)
+}
+
+// encodeTap is encode calling tap (when set) with each block's output.
+func (m *Qwen35Vision) encodeTap(pixels *tensor.Tensor, grid [][3]int, nBlocks int, tap func(i int, h *tensor.Tensor) error) (*tensor.Tensor, error) {
 	dev := pixels.Device()
 	H := m.Cfg.NumHeads
 	D := m.Cfg.HiddenSize
@@ -391,6 +458,11 @@ func (m *Qwen35Vision) encode(pixels *tensor.Tensor, grid [][3]int, nBlocks int)
 		if h, err = ops.Add(h, f); err != nil {
 			return nil, err
 		}
+		if tap != nil {
+			if err := tap(i, h); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return h, nil
 }
@@ -415,8 +487,8 @@ func (m *Qwen35Vision) merge(h *tensor.Tensor) (*tensor.Tensor, error) {
 	return m.MergeFC2.Forward(n)
 }
 
-// LoadQwen35VisionFromHF loads the vision tower of a Qwen3.5 checkpoint
-// (model.visual.*) at F32 on dev.
+// LoadQwen35VisionFromHF loads the vision tower of a Qwen3.5 or Qwen3-VL
+// checkpoint (model.visual.*, deepstack mergers included) at F32 on dev.
 func LoadQwen35VisionFromHF(repo string, dev device.Device) (*Qwen35Vision, error) {
 	path, err := hub.Download(repo, "main", "config.json")
 	if err != nil {
@@ -488,6 +560,12 @@ func LoadQwen35VisionFromHF(repo string, dev device.Device) (*Qwen35Vision, erro
 	ln(m.MergeNorm, "merger.norm")
 	lin(m.MergeFC1, "merger.linear_fc1")
 	lin(m.MergeFC2, "merger.linear_fc2")
+	for i, d := range m.Deepstack {
+		dp := fmt.Sprintf("deepstack_merger_list.%d.", i)
+		ln(d.Norm, dp+"norm")
+		lin(d.FC1, dp+"linear_fc1")
+		lin(d.FC2, dp+"linear_fc2")
+	}
 	if lerr != nil {
 		return nil, fmt.Errorf("LoadQwen35VisionFromHF: %w", lerr)
 	}
