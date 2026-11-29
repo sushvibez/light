@@ -94,6 +94,7 @@ type DnnDType int
 const (
 	DnnF32  DnnDType = iota // CUDNN_DATA_FLOAT
 	DnnBF16                 // CUDNN_DATA_BFLOAT16
+	DnnF16                  // CUDNN_DATA_HALF
 )
 
 func (d DnnDType) cudnn() C.cudnnDataType_t {
@@ -102,17 +103,23 @@ func (d DnnDType) cudnn() C.cudnnDataType_t {
 		return C.CUDNN_DATA_FLOAT
 	case DnnBF16:
 		return C.CUDNN_DATA_BFLOAT16
+	case DnnF16:
+		return C.CUDNN_DATA_HALF
 	}
 	return C.CUDNN_DATA_FLOAT
 }
 
 // convKey identifies a convolution's descriptors and algorithm choice.
+// kD > 0 marks a 3-D convolution (5-D NCDHW descriptors); 2-D ones leave
+// the depth fields zero.
 type convKey struct {
 	dt               DnnDType
 	n, cin, hIn, wIn int
 	cout, kH, kW     int
 	hOut, wOut       int
 	sH, sW, pH, pW   int
+	dIn, kD, dOut    int
+	sD, pD           int
 }
 
 // convPlan is what cuDNN needs besides the data: the four descriptors,
@@ -177,8 +184,6 @@ func (h *DnnHandle) convPlan(k convKey) (*convPlan, error) {
 
 func (h *DnnHandle) buildConvPlan(k convKey) (*convPlan, error) {
 	dt, dataType := k.dt, k.dt.cudnn()
-	n, cin, hIn, wIn, cout, kH, kW, hOut, wOut := k.n, k.cin, k.hIn, k.wIn, k.cout, k.kH, k.kW, k.hOut, k.wOut
-	sH, sW, pH, pW := k.sH, k.sW, k.pH, k.pW
 	p := &convPlan{}
 	if rc := C.cudnnCreateTensorDescriptor(&p.xDesc); rc != C.CUDNN_STATUS_SUCCESS {
 		return p, cudnnErr("CreateTensorDescriptor(x)", rc)
@@ -193,46 +198,17 @@ func (h *DnnHandle) buildConvPlan(k convKey) (*convPlan, error) {
 		return p, cudnnErr("CreateConvolutionDescriptor", rc)
 	}
 
-	if rc := C.cudnnSetTensor4dDescriptor(
-		p.xDesc, C.CUDNN_TENSOR_NCHW, dataType,
-		C.int(n), C.int(cin), C.int(hIn), C.int(wIn),
-	); rc != C.CUDNN_STATUS_SUCCESS {
-		return p, cudnnErr("SetTensor4dDescriptor(x)", rc)
-	}
-	if rc := C.cudnnSetTensor4dDescriptor(
-		p.yDesc, C.CUDNN_TENSOR_NCHW, dataType,
-		C.int(n), C.int(cout), C.int(hOut), C.int(wOut),
-	); rc != C.CUDNN_STATUS_SUCCESS {
-		return p, cudnnErr("SetTensor4dDescriptor(y)", rc)
-	}
-	if rc := C.cudnnSetFilter4dDescriptor(
-		p.wDesc, dataType, C.CUDNN_TENSOR_NCHW,
-		C.int(cout), C.int(cin), C.int(kH), C.int(kW),
-	); rc != C.CUDNN_STATUS_SUCCESS {
-		return p, cudnnErr("SetFilter4dDescriptor", rc)
-	}
-	if rc := C.cudnnCreateTensorDescriptor(&p.biasDesc); rc != C.CUDNN_STATUS_SUCCESS {
-		return p, cudnnErr("CreateTensorDescriptor(bias)", rc)
-	}
-	if rc := C.cudnnSetTensor4dDescriptor(
-		p.biasDesc, C.CUDNN_TENSOR_NCHW, dataType,
-		C.int(1), C.int(cout), C.int(1), C.int(1),
-	); rc != C.CUDNN_STATUS_SUCCESS {
-		return p, cudnnErr("SetTensor4dDescriptor(bias)", rc)
-	}
-	// Conv math is always F32 for stability; tensor cores kick in
-	// automatically when filter/input dtype is BF16.
-	if rc := C.cudnnSetConvolution2dDescriptor(
-		p.convDesc,
-		C.int(pH), C.int(pW), C.int(sH), C.int(sW),
-		C.int(1), C.int(1), // dilation
-		C.CUDNN_CROSS_CORRELATION,
-		C.CUDNN_DATA_FLOAT,
-	); rc != C.CUDNN_STATUS_SUCCESS {
-		return p, cudnnErr("SetConvolution2dDescriptor", rc)
+	if k.kD > 0 {
+		if err := p.setNd(k, dataType); err != nil {
+			return p, err
+		}
+	} else {
+		if err := p.set2d(k, dataType); err != nil {
+			return p, err
+		}
 	}
 	math := C.cudnnMathType_t(C.CUDNN_FMA_MATH)
-	if dt == DnnBF16 || convTF32 {
+	if dt == DnnBF16 || dt == DnnF16 || convTF32 {
 		// Allow tensor-core math for BF16 conv. cuDNN may still pick a
 		// non-tensor-core path when the shape doesn't fit; this is just a
 		// permission flag.
@@ -268,10 +244,87 @@ func (h *DnnHandle) buildConvPlan(k convKey) (*convPlan, error) {
 	}
 	p.algo = algo
 	if convProfile {
-		fmt.Fprintf(os.Stderr, "cudnn conv dt=%d (%d,%d,%d,%d)->%d k%dx%d: algo %d, workspace %d MB\n",
-			int(dt), n, cin, hIn, wIn, cout, kH, kW, int(algo), int(p.wsBytes)>>20)
+		fmt.Fprintf(os.Stderr, "cudnn conv dt=%d (%d,%d,%d,%d,%d)->%d k%dx%dx%d: algo %d, workspace %d MB\n",
+			int(dt), k.n, k.cin, k.dIn, k.hIn, k.wIn, k.cout, k.kD, k.kH, k.kW, int(algo), int(p.wsBytes)>>20)
 	}
 	return p, nil
+}
+
+// set2d fills the descriptors of a 2-D convolution (4-D NCHW tensors).
+func (p *convPlan) set2d(k convKey, dataType C.cudnnDataType_t) error {
+	n, cin, hIn, wIn, cout, kH, kW, hOut, wOut := k.n, k.cin, k.hIn, k.wIn, k.cout, k.kH, k.kW, k.hOut, k.wOut
+	sH, sW, pH, pW := k.sH, k.sW, k.pH, k.pW
+	if rc := C.cudnnSetTensor4dDescriptor(
+		p.xDesc, C.CUDNN_TENSOR_NCHW, dataType,
+		C.int(n), C.int(cin), C.int(hIn), C.int(wIn),
+	); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetTensor4dDescriptor(x)", rc)
+	}
+	if rc := C.cudnnSetTensor4dDescriptor(
+		p.yDesc, C.CUDNN_TENSOR_NCHW, dataType,
+		C.int(n), C.int(cout), C.int(hOut), C.int(wOut),
+	); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetTensor4dDescriptor(y)", rc)
+	}
+	if rc := C.cudnnSetFilter4dDescriptor(
+		p.wDesc, dataType, C.CUDNN_TENSOR_NCHW,
+		C.int(cout), C.int(cin), C.int(kH), C.int(kW),
+	); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetFilter4dDescriptor", rc)
+	}
+	if rc := C.cudnnCreateTensorDescriptor(&p.biasDesc); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("CreateTensorDescriptor(bias)", rc)
+	}
+	if rc := C.cudnnSetTensor4dDescriptor(
+		p.biasDesc, C.CUDNN_TENSOR_NCHW, dataType,
+		C.int(1), C.int(cout), C.int(1), C.int(1),
+	); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetTensor4dDescriptor(bias)", rc)
+	}
+	// Conv math is always F32 for stability; tensor cores kick in
+	// automatically when filter/input dtype is BF16.
+	if rc := C.cudnnSetConvolution2dDescriptor(
+		p.convDesc,
+		C.int(pH), C.int(pW), C.int(sH), C.int(sW),
+		C.int(1), C.int(1), // dilation
+		C.CUDNN_CROSS_CORRELATION,
+		C.CUDNN_DATA_FLOAT,
+	); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetConvolution2dDescriptor", rc)
+	}
+	return nil
+}
+
+// setNd fills the descriptors of a 3-D convolution (5-D NCDHW tensors,
+// fully packed).
+func (p *convPlan) setNd(k convKey, dataType C.cudnnDataType_t) error {
+	x := [5]C.int{C.int(k.n), C.int(k.cin), C.int(k.dIn), C.int(k.hIn), C.int(k.wIn)}
+	y := [5]C.int{C.int(k.n), C.int(k.cout), C.int(k.dOut), C.int(k.hOut), C.int(k.wOut)}
+	f := [5]C.int{C.int(k.cout), C.int(k.cin), C.int(k.kD), C.int(k.kH), C.int(k.kW)}
+	b := [5]C.int{1, C.int(k.cout), 1, 1, 1}
+	if rc := C.cudnnSetTensorNdDescriptorEx(p.xDesc, C.CUDNN_TENSOR_NCHW, dataType, 5, &x[0]); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetTensorNdDescriptorEx(x)", rc)
+	}
+	if rc := C.cudnnSetTensorNdDescriptorEx(p.yDesc, C.CUDNN_TENSOR_NCHW, dataType, 5, &y[0]); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetTensorNdDescriptorEx(y)", rc)
+	}
+	if rc := C.cudnnSetFilterNdDescriptor(p.wDesc, dataType, C.CUDNN_TENSOR_NCHW, 5, &f[0]); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetFilterNdDescriptor", rc)
+	}
+	if rc := C.cudnnCreateTensorDescriptor(&p.biasDesc); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("CreateTensorDescriptor(bias)", rc)
+	}
+	if rc := C.cudnnSetTensorNdDescriptorEx(p.biasDesc, C.CUDNN_TENSOR_NCHW, dataType, 5, &b[0]); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetTensorNdDescriptorEx(bias)", rc)
+	}
+	pad := [3]C.int{C.int(k.pD), C.int(k.pH), C.int(k.pW)}
+	str := [3]C.int{C.int(k.sD), C.int(k.sH), C.int(k.sW)}
+	dil := [3]C.int{1, 1, 1}
+	if rc := C.cudnnSetConvolutionNdDescriptor(p.convDesc, 3, &pad[0], &str[0], &dil[0],
+		C.CUDNN_CROSS_CORRELATION, C.CUDNN_DATA_FLOAT); rc != C.CUDNN_STATUS_SUCCESS {
+		return cudnnErr("SetConvolutionNdDescriptor", rc)
+	}
+	return nil
 }
 
 // Conv2DForward runs y = conv2d(x, w) + bias (bias optional). Shapes are
@@ -299,7 +352,35 @@ func Conv2DForward(
 	hOut, wOut int,
 	sH, sW, pH, pW int,
 ) error {
-	plan, err := h.convPlan(convKey{dt, n, cin, hIn, wIn, cout, kH, kW, hOut, wOut, sH, sW, pH, pW})
+	return h.convForward(convKey{dt: dt, n: n, cin: cin, hIn: hIn, wIn: wIn, cout: cout, kH: kH, kW: kW,
+		hOut: hOut, wOut: wOut, sH: sH, sW: sW, pH: pH, pW: pW}, xPtr, wPtr, biasPtr, yPtr)
+}
+
+// Conv3DForward runs y = conv3d(x, w) + bias (bias optional) on packed
+// NCDHW tensors with cuDNN's N-d convolution:
+//
+//	x: (N, Cin, D, H, W)   w: (Cout, Cin, kD, kH, kW)
+//	bias: (Cout,) or nil   y: (N, Cout, Dout, Hout, Wout)
+//
+// stride / pad are (D, H, W). Same plan cache, workspace and math rules as
+// Conv2DForward (F32 compute; tensor cores for BF16 / F16 data).
+func Conv3DForward(
+	h *DnnHandle,
+	dt DnnDType,
+	xPtr, wPtr, biasPtr, yPtr uintptr,
+	n, cin, dIn, hIn, wIn int,
+	cout, kD, kH, kW int,
+	dOut, hOut, wOut int,
+	stride, pad [3]int,
+) error {
+	return h.convForward(convKey{dt: dt, n: n, cin: cin, dIn: dIn, hIn: hIn, wIn: wIn,
+		cout: cout, kD: kD, kH: kH, kW: kW, dOut: dOut, hOut: hOut, wOut: wOut,
+		sD: stride[0], sH: stride[1], sW: stride[2], pD: pad[0], pH: pad[1], pW: pad[2]},
+		xPtr, wPtr, biasPtr, yPtr)
+}
+
+func (h *DnnHandle) convForward(k convKey, xPtr, wPtr, biasPtr, yPtr uintptr) error {
+	plan, err := h.convPlan(k)
 	if err != nil {
 		return err
 	}

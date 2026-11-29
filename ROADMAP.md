@@ -144,7 +144,7 @@ Light already has. Sizes are BF16 safetensors.
    Apache-2.0; UMT5 encoder): the video DiT + 3D VAE path.
    Before it: ~~UMT5~~ (done, tiny-verified), ~~Conv3d at 16-bit / WebGPU
    and a causal 3D VAE with chunked encode / decoding~~ (done, tiny-verified;
-   CUDA Conv3d still F32 naive, real VAE check on Colab), ~~flow
+   CUDA Conv3d on cuDNN since, real VAE check on Colab), ~~flow
    UniPC~~ (done), ~~a video writer~~ (done: AVI / GIF, MP4 via ffmpeg), ~~Qwen3-VL deepstack~~ (done, tiny-verified).
    Wan2.1 T2V DiT + pipeline: done (tiny-verified); next the real 1.3B run on Colab
    (`scripts/colab/wan_t2v_check.py`), a `light video` command, Wan2.2-TI2V-5B.
