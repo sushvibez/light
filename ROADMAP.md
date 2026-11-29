@@ -32,8 +32,8 @@ GPTQ / AWQ) is complete as of 2026-11-08 except for the items below.
 - **Gemma 3 SigLIP** tower (image input for gemma-3-4b and up; the text path
   skips it today).
 - Qwen3.5, Ministral 3 and Gemma 4 images work end to end (2026-11-09);
-  next: images in the interactive shell, video frames, Qwen3-VL deepstack
-  (Qwen3-VL proper, WeVisOne-VL, the Qwen-Image text encoder). On the
+  next: images in the interactive shell, video frames, ~~Qwen3-VL deepstack~~
+  (done 2026-11-29, tiny-verified; next: real Qwen3-VL-2B, WeVisOne-VL). On the
   16 GB-shared Intel iGPU, Ministral 3 and Gemma-4-E2B with an image run
   out of memory (Gemma 4's tower attends over 2520 patches): Q8_0 weights,
   fewer soft tokens or a smaller prompt there.
@@ -145,7 +145,7 @@ Light already has. Sizes are BF16 safetensors.
    Before it: ~~UMT5~~ (done, tiny-verified), Conv3d
    at 16-bit / WebGPU and a causal 3D VAE with chunked decoding (Qwen-Image
    2.1's Wan-2.2-style VAE decoder exists, one frame only), ~~flow
-   UniPC~~ (done), ~~a video writer~~ (done: AVI / GIF, MP4 via ffmpeg), Qwen3-VL deepstack.
+   UniPC~~ (done), ~~a video writer~~ (done: AVI / GIF, MP4 via ffmpeg), ~~Qwen3-VL deepstack~~ (done, tiny-verified).
    Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
    audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
    video DiT (66 GB BF16; Comfy-Org repacks 16–21 GB), Qwen3-VL-32B

@@ -82,6 +82,12 @@ type LlamaConfig struct {
 	NormTopKProb        bool
 	DecoderSparseStep   int   // layer i is MoE when (i+1) % step == 0 (HF semantics; 0 or 1 = every layer)
 	MLPOnlyLayers       []int // layers forced dense regardless of the step
+	// Qwen3-VL (qwen3_vl): interleaved MRoPE sections (t, h, w frequency
+	// counts) and the image placeholder token; ForwardQwen3VL uses them.
+	// Text-only forwards rotate with plain RoPE, which equals MRoPE when
+	// the three position streams agree.
+	MRoPESection []int
+	ImageTokenID int64
 }
 
 // IsMoELayer reports whether layer i uses the routed-expert FFN.
@@ -369,6 +375,12 @@ type Llama struct {
 
 	rope       [2]ropeTables // scaled RoPE tables per layer type (Cfg.ropeFor slot); built lazily per device
 	invFreqDev device.Device
+
+	// mrope, when set (ForwardQwen3VL), holds per-token (T, HeadDim) cos /
+	// sin tables that replace RoPE; deepstack holds (1, T, D) additions
+	// applied after the first len(deepstack) blocks.
+	mrope     *[2]*tensor.Tensor
+	deepstack []*tensor.Tensor
 }
 
 // ropeTables caches one RoPE scheme's tables on a device.
@@ -1029,6 +1041,11 @@ func (m *Llama) ForwardEmbeds(h *tensor.Tensor, cache *KVCache) (*tensor.Tensor,
 		if err != nil {
 			return nil, err
 		}
+		if i < len(m.deepstack) {
+			if h, err = ops.Add(h, m.deepstack[i]); err != nil {
+				return nil, err
+			}
+		}
 		prefillGC(dev, T, i)
 	}
 	if m.FinalLN != nil {
@@ -1384,6 +1401,19 @@ func (m *Llama) residual(x, branch *tensor.Tensor) (*tensor.Tensor, error) {
 // layer selects the per-layer-type scheme (Cfg.ropeFor): sliding-window
 // layers use SlidingRopeBase / SlidingRopeScaling when set.
 func (m *Llama) applyRoPE(x, pos *tensor.Tensor, seqLen, layer int, dev device.Device) (*tensor.Tensor, error) {
+	if m.mrope != nil {
+		c, sn := m.mrope[0], m.mrope[1]
+		if c.DType() != x.DType() {
+			var err error
+			if c, err = ops.Cast(c, x.DType()); err != nil {
+				return nil, err
+			}
+			if sn, err = ops.Cast(sn, x.DType()); err != nil {
+				return nil, err
+			}
+		}
+		return rotateHalfLast(x, c, sn)
+	}
 	base, rs, slot := m.Cfg.ropeFor(layer)
 	rotDim := m.rotaryDim()
 	if m.Cfg.SlidingFullRotary && m.Cfg.slidingWindowFor(layer) > 0 {
