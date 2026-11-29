@@ -3,7 +3,9 @@
 package storage
 
 import (
+	"os"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -145,12 +147,18 @@ type cudaCachingPool struct {
 // device: a fixed 2 GB cap evicted ~860 blocks per Z-Image 1024² step on
 // the L4 (each step cycles tens of GB of activations through the pool) and
 // left the GPU idle about a third of the time. A cudaMalloc that fails
-// drains the cache before retrying, so cached blocks never starve a load.
+// frees cached blocks (the oldest, then all) before retrying, so cached
+// blocks never starve a load. LIGHT_CUDA_POOL_CAP_GB sets it from the
+// environment (a 480x832 Wan VAE decode with BF16 convolutions is ~8%
+// faster at 10-14 GB on the L4; F32 is compute bound either way).
 var PoolCapBytes = 0
 
 const poolCapMin = 2 << 30
 
 var autoPoolCap = sync.OnceValue(func() int {
+	if gb, err := strconv.ParseFloat(os.Getenv("LIGHT_CUDA_POOL_CAP_GB"), 64); err == nil && gb > 0 {
+		return int(gb * (1 << 30))
+	}
 	_, total, err := cudart.MemInfo()
 	if err != nil || int(total)/4 < poolCapMin {
 		return poolCapMin
@@ -242,10 +250,19 @@ func (p *cudaCachingPool) alloc(ord, bytes int) (uintptr, int, error) {
 	ptr, err := cudart.Malloc(uintptr(class))
 	poolStats.mallocs.Add(1)
 	poolStats.mallocNanos.Add(int64(time.Since(tm)))
-	// Out of memory: drop the cache and retry; then collect, since the device
-	// blocks of dead tensors are freed only by GC cleanups (which run on
-	// their own goroutine, hence the short waits) and the GC cannot see
-	// device memory pressure.
+	// Out of memory: first free the queued evictions and the oldest cached
+	// blocks, about twice the request (dropping the whole cache made a
+	// working set that nearly fills the device re-malloc everything); then
+	// drop the cache and retry; then collect, since the device blocks of
+	// dead tensors are freed only by GC cleanups (which run on their own
+	// goroutine, hence the short waits) and the GC cannot see device memory
+	// pressure.
+	if err != nil {
+		poolStats.oomRetries.Add(1)
+		flushEvictions()
+		p.trim(ord, 2*class)
+		ptr, err = cudart.Malloc(uintptr(class))
+	}
 	for attempt := 0; err != nil && attempt < 4; attempt++ {
 		poolStats.oomRetries.Add(1)
 		if attempt > 0 {
@@ -333,6 +350,37 @@ func flushEvictions() {
 	poolStats.evictNanos.Add(int64(time.Since(t0)))
 }
 
+// trim frees cached blocks of device ord, oldest first, until at least
+// bytes are freed or none are left.
+func (p *cudaCachingPool) trim(ord, bytes int) {
+	var free []uintptr
+	p.mu.Lock()
+	got := 0
+	keep := p.order[:0:0]
+	i := 0
+	for ; i < len(p.order) && got < bytes; i++ {
+		k := p.order[i]
+		l := p.free[k]
+		if k.ord != ord {
+			keep = append(keep, k)
+			continue
+		}
+		if len(l) == 0 {
+			continue
+		}
+		free = append(free, l[0])
+		p.free[k] = l[1:]
+		p.cached -= k.class
+		got += k.class
+	}
+	p.order = append(keep, p.order[i:]...)
+	p.mu.Unlock()
+	for _, e := range free {
+		_ = cudart.Free(e)
+	}
+	poolStats.evictions.Add(int64(len(free)))
+}
+
 // Drain returns every cached block to the driver (used when a model is
 // unloaded or an allocation fails).
 func (p *cudaCachingPool) Drain() {
@@ -370,8 +418,12 @@ func forcedGC() {
 // process started: forced collections, retries of a failed cudaMalloc
 // (each drains the cache; later ones also collect and wait), blocks
 // evicted past the cap (a cudaFree each), misses served by a larger cached
-// block, with the wall time the forced
-// collections and the evictions blocked their caller.
+// block, with the wall time of the forced collections and of the
+// evictions' cudaFree calls. Evictions are freed on their own goroutine
+// and each cudaFree waits for the device's queued work, so EvictTime
+// mostly overlaps GPU work rather than stalling it (a 480x832x17 Wan VAE
+// decode at F32 logs ~12.5 s of it in 14.5 s, 89% of which the GPU was
+// busy computing; with no evictions at all the decode took as long).
 func CUDAPoolStats() PoolStats {
 	return PoolStats{
 		ForcedGCs: poolStats.forcedGCs.Load(), OOMRetries: poolStats.oomRetries.Load(), Evictions: poolStats.evictions.Load(),
