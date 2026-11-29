@@ -77,9 +77,29 @@ func pilBicubic(x float64) float64 {
 // pilCoeffs returns, per output index, the first input index and the
 // fixed-point weights.
 func pilCoeffs(inSize, outSize int) ([]int, [][]int32) {
+	return pilCoeffsWith(inSize, outSize, pilBicubic, 2)
+}
+
+// pilLanczos is Pillow's LANCZOS filter (a = 3).
+func pilLanczos(x float64) float64 {
+	if x <= -3 || x >= 3 {
+		return 0
+	}
+	sinc := func(x float64) float64 {
+		if x == 0 {
+			return 1
+		}
+		x *= math.Pi
+		return math.Sin(x) / x
+	}
+	return sinc(x) * sinc(x/3)
+}
+
+// pilCoeffsWith is pilCoeffs for filter f of the given support.
+func pilCoeffsWith(inSize, outSize int, f func(float64) float64, support float64) ([]int, [][]int32) {
 	scale := float64(inSize) / float64(outSize)
 	fs := max(scale, 1)
-	support := 2.0 * fs
+	support *= fs
 	starts := make([]int, outSize)
 	ks := make([][]int32, outSize)
 	for xx := range outSize {
@@ -90,7 +110,7 @@ func pilCoeffs(inSize, outSize int) ([]int, [][]int32) {
 		w := make([]float64, xmax)
 		ww := 0.0
 		for x := range xmax {
-			w[x] = pilBicubic((float64(x+xmin) - center + 0.5) * ss)
+			w[x] = f((float64(x+xmin) - center + 0.5) * ss)
 			ww += w[x]
 		}
 		k := make([]int32, xmax)
@@ -124,9 +144,13 @@ func pilClip8(v int32) uint8 {
 // pilResizeRGB resizes row-major RGB bytes from (w, h) to (ow, oh):
 // horizontal pass, then vertical, as Pillow does.
 func pilResizeRGB(src []uint8, w, h, ow, oh int) []uint8 {
+	return pilResizeRGBWith(src, w, h, ow, oh, pilCoeffs)
+}
+
+func pilResizeRGBWith(src []uint8, w, h, ow, oh int, coeffs func(in, out int) ([]int, [][]int32)) []uint8 {
 	cur, cw := src, w
 	if ow != w {
-		starts, ks := pilCoeffs(w, ow)
+		starts, ks := coeffs(w, ow)
 		out := make([]uint8, ow*h*3)
 		for y := range h {
 			for x := range ow {
@@ -142,7 +166,7 @@ func pilResizeRGB(src []uint8, w, h, ow, oh int) []uint8 {
 		cur, cw = out, ow
 	}
 	if oh != h {
-		starts, ks := pilCoeffs(h, oh)
+		starts, ks := coeffs(h, oh)
 		out := make([]uint8, cw*oh*3)
 		for y := range oh {
 			for x := range cw {
@@ -209,3 +233,11 @@ func ImageRGB(img image.Image) ([]uint8, int, int) { return rgbBytes(img) }
 
 // ResizeRGB resizes row-major RGB bytes with Pillow's antialiased bicubic.
 func ResizeRGB(src []uint8, w, h, ow, oh int) []uint8 { return pilResizeRGB(src, w, h, ow, oh) }
+
+// ResizeRGBLanczos resizes row-major RGB bytes with Pillow's LANCZOS (as
+// diffusers' image processors resize by default).
+func ResizeRGBLanczos(src []uint8, w, h, ow, oh int) []uint8 {
+	return pilResizeRGBWith(src, w, h, ow, oh, func(in, out int) ([]int, [][]int32) {
+		return pilCoeffsWith(in, out, pilLanczos, 3)
+	})
+}

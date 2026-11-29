@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,21 +17,24 @@ import (
 	"light/video"
 )
 
-// cmdVideo generates a clip with a Wan2.1 text-to-video pipeline
-// (diffusers' WanPipeline layout) and writes it as .mp4 (through ffmpeg),
-// .avi (MJPEG, pure Go) or .gif.
+// cmdVideo generates a clip with a Wan pipeline (diffusers' WanPipeline
+// layout): Wan2.1 text-to-video, Wan2.2-TI2V text-to-video or, with
+// -image, image-to-video; and writes it as .mp4 (through ffmpeg), .avi
+// (MJPEG, pure Go) or .gif. Size, frame count and frame rate default to
+// the model's (model_index.json's expand_timesteps marks Wan2.2-TI2V).
 func cmdVideo(args []string) error {
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")
 	neg := fs.String("negative", "", "negative prompt (classifier-free guidance)")
-	width := fs.Int("width", 832, "width in pixels, a multiple of 16")
-	height := fs.Int("height", 480, "height in pixels, a multiple of 16")
-	frames := fs.Int("frames", 81, "frames, 1 + 4k (81 is 5 s at 16 fps)")
+	img := fs.String("image", "", "first frame for image-to-video (Wan2.2-TI2V; resized to -width x -height)")
+	width := fs.Int("width", 0, "width in pixels, a multiple of 16 (Wan2.2: 32); default 832 (Wan2.1) or 1280 (Wan2.2-TI2V)")
+	height := fs.Int("height", 0, "height in pixels, a multiple of 16 (Wan2.2: 32); default 480 or 704")
+	frames := fs.Int("frames", 0, "frames, 1 + 4k; default 81 (Wan2.1: 5 s at 16 fps) or 121 (Wan2.2-TI2V: 5 s at 24 fps)")
 	steps := fs.Int("steps", 50, "denoising steps")
 	guidance := fs.Float64("guidance", 5, "classifier-free guidance scale (<= 1: none)")
 	seed := fs.Uint64("seed", 0, "noise seed")
-	fps := fs.Float64("fps", 16, "frames per second of the file (Wan2.1: 16)")
+	fps := fs.Float64("fps", 0, "frames per second of the file (default the model's: Wan2.1 16, Wan2.2-TI2V 24)")
 	bf16 := fs.Bool("bf16", false, "BF16 weights; on CUDA the DiT computes at BF16 on tensor cores, ~5x faster (L4, 832x480x17: 1.5 s a step vs 7.4 s), half as far from F32 as diffusers' BF16 (default: F32 weights and compute)")
 	vae := fs.String("vae", "auto", "VAE convolution precision: f32, bf16 (F32 accumulation; 2.2x faster on CUDA, clip mean |diff| 8e-4), or auto (bf16 on CUDA, else f32)")
 	encDev := fs.String("encoder-device", "cpu", "UMT5 text encoder device (it is 22 GB at F32, 11 GB with -bf16)")
@@ -38,7 +42,7 @@ func cmdVideo(args []string) error {
 	tok := fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
 	separate := fs.Bool("separate-cfg", false, "run the conditional and unconditional DiT passes one after the other (default: one batch of two)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a Wan2.1 WanPipeline, e.g. Wan-AI/Wan2.1-T2V-1.3B-Diffusers.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers, or\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image).\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -78,11 +82,33 @@ func cmdVideo(args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
+	var first image.Image
+	if *img != "" {
+		if !p.ExpandTimesteps {
+			return fmt.Errorf("-image needs a Wan2.2-TI2V pipeline (such as Wan-AI/Wan2.2-TI2V-5B-Diffusers)")
+		}
+		if first, err = engine.LoadImage(*img); err != nil {
+			return err
+		}
+	}
+	dw, dh := p.DefaultSize()
+	if *width == 0 {
+		*width = dw
+	}
+	if *height == 0 {
+		*height = dh
+	}
+	if *frames == 0 {
+		*frames = p.DefaultFrames()
+	}
+	if *fps == 0 {
+		*fps = p.FPS()
+	}
 	var w video.Writer
 	var tStep, tDecode time.Time
 	n := 0
 	t1 := time.Now()
-	_, err = p.Generate(diffusion.WanOptions{Prompt: prompt, NegativePrompt: *neg, Width: *width, Height: *height,
+	_, err = p.Generate(diffusion.WanOptions{Prompt: prompt, NegativePrompt: *neg, Image: first, Width: *width, Height: *height,
 		Frames: *frames, Steps: *steps, Guidance: float32(*guidance), Seed: *seed, SeparateCFG: *separate,
 		OnStep: func(i int, _ *tensor.Tensor) {
 			now := time.Now()

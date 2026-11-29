@@ -87,3 +87,58 @@ func TestWanTransformerTinyMatchesDiffusers(t *testing.T) {
 		}
 	})
 }
+
+// The tiny DiT with a timestep per latent frame (scripts/verify/
+// ref_wan22_pipe.py): Wan2.2 TI2V's expand_timesteps, diffusers' per-token
+// timesteps as its pipelines set them (frame 0 at 0, the rest at 937 /
+// 250), on the CPU, WebGPU and CUDA (the fused kernels' per-frame
+// modulation rows).
+func TestWanTransformerTinyFrameTimesteps(t *testing.T) {
+	raw, err := os.ReadFile("testdata/wan-tiny/ref_frames.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Shape              []int
+		L                  int
+		TextDim            int       `json:"text_dim"`
+		FrameTimesteps     []float32 `json:"frame_timesteps"`
+		Latents, Text, Out []float32
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	if g, err := device.CUDA(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			m, err := LoadWanTransformer("testdata/wan-tiny/transformer", dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			x, _ := tensor.New(ref.Latents, ref.Shape, dev)
+			txt, _ := tensor.New(ref.Text, []int{ref.Shape[0], ref.L, ref.TextDim}, dev)
+			out, err := m.Forward(x, ref.FrameTimesteps, txt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out, err = out.To(device.CPU()); err != nil {
+				t.Fatal(err)
+			}
+			got := tensor.MustSlice[float32](out)
+			md := 0.0
+			for i := range ref.Out {
+				md = math.Max(md, math.Abs(float64(got[i]-ref.Out[i])))
+			}
+			t.Logf("velocity: max diff %.3g over %d values", md, len(got))
+			if md > 3e-5 {
+				t.Errorf("velocity differs by %.3g", md)
+			}
+		})
+	}
+}

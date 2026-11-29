@@ -33,6 +33,45 @@ func TestVideoCommandTiny(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Wan2.2-TI2V (the tiny expand_timesteps pipeline: its configs with the
+	// tiny DiT, UMT5 and Wan2.2 VAE): image-to-video at the model's
+	// defaults overridden to 96 x 64 x 9.
+	ti2v := filepath.Join(dir, "ti2v")
+	md := "../../models/testdata"
+	for dst, src := range map[string]string{
+		"model_index.json":                                "../../diffusion/testdata/wan22-tiny-pipe/model_index.json",
+		"scheduler/scheduler_config.json":                 "../../diffusion/testdata/wan22-tiny-pipe/scheduler/scheduler_config.json",
+		"text_encoder/config.json":                        md + "/umt5-tiny/config.json",
+		"text_encoder/model.safetensors":                  md + "/umt5-tiny/model.safetensors",
+		"transformer/config.json":                         md + "/wan-tiny/transformer/config.json",
+		"transformer/diffusion_pytorch_model.safetensors": md + "/wan-tiny/transformer/diffusion_pytorch_model.safetensors",
+		"vae/config.json":                                 md + "/wan-vae-tiny/wan22/config.json",
+		"vae/diffusion_pytorch_model.safetensors":         md + "/wan-vae-tiny/wan22/diffusion_pytorch_model.safetensors",
+	} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(ti2v, dst)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(dir, "i2v.gif")
+	if err := cmdVideo([]string{"-device", "cpu", "-tokenizer", tok, "-image", "../../diffusion/testdata/wan22-tiny-image.png",
+		"-width", "96", "-height", "64", "-frames", "9", "-steps", "2", "-o", out, ti2v, "a fox in the snow"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(out); err != nil || st.Size() < 100 {
+		t.Fatalf("i2v.gif: %v", err)
+	}
+	if err := cmdVideo([]string{"-device", "cpu", "-tokenizer", tok, "-image", "../../diffusion/testdata/wan22-tiny-image.png",
+		"-frames", "9", "-steps", "1", "-o", filepath.Join(dir, "x.gif"), pipe, "a fox"}); err == nil {
+		t.Errorf("-image with a Wan2.1 pipeline: no error")
+	}
 	for _, name := range []string{"clip.gif", "clip.avi"} {
 		out := filepath.Join(dir, name)
 		if err := cmdVideo([]string{"-device", "cpu", "-tokenizer", tok, "-width", "64", "-height", "64", "-frames", "9",
