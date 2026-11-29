@@ -142,9 +142,9 @@ Light already has. Sizes are BF16 safetensors.
 11. **Spark-X2.6-4B**: done 2026-11-11 (CPU; tiny on WebGPU).
 12. **Wan2.1-T2V-1.3B**, then **Wan2.2-TI2V-5B** (text / image to video;
    Apache-2.0; UMT5 encoder): the video DiT + 3D VAE path.
-   Before it: ~~UMT5~~ (done, tiny-verified), Conv3d
-   at 16-bit / WebGPU and a causal 3D VAE with chunked decoding (Qwen-Image
-   2.1's Wan-2.2-style VAE decoder exists, one frame only), ~~flow
+   Before it: ~~UMT5~~ (done, tiny-verified), ~~Conv3d at 16-bit / WebGPU
+   and a causal 3D VAE with chunked encode / decoding~~ (done, tiny-verified;
+   CUDA Conv3d still F32 naive, real VAE check on Colab), ~~flow
    UniPC~~ (done), ~~a video writer~~ (done: AVI / GIF, MP4 via ffmpeg), ~~Qwen3-VL deepstack~~ (done, tiny-verified).
    Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
    audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
