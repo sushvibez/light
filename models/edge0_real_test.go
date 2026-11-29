@@ -38,8 +38,8 @@ import (
 // routed experts with LIGHT_EXPERT_SLOTS; LIGHT_EDGE0_W16=1 narrows the
 // dense weights to BF16 storage (the CLI's CPU default);
 // LIGHT_EDGE0_HEAPPROF=<file> writes heap profiles after load and decode.
-// Go heap about 21 GB resident; streamed, 2.3 GB plus the 4-bit slots
-// (1.9 MB an expert: 31 MB a layer for 16). Select a case with -run 'TestEdge0Real/lora$'.
+// Go heap about 19 GB resident; streamed, 0.4 GB after load plus the
+// 4-bit slots (1.9 MB an expert: 31 MB a layer for 16). Select a case with -run 'TestEdge0Real/lora$'.
 func TestEdge0Real(t *testing.T) {
 	dir := os.Getenv("LIGHT_EDGE0_REF")
 	if dir == "" {
