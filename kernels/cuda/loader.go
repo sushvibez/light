@@ -89,6 +89,9 @@ var gemvPTX []byte
 //go:embed ptx/idol.ptx
 var idolPTX []byte
 
+//go:embed ptx/adamw.ptx
+var adamwPTX []byte
+
 type lazyModule struct {
 	name string
 	data []byte
@@ -147,6 +150,7 @@ var modules = []*lazyModule{
 	{name: "decode_attn", data: decodeAttnPTX},
 	{name: "gemv", data: gemvPTX},
 	{name: "idol", data: idolPTX},
+	{name: "adamw", data: adamwPTX},
 }
 
 var (
