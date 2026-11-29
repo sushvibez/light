@@ -161,6 +161,7 @@ func (p *gdParams) chunked(b, h, C int) {
 	}
 	cum := make([]float64, C)
 	L := make([]float64, C*C)
+	P := make([]float64, C)
 	for t0 := 0; t0 < T; t0 += C {
 		var acc float64
 		for c := range C {
@@ -231,6 +232,15 @@ func (p *gdParams) chunked(b, h, C int) {
 			}
 			e := math.Exp(cum[c])
 			base := ((b*T+t)*p.H + h) * dv
+			// The decayed scores q_c·k_m e^{cum_c − cum_m} are the same for
+			// every output channel: form them once per row, not per channel.
+			for m := 0; m <= c; m++ {
+				var qk float64
+				for x := range dk {
+					qk += q[c][x] * k[m][x]
+				}
+				P[m] = qk * math.Exp(cum[c]-cum[m])
+			}
 			for j := range dv {
 				var o float64
 				for i := range dk {
@@ -238,11 +248,7 @@ func (p *gdParams) chunked(b, h, C int) {
 				}
 				o *= e
 				for m := 0; m <= c; m++ {
-					var qk float64
-					for x := range dk {
-						qk += q[c][x] * k[m][x]
-					}
-					o += qk * math.Exp(cum[c]-cum[m]) * vNew[m][j]
+					o += P[m] * vNew[m][j]
 				}
 				p.out[base+j] = float32(o)
 			}
