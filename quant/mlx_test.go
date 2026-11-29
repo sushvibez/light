@@ -1,12 +1,17 @@
 package quant_test
 
 import (
+	"bytes"
+	"encoding/binary"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 
 	"light/device"
+	"light/dtype"
 	"light/quant"
+	"light/storage"
 	"light/tensor"
 )
 
@@ -147,8 +152,146 @@ func TestMLXTableRows(t *testing.T) {
 				}
 			}
 		}
+		// Codes at an odd address (an mlx shard) are read in place.
+		var cb []byte
+		for _, v := range codes {
+			cb = binary.LittleEndian.AppendUint32(cb, v)
+		}
+		uc := unalignedTensor(t, cb, dtype.U32, N, K*bits/32)
+		utab, err := quant.NewMLXTable(uc, st, bt, G, bits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		uout := make([]float32, len(ids)*K)
+		if err := utab.Rows(ids, uout); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(uout, out) || !uc.Storage().Unaligned() {
+			t.Errorf("%d-bit: misaligned codes: rows differ or the table was copied", bits)
+		}
 		if err := tab.Rows([]int64{N}, make([]float32, K)); err == nil {
 			t.Errorf("%d-bit: row %d accepted", bits, N)
 		}
+	}
+}
+
+// unalignedTensor stores raw (little-endian elements of dt) at an odd
+// address, as a tensor of an mlx shard's mapping is
+// (storage.WrapCPUUnaligned).
+func unalignedTensor(t *testing.T, raw []byte, dt dtype.DType, dims ...int) *tensor.Tensor {
+	buf := make([]byte, len(raw)+1)
+	copy(buf[1:], raw)
+	n := 1
+	for _, d := range dims {
+		n *= d
+	}
+	x, err := tensor.FromStorage(storage.WrapCPUUnaligned(dt, n, buf[1:], nil), dims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+// ExpertInt4 reads expert e of stacked, misaligned BF16-scaled MLX
+// weights in place and matches quant.FromMLX on that expert's gate and up
+// with their rows concatenated, bit for bit; a recycled destination is
+// written in place.
+func TestMLXExpertInt4(t *testing.T) {
+	const E, Ng, K, G = 3, 8, 128, 64
+	r := rand.New(rand.NewSource(3))
+	type stack struct {
+		x              *quant.MLXExperts
+		codes          [][]uint32
+		scales, biases [][]float32 // BF16-rounded
+		w, s, b        *tensor.Tensor
+		N              int
+	}
+	mk := func(N int) *stack {
+		st := &stack{N: N}
+		var cb, sb, bb []byte
+		for range E {
+			w := make([]float32, N*K)
+			for i := range w {
+				w[i] = float32(r.NormFloat64())
+			}
+			c, s, b := mlxQuantize(w, N, K, G, 4)
+			for i := range s {
+				s[i] = dtype.BF16FromF32(s[i]).ToF32()
+				b[i] = dtype.BF16FromF32(b[i]).ToF32()
+				sb = binary.LittleEndian.AppendUint16(sb, uint16(dtype.BF16FromF32(s[i])))
+				bb = binary.LittleEndian.AppendUint16(bb, uint16(dtype.BF16FromF32(b[i])))
+			}
+			for _, v := range c {
+				cb = binary.LittleEndian.AppendUint32(cb, v)
+			}
+			st.codes, st.scales, st.biases = append(st.codes, c), append(st.scales, s), append(st.biases, b)
+		}
+		st.w = unalignedTensor(t, cb, dtype.U32, E, N, K/8)
+		st.s = unalignedTensor(t, sb, dtype.BF16, E, N, K/G)
+		st.b = unalignedTensor(t, bb, dtype.BF16, E, N, K/G)
+		var err error
+		if st.x, err = quant.NewMLXExperts(st.w, st.s, st.b, G); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	gate, up := mk(Ng), mk(Ng)
+	// want is FromMLX on expert e of st (aligned, F32 scales).
+	want := func(st *stack, e int) quant.Int4 {
+		ct, _ := tensor.New(st.codes[e], []int{st.N, K / 8}, device.CPU())
+		s, _ := tensor.New(st.scales[e], []int{st.N, K / G}, device.CPU())
+		b, _ := tensor.New(st.biases[e], []int{st.N, K / G}, device.CPU())
+		q, err := quant.FromMLX(ct, s, b, G)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	var dst quant.Int4
+	for _, e := range []int{2, 0, 1} {
+		before := dst.Codes
+		if err := quant.ExpertInt4(&dst, e, gate.x, up.x); err != nil {
+			t.Fatal(err)
+		}
+		if before != nil && dst.Codes != before {
+			t.Error("a destination of the right shape was reallocated")
+		}
+		g, u := want(gate, e), want(up, e)
+		for _, f := range []struct {
+			name      string
+			got, a, b *tensor.Tensor
+		}{{"codes", dst.Codes, g.Codes, u.Codes}, {"scales", dst.Scales, g.Scales, u.Scales}, {"zeros", dst.Zeros, g.Zeros, u.Zeros}} {
+			if f.got.Dim(0) != 2*Ng {
+				t.Fatalf("%s %v", f.name, f.got.Shape())
+			}
+			var gotB, wantB []byte
+			switch f.got.DType() {
+			case dtype.U32:
+				for _, v := range tensor.MustSlice[uint32](f.got) {
+					gotB = binary.LittleEndian.AppendUint32(gotB, v)
+				}
+				for _, v := range append(tensor.MustSlice[uint32](f.a), tensor.MustSlice[uint32](f.b)...) {
+					wantB = binary.LittleEndian.AppendUint32(wantB, v)
+				}
+			default:
+				for _, v := range tensor.MustSlice[float32](f.got) {
+					gotB = binary.LittleEndian.AppendUint32(gotB, math.Float32bits(v))
+				}
+				for _, v := range append(tensor.MustSlice[float32](f.a), tensor.MustSlice[float32](f.b)...) {
+					wantB = binary.LittleEndian.AppendUint32(wantB, math.Float32bits(v))
+				}
+			}
+			if !bytes.Equal(gotB, wantB) {
+				t.Errorf("expert %d: %s differ from FromMLX + concat", e, f.name)
+			}
+		}
+	}
+	for _, x := range []*tensor.Tensor{gate.w, gate.s, gate.b, up.w} {
+		if !x.Storage().Unaligned() {
+			t.Error("reading an expert aligned (copied) the whole stack")
+		}
+	}
+	if err := quant.ExpertInt4(&dst, E, gate.x); err == nil {
+		t.Error("expert E accepted")
 	}
 }

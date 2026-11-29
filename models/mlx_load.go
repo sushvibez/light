@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/internal/parallel"
 	"light/nn"
 	"light/ops"
 	"light/quant"
@@ -224,51 +226,64 @@ func installMLXExperts(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p string
 		return gu, d, err
 	}
 	packed := st[0].bits == 4 && st[1].bits == 4 && st[2].bits == 4 && st[0].group == st[1].group
-	// load4 returns expert e packed on the host: the codes copied out of
-	// the mapping, the affine pair rewritten (quant.FromMLX).
-	load4 := func(e int) (quant.Int4, quant.Int4, error) {
-		var w4 [3]quant.Int4
+	if packed {
+		// Each expert goes straight from the mapped stacks into its 4-bit
+		// weights: gate and up rows into one gate-up buffer, the codes
+		// copied once, the affine pair rewritten (as quant.FromMLX).
+		var xs [3]*quant.MLXExperts
 		for i := range st {
-			w, s, b, err := mlxExpert(st[i].w, st[i].s, st[i].b, e)
+			var err error
+			if xs[i], err = quant.NewMLXExperts(st[i].w, st[i].s, st[i].b, st[i].group); err != nil {
+				return fmt.Errorf("%sswitch_mlp: %w", p, err)
+			}
+		}
+		load4 := func(e int, gu, dn *quant.Int4) error {
+			if err := quant.ExpertInt4(gu, e, xs[0], xs[1]); err != nil {
+				return fmt.Errorf("%sswitch_mlp expert %d: %w", p, e, err)
+			}
+			if err := quant.ExpertInt4(dn, e, xs[2]); err != nil {
+				return fmt.Errorf("%sswitch_mlp expert %d: %w", p, e, err)
+			}
+			return nil
+		}
+		if moe.StreamSlots > 0 {
+			s, err := nn.NewExpertStreamQ4Into(moe.StreamSlots, dev, load4)
 			if err != nil {
-				return quant.Int4{}, quant.Int4{}, err
+				return err
 			}
-			if w4[i], err = quant.FromMLX(w, s, b, st[i].group); err != nil {
-				return quant.Int4{}, quant.Int4{}, fmt.Errorf("%sswitch_mlp expert %d: %w", p, e, err)
+			moe.Stream = s
+			return nil
+		}
+		// Resident: all experts converted in parallel (the page cache
+		// reads overlap too).
+		gu, dn := make([]quant.Int4, E), make([]quant.Int4, E)
+		errs := make([]error, E)
+		parallel.For(E, 1, func(lo, hi int) {
+			for e := lo; e < hi; e++ {
+				errs[e] = load4(e, &gu[e], &dn[e])
 			}
-		}
-		gu, err := concatInt4(w4[0], w4[1])
-		return gu, w4[2], err
-	}
-	if moe.StreamSlots > 0 {
-		var s *nn.ExpertStream
-		var err error
-		if packed {
-			s, err = nn.NewExpertStreamQ4(moe.StreamSlots, dev, load4)
-		} else {
-			s, err = nn.NewExpertStream(moe.StreamSlots, dev, load)
-		}
-		if err != nil {
+		})
+		if err := errors.Join(errs...); err != nil {
 			return err
 		}
-		moe.Stream = s
-		return nil
-	}
-	if packed {
-		gu, dn := make([]quant.Int4, E), make([]quant.Int4, E)
 		for e := range E {
-			g, d, err := load4(e)
-			if err != nil {
+			var err error
+			if gu[e], err = int4To(gu[e], dev); err != nil {
 				return err
 			}
-			if gu[e], err = int4To(g, dev); err != nil {
-				return err
-			}
-			if dn[e], err = int4To(d, dev); err != nil {
+			if dn[e], err = int4To(dn[e], dev); err != nil {
 				return err
 			}
 		}
 		moe.GateUpQ4, moe.DownQ4 = gu, dn
+		return nil
+	}
+	if moe.StreamSlots > 0 {
+		s, err := nn.NewExpertStream(moe.StreamSlots, dev, load)
+		if err != nil {
+			return err
+		}
+		moe.Stream = s
 		return nil
 	}
 	gus, dns := make([]*tensor.Tensor, E), make([]*tensor.Tensor, E)

@@ -34,7 +34,13 @@ type ExpertStream struct {
 	// LoadQ4, instead of Load, returns expert e as 4-bit weights (host or
 	// slot device); they are copied into the slot's own buffers.
 	LoadQ4 func(e int) (gateUp, down quant.Int4, err error)
-	Slots  int
+	// LoadQ4Into, instead of Load / LoadQ4, writes expert e into host
+	// 4-bit weights (quant.ExpertInt4: in place when gateUp / down already
+	// hold buffers of the right shapes, a recycled slot's). On the CPU the
+	// filled buffers become the slot (no copy); on a device they are
+	// copied in and kept for the next load.
+	LoadQ4Into func(e int, gateUp, down *quant.Int4) error
+	Slots      int
 	// Loads counts experts read in; Hits experts already resident.
 	// Prefetched counts background loads Prefetch started; PrefetchUsed
 	// those a forward then needed (the prediction's hit count).
@@ -50,7 +56,8 @@ type ExpertStream struct {
 	used    []uint64
 	clock   uint64
 	pending map[int]*expertLoad
-	fromPF  map[int]bool // resident or pending through Prefetch, not yet used
+	fromPF  map[int]bool    // resident or pending through Prefetch, not yet used
+	spare   [][2]quant.Int4 // LoadQ4Into: host buffers free for the next load
 }
 
 type expertLoad struct {
@@ -99,6 +106,21 @@ func NewExpertStream(slots int, dev device.Device, load func(e int) (*tensor.Ten
 	}
 	return newExpertStream(slots, dev, load, nil), nil
 }
+
+// NewExpertStreamQ4Into is NewExpertStreamQ4 with a loader that writes
+// expert e into host 4-bit weights it is handed (see LoadQ4Into).
+func NewExpertStreamQ4Into(slots int, dev device.Device, load func(e int, gateUp, down *quant.Int4) error) (*ExpertStream, error) {
+	if slots < 1 || load == nil {
+		return nil, fmt.Errorf("nn.ExpertStream: need ≥ 1 slot and a loader")
+	}
+	s := newExpertStream(slots, dev, nil, nil)
+	s.LoadQ4Into = load
+	s.gu4, s.dn4 = make([]quant.Int4, slots), make([]quant.Int4, slots)
+	return s, nil
+}
+
+// Q4 reports whether the slots are 4-bit (LoadQ4 or LoadQ4Into).
+func (s *ExpertStream) Q4() bool { return s.LoadQ4 != nil || s.LoadQ4Into != nil }
 
 // NewExpertStreamQ4 returns a stream with slots resident 4-bit experts on
 // dev: load returns expert e's gate+up (2I, H) and down (H, I) as
@@ -178,8 +200,17 @@ func (s *ExpertStream) Prefetch(ids []int) {
 func (s *ExpertStream) start(e int) *expertLoad {
 	l := &expertLoad{done: make(chan struct{})}
 	s.pending[e] = l
+	if s.LoadQ4Into != nil && len(s.spare) > 0 {
+		b := s.spare[len(s.spare)-1]
+		s.spare = s.spare[:len(s.spare)-1]
+		l.gu4, l.dn4 = b[0], b[1]
+	}
 	go func() {
 		defer close(l.done)
+		if s.LoadQ4Into != nil {
+			l.err = s.LoadQ4Into(e, &l.gu4, &l.dn4)
+			return
+		}
 		if s.LoadQ4 != nil {
 			// Host results are copied straight into the slot on install.
 			l.gu4, l.dn4, l.err = s.LoadQ4(e)
@@ -265,7 +296,7 @@ func (s *ExpertStream) ensure(need []int) (map[int]int, error) {
 // (s.mu held).
 func (s *ExpertStream) install(e int, l *expertLoad, keep map[int]bool) error {
 	gu, dn := l.gu, l.dn
-	if s.LoadQ4 == nil && s.gu == nil {
+	if !s.Q4() && s.gu == nil {
 		var err error
 		if s.gu, err = tensor.Zeros(gu.DType(), append([]int{s.Slots}, gu.Shape().Dims()...), s.dev); err != nil {
 			return err
@@ -303,14 +334,25 @@ func (s *ExpertStream) install(e int, l *expertLoad, keep map[int]bool) error {
 		}
 		return err
 	}
-	if s.LoadQ4 != nil {
+	switch {
+	case s.LoadQ4Into != nil && s.dev.Kind() == device.KindCPU:
+		// The loaded host buffers become the slot; the evicted ones are
+		// recycled for a later load.
+		if old := s.gu4[best]; old.Codes != nil {
+			s.recycle(old, s.dn4[best])
+		}
+		s.gu4[best], s.dn4[best] = l.gu4, l.dn4
+	case s.Q4():
 		if err := s.putQ4(&s.gu4[best], l.gu4); err != nil {
 			return fmt.Errorf("nn.ExpertStream: expert %d gate-up: %w", e, err)
 		}
 		if err := s.putQ4(&s.dn4[best], l.dn4); err != nil {
 			return fmt.Errorf("nn.ExpertStream: expert %d down: %w", e, err)
 		}
-	} else {
+		if s.LoadQ4Into != nil {
+			s.recycle(l.gu4, l.dn4)
+		}
+	default:
 		if err := put(s.gu, gu); err != nil {
 			return err
 		}
@@ -326,6 +368,16 @@ func (s *ExpertStream) install(e int, l *expertLoad, keep map[int]bool) error {
 	s.clock++
 	s.used[best] = s.clock
 	return nil
+}
+
+// recycle keeps an expert's host buffers for a later LoadQ4Into, up to
+// a quarter of the slots (at least 2): misses in one forward load
+// concurrently while the slots they replace are still in use, so without a
+// cap the spares would grow to a second set of slots (s.mu held).
+func (s *ExpertStream) recycle(gu, dn quant.Int4) {
+	if len(s.spare) < max(2, s.Slots/4) {
+		s.spare = append(s.spare, [2]quant.Int4{gu, dn})
+	}
 }
 
 // putQ4 copies w into the slot weight dst, allocating dst's buffers on
@@ -438,7 +490,7 @@ func (m *SparseMoE) forwardStreamed(flat *tensor.Tensor, route *ops.MoERouting) 
 			}
 		}
 		var y *tensor.Tensor
-		if s.LoadQ4 != nil {
+		if s.Q4() {
 			act := m.Act
 			if act == nil {
 				act = ops.SiLU
