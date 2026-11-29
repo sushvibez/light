@@ -1,0 +1,570 @@
+package models
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+
+	"light/device"
+	"light/dtype"
+	"light/nn"
+	"light/ops"
+	"light/tensor"
+)
+
+// WanConfig is diffusers' WanTransformer3DModel config (Wan2.1 / Wan2.2
+// text-to-video; the image branch of the I2V checkpoints is not supported).
+type WanConfig struct {
+	PatchSize     []int   `json:"patch_size"`
+	NumHeads      int     `json:"num_attention_heads"`
+	HeadDim       int     `json:"attention_head_dim"`
+	InChannels    int     `json:"in_channels"`
+	OutChannels   int     `json:"out_channels"`
+	TextDim       int     `json:"text_dim"`
+	FreqDim       int     `json:"freq_dim"`
+	FFNDim        int     `json:"ffn_dim"`
+	NumLayers     int     `json:"num_layers"`
+	CrossAttnNorm bool    `json:"cross_attn_norm"`
+	QKNorm        *string `json:"qk_norm"`
+	Eps           float64 `json:"eps"`
+	ImageDim      *int    `json:"image_dim"`
+	AddedKVDim    *int    `json:"added_kv_proj_dim"`
+	RopeMaxSeqLen int     `json:"rope_max_seq_len"`
+}
+
+func (c WanConfig) inner() int { return c.NumHeads * c.HeadDim }
+
+// ropeAxes is WanRotaryPosEmbed's split of the head dim: height and width
+// take 2·(Dh/6) each, the frame axis the rest.
+func (c WanConfig) ropeAxes() []int {
+	hw := 2 * (c.HeadDim / 6)
+	return []int{c.HeadDim - 2*hw, hw, hw}
+}
+
+type wanAttention struct {
+	Q, K, V, Out *nn.Linear
+	NormQ, NormK *nn.RMSNorm // across heads (over the inner dim)
+}
+
+type wanDiTBlock struct {
+	Attn1, Attn2 wanAttention
+	Norm2W       *tensor.Tensor // cross-attention LayerNorm (nil without cross_attn_norm)
+	Norm2B       *tensor.Tensor
+	FF1, FF2     *nn.Linear     // GELU (tanh) MLP
+	Table        *tensor.Tensor // scale_shift_table (1, 6, D)
+}
+
+// WanTransformer is the Wan2.1 video DiT (diffusers' WanTransformer3DModel):
+// a (1, 2, 2) patch embedding (a matmul over flattened patches), a
+// sinusoidal timestep embedding projected to six per-block modulations
+// added to each block's learned table, blocks of AdaLN-modulated
+// self-attention (RMSNorm on q / k across heads, 3-axis interleaved RoPE
+// over frame / height / width), cross-attention to the projected UMT5 states
+// and a gated tanh-GELU MLP, then a shift / scale output norm and
+// unpatchify.
+type WanTransformer struct {
+	Cfg            WanConfig
+	PatchEmbed     *nn.Linear // Conv3d with kernel = stride as (D, C·pt·ph·pw)
+	TimeL1, TimeL2 *nn.Linear
+	TimeProj       *nn.Linear // D → 6D
+	TextL1, TextL2 *nn.Linear
+	Blocks         []*wanDiTBlock
+	OutTable       *tensor.Tensor // (1, 2, D): shift, scale
+	ProjOut        *nn.Linear
+	ones, zeros    *tensor.Tensor
+
+	rope *wanRoPE // the last grid's tables (the same every step)
+}
+
+type wanRoPE struct {
+	f, h, w  int
+	dev      device.Device
+	cos, sin *tensor.Tensor
+}
+
+// NewWanTransformer allocates an uninitialised F32 model (16-bit weight
+// storage under nn.WithWeightStorage16).
+func NewWanTransformer(cfg WanConfig, dev device.Device) (*WanTransformer, error) {
+	if len(cfg.PatchSize) == 0 {
+		cfg.PatchSize = []int{1, 2, 2}
+	}
+	if cfg.OutChannels == 0 {
+		cfg.OutChannels = cfg.InChannels
+	}
+	if cfg.FreqDim == 0 {
+		cfg.FreqDim = 256
+	}
+	if cfg.Eps == 0 {
+		cfg.Eps = 1e-6
+	}
+	if len(cfg.PatchSize) != 3 || cfg.PatchSize[0] != 1 {
+		return nil, fmt.Errorf("wan: patch_size %v not supported (1, p, p)", cfg.PatchSize)
+	}
+	if cfg.ImageDim != nil || cfg.AddedKVDim != nil {
+		return nil, fmt.Errorf("wan: the image-to-video branch (image_dim / added_kv_proj_dim) is not supported")
+	}
+	if cfg.QKNorm == nil || *cfg.QKNorm != "rms_norm_across_heads" {
+		return nil, fmt.Errorf("wan: qk_norm %v not supported (rms_norm_across_heads)", cfg.QKNorm)
+	}
+	if cfg.FreqDim%2 != 0 || cfg.HeadDim%2 != 0 || cfg.ropeAxes()[0] <= 0 {
+		return nil, fmt.Errorf("wan: freq_dim %d / head dim %d not supported", cfg.FreqDim, cfg.HeadDim)
+	}
+	D := cfg.inner()
+	P := cfg.PatchSize[0] * cfg.PatchSize[1] * cfg.PatchSize[2]
+	var err error
+	lin := func(in, out int) *nn.Linear {
+		if err != nil {
+			return nil
+		}
+		var l *nn.Linear
+		l, err = nn.NewLinearUninit(in, out, true, dtype.F32, dev)
+		return l
+	}
+	rms := func() *nn.RMSNorm {
+		if err != nil {
+			return nil
+		}
+		var n *nn.RMSNorm
+		n, err = nn.NewRMSNormWithDType(D, cfg.Eps, dtype.F32, dev)
+		return n
+	}
+	zeros := func(shape ...int) *tensor.Tensor {
+		if err != nil {
+			return nil
+		}
+		var t *tensor.Tensor
+		t, err = tensor.Zeros(dtype.F32, shape, dev)
+		return t
+	}
+	attn := func() wanAttention {
+		return wanAttention{Q: lin(D, D), K: lin(D, D), V: lin(D, D), Out: lin(D, D), NormQ: rms(), NormK: rms()}
+	}
+	m := &WanTransformer{Cfg: cfg, PatchEmbed: lin(cfg.InChannels*P, D),
+		TimeL1: lin(cfg.FreqDim, D), TimeL2: lin(D, D), TimeProj: lin(D, 6*D),
+		TextL1: lin(cfg.TextDim, D), TextL2: lin(D, D),
+		OutTable: zeros(1, 2, D), ProjOut: lin(D, cfg.OutChannels*P)}
+	for range cfg.NumLayers {
+		b := &wanDiTBlock{Attn1: attn(), Attn2: attn(), FF1: lin(D, cfg.FFNDim), FF2: lin(cfg.FFNDim, D), Table: zeros(1, 6, D)}
+		if cfg.CrossAttnNorm {
+			b.Norm2W, b.Norm2B = zeros(D), zeros(D)
+		}
+		m.Blocks = append(m.Blocks, b)
+	}
+	m.zeros = zeros(D)
+	if err != nil {
+		return nil, err
+	}
+	if m.ones, err = tensor.Ones(dtype.F32, []int{D}, dev); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// wanTimestepEmbedding is diffusers' Timesteps(dim, flip_sin_to_cos=True,
+// downscale_freq_shift=0) in F32: [cos | sin].
+func wanTimestepEmbedding(ts []float32, dim int, dev device.Device) (*tensor.Tensor, error) {
+	half := dim / 2
+	out := make([]float32, len(ts)*dim)
+	for b, t := range ts {
+		for i := range half {
+			e := float32(-math.Log(10000)) * float32(i) / float32(half)
+			a := t * float32(math.Exp(float64(e)))
+			out[b*dim+i] = float32(math.Cos(float64(a)))
+			out[b*dim+half+i] = float32(math.Sin(float64(a)))
+		}
+	}
+	return tensor.New(out, []int{len(ts), dim}, dev)
+}
+
+// ropeTables returns WanRotaryPosEmbed's cos / sin (1, f·h·w, 1, Dh) for a
+// token grid, cached for the last grid and device.
+func (m *WanTransformer) ropeTables(f, h, w int, dev device.Device) (*tensor.Tensor, *tensor.Tensor, error) {
+	if r := m.rope; r != nil && r.f == f && r.h == h && r.w == w && r.dev.SameAs(dev) {
+		return r.cos, r.sin, nil
+	}
+	S := f * h * w
+	ids := make([]float32, 0, 3*S)
+	for i := range f {
+		for j := range h {
+			for k := range w {
+				ids = append(ids, float32(i), float32(j), float32(k))
+			}
+		}
+	}
+	cos, sin, err := fluxRoPETables(m.Cfg.ropeAxes(), 10000, m.Cfg.HeadDim, ids, S, dev)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.rope = &wanRoPE{f: f, h: h, w: w, dev: dev, cos: cos, sin: sin}
+	return cos, sin, nil
+}
+
+// patchify turns latents (B, C, F, H, W) into tokens (B, F·h·w, C·ph·pw)
+// in (frame, row, column) order with features in Conv3d weight order.
+func (m *WanTransformer) patchify(x *tensor.Tensor) (*tensor.Tensor, int, int, error) {
+	B, C, F, H, W := x.Dim(0), x.Dim(1), x.Dim(2), x.Dim(3), x.Dim(4)
+	ph, pw := m.Cfg.PatchSize[1], m.Cfg.PatchSize[2]
+	if H%ph != 0 || W%pw != 0 {
+		return nil, 0, 0, fmt.Errorf("wan: latent %d x %d not divisible by the patch %d x %d", H, W, ph, pw)
+	}
+	h, w := H/ph, W/pw
+	xc, err := x.Contiguous()
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	parts := make([]*tensor.Tensor, B)
+	for b := range B {
+		e, err := narrowContig(xc, 0, b, 1)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		if e, err = e.Reshape(C, F, h, ph, w, pw); err != nil {
+			return nil, 0, 0, err
+		}
+		if e, err = permuteContig(e, 1, 2, 4, 0, 3, 5); err != nil {
+			return nil, 0, 0, err
+		}
+		if parts[b], err = e.Reshape(1, F*h*w, C*ph*pw); err != nil {
+			return nil, 0, 0, err
+		}
+	}
+	if B == 1 {
+		return parts[0], h, w, nil
+	}
+	t, err := ops.Concat(parts, 0)
+	return t, h, w, err
+}
+
+// unpatchify inverts patchify for proj_out's (B, F·h·w, ph·pw·C) tokens.
+func (m *WanTransformer) unpatchify(x *tensor.Tensor, F, h, w int) (*tensor.Tensor, error) {
+	B, C := x.Dim(0), m.Cfg.OutChannels
+	ph, pw := m.Cfg.PatchSize[1], m.Cfg.PatchSize[2]
+	parts := make([]*tensor.Tensor, B)
+	for b := range B {
+		e, err := x.Narrow(0, b, 1)
+		if err != nil {
+			return nil, err
+		}
+		if e, err = e.Contiguous(); err != nil {
+			return nil, err
+		}
+		if e, err = e.Reshape(F, h, w, ph, pw, C); err != nil {
+			return nil, err
+		}
+		if e, err = permuteContig(e, 5, 0, 1, 3, 2, 4); err != nil {
+			return nil, err
+		}
+		if parts[b], err = e.Reshape(1, C, F, h*ph, w*pw); err != nil {
+			return nil, err
+		}
+	}
+	if B == 1 {
+		return parts[0], nil
+	}
+	return ops.Concat(parts, 0)
+}
+
+// wanChunks splits table (1, n, D) + mod (B, n, D) into n (B, 1, D) tensors.
+func wanChunks(table, mod *tensor.Tensor, n int) ([]*tensor.Tensor, error) {
+	s, err := ops.Add(mod, table)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*tensor.Tensor, n)
+	for i := range n {
+		if out[i], err = narrowContig(s, 1, i, 1); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// modNorm is LayerNorm(x) (no affine) · (1 + scale) + shift.
+func (m *WanTransformer) modNorm(x, shift, scale *tensor.Tensor) (*tensor.Tensor, error) {
+	n, err := ops.LayerNorm(x, m.ones, m.zeros, m.Cfg.Eps)
+	if err != nil {
+		return nil, err
+	}
+	s1, err := ops.Add(scale, m.ones)
+	if err != nil {
+		return nil, err
+	}
+	if n, err = ops.Mul(n, s1); err != nil {
+		return nil, err
+	}
+	return ops.Add(n, shift)
+}
+
+// project runs l and the across-heads RMSNorm n (if any) on x (B, S, in)
+// and returns (B, S, H, Dh).
+func wanProject(l *nn.Linear, n *nn.RMSNorm, x *tensor.Tensor, H, Dh int) (*tensor.Tensor, error) {
+	y, err := l.Forward(x)
+	if err != nil {
+		return nil, err
+	}
+	if n != nil {
+		if y, err = n.Forward(y); err != nil {
+			return nil, err
+		}
+	}
+	return y.Reshape(x.Dim(0), x.Dim(1), H, Dh)
+}
+
+func (m *WanTransformer) selfAttn(a *wanAttention, x, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
+	H, Dh := m.Cfg.NumHeads, m.Cfg.HeadDim
+	q, err := wanProject(a.Q, a.NormQ, x, H, Dh)
+	if err != nil {
+		return nil, err
+	}
+	k, err := wanProject(a.K, a.NormK, x, H, Dh)
+	if err != nil {
+		return nil, err
+	}
+	v, err := wanProject(a.V, nil, x, H, Dh)
+	if err != nil {
+		return nil, err
+	}
+	o, err := attendOpt(q, k, v, cos, sin, a.Q.Mixed16)
+	if err != nil {
+		return nil, err
+	}
+	return a.Out.Forward(o)
+}
+
+func (m *WanTransformer) crossAttn(a *wanAttention, x, ctx *tensor.Tensor) (*tensor.Tensor, error) {
+	H, Dh := m.Cfg.NumHeads, m.Cfg.HeadDim
+	B, S := x.Dim(0), x.Dim(1)
+	heads := func(l *nn.Linear, n *nn.RMSNorm, in *tensor.Tensor) (*tensor.Tensor, error) {
+		y, err := wanProject(l, n, in, H, Dh)
+		if err != nil {
+			return nil, err
+		}
+		return permuteContig(y, 0, 2, 1, 3)
+	}
+	q, err := heads(a.Q, a.NormQ, x)
+	if err != nil {
+		return nil, err
+	}
+	k, err := heads(a.K, a.NormK, ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := heads(a.V, nil, ctx)
+	if err != nil {
+		return nil, err
+	}
+	o, err := nn.SDPA(q, k, v, nil)
+	if err != nil {
+		return nil, err
+	}
+	if o, err = permuteContig(o, 0, 2, 1, 3); err != nil {
+		return nil, err
+	}
+	if o, err = o.Reshape(B, S, H*Dh); err != nil {
+		return nil, err
+	}
+	return a.Out.Forward(o)
+}
+
+func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
+	c, err := wanChunks(b.Table, tproj, 6) // shift, scale, gate (attn); shift, scale, gate (MLP)
+	if err != nil {
+		return nil, err
+	}
+	n, err := m.modNorm(x, c[0], c[1])
+	if err != nil {
+		return nil, err
+	}
+	a, err := m.selfAttn(&b.Attn1, n, cos, sin)
+	if err != nil {
+		return nil, err
+	}
+	if x, err = gateAdd(x, c[2], a); err != nil {
+		return nil, err
+	}
+	n = x
+	if b.Norm2W != nil {
+		if n, err = ops.LayerNorm(x, b.Norm2W, b.Norm2B, m.Cfg.Eps); err != nil {
+			return nil, err
+		}
+	}
+	if a, err = m.crossAttn(&b.Attn2, n, ctx); err != nil {
+		return nil, err
+	}
+	if x, err = ops.Add(x, a); err != nil {
+		return nil, err
+	}
+	if n, err = m.modNorm(x, c[3], c[4]); err != nil {
+		return nil, err
+	}
+	f, err := b.FF1.Forward(n)
+	if err != nil {
+		return nil, err
+	}
+	if f, err = ops.Gelu(f); err != nil {
+		return nil, err
+	}
+	if f, err = b.FF2.Forward(f); err != nil {
+		return nil, err
+	}
+	return gateAdd(x, c[5], f)
+}
+
+// Forward predicts the flow velocity (B, out_channels, F, H, W) for latents
+// (B, in_channels, F, H, W) at timesteps (one per batch element, or one for
+// all, on the 0..1000 scale) given text states (B, L, text_dim): Wan's
+// UMT5 states, zero-padded to the pipeline's max_sequence_length.
+func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, text *tensor.Tensor) (*tensor.Tensor, error) {
+	cfg := m.Cfg
+	if latents.Rank() != 5 || latents.Dim(1) != cfg.InChannels {
+		return nil, fmt.Errorf("wan: latents %v, want (B, %d, F, H, W)", latents.Shape(), cfg.InChannels)
+	}
+	B, F := latents.Dim(0), latents.Dim(2)
+	if text.Rank() != 3 || text.Dim(0) != B || text.Dim(2) != cfg.TextDim {
+		return nil, fmt.Errorf("wan: text %v, want (%d, L, %d)", text.Shape(), B, cfg.TextDim)
+	}
+	if len(timesteps) == 1 && B > 1 {
+		ts := make([]float32, B)
+		for i := range ts {
+			ts[i] = timesteps[0]
+		}
+		timesteps = ts
+	}
+	if len(timesteps) != B {
+		return nil, fmt.Errorf("wan: %d timesteps for a batch of %d", len(timesteps), B)
+	}
+	dev := latents.Device()
+	D := cfg.inner()
+	x, h, w, err := m.patchify(latents)
+	if err != nil {
+		return nil, err
+	}
+	if x, err = m.PatchEmbed.Forward(x); err != nil {
+		return nil, err
+	}
+	cos, sin, err := m.ropeTables(F, h, w, dev)
+	if err != nil {
+		return nil, err
+	}
+	p, err := wanTimestepEmbedding(timesteps, cfg.FreqDim, dev)
+	if err != nil {
+		return nil, err
+	}
+	temb, err := mlpSiLU(m.TimeL1, m.TimeL2, p) // (B, D)
+	if err != nil {
+		return nil, err
+	}
+	act, err := ops.SiLU(temb)
+	if err != nil {
+		return nil, err
+	}
+	tproj, err := m.TimeProj.Forward(act)
+	if err != nil {
+		return nil, err
+	}
+	if tproj, err = tproj.Reshape(B, 6, D); err != nil {
+		return nil, err
+	}
+	ctx, err := m.TextL1.Forward(text)
+	if err != nil {
+		return nil, err
+	}
+	if ctx, err = ops.Gelu(ctx); err != nil {
+		return nil, err
+	}
+	if ctx, err = m.TextL2.Forward(ctx); err != nil {
+		return nil, err
+	}
+	for i, b := range m.Blocks {
+		if x, err = m.block(b, x, ctx, tproj, cos, sin); err != nil {
+			return nil, fmt.Errorf("wan block %d: %w", i, err)
+		}
+	}
+	te, err := temb.Reshape(B, 1, D)
+	if err != nil {
+		return nil, err
+	}
+	so, err := wanChunks(m.OutTable, te, 2) // the output norm takes temb itself
+	if err != nil {
+		return nil, err
+	}
+	if x, err = m.modNorm(x, so[0], so[1]); err != nil {
+		return nil, err
+	}
+	if x, err = m.ProjOut.Forward(x); err != nil {
+		return nil, err
+	}
+	return m.unpatchify(x, F, h, w)
+}
+
+// LoadWanTransformer loads a diffusers WanTransformer3DModel folder
+// (config.json + safetensors, sharded or not) at F32 on dev; under
+// nn.WithWeightStorage16 the linears keep 16-bit storage.
+func LoadWanTransformer(dir string, dev device.Device) (*WanTransformer, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return nil, err
+	}
+	cfg := WanConfig{PatchSize: []int{1, 2, 2}, InChannels: 16, FreqDim: 256, Eps: 1e-6, CrossAttnNorm: true}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, fmt.Errorf("wan config: %w", err)
+	}
+	hf, err := loadCheckpointTensors(dir)
+	if err != nil {
+		return nil, err
+	}
+	m, err := NewWanTransformer(cfg, dev)
+	if err != nil {
+		return nil, err
+	}
+	// The Conv3d patch embedding (D, C, pt, ph, pw) is a matmul over patches.
+	if w, ok := hf["patch_embedding.weight"]; ok {
+		if hf["patch_embedding.weight"], err = w.Reshape(w.Dim(0), w.NumElements()/w.Dim(0)); err != nil {
+			return nil, err
+		}
+	}
+	var lerr error
+	cp := func(dst *tensor.Tensor, name string) {
+		if lerr == nil {
+			lerr = copyExactCast(dst, hf, name)
+		}
+	}
+	lin := func(l *nn.Linear, name string) {
+		cp(l.W, name+".weight")
+		cp(l.B, name+".bias")
+	}
+	lin(m.PatchEmbed, "patch_embedding")
+	lin(m.TimeL1, "condition_embedder.time_embedder.linear_1")
+	lin(m.TimeL2, "condition_embedder.time_embedder.linear_2")
+	lin(m.TimeProj, "condition_embedder.time_proj")
+	lin(m.TextL1, "condition_embedder.text_embedder.linear_1")
+	lin(m.TextL2, "condition_embedder.text_embedder.linear_2")
+	cp(m.OutTable, "scale_shift_table")
+	lin(m.ProjOut, "proj_out")
+	attn := func(a *wanAttention, p string) {
+		lin(a.Q, p+".to_q")
+		lin(a.K, p+".to_k")
+		lin(a.V, p+".to_v")
+		lin(a.Out, p+".to_out.0")
+		cp(a.NormQ.Weight, p+".norm_q.weight")
+		cp(a.NormK.Weight, p+".norm_k.weight")
+	}
+	for i, b := range m.Blocks {
+		p := fmt.Sprintf("blocks.%d.", i)
+		attn(&b.Attn1, p+"attn1")
+		attn(&b.Attn2, p+"attn2")
+		if b.Norm2W != nil {
+			cp(b.Norm2W, p+"norm2.weight")
+			cp(b.Norm2B, p+"norm2.bias")
+		}
+		lin(b.FF1, p+"ffn.net.0.proj")
+		lin(b.FF2, p+"ffn.net.2")
+		cp(b.Table, p+"scale_shift_table")
+	}
+	if lerr != nil {
+		return nil, fmt.Errorf("LoadWanTransformer: %w", lerr)
+	}
+	return m, nil
+}
