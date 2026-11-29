@@ -85,6 +85,22 @@ func TestAcquireRelease(t *testing.T) {
 
 type trackDummy struct{ _ [16]byte }
 
+// ownedStorage is a storage with a release callback (as a file mapping
+// has): the kind Track attaches a cleanup to.
+func ownedStorage() *storage.Storage {
+	return storage.WrapCPUOwned(dtype.F32, 1, make([]byte, 4), func() {})
+}
+
+// Plain Go memory has nothing to release, so Track leaves it untracked
+// (its bytes then die with the last tensor, in the same collection).
+func TestTrackSkipsPlainCPU(t *testing.T) {
+	s := storage.NewCPU(dtype.F32, 1)
+	allocAndTrack(s)
+	if s.RefCount() != 0 {
+		t.Errorf("plain CPU storage tracked: refcount = %d", s.RefCount())
+	}
+}
+
 // allocAndTrack creates a dummy that lives only for the duration of this
 // function, then Tracks it. After this function returns, the Go escape
 // analyzer knows the dummy is no longer referenced from a live frame, so GC
@@ -95,7 +111,7 @@ func allocAndTrack(s *storage.Storage) {
 }
 
 func TestTrackCleanup(t *testing.T) {
-	s := storage.NewCPU(dtype.F32, 1)
+	s := ownedStorage()
 	allocAndTrack(s)
 
 	if s.RefCount() != 1 {
@@ -116,7 +132,7 @@ func TestTrackCleanup(t *testing.T) {
 }
 
 func TestTrackMultiple(t *testing.T) {
-	s := storage.NewCPU(dtype.F32, 1)
+	s := ownedStorage()
 	allocAndTrack(s)
 	allocAndTrack(s)
 	if s.RefCount() != 2 {
