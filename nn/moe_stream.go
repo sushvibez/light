@@ -40,7 +40,12 @@ type ExpertStream struct {
 	// filled buffers become the slot (no copy); on a device they are
 	// copied in and kept for the next load.
 	LoadQ4Into func(e int, gateUp, down *quant.Int4) error
-	Slots      int
+	// LoadF8, instead of the others, returns expert e as block-scaled FP8
+	// weights (host or slot device; on the CPU they become the slot as
+	// they are, mapped checkpoint views included, elsewhere they are copied
+	// into the slot's own buffers). Forward runs ops.MoEF8.
+	LoadF8 func(e int) (gateUp, down ops.F8Weight, err error)
+	Slots  int
 	// Loads counts experts read in; Hits experts already resident.
 	// Prefetched counts background loads Prefetch started; PrefetchUsed
 	// those a forward then needed (the prediction's hit count).
@@ -51,6 +56,8 @@ type ExpertStream struct {
 	gu, dn  *tensor.Tensor // (Slots, 2I, H), (Slots, H, I)
 	gu4     []quant.Int4   // LoadQ4: per slot (2I, H) and (H, I)
 	dn4     []quant.Int4
+	gu8     []ops.F8Weight // LoadF8: per slot (2I, H) and (H, I)
+	dn8     []ops.F8Weight
 	slotOf  map[int]int
 	owner   []int
 	used    []uint64
@@ -64,6 +71,7 @@ type expertLoad struct {
 	done     chan struct{}
 	gu, dn   *tensor.Tensor
 	gu4, dn4 quant.Int4
+	gu8, dn8 ops.F8Weight
 	err      error
 }
 
@@ -119,6 +127,21 @@ func NewExpertStreamQ4Into(slots int, dev device.Device, load func(e int, gateUp
 	return s, nil
 }
 
+// NewExpertStreamF8 returns a stream with slots resident block-scaled FP8
+// experts on dev (see LoadF8).
+func NewExpertStreamF8(slots int, dev device.Device, load func(e int) (gateUp, down ops.F8Weight, err error)) (*ExpertStream, error) {
+	if slots < 1 || load == nil {
+		return nil, fmt.Errorf("nn.ExpertStream: need ≥ 1 slot and a loader")
+	}
+	s := newExpertStream(slots, dev, nil, nil)
+	s.LoadF8 = load
+	s.gu8, s.dn8 = make([]ops.F8Weight, slots), make([]ops.F8Weight, slots)
+	return s, nil
+}
+
+// F8 reports whether the slots are block-scaled FP8 (LoadF8).
+func (s *ExpertStream) F8() bool { return s.LoadF8 != nil }
+
 // Q4 reports whether the slots are 4-bit (LoadQ4 or LoadQ4Into).
 func (s *ExpertStream) Q4() bool { return s.LoadQ4 != nil || s.LoadQ4Into != nil }
 
@@ -168,6 +191,12 @@ func (s *ExpertStream) SlotBytes() int64 {
 			add(w.Perm)
 		}
 	}
+	for i := range s.gu8 {
+		for _, w := range []ops.F8Weight{s.gu8[i], s.dn8[i]} {
+			add(w.W)
+			add(w.Scale)
+		}
+	}
 	return n
 }
 
@@ -209,6 +238,17 @@ func (s *ExpertStream) start(e int) *expertLoad {
 		defer close(l.done)
 		if s.LoadQ4Into != nil {
 			l.err = s.LoadQ4Into(e, &l.gu4, &l.dn4)
+			return
+		}
+		if s.LoadF8 != nil {
+			gu, dn, err := s.LoadF8(e)
+			if err == nil {
+				gu, err = f8To(gu, s.dev)
+			}
+			if err == nil {
+				dn, err = f8To(dn, s.dev)
+			}
+			l.gu8, l.dn8, l.err = gu, dn, err
 			return
 		}
 		if s.LoadQ4 != nil {
@@ -296,7 +336,7 @@ func (s *ExpertStream) ensure(need []int) (map[int]int, error) {
 // (s.mu held).
 func (s *ExpertStream) install(e int, l *expertLoad, keep map[int]bool) error {
 	gu, dn := l.gu, l.dn
-	if !s.Q4() && s.gu == nil {
+	if !s.Q4() && !s.F8() && s.gu == nil {
 		var err error
 		if s.gu, err = tensor.Zeros(gu.DType(), append([]int{s.Slots}, gu.Shape().Dims()...), s.dev); err != nil {
 			return err
@@ -335,6 +375,16 @@ func (s *ExpertStream) install(e int, l *expertLoad, keep map[int]bool) error {
 		return err
 	}
 	switch {
+	case s.F8() && s.dev.Kind() == device.KindCPU:
+		// Host weights (mapped checkpoint views too) are the slot as they are.
+		s.gu8[best], s.dn8[best] = l.gu8, l.dn8
+	case s.F8():
+		if err := putF8(&s.gu8[best], l.gu8, s.dev); err != nil {
+			return fmt.Errorf("nn.ExpertStream: expert %d gate-up: %w", e, err)
+		}
+		if err := putF8(&s.dn8[best], l.dn8, s.dev); err != nil {
+			return fmt.Errorf("nn.ExpertStream: expert %d down: %w", e, err)
+		}
 	case s.LoadQ4Into != nil && s.dev.Kind() == device.KindCPU:
 		// The loaded host buffers become the slot; the evicted ones are
 		// recycled for a later load.
@@ -406,6 +456,46 @@ func (s *ExpertStream) putQ4(dst *quant.Int4, w quant.Int4) error {
 		}
 	}
 	dst.Group = w.Group
+	return nil
+}
+
+// f8To moves an FP8 weight's codes and scales to dev.
+func f8To(w ops.F8Weight, dev device.Device) (ops.F8Weight, error) {
+	if w.W == nil || w.Scale == nil {
+		return w, fmt.Errorf("incomplete FP8 weight")
+	}
+	var err error
+	if !w.W.Device().SameAs(dev) {
+		if w.W, err = w.W.To(dev); err != nil {
+			return w, err
+		}
+	}
+	if !w.Scale.Device().SameAs(dev) {
+		w.Scale, err = w.Scale.To(dev)
+	}
+	return w, err
+}
+
+// putF8 copies w into the slot weight dst, allocating dst's buffers on dev
+// the first time (or when the shapes change), so evicted experts never
+// leave device buffers for the garbage collector to find.
+func putF8(dst *ops.F8Weight, w ops.F8Weight, dev device.Device) error {
+	src := []*tensor.Tensor{w.W, w.Scale}
+	to := []**tensor.Tensor{&dst.W, &dst.Scale}
+	for i, t := range src {
+		d := to[i]
+		if *d == nil || (*d).DType() != t.DType() || !(*d).Shape().Equal(t.Shape()) {
+			z, err := tensor.Zeros(t.DType(), t.Shape().Dims(), dev)
+			if err != nil {
+				return err
+			}
+			*d = z
+		}
+		if err := (*d).CopyFrom(t); err != nil {
+			return err
+		}
+	}
+	dst.BlockR, dst.BlockC = w.BlockR, w.BlockC
 	return nil
 }
 
@@ -490,7 +580,12 @@ func (m *SparseMoE) forwardStreamed(flat *tensor.Tensor, route *ops.MoERouting) 
 			}
 		}
 		var y *tensor.Tensor
-		if s.Q4() {
+		if s.F8() {
+			s.mu.Lock()
+			gu, dn := append([]ops.F8Weight(nil), s.gu8...), append([]ops.F8Weight(nil), s.dn8...)
+			s.mu.Unlock()
+			y, err = ops.MoEF8(x, gu, dn, sub, K, m.act(), m.Mixed16)
+		} else if s.Q4() {
 			act := m.Act
 			if act == nil {
 				act = ops.SiLU

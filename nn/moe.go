@@ -43,6 +43,13 @@ type SparseMoE struct {
 	// instead of GateUp / Down: per expert (2I, H), gate rows then up rows,
 	// and (H, I). Forward expands only the routed experts (ops.MoEInt4).
 	GateUpQ4, DownQ4 []quant.Int4
+	// GateUpF8 / DownF8 hold block-scaled FP8 experts (fine-grained FP8
+	// MoE checkpoints) instead of GateUp / Down, the same per-expert shapes
+	// as GateUpQ4 / DownQ4; Forward runs the routed experts through the FP8
+	// matmul (ops.MoEF8), the codes never widened whole. Mixed16 is
+	// ops.MatMulF8W's: BF16 tensor-core GEMMs for F32 activations on CUDA.
+	GateUpF8, DownF8 []ops.F8Weight
+	Mixed16          bool
 	// Stream, when set, holds the experts instead of GateUp / Down: only
 	// its slots are resident (see ExpertStream).
 	Stream *ExpertStream
@@ -157,6 +164,13 @@ func (m *SparseMoE) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 		}
 		return y.Reshape(dims...)
 	}
+	if m.GateUpF8 != nil {
+		y, err := ops.MoEF8(flat, m.GateUpF8, m.DownF8, route, m.TopK, m.act(), m.Mixed16)
+		if err != nil {
+			return nil, err
+		}
+		return y.Reshape(dims...)
+	}
 	var y *tensor.Tensor
 	if m.Stream != nil {
 		y, err = m.forwardStreamed(flat, route)
@@ -168,6 +182,14 @@ func (m *SparseMoE) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	_ = T
 	return y.Reshape(dims...)
+}
+
+// act is the gate activation (SiLU unless Act is set).
+func (m *SparseMoE) act() func(*tensor.Tensor) (*tensor.Tensor, error) {
+	if m.Act != nil {
+		return m.Act
+	}
+	return ops.SiLU
 }
 
 // route runs the router on gateIn (T, H): softmax + top-k, or Router.
