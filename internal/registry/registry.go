@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 
 	"light/device"
@@ -41,13 +42,23 @@ var (
 // Register inserts a kernel into the dispatch table. Duplicate registration
 // for the same Key panics — each op/device/dtype triple must have exactly
 // one implementation.
+//
+// The stored kernel keeps ctx (so its tensors) reachable until fn returns.
+// A device kernel reads device addresses out of the tensors and may then
+// allocate (a cuDNN workspace, a scratch buffer) before it queues its
+// work; a tensor already dead to the compiler could have its storage
+// cleanup hand that same memory to the allocation in between.
 func Register(k Key, fn Kernel) {
 	mu.Lock()
 	defer mu.Unlock()
 	if _, exists := kernels[k]; exists {
 		panic(fmt.Sprintf("registry: duplicate kernel for %s", k))
 	}
-	kernels[k] = fn
+	kernels[k] = func(ctx *Context) error {
+		err := fn(ctx)
+		runtime.KeepAlive(ctx)
+		return err
+	}
 }
 
 // Lookup finds a kernel. Returns ErrKernelNotFound if no match.
