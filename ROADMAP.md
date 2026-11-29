@@ -121,7 +121,7 @@ Light already has. Sizes are BF16 safetensors.
    DeepSeek-V4.1 Flash (decode cache, on-demand experts, truncated real-weight
    check done); Kimi K3.1 (decode cache done) — packed MXFP4 (real
    ~2 TB not runnable here). Expert streaming done for all three (tiny);
-   next a real streamed run on Colab. Edge0-35B-A3B (Qwen3.5-MoE, MLX 4-bit + LoRA, top-4): real weights = mlx-lm 2026-11-16 (resident and streamed); 4-bit expert slots done (16 slots: heap 4.1 GB after decode); the embedding stays packed too (next: a real run to measure the heap; fewer copies at load).
+   next a real streamed run on Colab. Edge0-35B-A3B (Qwen3.5-MoE, MLX 4-bit + LoRA, top-4): real weights = mlx-lm 2026-11-16 (resident and streamed); 4-bit expert slots done (16 slots: heap 4.1 GB after decode); the embedding stays packed and experts are copied once from the mapping (2026-11-29: 16 slots heap 2.5 GB after decode, 1.6-1.7 tok/s; resident load 39 s).
 3. **Energraft-EBT-Qwen3-1.7B**: done (real weights match the release's
    code on Colab; `light energraft`).
 4. **LLaDA 8B Instruct**, **Dream 7B**: done (real weights match on Colab;
