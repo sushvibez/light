@@ -158,6 +158,9 @@ type WanOptions struct {
 	MaxSequenceLength      int     // default 512
 	Seed                   uint64
 	Latents                *tensor.Tensor // (1, C, 1 + (Frames−1)/4, H/8, W/8) initial noise, to match a reference run
+	// SeparateCFG runs the conditional and unconditional DiT passes one
+	// after the other (as diffusers does) instead of as one batch of two.
+	SeparateCFG bool
 	// OnStep, when set, sees the latents after each step.
 	OnStep func(step int, x *tensor.Tensor)
 	// OnFrames, when set, receives the decoded frames (1, 3, f, H, W) in
@@ -268,6 +271,7 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 		return nil, fmt.Errorf("wan: frames must be 1 + %d·k", ts)
 	}
 	cfg := o.Guidance > 1
+	pt := newPhaseTimer()
 	ids := o.PromptIDs
 	var err error
 	if ids == nil {
@@ -285,6 +289,7 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 		if err := p.loadEncoder(); err != nil {
 			return nil, err
 		}
+		pt.mark("load encoder", nil)
 	}
 	embeds, err := p.EncodeIDs(ids, o.MaxSequenceLength)
 	if err != nil {
@@ -296,6 +301,7 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 			return nil, err
 		}
 	}
+	pt.mark("encode", embeds)
 	if p.opts.Sequential {
 		p.TextEncoder = nil
 		releaseMemory()
@@ -304,6 +310,7 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 		if err := p.loadTransformer(); err != nil {
 			return nil, err
 		}
+		pt.mark("load transformer", nil)
 	}
 	C, F, h, w := p.inC, (o.Frames-1)/ts+1, o.Height/ss, o.Width/ss
 	x := o.Latents
@@ -320,29 +327,25 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if x.Rank() != 5 || x.Dim(0) != 1 || x.Dim(1) != C || x.Dim(2) != F || x.Dim(3) != h || x.Dim(4) != w {
 		return nil, fmt.Errorf("wan: latents %v, want (1, %d, %d, %d, %d)", x.Shape(), C, F, h, w)
 	}
+	// Batched CFG: one forward over [cond, uncond] (B = 2).
+	var both *tensor.Tensor
+	if cfg && !o.SeparateCFG {
+		if both, err = ops.Concat([]*tensor.Tensor{embeds, negEmbeds}, 0); err != nil {
+			return nil, err
+		}
+	}
 	p.Scheduler.SetTimesteps(o.Steps)
 	for i, t := range p.Scheduler.Timesteps {
-		tt := []float32{float32(t)}
-		v, err := p.Transformer.Forward(x, tt, embeds)
+		endProfile := stepProfile(i, p.Dev)
+		v, err := p.guided(x, float32(t), embeds, negEmbeds, both, o.Guidance)
 		if err != nil {
 			return nil, fmt.Errorf("wan step %d: %w", i, err)
-		}
-		if cfg {
-			u, err := p.Transformer.Forward(x, tt, negEmbeds)
-			if err != nil {
-				return nil, fmt.Errorf("wan step %d (uncond): %w", i, err)
-			}
-			d, err := ops.Sub(v, u)
-			if err != nil {
-				return nil, err
-			}
-			if v, err = axpy(u, o.Guidance, d); err != nil {
-				return nil, err
-			}
 		}
 		if x, err = p.Scheduler.Step(v, x); err != nil {
 			return nil, fmt.Errorf("wan step %d: %w", i, err)
 		}
+		endProfile()
+		pt.mark(fmt.Sprintf("step %d", i), x)
 		if o.OnStep != nil {
 			o.OnStep(i, x)
 		}
@@ -364,6 +367,7 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 			}
 			return o.OnFrames(u)
 		})
+		pt.mark("decode", nil)
 		return res, err
 	}
 	vid, err := p.VAE.Decode(z)
@@ -373,7 +377,48 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if res.Video, err = toUnitRange(vid); err != nil {
 		return nil, err
 	}
+	pt.mark("decode", res.Video)
 	return res, nil
+}
+
+// guided is one step's velocity: the conditional prediction, or with
+// unconditional states uncond + g·(cond − uncond), from one batch-of-two
+// forward when both ([cond, uncond]) is set, else from two passes.
+func (p *Wan) guided(x *tensor.Tensor, t float32, cond, uncond, both *tensor.Tensor, g float32) (*tensor.Tensor, error) {
+	tt := []float32{t}
+	if uncond == nil {
+		return p.Transformer.Forward(x, tt, cond)
+	}
+	var v, u *tensor.Tensor
+	var err error
+	if both != nil {
+		x2, err := ops.Concat([]*tensor.Tensor{x, x}, 0)
+		if err != nil {
+			return nil, err
+		}
+		vu, err := p.Transformer.Forward(x2, []float32{t, t}, both)
+		if err != nil {
+			return nil, err
+		}
+		if v, err = vu.Narrow(0, 0, 1); err != nil {
+			return nil, err
+		}
+		if u, err = vu.Narrow(0, 1, 1); err != nil {
+			return nil, err
+		}
+	} else {
+		if v, err = p.Transformer.Forward(x, tt, cond); err != nil {
+			return nil, err
+		}
+		if u, err = p.Transformer.Forward(x, tt, uncond); err != nil {
+			return nil, fmt.Errorf("uncond: %w", err)
+		}
+	}
+	d, err := ops.Sub(v, u)
+	if err != nil {
+		return nil, err
+	}
+	return axpy(u, g, d)
 }
 
 // WanFrames converts a (1, 3, F, H, W) clip in [0, 1] to F RGBA images
