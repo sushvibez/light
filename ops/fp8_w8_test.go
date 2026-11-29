@@ -106,10 +106,11 @@ func TestMatMulF8W(t *testing.T) {
 					}
 					yh, _ := y.To(device.CPU())
 					got := tensor.MustSlice[float32](yh)
-					// Mixed on CUDA rounds x and the weight to BF16 (the
-					// GEMV for M ≤ 8 does not).
+					// Mixed on CUDA rounds x and the weight to BF16 for the
+					// GEMM (the fused GEMV, M ≤ 8 with K and bC multiples of
+					// 16, does not).
 					tol := 1e-5
-					if mixed && device.IsCUDA(dev) && M > 8 {
+					if mixed && device.IsCUDA(dev) && (M > 8 || c.K%16 != 0 || c.bC%16 != 0) {
 						tol = 3e-2
 					}
 					scale := 0.0
@@ -200,6 +201,37 @@ func BenchmarkMatMulF8W(b *testing.B) {
 					}
 					b.ReportMetric(flops*float64(b.N)/b.Elapsed().Seconds()/1e9, "GFLOP/s")
 				})
+				if device.IsCUDA(dev) {
+					// Weight-only FP8 with Mixed16 before MatMulF8W: a BF16
+					// copy of the weight per call, then the tensor-core GEMM.
+					b.Run(fmt.Sprintf("%v/N%d_K%d/M%d/w8-mixed", dev.Kind(), N, K, M), func(b *testing.B) {
+						b.ReportAllocs()
+						for b.Loop() {
+							y, err := ops.MatMulF8W(x, w, s, N, K, true)
+							if err != nil {
+								b.Fatal(err)
+							}
+							sync(y)
+						}
+						b.ReportMetric(flops*float64(b.N)/b.Elapsed().Seconds()/1e9, "GFLOP/s")
+					})
+					b.Run(fmt.Sprintf("%v/N%d_K%d/M%d/cast-bf16-mixed", dev.Kind(), N, K, M), func(b *testing.B) {
+						b.ReportAllocs()
+						for b.Loop() {
+							wb, err := ops.Cast(w, dtype.BF16)
+							if err != nil {
+								b.Fatal(err)
+							}
+							wT, _ := wb.Transpose(0, 1)
+							y, err := ops.MatMulMixed(x, wT)
+							if err != nil {
+								b.Fatal(err)
+							}
+							sync(y)
+						}
+						b.ReportMetric(flops*float64(b.N)/b.Elapsed().Seconds()/1e9, "GFLOP/s")
+					})
+				}
 				b.Run(fmt.Sprintf("%v/N%d_K%d/M%d/bf16-w16", dev.Kind(), N, K, M), func(b *testing.B) {
 					b.ReportAllocs()
 					for b.Loop() {

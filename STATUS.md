@@ -168,6 +168,7 @@ are listed in ROADMAP.md.
 - [x] **4-bit MoE experts** (`ops.MoEInt4`: only the experts the routing uses are dequantized into compact stacks in the shared weight scratch, then the grouped MoEGemm) — 2026-11-08
 - [x] **FP8 MatMul** (`ops.MatMulF8`: E4M3 × E4M3 with per-tensor scales → F32/BF16/F16; CUDA via cuBLASLt TN GEMM on tensor cores, K % 16 == 0, skipped with an explanation below compute capability 8.9; CPU reference; `ops.QuantizeF8` amax/448 quantiser; `nn.Linear` runs F8 weights with `WScale`) — 2026-10-28
 - [x] **FP8 block-scaled weights** (`ops.DequantizeF8Block`, `ops.MatMulF8Block`; fused CUDA `fp8_block_gemv` for M ≤ 8 and one-pass `fp8_block_dequant` for prefill, decoding E4M3 without FP8 hardware (sm_80); `nn.Linear.WBlockScale`; weights stay 1 byte / param, expansion into a reused scratch buffer) — 2026-11-07
+- [x] **FP8 weights widened inside the matmul** (`ops.MatMulF8W` / `MatMulF8PerTensor`: CPU `matmul_w8` (F16C row decode, ≈ BF16 W16 speed, 9-12x the dequantize + GEMM path at M = 1), WebGPU `gemv8` / `matmul8`, CUDA fused GEMV or reused scratch; `nn.Linear` weight-only FP8 no longer casts the whole weight per call) — 2026-11-29
 - [x] Int8 weight MatMul (`ops.MatMulInt8`, per-column scales; CPU + CUDA F32 activations)
 - [x] Einsum (`ops.Einsum`, general CPU; CUDA F32 fully on-device: diagonals via `tensor.AsStrided`, N-ary pairwise contraction, batched matmul; F64 on CUDA falls back to host)
 
