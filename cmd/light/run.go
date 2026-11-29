@@ -55,7 +55,7 @@ func cmdRun(args []string) error {
 	system := fs.String("system", "", "system prompt")
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	var imagePaths stringList
-	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5)")
+	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen3-VL, Gemma 4, Ministral 3)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
 		fs.PrintDefaults()

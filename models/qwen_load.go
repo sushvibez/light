@@ -59,6 +59,9 @@ type qwenHFConfig struct {
 		RopeTheta    float64 `json:"rope_theta"`
 		MRoPESection []int   `json:"mrope_section"` // Qwen3-VL text
 	} `json:"rope_parameters"` // transformers ≥ 5 nests rope_theta here
+	RopeScaling *struct {
+		MRoPESection []int `json:"mrope_section"` // Qwen3-VL text, hub (transformers 4.57) layout
+	} `json:"rope_scaling"`
 	ImageTokenID int64           `json:"image_token_id"` // Qwen3-VL
 	TextConfig   json.RawMessage `json:"text_config"`    // multimodal wrappers (qwen3_asr) nest the decoder config
 }
@@ -159,8 +162,16 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 	var mropeSection []int
 	var imageToken int64
 	vl := hf.ModelType == "qwen3_vl_text" || hf.ModelType == "qwen3_vl_moe_text"
-	if vl && hf.RopeParameters != nil && len(hf.RopeParameters.MRoPESection) == 3 {
-		mropeSection, imageToken = hf.RopeParameters.MRoPESection, hf.ImageTokenID
+	if vl {
+		switch {
+		case hf.RopeParameters != nil && len(hf.RopeParameters.MRoPESection) == 3:
+			mropeSection = hf.RopeParameters.MRoPESection
+		case hf.RopeScaling != nil && len(hf.RopeScaling.MRoPESection) == 3:
+			mropeSection = hf.RopeScaling.MRoPESection
+		}
+		if mropeSection != nil {
+			imageToken = hf.ImageTokenID
+		}
 	}
 	if hf.ModelType == "qwen3_vl_moe_text" {
 		hf.NormTopKProb = true // Qwen3VLMoeTextTopKRouter always renormalises the top-k

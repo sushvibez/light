@@ -233,6 +233,9 @@ func rotateHalfLast(x, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
+	if x2, err = x2.Contiguous(); err != nil { // CUDA neg takes no views
+		return nil, err
+	}
 	n2, err := ops.Neg(x2)
 	if err != nil {
 		return nil, err
