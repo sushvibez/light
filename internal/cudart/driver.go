@@ -213,3 +213,13 @@ func CtxSynchronize() error {
 	}
 	return nil
 }
+
+// SetMaxDynamicSharedMemory lets fn launch with up to bytes of dynamic
+// shared memory (CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES; beyond 48
+// KB a kernel must opt in).
+func (f *Function) SetMaxDynamicSharedMemory(bytes int) error {
+	if rc := C.cuFuncSetAttribute(f.handle, C.CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, C.int(bytes)); rc != C.CUDA_SUCCESS {
+		return driverError(rc, "cuFuncSetAttribute(MAX_DYNAMIC_SHARED_SIZE_BYTES)")
+	}
+	return nil
+}

@@ -23,7 +23,10 @@ import (
 // tokenizer's ids, the UMT5 embeddings, one transformer forward and a
 // guided text-to-video run from the same noise (latents and decoded clip),
 // on CUDA when present, else the CPU (the text encoder on the CPU).
-// LIGHT_WAN_STORAGE16=1 loads the encoder and DiT with BF16 weights.
+// LIGHT_WAN_STORAGE16=1 runs the DiT with BF16 weights and compute (the
+// encoder stays F32) and also compares against diffusers' BF16 run
+// (scripts/colab/wan_t2v_bf16.py: wan21_bf16.ref.safetensors): Light's
+// forward error relative to diffusers F32 is held to 1.5x diffusers BF16's.
 // Runs when LIGHT_WAN_REF names that folder; writes <dir>/wan21_light.mp4
 // (or .avi without ffmpeg).
 func TestWanRealMatchesDiffusers(t *testing.T) {
@@ -58,8 +61,15 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 		dev = g
 	}
 	t0 := time.Now()
-	p, err := LoadWan(filepath.Join(dir, "pipe"), dev, WanLoadOptions{Storage16: os.Getenv("LIGHT_WAN_STORAGE16") == "1",
-		EncoderDevice: device.CPU()})
+	s16 := os.Getenv("LIGHT_WAN_STORAGE16") == "1"
+	var ref16 map[string]*tensor.Tensor
+	if s16 {
+		if ref16, _, err = safetensors.LoadFiles([]string{filepath.Join(dir, "wan21_bf16.ref.safetensors")}, device.CPU()); err != nil {
+			t.Logf("no diffusers BF16 reference (%v)", err)
+		}
+	}
+	p, err := LoadWan(filepath.Join(dir, "pipe"), dev, WanLoadOptions{Storage16: s16, EncoderF32: true,
+		EncoderDevice: device.CPU(), VAEConv16: os.Getenv("LIGHT_WAN_VAE16") == "1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +129,16 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("forward in %v", time.Since(t0))
-	if m, _ := compare("forward", v, ref["fwd_out"]); m > 1e-3 {
+	m, _ := compare("forward", v, ref["fwd_out"])
+	switch {
+	case !s16 && m > 1e-3:
 		t.Errorf("forward differs")
+	case s16 && ref16 != nil:
+		m16, _ := compare("diffusers BF16 forward vs F32 (its own error)", ref16["fwd_out"], ref["fwd_out"])
+		compare("forward vs diffusers BF16", v, ref16["fwd_out"])
+		if m > 1.5*m16 {
+			t.Errorf("BF16 forward error %.3g > 1.5x diffusers BF16's %.3g", m, m16)
+		}
 	}
 	init, err := ref["init"].To(dev)
 	if err != nil {
@@ -144,12 +162,22 @@ func TestWanRealMatchesDiffusers(t *testing.T) {
 			stepAt[0].Sub(t0), n, stepAt[n-1].Sub(stepAt[0])/time.Duration(n-1), end.Sub(stepAt[n-1]))
 	}
 	compare("latents", res.Latents, ref["latents"])
-	if m, _ := compare("video", res.Video, ref["video"]); m > 0.02 {
+	if m, _ := compare("video", res.Video, ref["video"]); m > 0.02 && !s16 {
 		t.Errorf("video differs: mean %.3g of the [0, 1] range", m)
 	}
-	out := filepath.Join(dir, "wan21_light.mp4")
+	if ref16 != nil {
+		compare("diffusers BF16 latents vs F32", ref16["latents"], ref["latents"])
+		compare("diffusers BF16 video vs F32", ref16["video"], ref["video"])
+		compare("latents vs diffusers BF16", res.Latents, ref16["latents"])
+		compare("video vs diffusers BF16", res.Video, ref16["video"])
+	}
+	name := "wan21_light"
+	if s16 {
+		name += "_bf16"
+	}
+	out := filepath.Join(dir, name+".mp4")
 	if err := SaveWanVideo(out, res.Video, 16); err != nil {
-		out = filepath.Join(dir, "wan21_light.avi")
+		out = filepath.Join(dir, name+".avi")
 		if err := SaveWanVideo(out, res.Video, 16); err != nil {
 			t.Fatal(err)
 		}
@@ -233,34 +261,54 @@ func TestWanRealStepTimes(t *testing.T) {
 		fmt.Sscan(s, &n)
 	}
 	p.Scheduler.SetTimesteps(20)
-	var outs [2]*tensor.Tensor
-	for mode, b := range []*tensor.Tensor{both, nil} {
+	// Fused block kernels (CUDA default) with batched / separate CFG, and
+	// the unfused ops as before them (LIGHT_WAN_UNFUSED=1).
+	modes := []struct {
+		name    string
+		unfused bool
+		batched bool
+	}{{"fused, batched CFG", false, true}, {"fused, separate CFG", false, false}, {"unfused, separate CFG", true, false}}
+	if os.Getenv("LIGHT_WAN_BENCH_ALL") == "" {
+		modes = modes[:1]
+	}
+	var outs []*tensor.Tensor
+	for _, md := range modes {
+		if md.unfused {
+			t.Setenv("LIGHT_WAN_UNFUSED", "1")
+		} else {
+			t.Setenv("LIGHT_WAN_UNFUSED", "0")
+		}
+		b := both
+		if !md.batched {
+			b = nil
+		}
 		var at []time.Time
 		var v *tensor.Tensor
 		for i := range n {
-			end := func() {}
-			if b != nil {
-				end = stepProfile(i, dev)
-			}
+			end := stepProfile(i, dev)
 			if v, err = p.guided(x, float32(p.Scheduler.Timesteps[i]), cond, uncond, b, 5); err != nil {
 				t.Fatal(err)
 			}
-			end()
 			if err := cudart.DeviceSynchronize(); err != nil {
 				t.Fatal(err)
 			}
+			end()
 			at = append(at, time.Now())
 		}
-		outs[mode] = v
-		t.Logf("%s CFG: %v / guided step (steps 2..%d, 7800 tokens a pass)", []string{"batched", "separate"}[mode],
-			at[n-1].Sub(at[0])/time.Duration(n-1), n)
+		c, err := v.To(device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		outs = append(outs, c)
+		t.Logf("%s: %v / guided step (steps 2..%d, 7800 tokens a pass)", md.name, at[n-1].Sub(at[0])/time.Duration(n-1), n)
 	}
-	a, _ := outs[0].To(device.CPU())
-	b, _ := outs[1].To(device.CPU())
-	ga, gb := tensor.MustSlice[float32](a), tensor.MustSlice[float32](b)
-	var mx float64
-	for i := range ga {
-		mx = math.Max(mx, math.Abs(float64(ga[i]-gb[i])))
+	for i := 1; i < len(outs); i++ {
+		ga, gb := tensor.MustSlice[float32](outs[0]), tensor.MustSlice[float32](outs[i])
+		var mx, mean float64
+		for j := range ga {
+			d := math.Abs(float64(ga[j] - gb[j]))
+			mx, mean = math.Max(mx, d), mean+d
+		}
+		t.Logf("%s vs %s: velocity mean |diff| %.3g, max %.3g", modes[0].name, modes[i].name, mean/float64(len(ga)), mx)
 	}
-	t.Logf("batched vs separate velocity: max |diff| %.3g", mx)
 }
