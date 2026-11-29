@@ -356,3 +356,60 @@ f32h_loop:
 f32h_done:
 	VZEROUPPER
 	RET
+
+// func f8RowF16C(src *byte, dst *float32, n int, scale float32)
+// F8E4M3 → F32 times scale, n a multiple of 8. A code's low 7 bits
+// shifted left by 7 (sign by 8) are the F16 bit pattern of its value · 2⁻⁸,
+// subnormals included (the NaN codes 0x7F / 0xFF come out finite); the
+// caller folds the 2⁸ into scale, so each output is one F32 product.
+TEXT ·f8RowF16C(SB), NOSPLIT, $0-28
+	MOVQ src+0(FP), SI
+	MOVQ dst+8(FP), DI
+	MOVQ n+16(FP), CX
+	VBROADCASTSS scale+24(FP), Y0
+	MOVL $0x007f007f, AX
+	VMOVD AX, X4
+	VPBROADCASTD X4, X4
+	MOVL $0x00800080, AX
+	VMOVD AX, X5
+	VPBROADCASTD X5, X5
+f8loop:
+	CMPQ CX, $16
+	JL   f8tail
+	VPMOVZXBW (SI), X1
+	VPMOVZXBW 8(SI), X6
+	VPAND     X4, X1, X2
+	VPSLLW    $7, X2, X2
+	VPAND     X5, X1, X3
+	VPSLLW    $8, X3, X3
+	VPOR      X3, X2, X2
+	VPAND     X4, X6, X7
+	VPSLLW    $7, X7, X7
+	VPAND     X5, X6, X8
+	VPSLLW    $8, X8, X8
+	VPOR      X8, X7, X7
+	VCVTPH2PS X2, Y2
+	VCVTPH2PS X7, Y7
+	VMULPS    Y0, Y2, Y2
+	VMULPS    Y0, Y7, Y7
+	VMOVUPS   Y2, (DI)
+	VMOVUPS   Y7, 32(DI)
+	ADDQ $16, SI
+	ADDQ $64, DI
+	SUBQ $16, CX
+	JMP  f8loop
+f8tail:
+	CMPQ CX, $8
+	JL   f8done
+	VPMOVZXBW (SI), X1
+	VPAND     X4, X1, X2
+	VPSLLW    $7, X2, X2
+	VPAND     X5, X1, X3
+	VPSLLW    $8, X3, X3
+	VPOR      X3, X2, X2
+	VCVTPH2PS X2, Y2
+	VMULPS    Y0, Y2, Y2
+	VMOVUPS   Y2, (DI)
+f8done:
+	VZEROUPPER
+	RET

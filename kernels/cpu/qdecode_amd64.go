@@ -31,6 +31,9 @@ func f16RowF16C(src *uint16, dst *float32, n int)
 //go:noescape
 func f32RowF16C(src *float32, dst *uint16, n int)
 
+//go:noescape
+func f8RowF16C(src *byte, dst *float32, n int, scale float32)
+
 // decodeF16C gates f16RowF16C.
 var decodeF16C = simd.F16C()
 

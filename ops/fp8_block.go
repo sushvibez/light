@@ -159,75 +159,157 @@ const fp8GEMVMaxM = 8
 
 // MatMulF8Block computes x · Wᵀ for a block-scaled F8E4M3 weight w (N, K)
 // with scale (N / blockR, K / blockC): x is (M, K) F32 or BF16, the result
-// (M, N) at x's dtype. Up to 8 rows (decode) on CUDA it runs a fused GEMV
-// that reads the 1-byte codes directly; otherwise the weight is expanded to
-// x's dtype (DequantizeF8Block) and multiplied by the regular GEMM.
+// (M, N) at x's dtype. See MatMulF8W.
 func MatMulF8Block(x, w, scale *tensor.Tensor, blockR, blockC int) (*tensor.Tensor, error) {
+	return MatMulF8W(x, w, scale, blockR, blockC, false)
+}
+
+// MatMulF8PerTensor is MatMulF8W for a per-tensor scale (0 means 1): the
+// weight-only FP8 format of ComfyUI-style checkpoints, W = w · wScale.
+func MatMulF8PerTensor(x, w *tensor.Tensor, wScale float32, mixed16 bool) (*tensor.Tensor, error) {
+	if w.Rank() != 2 {
+		return nil, fmt.Errorf("ops.MatMulF8PerTensor: weight %v", w.Shape())
+	}
+	if wScale == 0 {
+		wScale = 1
+	}
+	s, err := f8ScaleTensor(w.Device(), wScale)
+	if err != nil {
+		return nil, err
+	}
+	return MatMulF8W(x, w, s, w.Dim(0), w.Dim(1), mixed16)
+}
+
+// f8Scales caches the (1, 1) scale tensors of per-tensor FP8 weights, one
+// per device and value (a checkpoint has few distinct scales; most are 1).
+var (
+	f8ScalesMu sync.Mutex
+	f8Scales   = map[f8ScaleKey]*tensor.Tensor{}
+)
+
+type f8ScaleKey struct {
+	dev string
+	v   float32
+}
+
+func f8ScaleTensor(dev device.Device, v float32) (*tensor.Tensor, error) {
+	f8ScalesMu.Lock()
+	defer f8ScalesMu.Unlock()
+	k := f8ScaleKey{dev.String(), v}
+	if t := f8Scales[k]; t != nil {
+		return t, nil
+	}
+	t, err := tensor.New([]float32{v}, []int{1, 1}, dev)
+	if err != nil {
+		return nil, err
+	}
+	if len(f8Scales) < 1024 {
+		f8Scales[k] = t
+	}
+	return t, nil
+}
+
+// MatMulF8W computes x · Wᵀ for an F8E4M3 weight w (N, K) whose value is
+// W[n, k] = f32(w[n, k]) · scale[n / blockR, k / blockC] (scale F32
+// (N / blockR, K / blockC); a per-tensor scale is (1, 1) with the block
+// (N, K)). x is (M, K) F32 or BF16, the result (M, N) at x's dtype. The
+// weight is never expanded whole when a device can avoid it:
+//
+//   - M ≤ 8 on CUDA: the fused GEMV reads the 1-byte codes.
+//   - F32 x on devices with a "matmul_w8" kernel (CPU, WebGPU): each weight
+//     row (CPU) or tile (WebGPU) is widened to F32 inside the matmul, exactly
+//     the F32 values DequantizeF8Block forms.
+//   - Otherwise (CUDA prefill) the weight is expanded into a reused
+//     per-device scratch buffer, at BF16 when mixed16 (F32 x then rounds to
+//     BF16 for the tensor-core GEMM, as nn.Linear.Mixed16 asks) else at x's
+//     dtype, and multiplied by the regular GEMM.
+func MatMulF8W(x, w, scale *tensor.Tensor, blockR, blockC int, mixed16 bool) (*tensor.Tensor, error) {
 	if x.Rank() != 2 || w.Rank() != 2 || x.Dim(1) != w.Dim(1) {
-		return nil, fmt.Errorf("ops.MatMulF8Block: x %v, w %v", x.Shape(), w.Shape())
+		return nil, fmt.Errorf("ops.MatMulF8W: x %v, w %v", x.Shape(), w.Shape())
 	}
 	M, K, N := x.Dim(0), x.Dim(1), w.Dim(0)
-	if M <= fp8GEMVMaxM && K%16 == 0 && blockC%16 == 0 && blockR > 0 && N%blockR == 0 && K%blockC == 0 &&
-		w.DType() == dtype.F8E4M3 && scale.DType() == dtype.F32 && scale.Rank() == 2 &&
-		scale.Dim(0) == N/blockR && scale.Dim(1) == K/blockC {
+	if w.DType() != dtype.F8E4M3 {
+		return nil, fmt.Errorf("ops.MatMulF8W: weight dtype %v, want F8E4M3", w.DType())
+	}
+	if blockR <= 0 || blockC <= 0 || N%blockR != 0 || K%blockC != 0 {
+		return nil, fmt.Errorf("ops.MatMulF8W: weight (%d, %d) not a multiple of block (%d, %d)", N, K, blockR, blockC)
+	}
+	if scale.DType() != dtype.F32 || scale.Rank() != 2 || scale.Dim(0) != N/blockR || scale.Dim(1) != K/blockC {
+		return nil, fmt.Errorf("ops.MatMulF8W: scale %v %v, want F32 (%d, %d)", scale.DType(), scale.Shape(), N/blockR, K/blockC)
+	}
+	if x.DType() != dtype.F32 && x.DType() != dtype.BF16 {
+		return nil, fmt.Errorf("ops.MatMulF8W: activations %v, want F32 or BF16", x.DType())
+	}
+	if !x.Device().SameAs(w.Device()) || !x.Device().SameAs(scale.Device()) {
+		return nil, fmt.Errorf("ops.MatMulF8W: x on %v, w on %v, scale on %v", x.Device(), w.Device(), scale.Device())
+	}
+	run := func(k registry.Kernel) (*tensor.Tensor, error) {
+		xc, err := x.Contiguous()
+		if err != nil {
+			return nil, err
+		}
+		wc, err := w.Contiguous()
+		if err != nil {
+			return nil, err
+		}
+		sc, err := scale.Contiguous()
+		if err != nil {
+			return nil, err
+		}
+		out, err := tensor.Zeros(x.DType(), []int{M, N}, x.Device())
+		if err != nil {
+			return nil, err
+		}
+		if err := k(&registry.Context{Inputs: []*tensor.Tensor{xc, wc, sc}, Output: out,
+			Attrs: map[string]any{"block_r": blockR, "block_c": blockC}}); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	if M <= fp8GEMVMaxM && K%16 == 0 && blockC%16 == 0 {
 		if k, err := registry.Lookup(registry.Key{Op: "fp8_block_gemv", Dev: x.Device().Kind(), DType: x.DType()}); err == nil {
-			xc, err := x.Contiguous()
-			if err != nil {
-				return nil, err
-			}
-			wc, err := w.Contiguous()
-			if err != nil {
-				return nil, err
-			}
-			sc, err := scale.Contiguous()
-			if err != nil {
-				return nil, err
-			}
-			out, err := tensor.Zeros(x.DType(), []int{M, N}, x.Device())
-			if err != nil {
-				return nil, err
-			}
-			if err := k(&registry.Context{Inputs: []*tensor.Tensor{xc, wc, sc}, Output: out,
-				Attrs: map[string]any{"block_r": blockR, "block_c": blockC}}); err != nil {
-				return nil, err
-			}
-			return out, nil
+			return run(k)
+		}
+	}
+	if x.DType() == dtype.F32 {
+		if k, err := registry.Lookup(registry.Key{Op: "matmul_w8", Dev: x.Device().Kind(), DType: dtype.F8E4M3}); err == nil {
+			return run(k)
 		}
 	}
 	xc, err := x.Contiguous()
 	if err != nil {
 		return nil, err
 	}
-	if k := fusedDequantKernel(w, blockC, x.DType()); k != nil && N%blockR == 0 && K%blockC == 0 {
+	dt := x.DType()
+	if mixed16 && device.IsCUDA(x.Device()) {
+		dt = dtype.BF16
+	}
+	gemm := func(dq *tensor.Tensor) (*tensor.Tensor, error) {
+		wT, err := dq.Transpose(0, 1)
+		if err != nil {
+			return nil, err
+		}
+		if dt == dtype.BF16 || dt == dtype.F16 {
+			return MatMulMixed(xc, wT)
+		}
+		return MatMul(xc, wT)
+	}
+	if k := fusedDequantKernel(w, blockC, dt); k != nil {
 		// Expand into the shared scratch buffer, then GEMM (see fp8Scratch).
 		fp8ScratchMu.Lock()
 		defer fp8ScratchMu.Unlock()
-		dq, err := fp8ScratchView(w, x.DType())
+		dq, err := fp8ScratchView(w, dt)
 		if err != nil {
 			return nil, err
 		}
 		if err := dequantizeF8BlockInto(k, w, scale, blockR, blockC, dq); err != nil {
 			return nil, err
 		}
-		wT, err := dq.Transpose(0, 1)
-		if err != nil {
-			return nil, err
-		}
-		if x.DType() == dtype.BF16 || x.DType() == dtype.F16 {
-			return MatMulMixed(xc, wT)
-		}
-		return MatMul(xc, wT)
+		return gemm(dq)
 	}
-	dq, err := DequantizeF8Block(w, scale, blockR, blockC, x.DType())
+	dq, err := DequantizeF8Block(w, scale, blockR, blockC, dt)
 	if err != nil {
 		return nil, err
 	}
-	wT, err := dq.Transpose(0, 1)
-	if err != nil {
-		return nil, err
-	}
-	if x.DType() == dtype.BF16 || x.DType() == dtype.F16 {
-		return MatMulMixed(xc, wT)
-	}
-	return MatMul(xc, wT)
+	return gemm(dq)
 }
