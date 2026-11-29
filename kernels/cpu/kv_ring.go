@@ -6,6 +6,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/registry"
+	"light/internal/simd"
 )
 
 func init() {
@@ -55,11 +56,7 @@ func attnDecodeCPU(ctx *registry.Context) error {
 				p[j] = dot * scale
 				m = max(m, p[j])
 			}
-			var l float32
-			for j := range p {
-				p[j] = float32(math.Exp(float64(p[j] - m)))
-				l += p[j]
-			}
+			l := simd.ExpSum(p, p, m)
 			o := os[(b*H+h)*D:][:D]
 			for j, pj := range p {
 				w := pj / l

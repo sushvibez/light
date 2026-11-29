@@ -6,6 +6,7 @@ import (
 	"light/dtype"
 	"light/internal/parallel"
 	"light/internal/registry"
+	"light/internal/simd"
 )
 
 // softmaxKernel implements numerically-stable softmax along a single axis:
@@ -88,10 +89,26 @@ func softmaxKernel[T numericFloat](ctx *registry.Context) error {
 				}
 			}
 			var sum T
-			for k := range axLen {
-				e := T(math.Exp(float64(aS[aRowOff+k*axStride] - maxVal)))
-				outS[outRowOff+k*oStep] = e
-				sum += e
+			if a32, ok := any(aS).([]float32); ok {
+				// F32: simd's vector exp (a few ulp of math.Exp), the
+				// contiguous row in one pass with its sum.
+				o32 := any(outS).([]float32)
+				m := float32(maxVal)
+				if axStride == 1 && oStep == 1 {
+					sum = T(simd.ExpSum(o32[outRowOff:outRowOff+axLen], a32[aRowOff:aRowOff+axLen], m))
+				} else {
+					for k := range axLen {
+						e := simd.Exp1(a32[aRowOff+k*axStride] - m)
+						o32[outRowOff+k*oStep] = e
+						sum += T(e)
+					}
+				}
+			} else {
+				for k := range axLen {
+					e := T(math.Exp(float64(aS[aRowOff+k*axStride] - maxVal)))
+					outS[outRowOff+k*oStep] = e
+					sum += e
+				}
 			}
 			for k := range axLen {
 				outS[outRowOff+k*oStep] /= sum

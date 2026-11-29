@@ -40,3 +40,26 @@ var hasF16C = func() bool {
 	_, _, c1, _ := cpuid(1, 0)
 	return c1&(1<<29) != 0
 }()
+
+// Vector transcendentals (vmath_amd64.s); n a multiple of 8.
+
+//go:noescape
+func expAVX2(dst, src *float32, n int)
+
+//go:noescape
+func expSumAVX2(dst, src *float32, n int, sub float32) float32
+
+//go:noescape
+func sigmoidAVX2(dst, src *float32, n int)
+
+//go:noescape
+func siluAVX2(dst, src *float32, n int)
+
+//go:noescape
+func erfAVX2(dst, src *float32, n int)
+
+//go:noescape
+func geluErfAVX2(dst, src *float32, n int)
+
+//go:noescape
+func geluTanhAVX2(dst, src *float32, n int)

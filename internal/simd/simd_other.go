@@ -11,3 +11,11 @@ func axpyAVX2(alpha float32, x, y *float32, n int) { panic("unreachable") }
 func dot4x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32) {
 	panic("unreachable")
 }
+
+func expAVX2(dst, src *float32, n int)                         { panic("unreachable") }
+func expSumAVX2(dst, src *float32, n int, sub float32) float32 { panic("unreachable") }
+func sigmoidAVX2(dst, src *float32, n int)                     { panic("unreachable") }
+func siluAVX2(dst, src *float32, n int)                        { panic("unreachable") }
+func erfAVX2(dst, src *float32, n int)                         { panic("unreachable") }
+func geluErfAVX2(dst, src *float32, n int)                     { panic("unreachable") }
+func geluTanhAVX2(dst, src *float32, n int)                    { panic("unreachable") }
