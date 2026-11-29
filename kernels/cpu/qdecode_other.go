@@ -14,6 +14,7 @@ func q6KBlockAVX2(ql *byte, qh *byte, sc *float32, dst *float32)    { panic("unr
 func bf16RowAVX2(src *uint16, dst *float32, n int)                  { panic("unreachable") }
 func f16RowF16C(src *uint16, dst *float32, n int)                   { panic("unreachable") }
 func f32RowF16C(src *float32, dst *uint16, n int)                   { panic("unreachable") }
+func f8RowF16C(src *byte, dst *float32, n int, scale float32)       { panic("unreachable") }
 func int4RowAVX2(codes *uint32, s *float32, z *float32, dst *float32, groups, wpg int) {
 	panic("unreachable")
 }

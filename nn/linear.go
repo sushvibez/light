@@ -28,10 +28,12 @@ type Linear struct {
 	// WScale de-quantises an F8E4M3 weight: W ≈ codes · WScale (0 means 1).
 	// Loaders set it from `weight_scale` / `weight_scale_inv` tensors.
 	WScale float32
-	// F8WeightOnly makes an F8E4M3 weight a storage format only: Forward
-	// widens it (to BF16 when Mixed16 on CUDA, else F32) and runs the
-	// regular GEMM, as ComfyUI does with the community FP8 checkpoints,
-	// instead of quantising the activations for the FP8 GEMM.
+	// F8WeightOnly makes an F8E4M3 weight (times WScale) a storage format
+	// only: Forward widens it inside the matmul (ops.MatMulF8PerTensor: on
+	// CPU / WebGPU row by row, on CUDA into a reused BF16 (Mixed16) or F32
+	// scratch before the GEMM, a fused GEMV for decode), as ComfyUI does
+	// with the community FP8 checkpoints, instead of quantising the
+	// activations for the FP8 GEMM.
 	F8WeightOnly bool
 	// WBlockScale switches an F8E4M3 weight to block scaling (the "fp8"
 	// fine-grained format of Qwen3.5 / DeepSeek-V3 FP8 checkpoints):
@@ -221,28 +223,17 @@ func (l *Linear) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, fmt.Errorf("nn.Linear: quantized weight (%v) needs F32 activations, got %v", l.W.DType(), x.DType())
 	}
 	fp8 := l.W.DType() == dtype.F8E4M3
-	if fp8 && l.F8WeightOnly && l.WBlockScale == nil {
-		wdt := dtype.F32
-		if l.Mixed16 && device.IsCUDA(l.W.Device()) {
-			wdt = dtype.BF16
-		}
-		w, err := ops.Cast(l.W, wdt)
-		if err != nil {
-			return nil, err
-		}
-		wide := *l
-		wide.W, wide.F8WeightOnly, wide.LoRA = w, false, nil
-		return wide.forward(x)
-	}
 	if fp8 && x.DType() != dtype.F32 && x.DType() != dtype.BF16 && x.DType() != dtype.F16 {
 		return nil, fmt.Errorf("nn.Linear: F8E4M3 weight needs F32/BF16/F16 activations, got %v", x.DType())
 	}
 	w := l.W
-	blockFP8 := fp8 && l.WBlockScale != nil
+	// Weight-only (per-tensor WScale) and block-scaled FP8 widen the codes
+	// inside the matmul (ops.MatMulF8W), never the whole weight per call.
+	blockFP8 := fp8 && (l.WBlockScale != nil || l.F8WeightOnly)
 	if blockFP8 {
-		fp8 = false // handled by ops.MatMulF8Block below
+		fp8 = false // handled by ops.MatMulF8W below
 		if x.DType() == dtype.F16 {
-			return nil, fmt.Errorf("nn.Linear: block-scaled FP8 needs F32 or BF16 activations, got F16")
+			return nil, fmt.Errorf("nn.Linear: weight-only / block-scaled FP8 needs F32 or BF16 activations, got F16")
 		}
 	}
 	// 16-bit weight storage (WebGPU W16A32): F32 activations against a
@@ -271,9 +262,15 @@ func (l *Linear) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	var err error
 	biasDone := false
 	if blockFP8 {
-		// Block-scaled FP8 (inference only): fused GEMV for a few rows,
-		// dequantize + GEMM otherwise.
-		y, err = ops.MatMulF8Block(flat, l.W, l.WBlockScale, l.WBlock[0], l.WBlock[1])
+		// Inference only: a fused GEMV for a few rows on CUDA, the codes
+		// widened inside the matmul on CPU / WebGPU, a reused dequantize
+		// scratch + GEMM otherwise (BF16 when Mixed16 on CUDA).
+		mixed := l.Mixed16 && device.IsCUDA(flat.Device())
+		if l.WBlockScale != nil {
+			y, err = ops.MatMulF8W(flat, l.W, l.WBlockScale, l.WBlock[0], l.WBlock[1], mixed)
+		} else {
+			y, err = ops.MatMulF8PerTensor(flat, l.W, l.WScale, mixed)
+		}
 	} else if w16 {
 		flatC, err2 := flat.Contiguous()
 		if err2 != nil {
