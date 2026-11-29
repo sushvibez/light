@@ -13,12 +13,15 @@
 package safetensors
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"math"
+	"slices"
 	"strings"
 
 	"light/device"
@@ -198,57 +201,94 @@ func LoadTensor(r io.ReaderAt, name string, dev device.Device) (*tensor.Tensor, 
 	return readEntry(r, name, info, dataStart, dev)
 }
 
-// Write serialises a map of tensors to the safetensors format. Tensor data is
-// concatenated in name-sorted order to produce a deterministic layout, which
-// matches how HuggingFace's Python implementation writes files.
+// Write serialises a map of tensors to the safetensors format, laid out as
+// WriteStream lays it out (deterministic, every tensor aligned for
+// zero-copy mapping).
 //
 // Only CPU tensors are supported; callers should `t.To(device.CPU())` first.
 func Write(w io.Writer, tensors map[string]*tensor.Tensor, metadata map[string]string) error {
-	// Pre-validate: all tensors must be CPU and contiguous, of a dtype the
-	// format can name, and not use the reserved metadata key.
-	names := make([]string, 0, len(tensors))
+	// Pre-validate: all tensors must be CPU and contiguous.
+	entries := make([]Entry, 0, len(tensors))
 	for n, t := range tensors {
-		if n == "__metadata__" {
-			return fmt.Errorf("safetensors.Write: tensor name %q is reserved", n)
-		}
-		if dtypeString(t.DType()) == "UNKNOWN" {
-			return fmt.Errorf("safetensors.Write: tensor %q: dtype %v has no safetensors encoding", n, t.DType())
-		}
 		if t.Device().Kind() != device.KindCPU {
 			return fmt.Errorf("safetensors.Write: tensor %q not on CPU", n)
 		}
 		if !t.IsContiguous() || t.Offset() != 0 {
 			return fmt.Errorf("safetensors.Write: tensor %q not contiguous", n)
 		}
-		names = append(names, n)
+		entries = append(entries, Entry{Name: n, DType: t.DType(), Shape: t.Shape().Dims(),
+			Data: func() (*tensor.Tensor, error) { return t, nil }})
 	}
-	// Sort for determinism.
-	sortStrings(names)
+	return WriteStream(w, entries, metadata)
+}
 
-	// Build header.
-	type entry struct {
+// Entry is one tensor for WriteStream: its name, dtype and shape go into
+// the header up front; Data produces the tensor (contiguous, on the CPU, of
+// that dtype and shape) only when the writer reaches it, so a converter can
+// stream a checkpoint larger than memory one tensor at a time.
+type Entry struct {
+	Name  string
+	DType dtype.DType
+	Shape []int
+	Data  func() (*tensor.Tensor, error)
+}
+
+// WriteStream writes entries in the layout Hugging Face's Python
+// implementation uses: tensors ordered by element size (largest first),
+// then name, and the JSON header padded with spaces to a multiple of 8
+// bytes. Every tensor then starts at a multiple of its element size from
+// the file's start, so LoadFiles maps all of them in place (no copy).
+func WriteStream(w io.Writer, entries []Entry, metadata map[string]string) error {
+	entries = slices.Clone(entries)
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.Name == "__metadata__" {
+			return fmt.Errorf("safetensors.Write: tensor name %q is reserved", e.Name)
+		}
+		if seen[e.Name] {
+			return fmt.Errorf("safetensors.Write: tensor %q listed twice", e.Name)
+		}
+		seen[e.Name] = true
+		if dtypeString(e.DType) == "UNKNOWN" {
+			return fmt.Errorf("safetensors.Write: tensor %q: dtype %v has no safetensors encoding", e.Name, e.DType)
+		}
+	}
+	slices.SortFunc(entries, func(a, b Entry) int {
+		if c := cmp.Compare(b.DType.Size(), a.DType.Size()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	type info struct {
 		DType       string `json:"dtype"`
 		Shape       []int  `json:"shape"`
 		DataOffsets [2]int `json:"data_offsets"`
 	}
-	header := make(map[string]any, len(tensors)+1)
+	header := make(map[string]any, len(entries)+1)
 	if len(metadata) > 0 {
 		header["__metadata__"] = metadata
 	}
+	sizes := make([]int, len(entries))
 	offset := 0
-	for _, n := range names {
-		t := tensors[n]
-		size := t.DType().ByteSize(t.NumElements())
-		header[n] = entry{
-			DType:       dtypeString(t.DType()),
-			Shape:       t.Shape().Dims(),
-			DataOffsets: [2]int{offset, offset + size},
+	for i, e := range entries {
+		n := 1
+		for _, d := range e.Shape {
+			n *= d
 		}
-		offset += size
+		sizes[i] = e.DType.ByteSize(n)
+		shape := e.Shape
+		if shape == nil {
+			shape = []int{}
+		}
+		header[e.Name] = info{DType: dtypeString(e.DType), Shape: shape, DataOffsets: [2]int{offset, offset + sizes[i]}}
+		offset += sizes[i]
 	}
 	headerJSON, err := json.Marshal(header)
 	if err != nil {
 		return err
+	}
+	if pad := (8 - (len(headerJSON) % 8)) % 8; pad > 0 {
+		headerJSON = append(headerJSON, bytes.Repeat([]byte{' '}, pad)...)
 	}
 	// Write: [8-byte length][header JSON][tensor data]
 	var lenBuf [8]byte
@@ -259,13 +299,21 @@ func Write(w io.Writer, tensors map[string]*tensor.Tensor, metadata map[string]s
 	if _, err := w.Write(headerJSON); err != nil {
 		return err
 	}
-	for _, n := range names {
+	for i, e := range entries {
+		t, err := e.Data()
+		if err != nil {
+			return fmt.Errorf("safetensors.Write: tensor %q: %w", e.Name, err)
+		}
+		if t.Device().Kind() != device.KindCPU || !t.IsContiguous() || t.Offset() != 0 {
+			return fmt.Errorf("safetensors.Write: tensor %q not contiguous on the CPU", e.Name)
+		}
+		if t.DType() != e.DType || !slices.Equal(t.Shape().Dims(), e.Shape) {
+			return fmt.Errorf("safetensors.Write: tensor %q is %v %v, header says %v %v", e.Name, t.DType(), t.Shape(), e.DType, e.Shape)
+		}
 		// Exactly the logical bytes: a prefix view (offset 0, contiguous)
 		// can sit on a larger backing allocation whose tail must not leak
 		// into the file and shift every later tensor off its offsets.
-		t := tensors[n]
-		size := t.DType().ByteSize(t.NumElements())
-		if _, err := w.Write(t.Storage().CPUBytes()[:size]); err != nil {
+		if _, err := w.Write(t.Storage().CPUBytes()[:sizes[i]]); err != nil {
 			return err
 		}
 	}
@@ -341,14 +389,4 @@ func dtypeString(dt dtype.DType) string {
 		return "U64"
 	}
 	return "UNKNOWN"
-}
-
-// sortStrings is a local sort to avoid an extra import in the hot path.
-func sortStrings(s []string) {
-	// Insertion sort — fine for typical safetensors size (100s of names).
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j-1] > s[j]; j-- {
-			s[j-1], s[j] = s[j], s[j-1]
-		}
-	}
 }
