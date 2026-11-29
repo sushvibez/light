@@ -26,10 +26,11 @@ type Runtime struct {
 	emb     *Embedder
 	speech  *Speech
 	loading bool
-	lease   *Lease // the request holding the chat model, if any
+	pending *pendingLoad // the chat-model load in progress, if any
+	lease   *Lease       // the request holding the chat model, if any
 
-	// Test seams: nil means Load and (*Model).Generate.
-	loadFn func(Spec) (*Model, error)
+	// Test seams: nil means LoadContext and (*Model).Generate.
+	loadFn func(context.Context, Spec) (*Model, error)
 	genFn  func(m *Model, ctx context.Context, msgs []Message, opts GenOpts, onToken func(string)) (string, Stats, error)
 }
 
@@ -73,19 +74,80 @@ func (r *Runtime) busyLocked() bool {
 // Load replaces the current model with spec. The previous model is released
 // first so its device memory is free before the new weights land.
 func (r *Runtime) Load(spec Spec) (*Model, error) {
-	m, _, err := r.load(spec, false)
+	return r.LoadContext(context.Background(), spec)
+}
+
+// LoadContext is Load with a context; see LoadAndAcquireContext for what
+// canceling it does.
+func (r *Runtime) LoadContext(ctx context.Context, spec Spec) (*Model, error) {
+	m, _, err := r.load(ctx, spec, false)
 	return m, err
 }
 
 // LoadAndAcquire is Load that also leases the new model before any other
 // request can see it. The caller must Release the lease.
 func (r *Runtime) LoadAndAcquire(spec Spec) (*Lease, error) {
-	_, l, err := r.load(spec, true)
+	return r.LoadAndAcquireContext(context.Background(), spec)
+}
+
+// LoadAndAcquireContext is LoadAndAcquire for a request whose context may
+// end (a client that disconnects).
+//
+// The load runs on its own goroutine; callers wait for it. A second
+// LoadAndAcquireContext of the same spec while it runs joins it as another
+// waiter instead of failing with ErrBusy. A waiter whose ctx ends returns
+// ctx's error at once; the load itself is canceled only when no waiter
+// remains, so one client leaving never fails another's load. When the
+// load finishes, the first waiter to return gets the lease and any others
+// get ErrBusy (the model is loaded but held, as for Acquire).
+//
+// Canceling the load aborts its Hub downloads (see LoadContext) and stops
+// it before the weights are read; a load already reading weights runs to
+// completion in the background, and its model is installed (unleased)
+// for the next request. Until then the runtime reports Loading and other
+// loads and leases fail with ErrBusy.
+func (r *Runtime) LoadAndAcquireContext(ctx context.Context, spec Spec) (*Lease, error) {
+	_, l, err := r.load(ctx, spec, true)
 	return l, err
 }
 
-func (r *Runtime) load(spec Spec, lease bool) (*Model, *Lease, error) {
+// pendingLoad is a chat-model load in progress; its fields are guarded by
+// Runtime.mu (ctx and cancel are fixed).
+type pendingLoad struct {
+	spec    Spec
+	lease   bool // its waiters want a lease on the result
+	ctx     context.Context
+	cancel  context.CancelFunc
+	waiters int           // callers still waiting
+	done    chan struct{} // closed once m, err and l are set
+	m       *Model
+	err     error
+	l       *Lease // the lease kept for the first waiter to claim it
+}
+
+func (p *pendingLoad) finished() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Runtime) load(ctx context.Context, spec Spec, lease bool) (*Model, *Lease, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err // the current model stays
+	}
 	r.mu.Lock()
+	if p := r.pending; p != nil {
+		if !lease || !p.lease || p.spec != spec || p.ctx.Err() != nil {
+			r.mu.Unlock()
+			return nil, nil, fmt.Errorf("%w: a load is already in progress", ErrBusy)
+		}
+		p.waiters++
+		r.mu.Unlock()
+		return r.wait(ctx, p)
+	}
 	if r.loading {
 		r.mu.Unlock()
 		return nil, nil, fmt.Errorf("%w: a load is already in progress", ErrBusy)
@@ -94,31 +156,86 @@ func (r *Runtime) load(spec Spec, lease bool) (*Model, *Lease, error) {
 		r.mu.Unlock()
 		return nil, nil, ErrBusy
 	}
+	lctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	p := &pendingLoad{spec: spec, lease: lease, ctx: lctx, cancel: cancel, waiters: 1, done: make(chan struct{})}
+	r.pending = p
 	r.loading = true
 	r.model = nil
 	r.speech = nil // Moshi fills the card; the two never coexist
 	r.mu.Unlock()
-	runtime.GC()
-	storage.DrainCUDAPool()
+	go r.runLoad(p)
+	return r.wait(ctx, p)
+}
 
-	load := r.loadFn
-	if load == nil {
-		load = Load
+// runLoad performs p and publishes its result.
+func (r *Runtime) runLoad(p *pendingLoad) {
+	var m *Model
+	err := func() (err error) {
+		defer func() { // a loader panic must not take the server down
+			if v := recover(); v != nil {
+				err = fmt.Errorf("engine: load %s panicked: %v", p.spec.ID, v)
+			}
+		}()
+		runtime.GC()
+		storage.DrainCUDAPool()
+		load := r.loadFn
+		if load == nil {
+			load = LoadContext
+		}
+		m, err = load(p.ctx, p.spec)
+		return err
+	}()
+	r.mu.Lock()
+	r.loading = false
+	r.pending = nil
+	if err == nil {
+		r.model = m
+		if p.lease && p.waiters > 0 {
+			p.l = &Lease{rt: r, m: m}
+			r.lease = p.l
+		}
 	}
-	m, err := load(spec)
+	p.m, p.err = m, err
+	close(p.done)
+	r.mu.Unlock()
+	p.cancel()
+}
+
+// wait blocks until p finishes or ctx ends; see LoadAndAcquireContext.
+func (r *Runtime) wait(ctx context.Context, p *pendingLoad) (*Model, *Lease, error) {
+	select {
+	case <-p.done:
+	case <-ctx.Done():
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.loading = false
-	if err != nil {
+	p.waiters--
+	if !p.finished() {
+		if p.waiters == 0 {
+			p.cancel() // nobody is left to want the model
+		}
+		return nil, nil, ctx.Err()
+	}
+	if p.err != nil {
+		return nil, nil, p.err
+	}
+	if !p.lease {
+		return p.m, nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		if p.waiters == 0 && p.l != nil { // the last waiter left: free the model
+			if r.lease == p.l {
+				r.lease = nil
+			}
+			p.l = nil
+		}
 		return nil, nil, err
 	}
-	r.model = m
-	var l *Lease
-	if lease {
-		l = &Lease{rt: r, m: m}
-		r.lease = l
+	if l := p.l; l != nil {
+		p.l = nil
+		return p.m, l, nil
 	}
-	return m, l, nil
+	return nil, nil, fmt.Errorf("%w: the model was loaded for another request", ErrBusy)
 }
 
 // Unload drops the model and frees its memory.

@@ -21,7 +21,7 @@ import (
 func fakeRuntime(started chan<- string) *Runtime {
 	rt := NewRuntime()
 	rt.model = &Model{Spec: Spec{ID: "a"}}
-	rt.loadFn = func(s Spec) (*Model, error) { return &Model{Spec: s}, nil }
+	rt.loadFn = func(_ context.Context, s Spec) (*Model, error) { return &Model{Spec: s}, nil }
 	rt.genFn = func(m *Model, ctx context.Context, _ []Message, _ GenOpts, _ func(string)) (string, Stats, error) {
 		if started == nil {
 			return "reply from " + m.Spec.ID, Stats{Stop: "eos"}, nil
@@ -103,7 +103,7 @@ func TestRuntimeLeasePinsModel(t *testing.T) {
 	// A load holds off every lease until the new model is in place, and
 	// LoadAndAcquire hands its caller the new model before anyone else.
 	loadStarted, finishLoad := make(chan struct{}), make(chan struct{})
-	rt.loadFn = func(s Spec) (*Model, error) {
+	rt.loadFn = func(_ context.Context, s Spec) (*Model, error) {
 		close(loadStarted)
 		<-finishLoad
 		return &Model{Spec: s}, nil
