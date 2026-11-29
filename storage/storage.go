@@ -164,7 +164,15 @@ func (s *Storage) Release() {
 // not a method on *Storage.
 //
 // Typical use: constructors of Tensor and its views.
+//
+// A storage without a release callback (plain Go memory) is not tracked:
+// the cleanup's argument would keep its bytes alive until the cleanup ran,
+// one collection after obj died, so a model's freed activations and
+// weights would survive a runtime.GC.
 func Track[T any](s *Storage, obj *T) {
+	if s.release == nil {
+		return
+	}
 	s.Acquire()
 	runtime.AddCleanup(obj, storageReleaseCleanup, s)
 }

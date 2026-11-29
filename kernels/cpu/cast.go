@@ -171,6 +171,21 @@ func castFloatFast(from, to dtype.DType, in, out []byte, n int) bool {
 				o[i] = dtype.Half(a[i]).ToF32()
 			}
 		}
+	case from == dtype.BF16 && to == dtype.F16:
+		// Through F32 (exact for BF16), as the generic path rounds it.
+		a, o := asSliceBytes[uint16](in)[:n], asSliceBytes[uint16](out)[:n]
+		fn = func(lo, hi int) {
+			for i := lo; i < hi; i++ {
+				o[i] = uint16(dtype.HalfFromF32(dtype.BFloat16(a[i]).ToF32()))
+			}
+		}
+	case from == dtype.F16 && to == dtype.BF16:
+		a, o := asSliceBytes[uint16](in)[:n], asSliceBytes[uint16](out)[:n]
+		fn = func(lo, hi int) {
+			for i := lo; i < hi; i++ {
+				o[i] = uint16(dtype.BF16FromF32(dtype.Half(a[i]).ToF32()))
+			}
+		}
 	default:
 		return false
 	}
