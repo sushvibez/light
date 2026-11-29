@@ -1,0 +1,9 @@
+{
+  "torch": "2.15.0+cpu",
+  "seed": 42,
+  "upstream": "Carol-lyh/Jeveration (pass its checkout to scripts/verify/ref_jeveration.py)",
+  "head": "upstream jeveration/heads.py ImageHead (width 12, depth 2, heads 3); unmodified forward",
+  "decoder": "upstream jeveration/third_party/tatitok/modeling/modules/blocks.py TATiTokDecoder.forward + ResidualAttentionBlock (width 8, 2 layers, 2 heads, grid 2, patch 2)",
+  "backbone": "upstream jeveration/backbone.py backbone_forward on models/testdata/qwen35/tiny",
+  "pretrained": false
+}

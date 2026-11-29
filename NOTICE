@@ -70,3 +70,12 @@ tests and carry no trained weights.
 
 Model weights are never stored in this repository: tests download them
 from the Hugging Face Hub under each model's own license.
+
+Jeveration / TA-TiTok
+-------------------
+The Jeveration architecture in models/jeveration*.go and
+diffusion/jeveration.go is adapted from Carol-lyh/Jeveration
+(https://github.com/Carol-lyh/Jeveration), Apache License 2.0.
+The TA-TiTok decoder layout follows the upstream vendored blocks, copyright
+(2024) Bytedance Ltd. and/or its affiliates, Apache License 2.0.
+Small random-weight reference fixtures contain no pretrained model weights.
