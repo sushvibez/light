@@ -141,11 +141,35 @@ func TestExpertStreamQ4MatchesResident(t *testing.T) {
 	full := &SparseMoE{Gate: gate, TopK: K, NormTopK: true, GateUpQ4: gu, DownQ4: dn}
 	load := func(e int) (quant.Int4, quant.Int4, error) { return gu[e], dn[e], nil }
 	xs := [][]float32{rnd(11*H, 1), rnd(H, 1), rnd(H, 1), rnd(H, 1), rnd(H, 1), rnd(3*H, 1)}
+	// loadInto writes expert e into the buffers it is handed, as
+	// quant.ExpertInt4 does (a recycled slot's, or new ones).
+	allocs := 0
+	loadInto := func(e int, g, d *quant.Int4) error {
+		for _, p := range []struct{ dst, src *quant.Int4 }{{g, &gu[e]}, {d, &dn[e]}} {
+			if p.dst.Codes == nil {
+				allocs++
+				c, _ := tensor.Zeros(dtype.U32, p.src.Codes.Shape().Dims(), cpu)
+				sc, _ := tensor.Zeros(dtype.F32, p.src.Scales.Shape().Dims(), cpu)
+				z, _ := tensor.Zeros(dtype.F32, p.src.Zeros.Shape().Dims(), cpu)
+				*p.dst = quant.Int4{Codes: c, Scales: sc, Zeros: z, Group: G}
+			}
+			for _, cp := range [][2]*tensor.Tensor{{p.dst.Codes, p.src.Codes}, {p.dst.Scales, p.src.Scales}, {p.dst.Zeros, p.src.Zeros}} {
+				if err := cp[0].CopyFrom(cp[1]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	for _, c := range []struct {
-		slots    int
-		prefetch bool
-	}{{E, false}, {3, false}, {3, true}} {
+		slots          int
+		prefetch, into bool
+	}{{E, false, false}, {3, false, false}, {3, true, false}, {E, false, true}, {3, false, true}, {3, true, true}} {
 		st, err := NewExpertStreamQ4(c.slots, cpu, load)
+		if c.into {
+			allocs = 0
+			st, err = NewExpertStreamQ4Into(c.slots, cpu, loadInto)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,8 +202,12 @@ func TestExpertStreamQ4MatchesResident(t *testing.T) {
 				t.Fatalf("slots hold %d B, %d B an expert", b, perExpert)
 			}
 		}
-		t.Logf("%d slots, prefetch %v: max diff %.3g, %d loads, %d hits, %d prefetched (%d used), %d B in slots",
-			c.slots, c.prefetch, md, st.Loads, st.Hits, st.Prefetched, st.PrefetchUsed, st.SlotBytes())
+		t.Logf("%d slots, prefetch %v, into %v: max diff %.3g, %d loads, %d hits, %d prefetched (%d used), %d B in slots, %d buffers allocated",
+			c.slots, c.prefetch, c.into, md, st.Loads, st.Hits, st.Prefetched, st.PrefetchUsed, st.SlotBytes(), allocs)
+		// Into: evicted slots are recycled for later loads.
+		if c.into && c.slots < E && int64(allocs) >= 2*st.Loads {
+			t.Errorf("%d buffers allocated for %d loads: none recycled", allocs, st.Loads)
+		}
 		tol := 1e-5
 		if c.slots == E {
 			tol = 0

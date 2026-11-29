@@ -158,7 +158,7 @@ func runEdge0Real(t *testing.T, model string, ids, tokens []int64, want []float3
 	}
 	if s := b.MoE.Stream; s != nil {
 		stream = fmt.Sprintf(", expert loads %d, hits %d, prefetched %d (used %d), 4-bit slots %v, slot buffers %.2f GB",
-			loads, hits, pf, pfUsed, s.LoadQ4 != nil, float64(slotBytes)/(1<<30))
+			loads, hits, pf, pfUsed, s.Q4(), float64(slotBytes)/(1<<30))
 	}
 	t.Logf("greedy agreement %d/%d; decode rows max |Δlogit| top-5 %.3g, vocab %.3g; %.2f tok/s%s; %s",
 		agree, len(tokens), worstTop5, worst, tps, stream, edge0Mem())

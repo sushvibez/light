@@ -176,7 +176,7 @@ func TestEdge0TinyStreamedQ4MatchesResident(t *testing.T) {
 		var loads, hits, pf, pfUsed, bytes int64
 		for _, b := range m.Blocks {
 			s := b.MoE.Stream
-			if s == nil || s.LoadQ4 == nil {
+			if s == nil || !s.Q4() {
 				t.Fatalf("layer experts not streamed 4-bit")
 			}
 			loads, hits, pf, pfUsed, bytes = loads+s.Loads, hits+s.Hits, pf+s.Prefetched, pfUsed+s.PrefetchUsed, bytes+s.SlotBytes()
