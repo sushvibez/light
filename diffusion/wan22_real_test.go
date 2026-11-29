@@ -113,6 +113,7 @@ func TestWan22RealMatchesDiffusers(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("transformer (BF16 %v) loaded in %v", s16, time.Since(t0))
+		releaseMemory() // the load's cached blocks: cuBLAS needs the room beside 18.6 GiB of F32 weights
 		for _, c := range []struct {
 			name string
 			ts   []float32
