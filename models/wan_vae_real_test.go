@@ -159,6 +159,7 @@ func TestWanVAEDecodeBench(t *testing.T) {
 		runtime.ReadMemStats(&ms)
 		return ms.NumGC
 	}
+	prof := os.Getenv("LIGHT_PROFILE_GPU") != ""
 	for _, name := range []string{"wan21", "wan22"} {
 		t.Run(name, func(t *testing.T) {
 			v, err := LoadWanVAE(filepath.Join(dir, name), dev)
@@ -188,6 +189,7 @@ func TestWanVAEDecodeBench(t *testing.T) {
 					p0, c0, g0 := storage.CUDAPoolStats(), cudart.ReadCounters(), gcs()
 					t0 := time.Now()
 					var chunks []string
+					var traceAt time.Time
 					pc, cc, gc, tc := p0, c0, g0, t0
 					if err := v.DecodeStream(z, 1, func(o *tensor.Tensor) error {
 						if err := cudart.DeviceSynchronize(); err != nil {
@@ -198,6 +200,23 @@ func TestWanVAEDecodeBench(t *testing.T) {
 							now.Sub(tc).Seconds()*1e3, c.Mallocs-cc.Mallocs, c.Frees-cc.Frees, p.Evictions-pc.Evictions,
 							p.ForcedGCs-pc.ForcedGCs, g-gc))
 						pc, cc, gc, tc = p, c, g, now
+						// LIGHT_PROFILE_GPU: the kernels of the third chunk of the second run.
+						if prof && rep == 1 && len(chunks) == 3 {
+							tr, err := cudart.StopGPUTrace()
+							if err != nil {
+								return err
+							}
+							var sum float64
+							for _, k := range tr {
+								sum += k.Micros
+							}
+							t.Logf("gpu trace, chunk 3: %.0f ms of kernels in %.0f ms:\n%s", sum/1e3, now.Sub(traceAt).Seconds()*1e3, cudart.GPUTraceTop(tr, 25))
+						}
+						if prof && rep == 1 && len(chunks) == 2 {
+							_ = cudart.DeviceSynchronize()
+							traceAt, tc = time.Now(), time.Now()
+							cudart.StartGPUTrace()
+						}
 						return nil
 					}); err != nil {
 						t.Fatal(err)
