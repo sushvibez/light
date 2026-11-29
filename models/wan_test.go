@@ -36,6 +36,9 @@ func TestWanTransformerTinyMatchesDiffusers(t *testing.T) {
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)
 	}
+	if g, err := device.CUDA(0); err == nil {
+		devs = append(devs, g)
+	}
 	run := func(t *testing.T, dev device.Device, storage16 bool) float64 {
 		var m *WanTransformer
 		load := func() (err error) {

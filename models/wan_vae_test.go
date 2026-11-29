@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/dtype"
 	"light/ops"
 	"light/safetensors"
 	"light/tensor"
@@ -41,6 +42,9 @@ func wanMaxDiff(t *testing.T, got, want *tensor.Tensor) float64 {
 func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)
 	}
 	for _, name := range []string{"wan21", "wan22"} {
@@ -155,6 +159,36 @@ func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 				}
 				if md = wanMaxDiff(t, back, ref["latents"]); md > 1e-5 {
 					t.Errorf("normalise round trip off by %.3g", md)
+				}
+
+				// 16-bit convolutions (the CPU and CUDA have BF16 Conv3d).
+				if k := dev.Kind(); k != device.KindCPU && k != device.KindCUDA {
+					return
+				}
+				v.SetConv16(dtype.BF16)
+				v16, err := v.Decode(lat)
+				v.SetConv16(dtype.F32)
+				if err == nil {
+					v16, err = v16.To(device.CPU())
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				md = wanMaxDiff(t, v16, ref["video"])
+				var mean float64
+				w16, want := tensor.MustSlice[float32](v16), tensor.MustSlice[float32](ref["video"])
+				for i := range want {
+					mean += math.Abs(float64(w16[i] - want[i]))
+				}
+				mean /= float64(len(want))
+				t.Logf("decode with BF16 convolutions: mean |diff| %.3g, max %.3g", mean, md)
+				// Random tiny weights amplify the rounding (real weights:
+				// TestWanVAERealMatchesDiffusers).
+				if mean > 0.02 || md > 0.2 || md == 0 {
+					t.Errorf("BF16-convolution decode differs by %.3g (mean %.3g)", md, mean)
+				}
+				if f32, err := v.Decode(lat); err != nil || wanMaxDiff(t, f32, video) != 0 {
+					t.Errorf("F32 decode after SetConv16(F32) changed (%v)", err)
 				}
 			})
 		}

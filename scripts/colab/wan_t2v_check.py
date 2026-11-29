@@ -33,6 +33,10 @@ REPO = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 dev = "cuda" if torch.cuda.is_available() else "cpu"
+# True F32: PyTorch lets cuDNN convolutions use TF32 by default (10-bit
+# mantissa inputs), which moves the VAE's moments by ~3e-2.
+torch.backends.cudnn.allow_tf32 = False
+torch.backends.cuda.matmul.allow_tf32 = False
 F = int(os.environ.get("WAN_FRAMES", 17))
 H = int(os.environ.get("WAN_HEIGHT", 480))
 W = int(os.environ.get("WAN_WIDTH", 832))
@@ -63,7 +67,8 @@ def encode(text):
 t0 = time.time()
 ids, emb = encode(PROMPT)
 neg_ids, neg_emb = encode(NEG)
-print(f"text: {len(ids)} / {len(neg_ids)} tokens, encode {time.time() - t0:.1f}s on {te_dev}")
+t_enc = time.time() - t0
+print(f"text: {len(ids)} / {len(neg_ids)} tokens, encode {t_enc:.1f}s on {te_dev}")
 pipe.text_encoder.to("cpu")
 torch.cuda.empty_cache() if dev == "cuda" else None
 pipe.transformer.to(dev)
@@ -78,22 +83,36 @@ with torch.no_grad():
     t0 = time.time()
     fwd = pipe.transformer(hidden_states=fwd_x.to(dev), timestep=t_first.view(1).to(dev),
                            encoder_hidden_states=emb.to(dev), return_dict=False)[0].float().cpu()
-print(f"forward {tuple(fwd.shape)} at t={int(t_first)}: {time.time() - t0:.1f}s, |v| max {fwd.abs().max():.3f}")
+t_fwd = time.time() - t0
+print(f"forward {tuple(fwd.shape)} at t={int(t_first)}: {t_fwd:.1f}s, |v| max {fwd.abs().max():.3f}")
 
 # 3. Text-to-video from saved noise.
 init = torch.randn(1, 16, (F - 1) // 4 + 1, H // 8, W // 8, generator=g)
 kw = dict(prompt_embeds=emb.to(dev), negative_prompt_embeds=neg_emb.to(dev), height=H, width=W, num_frames=F,
           num_inference_steps=STEPS, guidance_scale=G, max_sequence_length=L)
+step_at = []
+
+
+def on_step(pipe_, i, t, cb):
+    torch.cuda.synchronize() if dev == "cuda" else None
+    step_at.append(time.time())
+    return cb
+
+
 with torch.no_grad():
     t0 = time.time()
-    lat = pipe(latents=init.clone().to(dev), output_type="latent", **kw).frames.float().cpu()
+    lat = pipe(latents=init.clone().to(dev), output_type="latent", callback_on_step_end=on_step,
+               **kw).frames.float().cpu()
     t1 = time.time()
     z = lat.to(dev)
     mean = torch.tensor(pipe.vae.config.latents_mean).view(1, -1, 1, 1, 1).to(dev)
     std = torch.tensor(pipe.vae.config.latents_std).view(1, -1, 1, 1, 1).to(dev)
     vid = pipe.vae.decode(z * std + mean, return_dict=False)[0]
     vid = (vid / 2 + 0.5).clamp(0, 1).float().cpu()  # (1, 3, F, H, W)
-print(f"t2v: {STEPS} steps {t1 - t0:.1f}s, decode {time.time() - t1:.1f}s, video {tuple(vid.shape)}")
+t2 = time.time()
+per = (step_at[-1] - step_at[0]) / (len(step_at) - 1)
+print(f"t2v: {STEPS} steps {t1 - t0:.1f}s (first {step_at[0] - t0:.2f}s, then {per:.2f}s / step), "
+      f"decode {t2 - t1:.1f}s, video {tuple(vid.shape)}")
 export_to_video(list(vid[0].permute(1, 2, 3, 0).numpy()), os.path.join(out, "wan21_ref.mp4"), fps=16)
 
 save_file({"ids": ids.long(), "neg_ids": neg_ids.long(), "embeds": emb.contiguous(), "neg_embeds": neg_emb.contiguous(),
@@ -101,4 +120,6 @@ save_file({"ids": ids.long(), "neg_ids": neg_ids.long(), "embeds": emb.contiguou
            "latents": lat.contiguous(), "video": vid.contiguous()}, os.path.join(out, "wan21.ref.safetensors"))
 json.dump({"repo": REPO, "prompt": PROMPT, "negative_prompt": NEG, "frames": F, "height": H, "width": W,
            "steps": STEPS, "guidance": G, "fwd_timestep": int(t_first), "max_sequence_length": L,
-           "text_encoder_device": te_dev}, open(os.path.join(out, "wan21.ref.json"), "w"), indent=1)
+           "text_encoder_device": te_dev, "gpu": torch.cuda.get_device_name(0) if dev == "cuda" else "cpu",
+           "seconds": {"encode": t_enc, "forward": t_fwd, "first_step": step_at[0] - t0, "per_step": per,
+                       "decode": t2 - t1}}, open(os.path.join(out, "wan21.ref.json"), "w"), indent=1)

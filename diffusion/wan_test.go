@@ -36,6 +36,9 @@ func TestWanPipelineTinyMatchesDiffusers(t *testing.T) {
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)
 	}
+	if g, err := device.CUDA(0); err == nil {
+		devs = append(devs, g)
+	}
 	maxDiff := func(got *tensor.Tensor, want []float32) float64 {
 		c, err := got.To(device.CPU())
 		if err != nil {

@@ -65,6 +65,23 @@ type WanVAE struct {
 	DecUp         []*wanUpBlock
 	DecNormOut    *tensor.Tensor
 	DecConvOut    *wanConv
+
+	convs []*wanConv // every convolution, for SetConv16
+}
+
+// SetConv16 runs every convolution at 16 bits (dt BF16 or F16: input and
+// weights rounded, F32 accumulation in cuDNN, output widened back to F32),
+// leaving the rest of the network in F32. On CUDA a 480 x 832 decode's
+// convolutions are ~6x faster; the video moves by ~1e-2 (BF16) of its
+// [-1, 1] range. Any other dt switches back to F32 convolutions.
+func (v *WanVAE) SetConv16(dt dtype.DType) {
+	use := dt == dtype.BF16 || dt == dtype.F16
+	for _, c := range v.convs {
+		if c.use16 && c.dt16 != dt {
+			c.w16, c.b16 = nil, nil
+		}
+		c.use16, c.dt16 = use, dt
+	}
 }
 
 // wanConv is WanCausalConv3d (and the per-frame Conv2d layers, as kT = 1):
@@ -75,6 +92,10 @@ type wanConv struct {
 	stride [3]int
 	padHW  [2]int
 	padT   int
+
+	use16    bool // WanVAE.SetConv16
+	dt16     dtype.DType
+	w16, b16 *tensor.Tensor // W and B at dt16, made on first use
 }
 
 // wanStream is one encode or decode pass's state: each causal convolution's
@@ -159,7 +180,30 @@ func lastFrames(x *tensor.Tensor, n int) (*tensor.Tensor, error) {
 }
 
 func (c *wanConv) conv(x *tensor.Tensor) (*tensor.Tensor, error) {
-	return ops.Conv3d(x, c.W, c.B, c.stride, [3]int{0, c.padHW[0], c.padHW[1]})
+	pad := [3]int{0, c.padHW[0], c.padHW[1]}
+	if !c.use16 || x.DType() != dtype.F32 {
+		return ops.Conv3d(x, c.W, c.B, c.stride, pad)
+	}
+	var err error
+	if c.w16 == nil {
+		if c.w16, err = ops.Cast(c.W, c.dt16); err != nil {
+			return nil, err
+		}
+		if c.B != nil {
+			if c.b16, err = ops.Cast(c.B, c.dt16); err != nil {
+				return nil, err
+			}
+		}
+	}
+	xh, err := ops.Cast(x, c.dt16)
+	if err != nil {
+		return nil, err
+	}
+	y, err := ops.Conv3d(xh, c.w16, c.b16, c.stride, pad)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Cast(y, dtype.F32)
 }
 
 // forward is WanCausalConv3d.forward with the feature cache: the input is
@@ -761,6 +805,7 @@ func buildWanVAE(cfg WanVAEConfig, w map[string]*tensor.Tensor, dev device.Devic
 		return nil, fmt.Errorf("wan vae: temperal_downsample wants %d entries", len(cfg.DimMult)-1)
 	}
 	var lerr error
+	var convs []*wanConv
 	get := func(name string) *tensor.Tensor {
 		if lerr != nil {
 			return nil
@@ -796,6 +841,7 @@ func buildWanVAE(cfg WanVAEConfig, w map[string]*tensor.Tensor, dev device.Devic
 			return nil
 		}
 		c := &wanConv{W: wt, B: b, stride: stride, padHW: [2]int{padHW, padHW}}
+		convs = append(convs, c)
 		if causal {
 			c.padT = d[2] - 1
 		}
@@ -944,5 +990,6 @@ func buildWanVAE(cfg WanVAEConfig, w map[string]*tensor.Tensor, dev device.Devic
 	if lerr != nil {
 		return nil, fmt.Errorf("wan vae: %w", lerr)
 	}
+	v.convs = convs
 	return v, nil
 }
