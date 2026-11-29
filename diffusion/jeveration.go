@@ -57,6 +57,8 @@ type JeverationTimings struct{ GeneratorLoad, Decision, DecoderLoad, Decode time
 // JeverationResult is one generation plus its intermediate decisions.
 type JeverationResult struct {
 	Image        Image
+	PromptIDs    []int64   // backbone chat-format prompt; nil when Codes were injected
+	CLIPIDs      []int64   // OpenCLIP tokens read by the decoder's text tower
 	Codes        []int     // the sampled (or injected) codes
 	Logits       []float32 // N×K code logits; nil when Codes were injected
 	TextGuidance []float32 // CLIP token states read by the decoder (77×768)
@@ -101,7 +103,7 @@ func GenerateJeveration(ctx context.Context, o JeverationOptions, prompt string,
 		res.Codes = append([]int(nil), o.Codes...)
 	} else {
 		o.phase("load generator")
-		if res.Codes, res.Logits, err = jeverationCodes(ctx, o, prompt, seed, cb, cdim, tm); err != nil {
+		if err = jeverationCodes(ctx, o, prompt, seed, cb, cdim, &res); err != nil {
 			return res, err
 		}
 		runtime.GC()
@@ -144,6 +146,7 @@ func GenerateJeveration(ctx context.Context, o JeverationOptions, prompt string,
 		return res, err
 	}
 	ids := tok.EncodeOpenCLIP(prompt)
+	res.CLIPIDs = ids
 	if err = ctx.Err(); err != nil {
 		return res, err
 	}
@@ -201,24 +204,26 @@ func loadJeverationCodebook(path string) ([]float32, int, error) {
 	return append([]float32(nil), tensor.MustSlice[float32](book)...), book.Dim(1), nil
 }
 
-func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, seed uint64, cb []float32, cdim int, tm *JeverationTimings) ([]int, []float32, error) {
+// jeverationCodes fills res.PromptIDs, Logits, Codes and the generator timings.
+func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, seed uint64, cb []float32, cdim int, res *JeverationResult) error {
+	tm := &res.Timings
 	t0 := time.Now()
 	tok, err := tokenizer.Load(filepath.Join(o.Backbone, "tokenizer.json"))
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	tpl, err := chattemplate.LoadDir(o.Backbone)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	const marker = "\x00PROMPT\x00"
 	rendered, err := tpl.Render([]chattemplate.Message{{Role: "user", Content: "Generate an image: " + marker}}, chattemplate.Options{AddGenerationPrompt: true, Vars: map[string]any{"enable_thinking": false}})
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	parts := strings.Split(rendered, marker)
 	if len(parts) != 2 {
-		return nil, nil, fmt.Errorf("jeveration: template did not preserve prompt marker")
+		return fmt.Errorf("jeveration: template did not preserve prompt marker")
 	}
 	pp := tok.Encode(prompt)
 	if len(pp) > 128 {
@@ -230,6 +235,7 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, se
 	for i, v := range raw {
 		ids[i] = int64(v)
 	}
+	res.PromptIDs = ids
 	var m *models.Qwen35
 	load := func() error { var e error; m, e = models.LoadQwen35FromHF(o.Backbone, o.Device, dtype.F32); return e }
 	if o.Storage16 {
@@ -238,20 +244,20 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, se
 		err = nn.WithDefaultWeightStorage(load)
 	}
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	// jeveration.pt is parsed once: {ema: adapters + heads, lat_mean, lat_std}.
 	f, err := pth.Open(filepath.Join(o.Weights, "jeveration.pt"), "")
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	defer f.Close()
 	if err = models.LoadJeverationAdapters(m, f, "ema.", o.Device); err != nil {
-		return nil, nil, err
+		return err
 	}
 	w, err := models.JeverationWeightsFrom(f, "ema.", o.Device, o.Storage16)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	stat := func(n string) ([]float32, error) {
 		t, err := f.Get(n, device.CPU())
@@ -265,17 +271,17 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, se
 	}
 	mu, err := stat("lat_mean")
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	sd, err := stat("lat_std")
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	if len(mu) != cdim || len(sd) != cdim {
-		return nil, nil, fmt.Errorf("jeveration: latent statistics have %d/%d entries, codebook width %d", len(mu), len(sd), cdim)
+		return fmt.Errorf("jeveration: latent statistics have %d/%d entries, codebook width %d", len(mu), len(sd), cdim)
 	}
 	if w["mask_emb"] == nil || w["z_pos"] == nil {
-		return nil, nil, fmt.Errorf("jeveration: missing mask_emb / z_pos")
+		return fmt.Errorf("jeveration: missing mask_emb / z_pos")
 	}
 	n := w["z_pos"].Dim(0)
 	state, t := o.State, o.T
@@ -284,38 +290,38 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, se
 		standard := make([]float32, len(cb))
 		for i, v := range cb {
 			if sd[i%cdim] <= 0 {
-				return nil, nil, fmt.Errorf("jeveration: invalid latent std")
+				return fmt.Errorf("jeveration: invalid latent std")
 			}
 			standard[i] = (dtype.HalfFromF32(v).ToF32() - mu[i%cdim]) / sd[i%cdim]
 		}
 		mask, err := w["mask_emb"].To(device.CPU())
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		if state, t, err = models.JeverationRandomState(standard, tensor.MustSlice[float32](mask), n, cdim, seed); err != nil {
-			return nil, nil, err
+			return err
 		}
 	} else if len(state) != n*cdim {
-		return nil, nil, fmt.Errorf("jeveration: injected state has %d values, want %dx%d", len(state), n, cdim)
+		return fmt.Errorf("jeveration: injected state has %d values, want %dx%d", len(state), n, cdim)
 	}
 	tm.GeneratorLoad = time.Since(t0)
 	if err = ctx.Err(); err != nil {
-		return nil, nil, err
+		return err
 	}
 	o.phase("generate image codes")
 	t0 = time.Now()
 	logits, err := models.JeverationDecide(m, w, ids, state, t)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	host, err := logits.To(device.CPU())
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	values := append([]float32(nil), tensor.MustSlice[float32](host)...)
 	k := len(cb) / cdim
 	if len(values) != n*k {
-		return nil, nil, fmt.Errorf("jeveration: unexpected logits shape %v", host.Shape())
+		return fmt.Errorf("jeveration: unexpected logits shape %v", host.Shape())
 	}
 	codes := make([]int, n)
 	rng := rand.New(rand.NewPCG(seed^12345, seed))
@@ -323,7 +329,8 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, se
 		codes[i] = models.SampleLogits(values[i*k:(i+1)*k], models.SampleOpts{Temperature: 1, Rng: rng})
 	}
 	tm.Decision = time.Since(t0)
-	return codes, values, nil
+	res.Codes, res.Logits = codes, values
+	return nil
 }
 
 func loadJeverationCLIP(path string, dev device.Device, storage16 bool) (models.JeverationWeights, error) {
