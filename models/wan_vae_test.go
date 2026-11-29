@@ -1,0 +1,162 @@
+package models
+
+import (
+	"math"
+	"slices"
+	"testing"
+
+	"light/device"
+	"light/ops"
+	"light/safetensors"
+	"light/tensor"
+)
+
+func wanMaxDiff(t *testing.T, got, want *tensor.Tensor) float64 {
+	t.Helper()
+	if !slices.Equal(got.Shape().Dims(), want.Shape().Dims()) {
+		t.Fatalf("shape %v, want %v", got.Shape(), want.Shape())
+	}
+	g, err := got.To(device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := want.To(device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs, ws := tensor.MustSlice[float32](g), tensor.MustSlice[float32](w)
+	md := 0.0
+	for i := range ws {
+		md = math.Max(md, math.Abs(float64(gs[i]-ws[i])))
+	}
+	return md
+}
+
+// Tiny AutoencoderKLWan VAEs (scripts/verify/ref_wan_vae.py), Wan2.1-style
+// and Wan2.2-style (residual blocks, patch size 2), against diffusers on
+// the CPU and WebGPU: a 9-frame clip encoded as diffusers chunks it (first
+// frame, then 4), 3 latent frames decoded frame by frame with the feature
+// cache; then bigger chunks against the diffusers chunking, and the
+// one-frame decode against the first frame of the clip.
+func TestWanVAETinyMatchesDiffusers(t *testing.T) {
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, name := range []string{"wan21", "wan22"} {
+		ref, _, err := safetensors.LoadFiles([]string{"testdata/wan-vae-tiny/" + name + ".ref.safetensors"}, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dev := range devs {
+			t.Run(name+"/"+dev.String(), func(t *testing.T) {
+				v, err := LoadWanVAE("testdata/wan-vae-tiny/"+name, dev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				on := func(k string) *tensor.Tensor {
+					x, err := ref[k].To(dev)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return x
+				}
+				clip, lat := on("clip"), on("latents")
+				m, err := v.Encode(clip)
+				if err != nil {
+					t.Fatal(err)
+				}
+				md := wanMaxDiff(t, m, ref["moments"])
+				t.Logf("encode %v -> %v: max diff %.3g", clip.Shape(), m.Shape(), md)
+				if md > 1e-4 {
+					t.Errorf("moments differ by %.3g", md)
+				}
+				video, err := v.Decode(lat)
+				if err != nil {
+					t.Fatal(err)
+				}
+				md = wanMaxDiff(t, video, ref["video"])
+				t.Logf("decode %v -> %v: max diff %.3g", lat.Shape(), video.Shape(), md)
+				if md > 1e-4 {
+					t.Errorf("video differs by %.3g", md)
+				}
+
+				// Chunking: all 8 frames after the first at once (encode),
+				// both latent frames after the first at once (decode).
+				m8, err := v.EncodeChunked(clip, 8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				md = wanMaxDiff(t, m8, m)
+				t.Logf("encode chunk 8 vs 4: max diff %.3g", md)
+				if md > 1e-5 {
+					t.Errorf("encode chunk 8 differs by %.3g", md)
+				}
+				var parts []*tensor.Tensor
+				if err := v.DecodeStream(lat, 2, func(o *tensor.Tensor) error {
+					parts = append(parts, o)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if len(parts) != 2 || parts[0].Dim(2) != 1 || parts[1].Dim(2) != 8 {
+					t.Fatalf("decode chunks %d", len(parts))
+				}
+				whole, err := ops.Concat(parts, 2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				md = wanMaxDiff(t, whole, video)
+				t.Logf("decode chunk 2 vs 1: max diff %.3g", md)
+				if md > 1e-5 {
+					t.Errorf("decode chunk 2 differs by %.3g", md)
+				}
+
+				// One frame: an image through the same network.
+				z0, err := narrowContig(lat, 2, 0, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f0, err := v.Decode(z0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				v0, err := narrowContig(video, 2, 0, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if md = wanMaxDiff(t, f0, v0); md > 1e-6 {
+					t.Errorf("one-frame decode differs from the clip's first frame by %.3g", md)
+				}
+				c0, err := narrowContig(clip, 2, 0, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e0, err := v.Encode(c0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m0, err := narrowContig(m, 2, 0, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if md = wanMaxDiff(t, e0, m0); md > 1e-6 {
+					t.Errorf("one-frame encode differs from the clip's first latent by %.3g", md)
+				}
+
+				// Latent normalisation round trip.
+				n, err := v.NormalizeLatents(lat)
+				if err != nil {
+					t.Fatal(err)
+				}
+				back, err := v.DenormalizeLatents(n)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if md = wanMaxDiff(t, back, ref["latents"]); md > 1e-5 {
+					t.Errorf("normalise round trip off by %.3g", md)
+				}
+			})
+		}
+	}
+}
