@@ -141,7 +141,14 @@ Light already has. Sizes are BF16 safetensors.
 10. **LFM3-1.7B**: done 2026-11-11 (CPU, WebGPU). Next: LFM3-VL-2B.
 11. **Spark-X2.6-4B**: done 2026-11-11 (CPU; tiny on WebGPU).
 12. **Wan2.1-T2V-1.3B**, then **Wan2.2-TI2V-5B** (text / image to video;
-   Apache-2.0; UMT5 encoder): the video DiT + 3D VAE path.
+   Apache-2.0; UMT5 encoder): the video DiT + 3D VAE path.
+   Before it: UMT5 (T5 with per-layer relative bias, 256k vocab), Conv3d
+   at 16-bit / WebGPU and a causal 3D VAE with chunked decoding, flow
+   UniPC, a video writer (frames → MP4 / WebP), Qwen3-VL deepstack.
+   Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
+   audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
+   video DiT (66 GB BF16; Comfy-Org repacks 16–21 GB), Qwen3-VL-32B
+   encoder (15.7 GB NVFP4), video + audio VAEs; Colab A100 / H100 only.
 13. **Qwen-Image-2.1 / Turbo**: text-to-image done (tiny-verified; 7B DiT +
    Qwen3-VL-8B text, 14 + 17.5 GB BF16: Colab). Next: a real run, editing
    (condition images in the text stream, VAE encoder, Qwen3-VL vision), the
