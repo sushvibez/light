@@ -409,6 +409,10 @@ func (h *DnnHandle) convForward(k convKey, xPtr, wPtr, biasPtr, yPtr uintptr) er
 		}
 	}
 
+	var span *gpuSpan
+	if gpuTracing.Load() {
+		span = gpuSpanBegin(fmt.Sprintf("cudnn conv algo %d", int(algo)))
+	}
 	alpha := C.float(1.0)
 	beta := C.float(0.0)
 	if rc := C.cudnnConvolutionForward(
@@ -423,6 +427,7 @@ func (h *DnnHandle) convForward(k convKey, xPtr, wPtr, biasPtr, yPtr uintptr) er
 	); rc != C.CUDNN_STATUS_SUCCESS {
 		return cudnnErr("ConvolutionForward", rc)
 	}
+	span.end()
 
 	if biasPtr != 0 {
 		// (1, Cout, 1, 1) per-channel add.
