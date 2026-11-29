@@ -29,18 +29,24 @@ type T5Config struct {
 	MaxDistance     int     `json:"relative_attention_max_distance"`
 	Eps             float64 `json:"layer_norm_epsilon"`
 	FeedForwardProj string  `json:"feed_forward_proj"` // "relu" (T5) or "gated-gelu" (v1.1, Flan, the T5-XXL of Flux / SD3)
+	ModelType       string  `json:"model_type"`        // "umt5": a relative position bias in every layer
 }
 
 func (c T5Config) gated() bool { return c.FeedForwardProj == "gated-gelu" }
 
+// perLayerBias reports UMT5's layout: every block has its own relative
+// position bias (T5 computes it in block 0 and shares it).
+func (c T5Config) perLayerBias() bool { return c.ModelType == "umt5" }
+
 // T5Encoder is the encoder stack of T5: pre-RMSNorm blocks of unscaled
 // self-attention with a learned relative position bias (computed by the
 // first block, shared by all) and a ReLU or gated-GELU (tanh) MLP. It is
-// the text encoder of Flux and SD3 (T5-v1.1-XXL).
+// the text encoder of Flux and SD3 (T5-v1.1-XXL). With model_type "umt5"
+// it is UMT5 (Wan's umt5-xxl): the same blocks, each with its own bias.
 type T5Encoder struct {
 	Cfg       T5Config
 	Embed     *nn.Embedding
-	RelBias   *nn.Embedding // (NumBuckets, NumHeads)
+	RelBias   *nn.Embedding // (NumBuckets, NumHeads); block 0's for UMT5
 	Blocks    []*t5Block
 	FinalNorm *nn.RMSNorm
 }
@@ -48,7 +54,8 @@ type T5Encoder struct {
 type t5Block struct {
 	AttnNorm, FFNorm *nn.RMSNorm
 	Q, K, V, O       *nn.Linear
-	Wi, Wi1, Wo      *nn.Linear // Wi1 only for gated-gelu (Wi is wi_0 there)
+	Wi, Wi1, Wo      *nn.Linear    // Wi1 only for gated-gelu (Wi is wi_0 there)
+	RelBias          *nn.Embedding // UMT5 only (block 0's is T5Encoder.RelBias)
 }
 
 // NewT5Encoder allocates an uninitialised encoder at dt (F32 or BF16).
@@ -71,8 +78,15 @@ func NewT5Encoder(cfg T5Config, dt dtype.DType, dev device.Device) (*T5Encoder, 
 	lin := func(in, out int) (*nn.Linear, error) { return nn.NewLinearUninit(in, out, false, dt, dev) }
 	norm := func() (*nn.RMSNorm, error) { return nn.NewRMSNormWithDType(cfg.DModel, cfg.Eps, dt, dev) }
 	inner := cfg.NumHeads * cfg.DKV
-	for range cfg.NumLayers {
+	for i := range cfg.NumLayers {
 		b := &t5Block{}
+		if cfg.perLayerBias() {
+			if i == 0 {
+				b.RelBias = rel
+			} else if b.RelBias, err = nn.NewEmbeddingUninit(cfg.NumBuckets, cfg.NumHeads, dt, dev); err != nil {
+				return nil, err
+			}
+		}
 		for _, p := range []**nn.RMSNorm{&b.AttnNorm, &b.FFNorm} {
 			if *p, err = norm(); err != nil {
 				return nil, err
@@ -120,21 +134,17 @@ func t5Bucket(rel, numBuckets, maxDistance int) int {
 	return b + min(v, nb-1)
 }
 
-// positionBias is the (1, H, T, T) additive relative position bias.
-func (m *T5Encoder) positionBias(T int, dev device.Device) (*tensor.Tensor, error) {
-	ids := make([]int64, T*T)
-	for q := range T {
-		for k := range T {
-			ids[q*T+k] = int64(t5Bucket(k-q, m.Cfg.NumBuckets, m.Cfg.MaxDistance))
+// positionBias is the (1, H, T, T) additive relative position bias of
+// table rel (at dt), bucketed by ids (T·T) I64.
+func (m *T5Encoder) positionBias(rel *nn.Embedding, ids *tensor.Tensor, T int, dt dtype.DType) (*tensor.Tensor, error) {
+	b, err := rel.Forward(ids) // (T·T, H)
+	if err != nil {
+		return nil, err
+	}
+	if b.DType() != dt {
+		if b, err = ops.Cast(b, dt); err != nil {
+			return nil, err
 		}
-	}
-	it, err := tensor.New(ids, []int{T * T}, dev)
-	if err != nil {
-		return nil, err
-	}
-	b, err := m.RelBias.Forward(it) // (T·T, H)
-	if err != nil {
-		return nil, err
 	}
 	if b, err = b.Reshape(T, T, m.Cfg.NumHeads); err != nil {
 		return nil, err
@@ -161,14 +171,19 @@ func (m *T5Encoder) Forward(ids *tensor.Tensor) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	bias, err := m.positionBias(T, dev)
+	buckets := make([]int64, T*T)
+	for q := range T {
+		for k := range T {
+			buckets[q*T+k] = int64(t5Bucket(k-q, m.Cfg.NumBuckets, m.Cfg.MaxDistance))
+		}
+	}
+	bids, err := tensor.New(buckets, []int{T * T}, dev)
 	if err != nil {
 		return nil, err
 	}
-	if bias.DType() != h.DType() {
-		if bias, err = ops.Cast(bias, h.DType()); err != nil {
-			return nil, err
-		}
+	bias, err := m.positionBias(m.RelBias, bids, T, h.DType())
+	if err != nil {
+		return nil, err
 	}
 	heads := func(x *tensor.Tensor) (*tensor.Tensor, error) {
 		x, err := autograd.Reshape(x, B, T, H, DK)
@@ -178,6 +193,11 @@ func (m *T5Encoder) Forward(ids *tensor.Tensor) (*tensor.Tensor, error) {
 		return autograd.Permute(x, 0, 2, 1, 3)
 	}
 	for i, b := range m.Blocks {
+		if i > 0 && b.RelBias != nil {
+			if bias, err = m.positionBias(b.RelBias, bids, T, h.DType()); err != nil {
+				return nil, err
+			}
+		}
 		n, err := b.AttnNorm.Forward(h)
 		if err != nil {
 			return nil, err
@@ -246,7 +266,8 @@ func (m *T5Encoder) Forward(ids *tensor.Tensor) (*tensor.Tensor, error) {
 
 // LoadT5EncoderFromHF loads the encoder of a T5 checkpoint (an HF repo or a
 // local directory: T5 / T5 v1.1 / Flan-T5, or a T5EncoderModel such as
-// Flux's text_encoder_2) at dt.
+// Flux's text_encoder_2; or a UMT5 / UMT5EncoderModel such as Wan's
+// text_encoder) at dt.
 func LoadT5EncoderFromHF(repo string, dev device.Device, dt dtype.DType) (*T5Encoder, error) {
 	var cfgPath string
 	if st, err := os.Stat(repo); err == nil && st.IsDir() {
@@ -288,6 +309,11 @@ func LoadT5EncoderFromHF(repo string, dev device.Device, dt dtype.DType) (*T5Enc
 	}
 	for i, b := range m.Blocks {
 		p := fmt.Sprintf("encoder.block.%d.layer.", i)
+		if i > 0 && b.RelBias != nil {
+			if err := copyExactCast(b.RelBias.Weight, hf, p+"0.SelfAttention.relative_attention_bias.weight"); err != nil {
+				return nil, err
+			}
+		}
 		pairs := []struct {
 			dst  *tensor.Tensor
 			name string
