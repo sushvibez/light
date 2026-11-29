@@ -42,7 +42,7 @@ func testGLM5Tiny(t *testing.T, name string) {
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
 			m, err := LoadGLM5("testdata/"+name, dev)
-			if name == "glm5-fp8-tiny" && device.IsCPU(dev) && m != nil && m.Layers[0].Q.WBlockScale == nil { // WebGPU widens at load
+			if name == "glm5-fp8-tiny" && m != nil && m.Layers[0].Q.WBlockScale == nil {
 				t.Fatalf("FP8 projections did not load block-scaled")
 			}
 			if err != nil {
