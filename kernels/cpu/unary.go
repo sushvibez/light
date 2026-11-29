@@ -7,6 +7,7 @@ import (
 	"light/dtype"
 	"light/internal/parallel"
 	"light/internal/registry"
+	"light/internal/simd"
 )
 
 // unaryOp runs a broadcasting-irrelevant unary kernel over a Numeric dtype.
@@ -128,6 +129,31 @@ func registerUnaryFloat(op string, fn func(float32) float32, fn64 func(float64) 
 	reg(dtype.BF16, func(ctx *registry.Context) error { return unaryBF16Op(ctx, fn) })
 }
 
+// registerUnaryVec wires a float op whose F32 form is one of simd's vector
+// transcendentals (AVX2 polynomials, within a few ulp of the float64
+// formula): contiguous F32 runs go through vec in parallel chunks; strided
+// F32 elements and F16 / BF16 (computed in F32) through the same kernel's
+// one-value form, so every layout gets the same bits. F64 keeps fn64.
+func registerUnaryVec(op string, vec func(dst, src []float32), one func(float32) float32, fn64 func(float64) float64) {
+	reg := func(dt dtype.DType, k registry.Kernel) {
+		registry.Register(registry.Key{Op: op, Dev: 0, DType: dt}, k)
+	}
+	reg(dtype.F32, func(ctx *registry.Context) error {
+		a, out := ctx.Inputs[0], ctx.Output
+		if !a.IsContiguous() || !a.Shape().Equal(out.Shape()) {
+			return unaryOp(ctx, one)
+		}
+		aS := asSlice[float32](a)[a.Offset():]
+		outS := asSlice[float32](out)
+		n := out.NumElements()
+		parallel.For(n, parallel.Grain, func(lo, hi int) { vec(outS[lo:hi], aS[lo:hi]) })
+		return nil
+	})
+	reg(dtype.F64, func(ctx *registry.Context) error { return unaryOp(ctx, fn64) })
+	reg(dtype.F16, func(ctx *registry.Context) error { return unaryHalfOp(ctx, one) })
+	reg(dtype.BF16, func(ctx *registry.Context) error { return unaryBF16Op(ctx, one) })
+}
+
 func init() {
 	registerUnaryNumeric("neg",
 		func(a float32) float32 { return -a },
@@ -166,10 +192,7 @@ func init() {
 		},
 	)
 
-	registerUnaryFloat("exp",
-		func(a float32) float32 { return float32(math.Exp(float64(a))) },
-		math.Exp,
-	)
+	registerUnaryVec("exp", simd.Exp, simd.Exp1, math.Exp)
 	registerUnaryFloat("log",
 		func(a float32) float32 { return float32(math.Log(float64(a))) },
 		math.Log,
@@ -190,10 +213,7 @@ func init() {
 		func(a float32) float32 { return float32(math.Tanh(float64(a))) },
 		math.Tanh,
 	)
-	registerUnaryFloat("sigmoid",
-		func(a float32) float32 { return 1.0 / (1.0 + float32(math.Exp(float64(-a)))) },
-		func(a float64) float64 { return 1.0 / (1.0 + math.Exp(-a)) },
-	)
+	registerUnaryVec("sigmoid", simd.Sigmoid, simd.Sigmoid1, func(a float64) float64 { return 1.0 / (1.0 + math.Exp(-a)) })
 	registerUnaryFloat("relu",
 		func(a float32) float32 {
 			if a < 0 {
@@ -208,18 +228,9 @@ func init() {
 			return a
 		},
 	)
-	registerUnaryFloat("gelu",
-		func(a float32) float32 { return float32(gelu64(float64(a))) },
-		gelu64,
-	)
-	registerUnaryFloat("gelu_erf",
-		func(a float32) float32 { return float32(geluErf64(float64(a))) },
-		geluErf64,
-	)
-	registerUnaryFloat("silu",
-		func(a float32) float32 { return a / (1.0 + float32(math.Exp(float64(-a)))) },
-		func(a float64) float64 { return a / (1.0 + math.Exp(-a)) },
-	)
+	registerUnaryVec("gelu", simd.GELUTanh, simd.GELUTanh1, gelu64)
+	registerUnaryVec("gelu_erf", simd.GELUErf, simd.GELUErf1, geluErf64)
+	registerUnaryVec("silu", simd.SiLU, simd.SiLU1, func(a float64) float64 { return a / (1.0 + math.Exp(-a)) })
 	// softplus: torch's default (beta 1, threshold 20): x itself above 20.
 	registerUnaryFloat("softplus",
 		func(a float32) float32 {
@@ -327,7 +338,7 @@ func init() {
 			return 0
 		},
 	)
-	registerUnaryFloat("erf", func(a float32) float32 { return float32(math.Erf(float64(a))) }, math.Erf)
+	registerUnaryVec("erf", simd.Erf, simd.Erf1, math.Erf)
 	registerUnaryFloat("recip", func(a float32) float32 { return 1 / a }, func(a float64) float64 { return 1 / a })
 	registerUnaryFloat("sqr", func(a float32) float32 { return a * a }, func(a float64) float64 { return a * a })
 	registerUnaryFloat("mish", func(a float32) float32 { return float32(mish64(float64(a))) }, mish64)

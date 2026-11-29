@@ -1,7 +1,8 @@
 // Package simd holds the CPU vector kernels the hot loops use: Dot (Σ a·b)
-// and Axpy (y += α·x) on float32. On amd64 with AVX2 and FMA they run Go
-// assembly (8 lanes, 4 independent accumulators); elsewhere, or when the
-// CPU lacks them, a pure Go loop. No cgo.
+// and Axpy (y += α·x) on float32, the MatTB register tiles, and the
+// transcendentals of vmath.go (Exp, ExpSum, Sigmoid, SiLU, Erf, GELUErf,
+// GELUTanh). On amd64 with AVX2 and FMA they run Go assembly (8 lanes);
+// elsewhere, or when the CPU lacks them, pure Go. No cgo.
 package simd
 
 // Dot returns Σ a[i]·b[i] over len(a) elements (b must be at least as long).

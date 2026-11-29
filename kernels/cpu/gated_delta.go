@@ -7,6 +7,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/registry"
+	"light/internal/simd"
 )
 
 func init() {
@@ -304,10 +305,11 @@ func causalConv1dDepthwiseKernel(ctx *registry.Context) error {
 				for j := range K {
 					acc += float64(wRow[j]) * in(t-P+j)
 				}
-				if silu {
-					acc /= 1 + math.Exp(-acc)
-				}
 				os[(b*C+c)*T+t] = float32(acc)
+			}
+			if silu {
+				o := os[(b*C+c)*T : (b*C+c+1)*T]
+				simd.SiLU(o, o)
 			}
 			nRow := ns[(b*C+c)*P : (b*C+c+1)*P]
 			for i := range P {

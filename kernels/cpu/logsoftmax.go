@@ -6,6 +6,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/registry"
+	"light/internal/simd"
 )
 
 func init() {
@@ -37,8 +38,13 @@ func logSoftmaxKernel[T dtype.Numeric](ctx *registry.Context) error {
 			}
 		}
 		var sumExp T
-		for _, v := range rowA {
-			sumExp += T(math.Exp(float64(v - maxV)))
+		if a32, ok := any(rowA).([]float32); ok {
+			// F32: the exps land in the output row (overwritten below).
+			sumExp = T(simd.ExpSum(any(rowO).([]float32), a32, float32(maxV)))
+		} else {
+			for _, v := range rowA {
+				sumExp += T(math.Exp(float64(v - maxV)))
+			}
 		}
 		lse := maxV + T(math.Log(float64(sumExp)))
 		for i, v := range rowA {
