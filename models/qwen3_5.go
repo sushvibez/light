@@ -397,6 +397,10 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 
 // runBlock: x + mixer(norm(x)), then x + MLP(norm(x)).
 func (m *Qwen35) runBlock(blk *qwen35Block, x *tensor.Tensor, B, T, prior int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int) (*tensor.Tensor, error) {
+	return m.runBlockMasked(blk, x, B, T, prior, pos, dev, cache, layer, nil)
+}
+
+func (m *Qwen35) runBlockMasked(blk *qwen35Block, x *tensor.Tensor, B, T, prior int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int, fullMask *tensor.Tensor) (*tensor.Tensor, error) {
 	h, err := blk.InNorm.Forward(x)
 	if err != nil {
 		return nil, err
@@ -405,7 +409,7 @@ func (m *Qwen35) runBlock(blk *qwen35Block, x *tensor.Tensor, B, T, prior int, p
 	if blk.linear {
 		o, err = m.deltaNet(blk, h, B, T, cache, layer)
 	} else {
-		o, err = m.attention(blk, h, B, T, prior, pos, dev, cache, layer)
+		o, err = m.attention(blk, h, B, T, prior, pos, dev, cache, layer, fullMask)
 	}
 	if err != nil {
 		return nil, err
@@ -473,7 +477,7 @@ func (m *Qwen35) mlp(blk *qwen35Block, h *tensor.Tensor) (*tensor.Tensor, error)
 // attention is gated full attention (transformers' Qwen3NextAttention):
 // q_proj yields [query | gate] per head; QK-norm; partial RoPE; causal
 // SDPA over the cached K/V; output × sigmoid(gate); o_proj.
-func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T, prior int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int) (*tensor.Tensor, error) {
+func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T, prior int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int, fullMask *tensor.Tensor) (*tensor.Tensor, error) {
 	cfg := m.Cfg
 	NH, KH, HD := cfg.NumHeads, cfg.NumKVHeads, cfg.HeadDim
 	var qg, k, v *tensor.Tensor
@@ -588,7 +592,10 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T, prior int, 
 			return nil, err
 		}
 		if T > 1 {
-			mask, err := m.causalMask(T, kvPrior, scores.DType(), dev)
+			mask, err := fullMask, error(nil)
+			if mask == nil {
+				mask, err = m.causalMask(T, kvPrior, scores.DType(), dev)
+			}
 			if err != nil {
 				return nil, err
 			}

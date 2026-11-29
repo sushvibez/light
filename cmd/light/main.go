@@ -31,6 +31,7 @@ var commands []command
 
 func init() {
 	commands = []command{
+		{"jeveration", "[flags] <prompt>", "single-pass 512px text-to-image (CPU/WebGPU)", cmdJeveration},
 		{"list", "[-json]", "list the models on disk", cmdList},
 		{"pull", "<org/repo> [file.gguf ...]", "download a model from the Hugging Face Hub", cmdPull},
 		{"run", "<model> [prompt]", "chat in the terminal, or answer one prompt (argument or stdin)", cmdRun},
