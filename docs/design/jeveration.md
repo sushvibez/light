@@ -23,7 +23,28 @@ dense prediction are not ported.
   layers; DeltaNet layers keep their causal recurrence), via
   `Qwen35.runBlockMasked`. LoRAs stay side paths (`nn.LoRA`, F32), not merged.
 - `models/jeveration_load.go`: lazy `torch.save` loading; `jeveration.pt` is
-  parsed once (adapters, heads, `lat_mean` / `lat_std`).
+  parsed once (adapters, heads, `lat_mean` / `lat_std`); `JeverationEntries` /
+  `JeverationConverted` write and map the converted layout.
+- `diffusion/jeveration_convert.go`: the converted snapshot. With 16-bit
+  storage (the default) the first run writes, under
+  `~/.cache/light/jeveration/<generator>-<tatitok>-<clip rev, 12 hex>/`
+  (`LIGHT_JEVERATION_CACHE` overrides the root; overridden folders get
+  `local-<hash of paths>`), aligned safetensors of exactly what is computed
+  with: `generator` (heads F32, LoRA factors as nn.LoRA's Aᵀ / Bᵀ F32, latent
+  statistics; 3.9 GB), `decoder` (F16 matrices, 0.6 GB), `clip_text` (text
+  tower only, 0.25 GB), `codebook` (F32, 2 MB), plus `manifest.json` (sources'
+  repo, revision, path, size, mtime; dtype per tensor). Written in a temp
+  folder and renamed into place; used while every source keeps its size and
+  mtime and every output its size, rewritten otherwise; conversion failure
+  falls back to the released files. `light jeveration -convert` converts only,
+  `-no-convert` always parses the released files. The released originals stay
+  required (they are what the snapshot is validated against).
+- 16-bit storage keeps the Qwen3.5-4B backbone in its shipped BF16: the mapped
+  checkpoint tensors become the weights (no cast, no heap copy). Mapped CPU
+  weights are faulted in on several threads at load (`storage.Prefetch`).
+  `safetensors.Write` / `WriteStream` now lay files out as the Python writer
+  does (8-byte header padding, tensors by element size) so every tensor maps
+  in place.
 - `diffusion/jeveration.go`: `GenerateJeveration` (backbone, then decoder +
   CLIP, loaded sequentially); `diffusion/jeveration_assets.go` resolves the
   pinned snapshots through the shared HF cache (`HF_HUB_OFFLINE=1` honoured).
@@ -31,8 +52,9 @@ dense prediction are not ported.
   skip the generator; the result carries prompt / CLIP ids, logits, codes
   and text guidance. Go seeds do not reproduce torch's random stream.
 - `tokenizer/openclip.go`: OpenCLIP's zero-padded 77-token BPE (no ftfy).
-- `light jeveration [-device cpu|webgpu] [-seed N] [-f32] -o out.png PROMPT`;
-  F16 weight storage by default, F32 activations; Ctrl-C cancels between phases.
+- `light jeveration [-device cpu|webgpu] [-seed N] [-f32] [-convert] [-no-convert] -o out.png PROMPT`;
+  16-bit weight storage by default (BF16 backbone, F32 heads and LoRA, F16
+  decoder / CLIP), F32 activations; Ctrl-C cancels between phases.
 
 ## Validation
 
@@ -45,7 +67,8 @@ dense prediction are not ported.
   `LIGHT_JEVERATION_REF`): with
   upstream's random state + t injected, prompt ids equal and code logits within
   2.8e-4 (|logits| ≤ 50.6), top-1 code agreement 128/128 (F16 weight storage:
-  1.8e-2, 128/128); with upstream's sampled codes injected, CLIP ids equal,
+  1.8e-2, 128/128, all of it from F16 heads: LoRA F16 alone adds 2.0e-2, BF16
+  1.2e-1; the default BF16 backbone + F32 heads/LoRA: 2.3e-4, 128/128); with upstream's sampled codes injected, CLIP ids equal,
   text guidance within 1.9e-5, pixels within 2.7e-5 (mean 3e-7; 8-bit images
   differ by at most one level). F16 storage: guidance 1.8e-3, pixels 3.7e-3.
   Upstream on CPU (no flash-linear-attention: transformers'
@@ -68,12 +91,22 @@ LIGHT_JEVERATION_WEBGPU=1 go test -tags nocuda ./models -run '^TestJeverationWeb
 | same VM: Light CPU | F16 | 51.0 + 2.0 | 33.9 | 11.2 | 26 GB¹ |
 | Laptop (Core Ultra 7 356H, 32 GB): Light CPU, median of 3 | F16 | 66.8 | 20.2 | 6.0 | 17 GiB |
 | Laptop: Light WebGPU (Intel Graphics), median of 3 | F16 | 49.8 | 12.0 | 8.0 | 17 GiB |
+| Laptop CPU, warm cache, 4 runs back to back (2026-11-29): F16 cast from released files² | F16 | 10.2 + 1.7 | 8.7 | 5.1 | 21 GB (20.6 private) |
+| same: converted snapshot, mapped (BF16 backbone)² | 16-bit³ | 1.5 + 0.2 | 8.7 | 5.6 | 11.3 GB (0.6 private) |
+| Laptop WebGPU, same two configurations² | F16 / 16-bit³ | 16–24 + 2 / 27–35 + 2 | 10–11 | 6–7 | 20 / 22 GB |
 
 ¹ The whole check process (upstream also runs `text_to_image` once more;
 Light runs twice). Light's decision pass is ~4x slower than torch's on that
 VM's CPU, its decode ~2x: the next thing to profile. Laptop runs vary a lot
 in load time (CPU total 58–103 s); CPU PNGs are byte-identical across runs.
 No GPU VM was free for a CUDA comparison (2026-11-29).
+² After 2041df7 / 01654e8; medians (totals 25.5 vs 15.9 s). The first run
+writes the snapshot (11.6 s from warm sources, 4.8 GB); right after a run
+that evicted its pages, the mapped load takes 6–7 s. Peak is the working set
+(mapped file pages included); private bytes in brackets. On WebGPU the
+uploads from BF16 / F32 mapped pages are slower than from the F16 heap copy
+(the same with `-no-convert`): still to investigate.
+³ BF16 backbone, F32 heads + LoRA, F16 decoder / CLIP.
 
 Upstream reports 78 ms on an H200. `scripts/bench_jeveration.py matrix.json
 --light light.exe` runs a JSON list of `{"name", "args": [light arguments]}`

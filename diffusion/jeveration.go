@@ -18,6 +18,7 @@ import (
 	"light/ops"
 	"light/pth"
 	"light/safetensors"
+	"light/storage"
 	"light/tensor"
 	"light/tokenizer"
 )
@@ -35,7 +36,11 @@ type JeverationOptions struct {
 	CLIPTokenizer                      string // separate vocabulary snapshot; empty resolves automatically
 	Device                             device.Device
 	Storage16                          bool
-	Progress                           func(string)
+	// NoConvert, with Storage16, reads the released checkpoints every time
+	// instead of the converted snapshot (written on first use, then mapped
+	// in place; see ConvertJeveration).
+	NoConvert bool
+	Progress  func(string)
 
 	// Parity hooks (Go seeds cannot reproduce torch's random stream).
 	// State, the standardised N×C random state, with T, its masked share,
@@ -52,7 +57,9 @@ func (o JeverationOptions) phase(s string) {
 	}
 }
 
-type JeverationTimings struct{ GeneratorLoad, Decision, DecoderLoad, Decode time.Duration }
+// JeverationTimings: Convert covers finding (or, on first use, writing) the
+// converted snapshot.
+type JeverationTimings struct{ Convert, GeneratorLoad, Decision, DecoderLoad, Decode time.Duration }
 
 // JeverationResult is one generation plus its intermediate decisions.
 type JeverationResult struct {
@@ -74,6 +81,7 @@ func GenerateJeveration(ctx context.Context, o JeverationOptions, prompt string,
 		return res, fmt.Errorf("jeveration: device required")
 	}
 	o.phase("resolve model assets (Hugging Face cache)")
+	pinned := jevPinned(o)
 	var err error
 	if o, err = ResolveJeverationAssets(ctx, o); err != nil {
 		return res, err
@@ -90,7 +98,22 @@ func GenerateJeveration(ctx context.Context, o JeverationOptions, prompt string,
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
-	cb, cdim, err := loadJeverationCodebook(filepath.Join(o.Tokenizer, "model.safetensors"))
+	// snap: the converted snapshot (jeveration_convert.go), "" to parse the
+	// released files.
+	snap := ""
+	if o.Storage16 && !o.NoConvert {
+		o.phase("converted snapshot (written on first use)")
+		t0 := time.Now()
+		if snap, err = convertJeveration(ctx, o, pinned); err != nil {
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			o.phase(fmt.Sprintf("converted snapshot unavailable (%v); reading the released checkpoints", err))
+			snap = ""
+		}
+		tm.Convert = time.Since(t0)
+	}
+	cb, cdim, err := loadJeverationCodebook(snap, filepath.Join(o.Tokenizer, "model.safetensors"))
 	if err != nil {
 		return res, err
 	}
@@ -103,7 +126,7 @@ func GenerateJeveration(ctx context.Context, o JeverationOptions, prompt string,
 		res.Codes = append([]int(nil), o.Codes...)
 	} else {
 		o.phase("load generator")
-		if err = jeverationCodes(ctx, o, prompt, seed, cb, cdim, &res); err != nil {
+		if err = jeverationCodes(ctx, o, snap, prompt, seed, cb, cdim, &res); err != nil {
 			return res, err
 		}
 		runtime.GC()
@@ -121,14 +144,29 @@ func GenerateJeveration(ctx context.Context, o JeverationOptions, prompt string,
 	}
 	o.phase("load image decoder and CLIP")
 	t0 := time.Now()
-	w, err := models.LoadJeverationWeights(filepath.Join(o.Weights, "decoder512.pt"), "ema_plain", o.Device, o.Storage16)
-	if err != nil {
-		return res, err
+	var w, clip models.JeverationWeights
+	if snap != "" {
+		for _, p := range []struct {
+			dst  *models.JeverationWeights
+			name string
+		}{{&w, "decoder.safetensors"}, {&clip, "clip_text.safetensors"}} {
+			ts, err := jevLoadConverted(snap, p.name)
+			if err != nil {
+				return res, err
+			}
+			if *p.dst, err = models.JeverationConverted(ts, nil, o.Device); err != nil {
+				return res, err
+			}
+		}
+	} else {
+		if w, err = models.LoadJeverationWeights(filepath.Join(o.Weights, "decoder512.pt"), "ema_plain", o.Device, o.Storage16); err != nil {
+			return res, err
+		}
+		if clip, err = loadJeverationCLIP(filepath.Join(o.CLIP, "open_clip_model.safetensors"), o.Device, o.Storage16); err != nil {
+			return res, err
+		}
 	}
-	clip, err := loadJeverationCLIP(filepath.Join(o.CLIP, "open_clip_model.safetensors"), o.Device, o.Storage16)
-	if err != nil {
-		return res, err
-	}
+	jevPrefetch(nil, w, clip)
 	tm.DecoderLoad = time.Since(t0)
 	// OpenCLIP pads with token zero, rather than EOS as in SD 1.5.
 	vf, err := os.Open(filepath.Join(o.CLIPTokenizer, "vocab.json"))
@@ -184,28 +222,40 @@ func GenerateJeveration(ctx context.Context, o JeverationOptions, prompt string,
 	return res, nil
 }
 
-// loadJeverationCodebook reads TA-TiTok's K×C VQ codebook as F32.
-func loadJeverationCodebook(path string) ([]float32, int, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer file.Close()
-	book, err := safetensors.LoadTensor(file, "quantize.embedding.weight", device.CPU())
-	if err != nil {
-		return nil, 0, err
+// loadJeverationCodebook reads TA-TiTok's K×C VQ codebook as F32, from the
+// converted snapshot when snap is set.
+func loadJeverationCodebook(snap, path string) ([]float32, int, error) {
+	var book *tensor.Tensor
+	if snap != "" {
+		ts, err := jevLoadConverted(snap, "codebook.safetensors")
+		if err != nil {
+			return nil, 0, err
+		}
+		if book = ts[jevCodebook]; book == nil {
+			return nil, 0, fmt.Errorf("jeveration: converted codebook missing")
+		}
+	} else {
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer file.Close()
+		if book, err = safetensors.LoadTensor(file, jevCodebook, device.CPU()); err != nil {
+			return nil, 0, err
+		}
 	}
 	if book.Rank() != 2 {
 		return nil, 0, fmt.Errorf("jeveration: codebook shape %v", book.Shape())
 	}
-	if book, err = ops.Cast(book, dtype.F32); err != nil {
+	book, err := ops.Cast(book, dtype.F32)
+	if err != nil {
 		return nil, 0, err
 	}
 	return append([]float32(nil), tensor.MustSlice[float32](book)...), book.Dim(1), nil
 }
 
 // jeverationCodes fills res.PromptIDs, Logits, Codes and the generator timings.
-func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, seed uint64, cb []float32, cdim int, res *JeverationResult) error {
+func jeverationCodes(ctx context.Context, o JeverationOptions, snap, prompt string, seed uint64, cb []float32, cdim int, res *JeverationResult) error {
 	tm := &res.Timings
 	t0 := time.Now()
 	tok, err := tokenizer.Load(filepath.Join(o.Backbone, "tokenizer.json"))
@@ -239,43 +289,68 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, se
 	var m *models.Qwen35
 	load := func() error { var e error; m, e = models.LoadQwen35FromHF(o.Backbone, o.Device, dtype.F32); return e }
 	if o.Storage16 {
-		err = nn.WithWeightStorage16(dtype.F16, load)
+		err = nn.WithWeightStorage16(dtype.BF16, load)
 	} else {
 		err = nn.WithDefaultWeightStorage(load)
 	}
 	if err != nil {
 		return err
 	}
-	// jeveration.pt is parsed once: {ema: adapters + heads, lat_mean, lat_std}.
-	f, err := pth.Open(filepath.Join(o.Weights, "jeveration.pt"), "")
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if err = models.LoadJeverationAdapters(m, f, "ema.", o.Device); err != nil {
-		return err
-	}
-	w, err := models.JeverationWeightsFrom(f, "ema.", o.Device, o.Storage16)
-	if err != nil {
-		return err
-	}
-	stat := func(n string) ([]float32, error) {
-		t, err := f.Get(n, device.CPU())
+	// Heads stay F32 under Storage16 too: at F16 they alone account for a
+	// 1.8e-2 max |Δ| in the code logits (2.3e-4 at F32).
+	var w models.JeverationWeights
+	var mu, sd []float32
+	stat := func(t *tensor.Tensor) ([]float32, error) {
+		if t == nil {
+			return nil, fmt.Errorf("jeveration: missing lat_mean / lat_std")
+		}
+		t, err := ops.Cast(t, dtype.F32)
 		if err != nil {
 			return nil, err
 		}
-		if t, err = ops.Cast(t, dtype.F32); err != nil {
-			return nil, err
+		return append([]float32(nil), tensor.MustSlice[float32](t)...), nil
+	}
+	if snap != "" {
+		ts, err := jevLoadConverted(snap, "generator.safetensors")
+		if err != nil {
+			return err
 		}
-		return tensor.MustSlice[float32](t), nil
-	}
-	mu, err := stat("lat_mean")
-	if err != nil {
-		return err
-	}
-	sd, err := stat("lat_std")
-	if err != nil {
-		return err
+		if mu, err = stat(ts["lat_mean"]); err != nil {
+			return err
+		}
+		if sd, err = stat(ts["lat_std"]); err != nil {
+			return err
+		}
+		delete(ts, "lat_mean")
+		delete(ts, "lat_std")
+		if w, err = models.JeverationConverted(ts, m, o.Device); err != nil {
+			return err
+		}
+	} else {
+		// jeveration.pt is parsed once: {ema: adapters + heads, lat_mean, lat_std}.
+		f, err := pth.Open(filepath.Join(o.Weights, "jeveration.pt"), "")
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if err = models.LoadJeverationAdapters(m, f, "ema.", o.Device); err != nil {
+			return err
+		}
+		if w, err = models.JeverationWeightsFrom(f, "ema.", o.Device, false); err != nil {
+			return err
+		}
+		for _, p := range []struct {
+			dst  *[]float32
+			name string
+		}{{&mu, "lat_mean"}, {&sd, "lat_std"}} {
+			t, err := f.Get(p.name, device.CPU())
+			if err != nil {
+				return err
+			}
+			if *p.dst, err = stat(t); err != nil {
+				return err
+			}
+		}
 	}
 	if len(mu) != cdim || len(sd) != cdim {
 		return fmt.Errorf("jeveration: latent statistics have %d/%d entries, codebook width %d", len(mu), len(sd), cdim)
@@ -304,6 +379,7 @@ func jeverationCodes(ctx context.Context, o JeverationOptions, prompt string, se
 	} else if len(state) != n*cdim {
 		return fmt.Errorf("jeveration: injected state has %d values, want %dx%d", len(state), n, cdim)
 	}
+	jevPrefetch(m, w)
 	tm.GeneratorLoad = time.Since(t0)
 	if err = ctx.Err(); err != nil {
 		return err
@@ -345,17 +421,14 @@ func loadJeverationCLIP(path string, dev device.Device, storage16 bool) (models.
 	}
 	w := models.JeverationWeights{}
 	for name := range header {
-		if strings.HasPrefix(name, "visual.") || name == "text_projection" || name == "logit_scale" || name == "logit_bias" {
+		if !jevCLIPText(name) {
 			continue
 		}
 		t, err := safetensors.LoadTensor(f, name, device.CPU())
 		if err != nil {
 			return nil, err
 		}
-		dt := dtype.F32
-		if storage16 && t.Rank() == 2 && strings.HasSuffix(name, "weight") {
-			dt = dtype.F16
-		}
+		dt := models.JeverationStorageDType(name, t.Rank(), storage16)
 		if t.DType() != dt {
 			t, err = ops.Cast(t, dt)
 			if err != nil {
@@ -366,9 +439,35 @@ func loadJeverationCLIP(path string, dev device.Device, storage16 bool) (models.
 		if err != nil {
 			return nil, err
 		}
-		name = strings.ReplaceAll(name, ".in_proj_weight", ".in_proj.weight")
-		name = strings.ReplaceAll(name, ".in_proj_bias", ".in_proj.bias")
-		w[name] = t
+		w[jevCLIPName(name)] = t
 	}
 	return w, nil
+}
+
+// jevPrefetch faults in the mapped CPU weights a pass will read (the
+// backbone's adapted linears and their LoRA factors, the given weight
+// sets), so the pass does not take the page faults itself; see
+// storage.Prefetch. The token embedding is left alone: few rows are read.
+func jevPrefetch(m *models.Qwen35, ws ...models.JeverationWeights) {
+	var ss []*storage.Storage
+	add := func(t *tensor.Tensor) {
+		if t != nil && t.Device().Kind() == device.KindCPU {
+			ss = append(ss, t.Storage())
+		}
+	}
+	if m != nil {
+		for _, l := range m.JeverationLinears() {
+			add(l.W)
+			if l.LoRA != nil {
+				add(l.LoRA.AT)
+				add(l.LoRA.BT)
+			}
+		}
+	}
+	for _, w := range ws {
+		for _, t := range w {
+			add(t)
+		}
+	}
+	storage.Prefetch(ss)
 }
