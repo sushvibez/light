@@ -146,6 +146,8 @@ Light already has. Sizes are BF16 safetensors.
    and a causal 3D VAE with chunked encode / decoding~~ (done, tiny-verified;
    CUDA Conv3d still F32 naive, real VAE check on Colab), ~~flow
    UniPC~~ (done), ~~a video writer~~ (done: AVI / GIF, MP4 via ffmpeg), ~~Qwen3-VL deepstack~~ (done, tiny-verified).
+   Wan2.1 T2V DiT + pipeline: done (tiny-verified); next the real 1.3B run on Colab
+   (`scripts/colab/wan_t2v_check.py`), a `light video` command, Wan2.2-TI2V-5B.
    Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
    audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
    video DiT (66 GB BF16; Comfy-Org repacks 16–21 GB), Qwen3-VL-32B

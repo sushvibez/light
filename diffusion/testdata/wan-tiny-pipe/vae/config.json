@@ -1,0 +1,40 @@
+{
+  "_class_name": "AutoencoderKLWan",
+  "_diffusers_version": "0.42.1",
+  "_name_or_path": "C:\\Workspace\\Self\\light\\scripts\\verify\\..\\..\\models\\testdata\\wan-vae-tiny\\wan21",
+  "attn_scales": [],
+  "base_dim": 8,
+  "decoder_base_dim": null,
+  "dim_mult": [
+    1,
+    2,
+    2,
+    2
+  ],
+  "dropout": 0.0,
+  "in_channels": 3,
+  "is_residual": false,
+  "latents_mean": [
+    0.0,
+    0.1,
+    0.2,
+    0.30000000000000004
+  ],
+  "latents_std": [
+    1.0,
+    1.1,
+    1.2,
+    1.3
+  ],
+  "num_res_blocks": 1,
+  "out_channels": 3,
+  "patch_size": null,
+  "scale_factor_spatial": 8,
+  "scale_factor_temporal": 4,
+  "temperal_downsample": [
+    false,
+    true,
+    true
+  ],
+  "z_dim": 4
+}
