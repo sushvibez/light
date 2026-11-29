@@ -8,6 +8,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/nn"
 )
 
 // Tiny-random Ministral 3 from `scripts/verify/ref_ministral.py
@@ -138,5 +139,62 @@ func TestMinistral3BMatchesTransformersBF16(t *testing.T) {
 	t.Logf("greedy %v (first %d of %d agree with transformers BF16)", greedy, agree, len(greedy))
 	if agree < 12 {
 		t.Errorf("greedy %v diverges from transformers BF16 %v after %d tokens", greedy, greedyRef, agree)
+	}
+}
+
+// TestMinistralTinyKeepsFP8: under 16-bit weight storage the FP8 linears
+// stay F8E4M3 (F8WeightOnly + WScale) and give the logits of the BF16
+// dequantize-at-load path, which differs only by the BF16 rounding of
+// f32(w) · scale; the greedy continuation is the same.
+func TestMinistralTinyKeepsFP8(t *testing.T) {
+	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
+	devs := []device.Device{device.CPU()}
+	if device.CUDAAvailable() {
+		if g, err := device.CUDA(0); err == nil {
+			devs = append(devs, g)
+		}
+	} else if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			var kept *Llama
+			if err := nn.WithWeightStorage16(dtype.BF16, func() error {
+				var err error
+				kept, err = LoadCausalLMFromHF("testdata/ministral/tiny", dev, dtype.F32)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for name, l := range llamaLinears(kept, "model.") {
+				if !l.F8WeightOnly || l.W.DType() != dtype.F8E4M3 || l.WScale == 0 {
+					t.Fatalf("%s: %v (weight-only FP8 %v, scale %v); want F8E4M3 kept", name, l.W.DType(), l.F8WeightOnly, l.WScale)
+				}
+			}
+			// The dequantized path (F32 storage): the BF16-rounded weights,
+			// as transformers forms them, at F32.
+			widened, err := LoadCausalLMFromHF("testdata/ministral/tiny", dev, dtype.F32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if widened.Blocks[0].QProj.W.DType() != dtype.F32 {
+				t.Fatalf("widened q_proj %v", widened.Blocks[0].QProj.W.DType())
+			}
+			kc, wc := NewKVCache(kept.NumLayers()), NewKVCache(widened.NumLayers())
+			k, w := lastLogits(t, kept, ids, kc, dev), lastLogits(t, widened, ids, wc, dev)
+			worst := maxAbsDiff(k, w)
+			for range 6 {
+				nk, nw := int64(top5(k)[0]), int64(top5(w)[0])
+				if nk != nw {
+					t.Fatalf("greedy: kept FP8 %d, dequantized %d", nk, nw)
+				}
+				k, w = lastLogits(t, kept, []int64{nk}, kc, dev), lastLogits(t, widened, []int64{nw}, wc, dev)
+				worst = max(worst, maxAbsDiff(k, w))
+			}
+			t.Logf("max |Δ| vs the BF16-dequantized weights: %.3g", worst)
+			if worst > 5e-3 {
+				t.Errorf("kept FP8 logits differ from the dequantized model by %.3g", worst)
+			}
+		})
 	}
 }

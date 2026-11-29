@@ -440,7 +440,7 @@ func LoadQwen35FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Qw
 			}
 		}
 		if b.MoE != nil {
-			if err := loadQwen35Experts(b.MoE, hf, p+"mlp.", cfg.mlx, act, dev); err != nil {
+			if err := loadQwen35Experts(b.MoE, hf, p+"mlp.", cfg.mlx, cfg.fp8Block, act, dev); err != nil {
 				return nil, err
 			}
 		}
@@ -466,7 +466,7 @@ func LoadQwen35FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Qw
 // stacked switch_mlp (quantized or not), transformers' fused
 // experts.gate_up_proj / down_proj, or per-expert experts.{e}.*_proj;
 // streamed when StreamSlots is set.
-func loadQwen35Experts(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p string, q *mlxQuant, act dtype.DType, dev device.Device) error {
+func loadQwen35Experts(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p string, q *mlxQuant, fp8Block [2]int, act dtype.DType, dev device.Device) error {
 	if mlxQuantized(hf, p+"switch_mlp.gate_proj") {
 		if q == nil {
 			return fmt.Errorf("LoadQwen35FromHF: %sswitch_mlp is quantized but config.json has no quantization", p)
@@ -482,6 +482,12 @@ func loadQwen35Experts(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p string
 		for _, n := range []string{"gate_proj", "up_proj", "down_proj"} {
 			delete(hf, p+"switch_mlp."+n+".weight")
 		}
+	}
+	if _, ok := hf[p+"experts.0.gate_proj.weight_scale_inv"]; ok && fp8Block[0] > 0 {
+		return loadQwen35ExpertsF8(moe, hf, p, fp8Block, dev)
+	}
+	if t := hf[p+"experts.gate_up_proj"]; t != nil && t.DType() == dtype.F8E4M3 {
+		return fmt.Errorf("LoadQwen35FromHF: %sexperts.gate_up_proj: fused FP8 experts are not supported", p)
 	}
 	if moe.StreamSlots > 0 {
 		return streamHFMoE(moe, hf, p)
@@ -523,6 +529,113 @@ func loadQwen35Experts(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p string
 		}
 	}
 	return moe.StackExperts(g, u, d)
+}
+
+// loadQwen35ExpertsF8 installs the per-expert block-scaled FP8 experts of a
+// fine-grained FP8 checkpoint (experts.{e}.*_proj.weight F8E4M3 with their
+// weight_scale_inv) as FP8 (nn.SparseMoE.GateUpF8 / DownF8, or an FP8
+// ExpertStream when StreamSlots is set): each routed expert runs through
+// ops.MatMulF8W, which widens the codes inside the matmul (they used to be
+// cast to the activation dtype without their scales). Gate and up rows are
+// stacked, codes and scale rows alike (the shapes are block multiples, as
+// everywhere FP8 weights are kept).
+func loadQwen35ExpertsF8(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p string, blk [2]int, dev device.Device) error {
+	E := moe.Gate.OutFeatures()
+	type expert struct{ gw, gs, uw, us, dw, ds *tensor.Tensor }
+	exs := make([]expert, E)
+	take := func(name string) (*tensor.Tensor, *tensor.Tensor, error) {
+		w, s := hf[name+".weight"], hf[name+".weight_scale_inv"]
+		if w == nil || s == nil || w.DType() != dtype.F8E4M3 || w.Rank() != 2 {
+			return nil, nil, fmt.Errorf("LoadQwen35FromHF: %s: want an F8E4M3 weight with its weight_scale_inv", name)
+		}
+		delete(hf, name+".weight")
+		delete(hf, name+".weight_scale_inv")
+		if s.DType() != dtype.F32 {
+			var err error
+			if s, err = ops.Cast(s, dtype.F32); err != nil {
+				return nil, nil, err
+			}
+		}
+		if w.Dim(0)%blk[0] != 0 || w.Dim(1)%blk[1] != 0 || s.Rank() != 2 || s.Dim(0) != w.Dim(0)/blk[0] || s.Dim(1) != w.Dim(1)/blk[1] {
+			return nil, nil, fmt.Errorf("LoadQwen35FromHF: %s: weight %v, scale %v for block %v", name, w.Shape(), s.Shape(), blk)
+		}
+		return w, s, nil
+	}
+	for e := range E {
+		pe := p + "experts." + strconv.Itoa(e) + "."
+		var x expert
+		var err error
+		if x.gw, x.gs, err = take(pe + "gate_proj"); err != nil {
+			return err
+		}
+		if x.uw, x.us, err = take(pe + "up_proj"); err != nil {
+			return err
+		}
+		if x.dw, x.ds, err = take(pe + "down_proj"); err != nil {
+			return err
+		}
+		exs[e] = x
+	}
+	build := func(e int) (ops.F8Weight, ops.F8Weight, error) {
+		x := exs[e]
+		gw, err := concatRowsF8(x.gw, x.uw)
+		if err != nil {
+			return ops.F8Weight{}, ops.F8Weight{}, err
+		}
+		gs, err := ops.Concat([]*tensor.Tensor{x.gs, x.us}, 0)
+		if err != nil {
+			return ops.F8Weight{}, ops.F8Weight{}, err
+		}
+		dw, err := x.dw.Contiguous()
+		if err != nil {
+			return ops.F8Weight{}, ops.F8Weight{}, err
+		}
+		return ops.F8Weight{W: gw, Scale: gs, BlockR: blk[0], BlockC: blk[1]},
+			ops.F8Weight{W: dw, Scale: x.ds, BlockR: blk[0], BlockC: blk[1]}, nil
+	}
+	if moe.StreamSlots > 0 {
+		s, err := nn.NewExpertStreamF8(moe.StreamSlots, dev, build)
+		if err != nil {
+			return err
+		}
+		moe.Stream = s
+		return nil
+	}
+	moe.GateUpF8, moe.DownF8 = make([]ops.F8Weight, E), make([]ops.F8Weight, E)
+	for e := range E {
+		gu, dn, err := build(e)
+		if err != nil {
+			return err
+		}
+		for _, w := range []*ops.F8Weight{&gu, &dn} {
+			if w.W, err = w.W.To(dev); err != nil {
+				return err
+			}
+			if w.Scale, err = w.Scale.To(dev); err != nil {
+				return err
+			}
+		}
+		moe.GateUpF8[e], moe.DownF8[e] = gu, dn
+	}
+	return nil
+}
+
+// concatRowsF8 stacks the rows of two host F8E4M3 matrices with the same
+// width (there is no FP8 concat kernel; the codes are bytes).
+func concatRowsF8(a, b *tensor.Tensor) (*tensor.Tensor, error) {
+	if a.DType() != dtype.F8E4M3 || b.DType() != dtype.F8E4M3 || a.Rank() != 2 || b.Rank() != 2 || a.Dim(1) != b.Dim(1) ||
+		!a.Device().SameAs(device.CPU()) || !b.Device().SameAs(device.CPU()) {
+		return nil, fmt.Errorf("concatRowsF8: %v %v, %v %v", a.DType(), a.Shape(), b.DType(), b.Shape())
+	}
+	buf := make([]byte, 0, a.NumElements()+b.NumElements())
+	for _, t := range []*tensor.Tensor{a, b} {
+		c, err := t.Contiguous()
+		if err != nil {
+			return nil, err
+		}
+		buf = append(buf, c.Storage().CPUBytes()[c.Offset():c.Offset()+c.NumElements()]...)
+	}
+	return tensor.FromBytes(buf, dtype.F8E4M3, []int{a.Dim(0) + b.Dim(0), a.Dim(1)}, device.CPU())
 }
 
 // linkQwen35Streams points each streamed MoE layer at the next one, so a

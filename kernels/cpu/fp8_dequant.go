@@ -104,6 +104,10 @@ func matmulW8CPU(ctx *registry.Context) error {
 	return nil
 }
 
+// F8Row widens F8E4M3 codes into dst (len(codes) values) times sc, as
+// the FP8 matmul does (see f8Row), for host-side gathers of FP8 tables.
+func F8Row(codes []byte, dst []float32, sc float32) { f8Row(codes, dst, sc) }
+
 // f8Row widens codes to dst · sc (sc == 1 skips the multiply, which is
 // exact anyway). With F16C the codes go through F16 (f8RowF16C): the same
 // F32 products, except that the NaN codes 0x7F / 0xFF come out finite

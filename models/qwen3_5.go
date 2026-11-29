@@ -829,8 +829,8 @@ func (m *Qwen35) DecodeGraphOK() error {
 		return fmt.Errorf("multimodal rope tables in use")
 	}
 	for i, b := range m.Blocks {
-		if b.MoE != nil && (b.MoE.GateUpQ4 != nil || b.MoE.Stream != nil) {
-			return fmt.Errorf("layer %d routes 4-bit / streamed experts on the host", i)
+		if b.MoE != nil && (b.MoE.GateUpQ4 != nil || b.MoE.GateUpF8 != nil || b.MoE.Stream != nil) {
+			return fmt.Errorf("layer %d routes 4-bit / FP8 / streamed experts on the host", i)
 		}
 	}
 	return nil

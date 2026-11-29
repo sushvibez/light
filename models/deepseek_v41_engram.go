@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"light/dtype"
+	"light/kernels/cpu"
 	"light/tensor"
 )
 
@@ -147,22 +148,18 @@ func v41EngramRows(table, scale *tensor.Tensor, ids []int64) ([]float32, error) 
 	default:
 		return nil, fmt.Errorf("deepseek_v41: engram scale dtype %v", scale.DType())
 	}
-	var row func(r, j int) float32
-	switch table.DType() {
-	case dtype.F8E4M3:
-		tb := table.Storage().CPUBytes()[table.Offset():]
-		row = func(r, j int) float32 { return dtype.Float8(tb[r*hd+j]).ToF32() }
-	default:
+	if table.DType() != dtype.F8E4M3 {
 		return nil, fmt.Errorf("deepseek_v41: engram table dtype %v (want F8_E4M3)", table.DType())
 	}
+	tb := table.Storage().CPUBytes()[table.Offset():]
 	out := make([]float32, len(ids)*hd)
 	for i, id := range ids {
 		if id < 0 || id >= int64(R) {
 			return nil, fmt.Errorf("deepseek_v41: engram row %d outside the %d-row table", id, R)
 		}
 		r := int(id)
-		for j := range hd {
-			out[i*hd+j] = row(r, j) * sc(r*nb+j/blk)
+		for g := range nb { // one block of codes at a time, widened like the FP8 matmul's rows
+			cpu.F8Row(tb[r*hd+g*blk:r*hd+(g+1)*blk], out[i*hd+g*blk:i*hd+(g+1)*blk], sc(r*nb+g))
 		}
 	}
 	return out, nil

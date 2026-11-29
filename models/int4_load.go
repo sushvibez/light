@@ -124,7 +124,7 @@ func installInt4(lin map[string]*nn.Linear, hf map[string]*tensor.Tensor, q *int
 // 4-bit layer, a cast-and-move into a placeholder (W nil, the 4-bit loaders'
 // lazy layers), or the regular in-place copy.
 func copyLinearW(l *nn.Linear, hf map[string]*tensor.Tensor, name string, dt dtype.DType, dev device.Device) error {
-	if l.W4 != nil {
+	if l.W4 != nil || l.F8WeightOnly { // installed by the loader (4-bit, weight-only FP8)
 		return nil
 	}
 	if l.W != nil {
