@@ -178,6 +178,7 @@ Light already has. Sizes are BF16 safetensors.
     is the `cactus-compute` package, so the first step is identifying the
     architecture from the config and the safetensors header, and a
     reference may have to come from that runtime.
+20. **Jeveration** (single-pass text-to-image): done 2026-11-29 (released weights match upstream on CPU; `light jeveration`). Next: profile the CPU decision pass (~4x torch), a CUDA run, image-to-image / dense prediction.
 
 ## 4. Backends
 

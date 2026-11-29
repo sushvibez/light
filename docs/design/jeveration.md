@@ -1,0 +1,81 @@
+# Jeveration: single-pass text-to-image
+
+Port of [Carol-lyh/Jeveration](https://github.com/Carol-lyh/Jeveration)
+(Apache-2.0) text-to-image: Qwen3.5-4B with rank-256 LoRAs makes one joint
+decision over 128 tokens, an image head turns them into 128 TA-TiTok codes,
+and TA-TiTok's text-aware decoder (reading OpenCLIP ViT-L/14-336 text
+states) renders a 512² RGB image. No diffusion steps. Image-to-image and
+dense prediction are not ported.
+
+## Implementation
+
+- `models/jeveration.go`: random state (`JeverationRandomState`), the
+  decision (`JeverationDecide`: sinusoid time / condition MLPs, `z_in` +
+  `z_pos`, backbone, `JeverationHead`), the OpenCLIP text tower
+  (`JeverationCLIP`, QuickGELU, all 77 states), the non-legacy TA-TiTok
+  decoder (`JeverationDecoder`). Decoder depth / heads / grid / patch come
+  from TA-TiTok's `config.json` (TiTok's size table, crop_size overridden to
+  512 as upstream); CLIP width / layers / context and the head depth from
+  the weights (CLIP heads = width / 64, image-head heads = 16 as upstream's
+  config).
+- `models/jeveration_backbone.go`: one uncached pass with upstream's mask
+  (prefix causal, the 128 decision tokens bidirectional in the full-attention
+  layers; DeltaNet layers keep their causal recurrence), via
+  `Qwen35.runBlockMasked`. LoRAs stay side paths (`nn.LoRA`, F32), not merged.
+- `models/jeveration_load.go`: lazy `torch.save` loading; `jeveration.pt` is
+  parsed once (adapters, heads, `lat_mean` / `lat_std`).
+- `diffusion/jeveration.go`: `GenerateJeveration` (backbone, then decoder +
+  CLIP, loaded sequentially); `diffusion/jeveration_assets.go` resolves the
+  pinned snapshots through the shared HF cache (`HF_HUB_OFFLINE=1` honoured).
+  Parity hooks: `JeverationOptions.State` / `T` inject a random state, `Codes`
+  skip the generator; the result carries prompt / CLIP ids, logits, codes
+  and text guidance. Go seeds do not reproduce torch's random stream.
+- `tokenizer/openclip.go`: OpenCLIP's zero-padded 77-token BPE (no ftfy).
+- `light jeveration [-device cpu|webgpu] [-seed N] [-f32] -o out.png PROMPT`;
+  F16 weight storage by default, F32 activations; Ctrl-C cancels between phases.
+
+## Validation
+
+- Tiny fixtures (`scripts/verify/ref_jeveration.py UPSTREAM`, torch
+  2.15.0+cpu): upstream `ImageHead`, the vendored upstream `TATiTokDecoder`
+  and `backbone_forward` on the tiny Qwen3.5. F32 within 1e-5 × max|ref| on
+  CPU and WebGPU; F16 weight storage within 0.003.
+- Released weights against upstream's `JeverationPipeline` at F32
+  (`scripts/colab/jeveration_check.py` + `TestJeverationRealMatchesUpstream`,
+  `LIGHT_JEVERATION_REF`): with
+  upstream's random state + t injected, prompt ids equal and code logits within
+  2.8e-4 (|logits| ≤ 50.6), top-1 code agreement 128/128 (F16 weight storage:
+  1.8e-2, 128/128); with upstream's sampled codes injected, CLIP ids equal,
+  text guidance within 1.9e-5, pixels within 2.7e-5 (mean 3e-7; 8-bit images
+  differ by at most one level). F16 storage: guidance 1.8e-3, pixels 3.7e-3.
+  Upstream on CPU (no flash-linear-attention: transformers'
+  `torch_chunk_gated_delta_rule`) is deterministic: a repeated forward gives
+  identical logits, and `text_to_image` draws the same codes from the seed.
+
+```
+go test -tags nocuda ./models -run TestJeveration -count=1
+LIGHT_JEVERATION_WEBGPU=1 go test -tags nocuda ./models -run '^TestJeverationWebGPU$' -count=1
+```
+
+## Performance
+
+512², cottage prompt, seconds; load is backbone + heads, then decoder + CLIP.
+
+| Run | Weights | Load | Decision | CLIP + decode | Peak RSS |
+|---|---|---:|---:|---:|---:|
+| Colab EPYC 7B12, 8 vCPU: upstream torch (4 threads) | F32 | 75.2 | 8.8 | 4.8 | 33 GB¹ |
+| same VM: Light CPU | F32 | 21.2 + 7.5 | 33.8 | 11.3 | 37 GB¹ |
+| same VM: Light CPU | F16 | 51.0 + 2.0 | 33.9 | 11.2 | 26 GB¹ |
+| Laptop (Core Ultra 7 356H, 32 GB): Light CPU, median of 3 | F16 | 66.8 | 20.2 | 6.0 | 17 GiB |
+| Laptop: Light WebGPU (Intel Graphics), median of 3 | F16 | 49.8 | 12.0 | 8.0 | 17 GiB |
+
+¹ The whole check process (upstream also runs `text_to_image` once more;
+Light runs twice). Light's decision pass is ~4x slower than torch's on that
+VM's CPU, its decode ~2x: the next thing to profile. Laptop runs vary a lot
+in load time (CPU total 58–103 s); CPU PNGs are byte-identical across runs.
+No GPU VM was free for a CUDA comparison (2026-11-29).
+
+Upstream reports 78 ms on an H200. `scripts/bench_jeveration.py matrix.json
+--light light.exe` runs a JSON list of `{"name", "args": [light arguments]}`
+(e.g. `["jeveration", "-device", "webgpu", "-o", "a.png", "A stone cottage."]`)
+three times each, wall time including loading, failures kept.
