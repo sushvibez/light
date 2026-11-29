@@ -21,12 +21,12 @@ import (
 // (scripts/verify/make_qwen3vl_tiny.py): the Go preprocessor's patches, the
 // merged and deepstack vision features (the tower runs on the Go patches,
 // whose SHA-256 equals the processor's), the MRoPE positions, the prefill's
-// last logits and 8 greedy decode steps' logits, on the CPU and WebGPU.
+// last logits and 8 greedy decode steps' logits, on the CPU, WebGPU and CUDA.
 func TestQwen3VLMatchesTransformers(t *testing.T) { testQwen3VLTiny(t, "testdata/qwen3vl-tiny/", true) }
 
 // The same on a tiny Qwen3-VL-MoE (qwen3_vl_moe: 8 experts top-2 on
 // decoder layers 1 and 3, the experts in the hub's transposed layout), on
-// the CPU only: the Llama MoE router's ops.TopK has no WebGPU path.
+// the CPU and CUDA: the Llama MoE router's ops.TopK has no WebGPU path.
 func TestQwen3VLMoEMatchesTransformers(t *testing.T) {
 	testQwen3VLTiny(t, "testdata/qwen3vl-moe-tiny/", false)
 }
@@ -89,6 +89,9 @@ func testQwen3VLTiny(t *testing.T, dir string, webgpu bool) {
 	}
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil && webgpu {
+		devs = append(devs, g)
+	}
+	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)
 	}
 	for _, dev := range devs {
@@ -191,4 +194,27 @@ func toF32(v []float64) []float32 {
 		out[i] = float32(x)
 	}
 	return out
+}
+
+// The hub's Qwen3-VL configs (transformers 4.57, e.g. Qwen3-VL-2B-Instruct)
+// keep mrope_section under text_config.rope_scaling, not rope_parameters:
+// the loader must still see a Qwen3-VL decoder.
+func TestQwen3VLHubConfig(t *testing.T) {
+	dir := t.TempDir()
+	const cfg = `{"architectures": ["Qwen3VLForConditionalGeneration"], "image_token_id": 151655, "model_type": "qwen3_vl",
+ "text_config": {"head_dim": 128, "hidden_size": 2048, "intermediate_size": 6144, "max_position_embeddings": 262144,
+  "model_type": "qwen3_vl_text", "num_attention_heads": 16, "num_hidden_layers": 28, "num_key_value_heads": 8,
+  "rms_norm_eps": 1e-06, "rope_scaling": {"mrope_interleaved": true, "mrope_section": [24, 20, 20], "rope_type": "default"},
+  "rope_theta": 5000000, "tie_word_embeddings": true, "vocab_size": 151936},
+ "tie_word_embeddings": true, "vision_config": {"deepstack_visual_indexes": [5, 11, 17], "depth": 24}}`
+	if err := os.WriteFile(dir+"/config.json", []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := fetchLlamaConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.MRoPESection, []int{24, 20, 20}) || c.ImageTokenID != 151655 || c.RopeBase != 5e6 || !c.QKNorm || !c.TieEmbed {
+		t.Fatalf("config: mrope %v image %d base %g qknorm %v tie %v", c.MRoPESection, c.ImageTokenID, c.RopeBase, c.QKNorm, c.TieEmbed)
+	}
 }
