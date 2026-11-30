@@ -411,7 +411,7 @@ func (h *DnnHandle) convForward(k convKey, xPtr, wPtr, biasPtr, yPtr uintptr) er
 
 	var span *gpuSpan
 	if gpuTracing.Load() {
-		span = gpuSpanBegin(fmt.Sprintf("cudnn conv algo %d", int(algo)))
+		span = gpuSpanBegin(fmt.Sprintf("cudnn conv algo %d (%d,%d,%d,%d)->%d k%d s%d", int(algo), k.n, k.cin, k.hIn, k.wIn, k.cout, k.kH, k.sH))
 	}
 	alpha := C.float(1.0)
 	beta := C.float(0.0)
@@ -433,6 +433,11 @@ func (h *DnnHandle) convForward(k convKey, xPtr, wPtr, biasPtr, yPtr uintptr) er
 		// (1, Cout, 1, 1) per-channel add.
 		alpha2 := C.float(1.0)
 		beta2 := C.float(1.0)
+		var bspan *gpuSpan
+		if gpuTracing.Load() {
+			bspan = gpuSpanBegin("cudnn conv bias add")
+		}
+		defer bspan.end()
 		if rc := C.cudnnAddTensor(
 			h.handle,
 			unsafe.Pointer(&alpha2),
