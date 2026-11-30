@@ -45,7 +45,17 @@ if which == "zimage":
     pipe = ZImagePipeline.from_pretrained(repo, torch_dtype=torch.bfloat16)
     m.randn_tensor = patched_randn
     pipe.enable_model_cpu_offload()
-    img = pipe(prompt=prompt, height=size, width=size, num_inference_steps=steps, guidance_scale=guidance, output_type="pt").images
+    times = []
+    def on_step(p, i, t, kw):
+        torch.cuda.synchronize()
+        times.append(time.perf_counter())
+        return {}
+    torch.cuda.reset_peak_memory_stats()
+    img = pipe(prompt=prompt, height=size, width=size, num_inference_steps=steps, guidance_scale=guidance, output_type="pt",
+               callback_on_step_end=on_step).images
+    st = [b - a for a, b in zip(times[:-1], times[1:])]
+    print("zimage: %.3f s per step (after the first), peak allocated %.2f GiB" % (sum(st) / max(len(st), 1), torch.cuda.max_memory_allocated() / 2**30))
+    extra = {"step_s": torch.tensor(st)}
 elif which in ("klein", "klein-f32"):
     # One model in host memory at a time: the encoder and the transformer
     # are 7.4 GB each, and holding both took the host down (2026-11-24).

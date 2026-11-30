@@ -18,7 +18,9 @@
 # checkpoints; not in the default set), trellis (TRELLIS image to Gaussians / mesh against
 # TRELLIS's own code), idol (three demo objects) and idolcheck (Idol's
 # real weights against idol-sdk; after idol), triposplat (VAST-AI/TripoSplat on
-# its four examples) and tsplatcheck (its real weights against upstream).
+# its four examples) and tsplatcheck (its real weights against upstream),
+# fp8img (FP8 vs BF16 transformers of Z-Image-Turbo and FLUX 3 Image Klein
+# at 1024²; not in the default set).
 # NO_UPDATE=1 runs the checkout in $WORK as is.
 # Everything fits an L4 (24 GB); an A100 is not needed, except flux2dev
 # (FLUX.2-dev: the 32B transformer and the Mistral-3 24B encoder, 112 GB of
@@ -453,6 +455,53 @@ PY
 		LD_LIBRARY_PATH=$ORIG_LD_LIBRARY_PATH python3 scripts/colab/triposplat_check.py /content/TripoSplat "$W" /content/tsplat_house.png /content/tsplat_ref 2>&1 |
 			tee "$LOGS/$STAMP-tsplat-ref.log" | tail -16
 		LIGHT_TSPLAT_REF=/content/tsplat_ref LIGHT_TSPLAT_DIR=$W run tsplatcheck './models ./diffusion' 'TestTripoSplat.*RealMatchesUpstream' -p 1
+		;;
+	fp8img)
+		# FP8 weight-only transformers vs BF16 at 1024²: Z-Image-Turbo
+		# (8 steps; diffusers BF16 on the same latents too) and FLUX 3 Image
+		# Klein (gated: HF_TOKEN; the pipeline's steps, seeded noise). Each
+		# FP8 folder comes from scripts/verify/make_*_fp8_real.py; each Light
+		# run is TestFP8ImageRealCUDA (load / step times, peak device memory
+		# during the steps) with nvidia-smi sampling the process peak.
+		O=$LOGS/fp8img CK=/content/fp8ck
+		mkdir -p "$O" "$CK"
+		smi_peak() { # name cmd...: run cmd, record nvidia-smi's peak memory.used (MiB)
+			local name=$1 pk=0 m
+			shift
+			( while true; do nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1; sleep 0.5; done ) > "$O/$name.smi" &
+			local spid=$!
+			"$@"
+			kill $spid 2>/dev/null
+			pk=$(sort -n "$O/$name.smi" | tail -1)
+			echo "$name nvidia-smi peak ${pk} MiB" | tee -a "$O/peaks.txt"
+		}
+		light_run() { # name model [transformer] [f32]
+			export LIGHT_FP8_MODEL=$2 LIGHT_FP8_OUT=$O/$1 LIGHT_FP8_TRANSFORMER=${3:-} LIGHT_FP8_F32=${4:-}
+			smi_peak "$1" run "fp8-$1" ./diffusion TestFP8ImageRealCUDA
+		}
+		if [ -z "${FP8_SKIP_ZIMAGE:-}" ]; then
+			fetch Tongyi-MAI/Z-Image-Turbo
+			LD_LIBRARY_PATH=$ORIG_LD_LIBRARY_PATH python3 scripts/verify/make_zimage_fp8_real.py Tongyi-MAI/Z-Image-Turbo "$CK/zimage-fp8" 2>&1 | tee "$O/zimage-convert.log"
+			du -sbL "$(ls -d "$HF_HUB"/models--Tongyi-MAI--Z-Image-Turbo/snapshots/*/)transformer/" "$CK/zimage-fp8" | tee "$O/zimage-sizes.txt"
+			smi_peak zimage-diffusers env LD_LIBRARY_PATH=$ORIG_LD_LIBRARY_PATH python3 scripts/verify/ref_real_pipe.py zimage "$O/zimage-ref.json" 1024 8 2>&1 | tee "$O/zimage-diffusers.log" | tail -3
+			export LIGHT_FP8_REF=$O/zimage-ref.json
+			light_run zimage-bf16 zimage
+			light_run zimage-fp8 zimage "$CK/zimage-fp8"
+			unset LIGHT_FP8_REF
+			drop Tongyi-MAI/Z-Image-Turbo
+			[ -n "${KEEP_MODELS:-}" ] || rm -rf "$CK/zimage-fp8" "$HF_HUB/blobs"
+		fi
+		if [ -n "${HF_TOKEN:-}" ] && [ -z "${FP8_SKIP_FLUX3:-}" ]; then
+			fetch black-forest-labs/flux-3-image-klein
+			LD_LIBRARY_PATH=$ORIG_LD_LIBRARY_PATH python3 scripts/verify/make_flux3_fp8_real.py black-forest-labs/flux-3-image-klein "$CK/flux3-fp8" 2>&1 | tee "$O/flux3-convert.log"
+			du -sbL "$(ls -d "$HF_HUB"/models--black-forest-labs--flux-3-image-klein/snapshots/*/)transformer/" "$CK/flux3-fp8" | tee "$O/flux3-sizes.txt"
+			light_run flux3-bf16 flux3
+			light_run flux3-fp8 flux3 "$CK/flux3-fp8"
+			light_run flux3-fp8-f32 flux3 "$CK/flux3-fp8" 1
+			drop black-forest-labs/flux-3-image-klein
+			[ -n "${KEEP_MODELS:-}" ] || rm -rf "$CK/flux3-fp8" "$HF_HUB/blobs"
+		fi
+		python3 scripts/colab/fp8_image_diff.py "$O" | tee "$O/diffs.txt"
 		;;
 	*) echo "unknown group $g" ;;
 	esac
