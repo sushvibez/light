@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"image"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -211,7 +212,7 @@ type FluxOptions struct {
 	Prompt        string
 	Width, Height int     // pixels (rounded down to a multiple of 2·vaeScale)
 	Steps         int     // default 4 (schnell); 28–50 for dev
-	Guidance      float32 // distilled guidance (models with guidance_embeds); default 3.5
+	Guidance      float32 // distilled guidance (models with guidance_embeds); default 3.5 (Fill: 30)
 	MaxSeqLen     int     // T5 tokens, default 512 (schnell uses 256)
 	Seed          uint64  // initial noise (Light's generator, not torch's)
 	// Latents, when set, is the initial packed noise (1, S_img, C·4) instead
@@ -222,6 +223,12 @@ type FluxOptions struct {
 	// unpacked (1, C, h, w) noise (seeded when nil).
 	Img2Img Img2Img
 	Noise   *tensor.Tensor
+	// Mask, with Img2Img.Image, is FLUX.1 Fill's inpainting mask
+	// (FluxFillPipeline; white = repaint): the transformer also sees the
+	// masked image's packed latents and the pixel-shuffled mask. Fill
+	// checkpoints (in_channels > 2 · out_channels) need it; Strength 1
+	// starts from pure noise.
+	Mask image.Image
 	// OnStep, when set, sees the packed latents after each step and the
 	// velocity the transformer predicted (for comparisons against a
 	// reference run).
@@ -275,6 +282,9 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	}
 	if o.Guidance == 0 {
 		o.Guidance = 3.5
+		if p.cfg.OutChannels != 0 && p.cfg.InChannels > p.cfg.OutChannels {
+			o.Guidance = 30 // FluxFillPipeline's default
+		}
 	}
 	if o.MaxSeqLen == 0 {
 		o.MaxSeqLen = 512
@@ -338,7 +348,21 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 
 	// Latents: (1, C, h, w) noise packed into (1, h/2·w/2, 4C) 2 × 2 patches.
 	cfg := p.cfg
-	C := cfg.InChannels / 4
+	outC := cfg.OutChannels
+	if outC == 0 {
+		outC = cfg.InChannels
+	}
+	C := outC / 4
+	fill := cfg.InChannels > outC
+	if fill && (o.Mask == nil || o.Img2Img.Image == nil) {
+		return nil, fmt.Errorf("flux: a Fill transformer (%d input channels) needs an image and a mask", cfg.InChannels)
+	}
+	if fill && o.Img2Img.Strength == 0 {
+		o.Img2Img.Strength = 1 // FluxFillPipeline's default
+	}
+	if !fill && o.Mask != nil {
+		return nil, fmt.Errorf("flux: -mask needs a FLUX.1 Fill checkpoint")
+	}
 	h := 2 * (o.Height / (p.vaeScale * 2))
 	w := 2 * (o.Width / (p.vaeScale * 2))
 	S := (h / 2) * (w / 2)
@@ -386,6 +410,12 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	if x.Dim(1) != S || x.Dim(2) != 4*C {
 		return nil, fmt.Errorf("flux: latents %v, want (1, %d, %d)", x.Shape(), S, 4*C)
 	}
+	var fillCond *tensor.Tensor // Fill: packed masked-image latents ⊕ packed mask
+	if fill {
+		if fillCond, err = p.fillCondition(o.Img2Img.Image, o.Mask, w*p.vaeScale, h*p.vaeScale, C, cfg.InChannels-outC); err != nil {
+			return nil, err
+		}
+	}
 	imgIDs := make([]float32, S*3)
 	for r := range h / 2 {
 		for c := range w / 2 {
@@ -401,8 +431,14 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	}
 	for i := first; i < o.Steps; i++ {
 		t := sigmas[i] * float32(p.Scheduler.NumTrainTimesteps) // scheduler timesteps
+		in := x
+		if fillCond != nil {
+			if in, err = ops.Concat([]*tensor.Tensor{x, fillCond}, 2); err != nil {
+				return nil, err
+			}
+		}
 		v, err := p.Transformer.Forward(models.FluxInputs{
-			Image: x, Text: embeds, Pooled: pooled,
+			Image: in, Text: embeds, Pooled: pooled,
 			Timestep: []float32{t / 1000}, Guidance: guidance,
 			ImgIDs: imgIDs, TxtIDs: txtIDs,
 		})
@@ -485,4 +521,81 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 		return nil, err
 	}
 	return &FluxResult{Image: img, PromptEmbeds: embeds, Pooled: pooled, Sigmas: sigmas}, nil
+}
+
+// fillCondition is FluxFillPipeline's extra transformer input: the masked
+// image (init · (1 − mask)) VAE-encoded, normalised and packed (1, S, 4C),
+// then the binarised mask pixel-shuffled to (1, s², h, w) per latent pixel
+// and packed (1, S, 4s²), concatenated on the last dim (want channels).
+func (p *Flux) fillCondition(img, mask image.Image, W, H, C, want int) (*tensor.Tensor, error) {
+	s := p.vaeScale
+	if want != 4*C+4*s*s {
+		return nil, fmt.Errorf("flux fill: the transformer takes %d extra channels, want %d (latents %d, mask %d)", want, 4*C+4*s*s, 4*C, 4*s*s)
+	}
+	m := models.InpaintMask(mask, W, H)
+	px := pixelsAt(img, W, H)
+	for i := range px {
+		px[i] *= 1 - m[i%(W*H)]
+	}
+	if p.VAE.Encoder == nil {
+		return nil, fmt.Errorf("flux fill: the VAE has no encoder weights")
+	}
+	x, err := tensor.New(px, []int{1, 3, H, W}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	z, err := p.VAE.Encoder.Mode(x)
+	if err != nil {
+		return nil, err
+	}
+	sh, _ := p.scalar(p.VAE.ShiftFactor)
+	sc, _ := p.scalar(p.VAE.ScalingFactor)
+	if z, err = ops.Sub(z, sh); err != nil {
+		return nil, err
+	}
+	if z, err = ops.Mul(z, sc); err != nil {
+		return nil, err
+	}
+	h, w := H/s, W/s
+	// (1, h, s, w, s) → (1, s, s, h, w): each latent pixel's s x s mask block as channels.
+	mc := make([]float32, s*s*h*w)
+	for i := range s {
+		for j := range s {
+			for y := range h {
+				for xx := range w {
+					mc[((i*s+j)*h+y)*w+xx] = m[(y*s+i)*W+xx*s+j]
+				}
+			}
+		}
+	}
+	mt, err := tensor.New(mc, []int{1, s * s, h, w}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	zp, err := packLatents(z)
+	if err != nil {
+		return nil, err
+	}
+	mp, err := packLatents(mt)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Concat([]*tensor.Tensor{zp, mp}, 2)
+}
+
+// packLatents is _pack_latents: (1, C, h, w) → (1, h/2 · w/2, 4C) in 2 x 2
+// patches.
+func packLatents(z *tensor.Tensor) (*tensor.Tensor, error) {
+	C, h, w := z.Dim(1), z.Dim(2), z.Dim(3)
+	z, err := z.Reshape(1, C, h/2, 2, w/2, 2)
+	if err != nil {
+		return nil, err
+	}
+	if z, err = z.Permute(0, 2, 4, 1, 3, 5); err != nil {
+		return nil, err
+	}
+	if z, err = z.Contiguous(); err != nil {
+		return nil, err
+	}
+	return z.Reshape(1, (h/2)*(w/2), 4*C)
 }

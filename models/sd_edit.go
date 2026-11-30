@@ -281,6 +281,10 @@ func sdMask(mask image.Image, w, h int) []float32 {
 	return m
 }
 
+// InpaintMask is diffusers' inpainting mask preprocessing (see sdMask):
+// w·h values, 1 = repaint.
+func InpaintMask(mask image.Image, w, h int) []float32 { return sdMask(mask, w, h) }
+
 // sdLatentMask is torch's nearest interpolation of the (h, w) pixel mask to
 // (h/f, w/f): every f-th pixel. (1, 1, h/f, w/f).
 func sdLatentMask(m []float32, w, h, f int, dev device.Device) (*tensor.Tensor, error) {
