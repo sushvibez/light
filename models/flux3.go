@@ -72,6 +72,12 @@ type Flux3Transformer struct {
 
 // NewFlux3Transformer allocates an uninitialised F32 model.
 func NewFlux3Transformer(cfg Flux3Config, dev device.Device) (*Flux3Transformer, error) {
+	return newFlux3Transformer(cfg, dev, false)
+}
+
+// newFlux3Transformer builds the model; placeholder leaves every linear's
+// weight unallocated for the loader (FP8 weights kept at 8 bits).
+func newFlux3Transformer(cfg Flux3Config, dev device.Device, placeholder bool) (*Flux3Transformer, error) {
 	if cfg.TimestepChannels == 0 {
 		cfg.TimestepChannels = 256
 	}
@@ -95,7 +101,11 @@ func NewFlux3Transformer(cfg Flux3Config, dev device.Device) (*Flux3Transformer,
 			return nil
 		}
 		var l *nn.Linear
-		l, err = nn.NewLinearUninit(in, out, false, dtype.F32, dev)
+		if placeholder {
+			l, err = nn.NewLinearPlaceholder(in, out, false, dev)
+		} else {
+			l, err = nn.NewLinearUninit(in, out, false, dtype.F32, dev)
+		}
 		return l
 	}
 	rms := func() *nn.RMSNorm {
@@ -410,6 +420,20 @@ func (m *Flux3Transformer) Forward(in Flux3Inputs) (*tensor.Tensor, error) {
 // LoadFlux3Transformer loads a Flux3Transformer2DModel from a directory with
 // config.json and its safetensors (a pipeline's transformer folder).
 func LoadFlux3Transformer(dir string, dev device.Device) (*Flux3Transformer, error) {
+	return LoadFlux3TransformerOpts(dir, dev, Flux3TransformerLoadOptions{})
+}
+
+// Flux3TransformerLoadOptions adjust LoadFlux3TransformerOpts.
+type Flux3TransformerLoadOptions struct {
+	// KeepFP8 keeps an FP8 checkpoint's F8E4M3 weights (with their
+	// per-tensor weight_scale) at 8 bits, widened inside each matmul, as
+	// FluxTransformerLoadOptions.KeepFP8. Otherwise they are dequantized at
+	// load to the storage dtype.
+	KeepFP8 bool
+}
+
+// LoadFlux3TransformerOpts is LoadFlux3Transformer with options.
+func LoadFlux3TransformerOpts(dir string, dev device.Device, o Flux3TransformerLoadOptions) (*Flux3Transformer, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return nil, err
@@ -422,7 +446,13 @@ func LoadFlux3Transformer(dir string, dev device.Device) (*Flux3Transformer, err
 	if err != nil {
 		return nil, err
 	}
-	m, err := NewFlux3Transformer(cfg, dev)
+	keep := o.KeepFP8 && checkpointIsFP8(hf)
+	if !keep {
+		if err := dequantFP8Scales(hf); err != nil {
+			return nil, fmt.Errorf("LoadFlux3Transformer: %w", err)
+		}
+	}
+	m, err := newFlux3Transformer(cfg, dev, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +462,13 @@ func LoadFlux3Transformer(dir string, dev device.Device) (*Flux3Transformer, err
 			lerr = copyExactCast(dst, hf, name)
 		}
 	}
-	lin := func(l *nn.Linear, name string) { cp(l.W, name+".weight") }
+	lin := func(l *nn.Linear, name string) {
+		if lerr == nil && l.W == nil {
+			lerr = loadLinearKeepFP8(l, hf, name, dev)
+			return
+		}
+		cp(l.W, name+".weight")
+	}
 	block := func(b *flux3Block, p string) {
 		lin(b.Attn.Q, p+"attn.to_q")
 		lin(b.Attn.K, p+"attn.to_k")

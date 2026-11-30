@@ -5,7 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"light/hub"
 )
 
 // copyTree copies src into dst (dst's existing files win).
@@ -82,5 +85,77 @@ func TestImageCommandTiny(t *testing.T) {
 				t.Errorf("%dx%d, want %dx%d", b.Dx(), b.Dy(), c.w, c.h)
 			}
 		})
+	}
+}
+
+// light image -transformer <FP8 folder> on the tiny FLUX 3 and Z-Image
+// pipelines (their tokenizers copied in from the Hub cache): the FP8
+// transformer replaces the repo's and the run writes a PNG of the size asked.
+func TestImageCommandTinyFP8Transformer(t *testing.T) {
+	dir := t.TempDir()
+	dd := "../../diffusion/testdata/"
+	f3tok, err := hub.Download("Qwen/Qwen3-VL-4B-Instruct", "main", "tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	zitok, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	put := func(src, dst string) {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f3, zi := filepath.Join(dir, "flux3"), filepath.Join(dir, "zimage")
+	copyTree(t, dd+"flux3-tiny-pipe", f3)
+	put(f3tok, filepath.Join(f3, "text_encoder", "tokenizer.json"))
+	copyTree(t, dd+"zimage-tiny-pipe", zi)
+	put(zitok, filepath.Join(zi, "tokenizer", "tokenizer.json"))
+	for _, c := range []struct {
+		name string
+		args []string
+		w, h int
+	}{
+		{"zimage-fp8", []string{"-width", "64", "-height", "32", "-transformer", dd + "zimage-tiny-pipe-fp8", zi}, 64, 32},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out := filepath.Join(dir, c.name+".png")
+			args := append([]string{"-device", "cpu", "-steps", "2", "-o", out}, c.args...)
+			if err := cmdImage(append(args, "a red cube on a blue table")); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Open(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			img, err := png.Decode(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b := img.Bounds(); b.Dx() != c.w || b.Dy() != c.h {
+				t.Errorf("%dx%d, want %dx%d", b.Dx(), b.Dy(), c.w, c.h)
+			}
+		})
+	}
+	// FLUX 3: the tiny Qwen3-VL has 4 layers and light image asks for the
+	// real model's hidden states 4, 8, …: with -keep-loaded the run loads the FP8
+	// transformer and stops at the text encoder (diffusion's
+	// TestFlux3PipelineTinyFP8 generates with it).
+	err = cmdImage([]string{"-device", "cpu", "-keep-loaded", "-steps", "1", "-width", "48", "-height", "64", "-o", filepath.Join(dir, "f3.png"),
+		"-transformer", dd + "flux3-tiny-pipe-fp8", f3, "x"})
+	if err == nil || !strings.Contains(err.Error(), "HiddenStates") {
+		t.Errorf("flux3 -transformer: %v, want the tiny encoder's HiddenStates range error", err)
+	}
+	if err := cmdImage([]string{"-device", "cpu", "-transformer", filepath.Join(dir, "missing"), zi, "x"}); err == nil {
+		t.Error("a missing -transformer folder was accepted")
 	}
 }

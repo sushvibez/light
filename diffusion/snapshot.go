@@ -25,6 +25,17 @@ type DownloadProgress func(file string, done, total int64)
 
 // SnapshotWithProgress is Snapshot reporting each file as it downloads.
 func SnapshotWithProgress(repo string, progress DownloadProgress) (string, error) {
+	return snapshot(repo, progress, nil)
+}
+
+// snapshotExcept is Snapshot without the weights of the components in
+// skip (their config files still come), for components loaded from
+// elsewhere (a separately converted FP8 transformer folder).
+func snapshotExcept(repo string, skip map[string]string) (string, error) {
+	return snapshot(repo, nil, skip)
+}
+
+func snapshot(repo string, progress DownloadProgress, skip map[string]string) (string, error) {
 	if st, err := os.Stat(repo); err == nil && st.IsDir() {
 		return repo, nil
 	}
@@ -65,6 +76,9 @@ func SnapshotWithProgress(repo string, progress DownloadProgress) (string, error
 		}
 		if safetensors[dir] && (strings.HasSuffix(f.Name, ".bin") || strings.HasSuffix(f.Name, ".pt")) {
 			continue
+		}
+		if skip[dir] != "" && (strings.HasSuffix(f.Name, ".safetensors") || strings.HasSuffix(f.Name, ".bin") || strings.HasSuffix(f.Name, ".pt")) {
+			continue // loaded from skip[dir] instead
 		}
 		if strings.HasSuffix(f.Name, ".msgpack") || strings.HasSuffix(f.Name, ".h5") || strings.HasSuffix(f.Name, ".onnx") {
 			continue

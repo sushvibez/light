@@ -48,16 +48,32 @@ type ZImageLoadOptions struct {
 	// transformer, denoises and frees it before decoding. Peak memory is the
 	// larger model instead of both, at the cost of loading per image.
 	Sequential bool
+	// KeepFP8 keeps an FP8 transformer checkpoint (2-D weights F8E4M3, per-
+	// tensor weight_scale optional; scripts/verify/make_zimage_fp8_real.py)
+	// at 8 bits, widened inside each matmul (BF16 GEMMs on CUDA under
+	// Storage16, as the BF16 weights compute there).
+	KeepFP8 bool
+	// Components overrides a component folder by its model_index name
+	// ("transformer", "vae", "text_encoder", "tokenizer", "scheduler");
+	// the repo's weights for it are not downloaded.
+	Components map[string]string
+}
+
+// sub is the folder of component s (Components or the repo's).
+func (p *ZImage) sub(s string) string {
+	if d := p.opts.Components[s]; d != "" {
+		return d
+	}
+	return filepath.Join(p.dir, s)
 }
 
 // LoadZImage loads a ZImagePipeline folder (or Hub repo) onto dev at F32.
 func LoadZImage(repo string, dev device.Device, o ZImageLoadOptions) (*ZImage, error) {
-	dir, err := Snapshot(repo)
+	dir, err := snapshotExcept(repo, o.Components)
 	if err != nil {
 		return nil, err
 	}
-	sub := func(s string) string { return filepath.Join(dir, s) }
-	raw, err := os.ReadFile(sub("model_index.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "model_index.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +90,7 @@ func LoadZImage(repo string, dev device.Device, o ZImageLoadOptions) (*ZImage, e
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
 	}
+	sub := p.sub
 	if p.inC, err = transformerInChannels(sub("transformer")); err != nil {
 		return nil, fmt.Errorf("z-image transformer: %w", err)
 	}
@@ -123,7 +140,7 @@ func (p *ZImage) load16(f func() error) error {
 
 func (p *ZImage) loadEncoder() (err error) {
 	if err = p.load16(func() (err error) {
-		p.TextEncoder, err = models.LoadCausalLMFromHF(filepath.Join(p.dir, "text_encoder"), p.encDev, dtype.F32)
+		p.TextEncoder, err = models.LoadCausalLMFromHF(p.sub("text_encoder"), p.encDev, dtype.F32)
 		return
 	}); err != nil {
 		return fmt.Errorf("z-image text_encoder: %w", err)
@@ -139,7 +156,8 @@ func (p *ZImage) loadTransformer() (err error) {
 		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
 	}
 	if err = load(func() (err error) {
-		p.Transformer, err = models.LoadZImageTransformer(filepath.Join(p.dir, "transformer"), p.Dev)
+		p.Transformer, err = models.LoadZImageTransformerOpts(p.sub("transformer"), p.Dev,
+			models.ZImageTransformerLoadOptions{KeepFP8: p.opts.KeepFP8})
 		return
 	}); err != nil {
 		return fmt.Errorf("z-image transformer: %w", err)
