@@ -229,10 +229,44 @@ type FluxOptions struct {
 	// checkpoints (in_channels > 2 · out_channels) need it; Strength 1
 	// starts from pure noise.
 	Mask image.Image
+	// Controls are FLUX.1 ControlNets with their control images
+	// (FluxControlNetPipeline; several are summed, as
+	// FluxMultiControlNetModel).
+	Controls []FluxControl
 	// OnStep, when set, sees the packed latents after each step and the
 	// velocity the transformer predicted (for comparisons against a
 	// reference run).
 	OnStep func(step int, x, v *tensor.Tensor)
+}
+
+// FluxControl is a FluxControlNetModel (LoadFluxControlNet) with its
+// control image (an edge / depth map, preprocessed by the caller; resized to
+// the output size when it differs) and conditioning scale (0 means 1).
+type FluxControl struct {
+	Net   *models.FluxTransformer
+	Image image.Image
+	Scale float32
+}
+
+// LoadFluxControlNet loads a FluxControlNetModel folder or Hub repo (e.g.
+// InstantX/FLUX.1-dev-Controlnet-Canny); storage16 keeps its matmul weights
+// in BF16.
+func LoadFluxControlNet(repo string, dev device.Device, storage16 bool) (*models.FluxTransformer, error) {
+	dir, err := Snapshot(repo)
+	if err != nil {
+		return nil, err
+	}
+	var m *models.FluxTransformer
+	load := func() (err error) {
+		m, err = models.LoadFluxTransformerOpts(dir, dev, models.FluxTransformerLoadOptions{ControlNet: true})
+		return
+	}
+	if storage16 {
+		err = nn.WithWeightStorage16(dtype.BF16, load)
+	} else {
+		err = load()
+	}
+	return m, err
 }
 
 // FluxResult is a generated image and what produced it.
@@ -429,6 +463,20 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	if cfg.GuidanceEmbeds {
 		guidance = []float32{o.Guidance}
 	}
+	// ControlNets: the control images VAE-encoded, normalised and packed.
+	ctlLat := make([]*tensor.Tensor, len(o.Controls))
+	for k, c := range o.Controls {
+		if c.Net == nil || c.Image == nil {
+			return nil, fmt.Errorf("flux: a ControlNet needs its net and its image")
+		}
+		z, err := imageLatents(p.VAE, c.Image, w*p.vaeScale, h*p.vaeScale, p.Dev)
+		if err != nil {
+			return nil, fmt.Errorf("flux controlnet image: %w", err)
+		}
+		if ctlLat[k], err = packLatents(z); err != nil {
+			return nil, err
+		}
+	}
 	for i := first; i < o.Steps; i++ {
 		t := sigmas[i] * float32(p.Scheduler.NumTrainTimesteps) // scheduler timesteps
 		in := x
@@ -437,10 +485,32 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 				return nil, err
 			}
 		}
+		var cd, cs []*tensor.Tensor
+		for k, c := range o.Controls {
+			var g []float32
+			if c.Net.Cfg.GuidanceEmbeds {
+				g = []float32{o.Guidance}
+			}
+			sc := c.Scale
+			if sc == 0 {
+				sc = 1
+			}
+			d, s, err := c.Net.ControlNetForward(models.FluxInputs{Image: x, Text: embeds, Pooled: pooled,
+				Timestep: []float32{t / 1000}, Guidance: g, ImgIDs: imgIDs, TxtIDs: txtIDs, Control: ctlLat[k]}, sc)
+			if err != nil {
+				return nil, fmt.Errorf("flux controlnet step %d: %w", i, err)
+			}
+			if cd, err = sumResiduals(cd, d); err != nil {
+				return nil, err
+			}
+			if cs, err = sumResiduals(cs, s); err != nil {
+				return nil, err
+			}
+		}
 		v, err := p.Transformer.Forward(models.FluxInputs{
 			Image: in, Text: embeds, Pooled: pooled,
 			Timestep: []float32{t / 1000}, Guidance: guidance,
-			ImgIDs: imgIDs, TxtIDs: txtIDs,
+			ImgIDs: imgIDs, TxtIDs: txtIDs, ControlDouble: cd, ControlSingle: cs,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("flux step %d: %w", i, err)
@@ -598,4 +668,23 @@ func packLatents(z *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	return z.Reshape(1, (h/2)*(w/2), 4*C)
+}
+
+// sumResiduals adds b into a element-wise (a nil: b), as
+// FluxMultiControlNetModel sums its nets' residuals.
+func sumResiduals(a, b []*tensor.Tensor) ([]*tensor.Tensor, error) {
+	if a == nil {
+		return b, nil
+	}
+	if len(a) != len(b) {
+		return nil, fmt.Errorf("flux: ControlNets with %d and %d residuals", len(a), len(b))
+	}
+	out := make([]*tensor.Tensor, len(a))
+	for i := range a {
+		var err error
+		if out[i], err = ops.Add(a[i], b[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

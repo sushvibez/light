@@ -400,3 +400,119 @@ func TestFluxFillTinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// FLUX.1 ControlNet (FluxControlNetPipeline with an InstantX-style
+// FluxControlNetModel; scripts/verify/ref_flux_controlnet.py: 2 double /
+// 1 single ControlNet blocks spread over a 3 / 2-block transformer with
+// guidance embeddings) at scale 0.7: the first step's residuals and the
+// image, on the CPU and WebGPU.
+func TestFluxControlNetTinyMatchesDiffusers(t *testing.T) {
+	raw, err := os.ReadFile("testdata/flux-cn-tiny.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Prompt               string
+		Width, Height, Steps int
+		MaxSeqLen            int `json:"max_seq_len"`
+		Guidance, Scale      float32
+		Latents              []float32 `json:"latents"`
+		LatentsShape         []int     `json:"latents_shape"`
+		Image                []float32 `json:"image"`
+		T0                   float32   `json:"t0"`
+		Double, Single       [][]float32
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open("testdata/flux-cn-control.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	cmp := func(t *testing.T, name string, x *tensor.Tensor, want []float32) {
+		t.Helper()
+		x, err := x.To(device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tensor.MustSlice[float32](x)
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d values, want %d", name, len(got), len(want))
+		}
+		md := 0.0
+		for i := range got {
+			md = math.Max(md, math.Abs(float64(got[i]-want[i])))
+		}
+		t.Logf("%s: max diff %.3g over %d values", name, md, len(got))
+		if md > 1e-4 {
+			t.Errorf("%s differs by %.3g", name, md)
+		}
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadFluxOpts("testdata/flux-tiny-pipe", dev, FluxLoadOptions{Components: map[string]string{"transformer": "testdata/flux-cn-tiny/transformer"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			net, err := LoadFluxControlNet("testdata/flux-cn-tiny/controlnet", dev, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			noise, err := tensor.New(ref.Latents, ref.LatentsShape, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The first step's residuals, through the pipeline's own inputs.
+			o := FluxOptions{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: ref.Steps, Guidance: ref.Guidance,
+				MaxSeqLen: ref.MaxSeqLen, Noise: noise, Controls: []FluxControl{{Net: net, Image: ctl, Scale: ref.Scale}}}
+			res, err := p.Generate(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmp(t, "controlnet image", res.Image, ref.Image)
+			z, err := imageLatents(p.VAE, ctl, ref.Width, ref.Height, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zp, err := packLatents(z)
+			if err != nil {
+				t.Fatal(err)
+			}
+			x, err := packLatents(noise)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, w := ref.Height/2, ref.Width/2
+			imgIDs := make([]float32, h*w*3)
+			for r := range h {
+				for c := range w {
+					imgIDs[(r*w+c)*3+1], imgIDs[(r*w+c)*3+2] = float32(r), float32(c)
+				}
+			}
+			d, s, err := net.ControlNetForward(models.FluxInputs{Image: x, Text: res.PromptEmbeds, Pooled: res.Pooled,
+				Timestep: []float32{ref.T0 / 1000}, Guidance: []float32{ref.Guidance}, ImgIDs: imgIDs,
+				TxtIDs: make([]float32, ref.MaxSeqLen*3), Control: zp}, ref.Scale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(d) != len(ref.Double) || len(s) != len(ref.Single) {
+				t.Fatalf("%d / %d residuals, want %d / %d", len(d), len(s), len(ref.Double), len(ref.Single))
+			}
+			for i := range d {
+				cmp(t, fmt.Sprintf("double residual %d", i), d[i], ref.Double[i])
+			}
+			for i := range s {
+				cmp(t, fmt.Sprintf("single residual %d", i), s[i], ref.Single[i])
+			}
+		})
+	}
+}

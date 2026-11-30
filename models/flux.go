@@ -27,6 +27,7 @@ type FluxConfig struct {
 	PooledDim       int   `json:"pooled_projection_dim"` // pooled CLIP size
 	GuidanceEmbeds  bool  `json:"guidance_embeds"`       // FLUX.1-dev style distilled guidance
 	AxesDims        []int `json:"axes_dims_rope"`        // RoPE dims per position axis
+	controlNet      bool  // FluxControlNetModel: no output layers, the controlnet_* projections
 }
 
 // FluxTransformer is the Flux MMDiT (diffusers' FluxTransformer2DModel):
@@ -43,7 +44,12 @@ type FluxTransformer struct {
 	TextL1, TextL2       *nn.Linear
 	Double               []*fluxDoubleBlock
 	Single               []*fluxSingleBlock
-	NormOut, ProjOut     *nn.Linear
+	NormOut, ProjOut     *nn.Linear // nil for a ControlNet
+	// A FluxControlNetModel (FluxTransformerLoadOptions.ControlNet): the
+	// control latents' embedding added to the image tokens, and one
+	// projection per block output (ControlNetForward).
+	CtlXEmbed            *nn.Linear
+	CtlDouble, CtlSingle []*nn.Linear
 	ones, zeros          *tensor.Tensor // LayerNorm without affine
 	stream               *fluxStream    // nil: Double / Single are resident
 	// Trace, when set, sees each block's output ("double" i: image then
@@ -85,6 +91,10 @@ type FluxTransformerLoadOptions struct {
 	// (nn.Linear.F8WeightOnly). Otherwise FP8 weights are cast at load
 	// to the storage dtype.
 	KeepFP8 bool
+	// ControlNet loads a FluxControlNetModel (InstantX style: the control
+	// image VAE-encoded and packed; not XLabs' input_hint_block, not the
+	// union models' mode embedding) for ControlNetForward.
+	ControlNet bool
 }
 
 // Streamed reports whether the blocks are streamed per forward pass.
@@ -189,8 +199,18 @@ func newFluxTransformer(cfg FluxConfig, dev device.Device, mode fluxWeightMode) 
 	}
 	m := &FluxTransformer{Cfg: cfg,
 		XEmbed: lin(cfg.InChannels*cfg.PatchSize*cfg.PatchSize, D), ContextEmbed: lin(cfg.JointDim, D),
-		TimeL1: lin(256, D), TimeL2: lin(D, D), TextL1: lin(cfg.PooledDim, D), TextL2: lin(D, D),
-		NormOut: lin(D, 2*D), ProjOut: lin(D, cfg.PatchSize*cfg.PatchSize*cfg.OutChannels)}
+		TimeL1: lin(256, D), TimeL2: lin(D, D), TextL1: lin(cfg.PooledDim, D), TextL2: lin(D, D)}
+	if cfg.controlNet {
+		m.CtlXEmbed = lin(cfg.InChannels*cfg.PatchSize*cfg.PatchSize, D)
+		for range cfg.NumLayers {
+			m.CtlDouble = append(m.CtlDouble, lin(D, D))
+		}
+		for range cfg.NumSingleLayers {
+			m.CtlSingle = append(m.CtlSingle, lin(D, D))
+		}
+	} else {
+		m.NormOut, m.ProjOut = lin(D, 2*D), lin(D, cfg.PatchSize*cfg.PatchSize*cfg.OutChannels)
+	}
 	if cfg.GuidanceEmbeds {
 		m.GuideL1, m.GuideL2 = lin(256, D), lin(D, D)
 	}
@@ -578,16 +598,146 @@ type FluxInputs struct {
 	Guidance []float32      // B values, nil without guidance_embeds
 	ImgIDs   []float32      // (S_img, axes) position ids
 	TxtIDs   []float32      // (S_txt, axes)
+	// Control is a ControlNet's packed control latents (ControlNetForward).
+	Control *tensor.Tensor
+	// ControlDouble / ControlSingle are a ControlNet's residuals, added to
+	// the image tokens after each double / single block (block i takes
+	// residual i / ceil(blocks / residuals); with ControlRepeat, i mod
+	// residuals, as for XLabs' nets).
+	ControlDouble, ControlSingle []*tensor.Tensor
+	ControlRepeat                bool
+}
+
+// fluxCtl collects a ControlNet's projected block outputs.
+type fluxCtl struct {
+	scale          *tensor.Tensor
+	double, single []*tensor.Tensor
+}
+
+func (c *fluxCtl) add(l *nn.Linear, x *tensor.Tensor, list *[]*tensor.Tensor) error {
+	y, err := l.Forward(x)
+	if err != nil {
+		return err
+	}
+	if y, err = ops.Mul(y, c.scale); err != nil {
+		return err
+	}
+	*list = append(*list, y)
+	return nil
+}
+
+// controlAt is the residual block i of n takes (diffusers' interval_control).
+func controlAt(res []*tensor.Tensor, i, n int, repeat bool) *tensor.Tensor {
+	if len(res) == 0 {
+		return nil
+	}
+	if repeat {
+		return res[i%len(res)]
+	}
+	return res[i/int(math.Ceil(float64(n)/float64(len(res))))]
+}
+
+// imageTokens is the image part of the joint sequence h (after St text
+// tokens).
+func imageTokens(h *tensor.Tensor, St int) (*tensor.Tensor, error) {
+	return h.Narrow(1, St, h.Dim(1)-St)
+}
+
+// addImage adds r to the image tokens of the joint sequence h.
+func addImage(h, r *tensor.Tensor, St int) (*tensor.Tensor, error) {
+	txt, err := h.Narrow(1, 0, St)
+	if err != nil {
+		return nil, err
+	}
+	img, err := imageTokens(h, St)
+	if err != nil {
+		return nil, err
+	}
+	if img, err = ops.Add(img, r); err != nil {
+		return nil, err
+	}
+	return ops.Concat([]*tensor.Tensor{txt, img}, 1)
 }
 
 // Forward predicts the flow-matching velocity (B, S_img, out_channels·patch²).
 func (m *FluxTransformer) Forward(in FluxInputs) (*tensor.Tensor, error) {
+	if m.CtlXEmbed != nil {
+		return nil, fmt.Errorf("flux: a ControlNet runs ControlNetForward")
+	}
+	return m.forward(in, nil)
+}
+
+// ControlNetForward is FluxControlNetModel.forward: the residuals of the
+// double and single blocks (their image tokens through the controlnet_*
+// projections, times scale), for the transformer's
+// FluxInputs.ControlDouble / ControlSingle.
+func (m *FluxTransformer) ControlNetForward(in FluxInputs, scale float32) ([]*tensor.Tensor, []*tensor.Tensor, error) {
+	if m.CtlXEmbed == nil {
+		return nil, nil, fmt.Errorf("flux: not a ControlNet")
+	}
+	if in.Control == nil {
+		return nil, nil, fmt.Errorf("flux controlnet: no control latents")
+	}
+	sc, err := tensor.New([]float32{scale}, []int{1}, in.Image.Device())
+	if err != nil {
+		return nil, nil, err
+	}
+	c := &fluxCtl{scale: sc}
+	_, err = m.forward(in, c)
+	return c.double, c.single, err
+}
+
+// forward runs the transformer, or (c set) the ControlNet into c.
+func (m *FluxTransformer) forward(in FluxInputs, c *fluxCtl) (*tensor.Tensor, error) {
 	dev := in.Image.Device()
 
 	St := in.Text.Dim(1)
 	x, err := m.XEmbed.Forward(in.Image)
 	if err != nil {
 		return nil, err
+	}
+	if c != nil {
+		e, err := m.CtlXEmbed.Forward(in.Control)
+		if err != nil {
+			return nil, err
+		}
+		if x, err = ops.Add(x, e); err != nil {
+			return nil, err
+		}
+		if x.DType() != dtype.F32 {
+			if c.scale, err = ops.Cast(c.scale, x.DType()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// afterDouble / afterSingle apply a ControlNet's residual, or record
+	// the ControlNet's projected block output.
+	afterDouble := func(i int) error {
+		if c != nil {
+			return c.add(m.CtlDouble[i], x, &c.double)
+		}
+		if r := controlAt(in.ControlDouble, i, m.Cfg.NumLayers, in.ControlRepeat); r != nil {
+			var err error
+			x, err = ops.Add(x, r)
+			return err
+		}
+		return nil
+	}
+	var h *tensor.Tensor
+	afterSingle := func(i int) error {
+		if c != nil {
+			img, err := imageTokens(h, St)
+			if err != nil {
+				return err
+			}
+			return c.add(m.CtlSingle[i], img, &c.single)
+		}
+		if r := controlAt(in.ControlSingle, i, m.Cfg.NumSingleLayers, false); r != nil {
+			var err error
+			h, err = addImage(h, r, St)
+			return err
+		}
+		return nil
 	}
 	ctx, err := m.ContextEmbed.Forward(in.Text)
 	if err != nil {
@@ -649,6 +799,9 @@ func (m *FluxTransformer) Forward(in FluxInputs) (*tensor.Tensor, error) {
 				m.firstDouble = b
 			}
 			x, ctx, err = m.doubleBlock(b, x, ctx, stemb, cos, sin)
+			if err == nil {
+				err = afterDouble(i)
+			}
 			if err == nil && m.Trace != nil {
 				err = m.Trace("double", i, x, ctx)
 			}
@@ -663,6 +816,9 @@ func (m *FluxTransformer) Forward(in FluxInputs) (*tensor.Tensor, error) {
 				err = fmt.Errorf("flux: double block %d: %w", i, err)
 				break
 			}
+			if err = afterDouble(i); err != nil {
+				break
+			}
 			if m.Trace != nil {
 				if err = m.Trace("double", i, x, ctx); err != nil {
 					break
@@ -673,13 +829,15 @@ func (m *FluxTransformer) Forward(in FluxInputs) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	h, err := ops.Concat([]*tensor.Tensor{ctx, x}, 1)
-	if err != nil {
+	if h, err = ops.Concat([]*tensor.Tensor{ctx, x}, 1); err != nil {
 		return nil, err
 	}
 	if m.stream != nil {
 		err = m.stream.single.Each(seq(m.Cfg.NumSingleLayers), func(i int, b *fluxSingleBlock) error {
 			h, err = m.singleBlock(b, h, stemb, cos, sin)
+			if err == nil {
+				err = afterSingle(i)
+			}
 			if err == nil && m.Trace != nil {
 				err = m.Trace("single", i, h, nil)
 			}
@@ -691,6 +849,9 @@ func (m *FluxTransformer) Forward(in FluxInputs) (*tensor.Tensor, error) {
 				err = fmt.Errorf("flux: single block %d: %w", i, err)
 				break
 			}
+			if err = afterSingle(i); err != nil {
+				break
+			}
 			if m.Trace != nil {
 				if err = m.Trace("single", i, h, nil); err != nil {
 					break
@@ -700,6 +861,9 @@ func (m *FluxTransformer) Forward(in FluxInputs) (*tensor.Tensor, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if c != nil {
+		return nil, nil
 	}
 	if x, err = h.Narrow(1, St, h.Dim(1)-St); err != nil {
 		return nil, err
@@ -919,6 +1083,17 @@ func LoadFluxTransformerOpts(dir string, dev device.Device, o FluxTransformerLoa
 	if err != nil {
 		return nil, err
 	}
+	if o.ControlNet {
+		if o.Stream {
+			return nil, fmt.Errorf("flux controlnet: streamed blocks not supported")
+		}
+		for k := range hf {
+			if strings.HasPrefix(k, "input_hint_block.") || strings.HasPrefix(k, "controlnet_mode_embedder.") {
+				return nil, fmt.Errorf("flux controlnet: %s (XLabs hint block / union modes) not supported", k)
+			}
+		}
+		cfg.controlNet = true
+	}
 	full := cfg
 	if o.Stream { // the blocks are built per forward pass instead
 		cfg.NumLayers, cfg.NumSingleLayers = 0, 0
@@ -964,8 +1139,18 @@ func LoadFluxTransformerOpts(dir string, dev device.Device, o FluxTransformerLoa
 	for i, b := range m.Single {
 		loadFluxSingle(b, i, lin, norm)
 	}
-	lin(m.NormOut, "norm_out.linear")
-	lin(m.ProjOut, "proj_out")
+	if o.ControlNet {
+		lin(m.CtlXEmbed, "controlnet_x_embedder")
+		for i, l := range m.CtlDouble {
+			lin(l, fmt.Sprintf("controlnet_blocks.%d", i))
+		}
+		for i, l := range m.CtlSingle {
+			lin(l, fmt.Sprintf("controlnet_single_blocks.%d", i))
+		}
+	} else {
+		lin(m.NormOut, "norm_out.linear")
+		lin(m.ProjOut, "proj_out")
+	}
 	if lerr != nil {
 		return nil, fmt.Errorf("LoadFluxTransformer: %w", lerr)
 	}

@@ -5,6 +5,8 @@ package diffusion
 import (
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -48,6 +50,7 @@ type realRef struct {
 	Pooled       []float32 `json:"pooled"`
 	LatentsStep0 []float32 `json:"latents_step0"`
 	Sigmas       []float32 `json:"sigmas"`
+	StepS        []float32 `json:"step_s"` // the reference's step times (fill)
 }
 
 // stats logs mean / max |got - want| for an intermediate.
@@ -512,4 +515,56 @@ func checkSDPA(t *testing.T, q, k, v, out *tensor.Tensor) {
 		}
 	}
 	t.Logf("SDPA on the real q / k / v (heads 0, 5, .., rows %v): max |Δ| %.3g vs float64 (max |o| %.3g)", rows, md, mx)
+}
+
+// TestFluxFillRealCUDA: FLUX.1 Fill [dev] (ref_real_pipe.py fill: diffusers
+// BF16, the drawn scene and mask beside the JSON) with BF16 weights
+// (LIGHT_FLUX_MIXED16=1: BF16 compute too, as diffusers), resident unless
+// LIGHT_FLUX_STREAM=1.
+//
+//	LIGHT_HEAVY_TESTS=1 LIGHT_FLUX_FILL_REAL_REF=/path/fill.json go test ./diffusion -run TestFluxFillRealCUDA -v
+func TestFluxFillRealCUDA(t *testing.T) {
+	ref, dev := loadRealRef(t, "LIGHT_FLUX_FILL_REAL_REF")
+	dir := filepath.Dir(os.Getenv("LIGHT_FLUX_FILL_REAL_REF"))
+	mixed := os.Getenv("LIGHT_FLUX_MIXED16") != ""
+	lo := FluxLoadOptions{Storage16: true, Sequential: true, StreamBlocks: os.Getenv("LIGHT_FLUX_STREAM") != "", Mixed16: mixed}
+	p, err := LoadFluxOpts(ref.Repo, dev, lo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(name string) image.Image {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		img, err := png.Decode(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	noise, err := tensor.New(ref.Latents, ref.LatentsShape, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stepTimes []time.Duration
+	last := time.Now()
+	res, err := p.Generate(FluxOptions{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: ref.Steps,
+		Guidance: ref.Guidance, MaxSeqLen: 512, Noise: noise, Mask: load("fill_mask.png"),
+		Img2Img: Img2Img{Image: load("fill_init.png"), Strength: 1},
+		OnStep: func(int, *tensor.Tensor, *tensor.Tensor) {
+			now := time.Now()
+			stepTimes = append(stepTimes, now.Sub(last).Round(10*time.Millisecond))
+			last = now
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("step times (the first includes loading the transformer) %v; diffusers %v", stepTimes, ref.StepS)
+	tol := 0.05
+	if mixed {
+		tol += 0.01
+	}
+	compareRealTol(t, res.Image, ref, tol)
 }

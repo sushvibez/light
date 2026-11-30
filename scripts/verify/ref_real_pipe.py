@@ -2,7 +2,7 @@
 """Real-weight end-to-end reference of Z-Image-Turbo, FLUX.2 klein 4B or
 FLUX.1 (schnell / dev; diffusers, BF16 on CUDA with CPU offload) for
 diffusion's *RealCUDA tests.
-    .venv/bin/python scripts/verify/ref_real_pipe.py zimage|klein|klein-f32|flux2dev|schnell|flux1dev <out.json> [size] [steps]
+    .venv/bin/python scripts/verify/ref_real_pipe.py zimage|klein|klein-f32|flux2dev|schnell|flux1dev|fill <out.json> [size] [steps]
 klein-f32 is klein at F32 compute from the BF16 weights, as Light runs it
 without Mixed16: every weight stays BF16 on the card and widens to F32
 around its layer's forward (the 14.6 GB of true F32 weights do not fit a
@@ -137,8 +137,48 @@ elif which in ("schnell", "flux1dev"):
                max_sequence_length=seq, output_type="pt", callback_on_step_end=on_step,
                callback_on_step_end_tensor_inputs=["latents"]).images
     extra["sigmas"] = pipe.scheduler.sigmas.float().cpu()
+elif which == "fill":
+    # FLUX.1 Fill [dev] (gated; HF_TOKEN): inpaint a drawn scene (written
+    # beside out.json, so Light reads the same pixels) inside a rectangle.
+    # On an 80 GB card the whole BF16 pipeline sits on the GPU (step times
+    # comparable with Light's); FILL_OFFLOAD=1 uses model CPU offload.
+    import os
+    from PIL import Image, ImageDraw
+    from diffusers import FluxFillPipeline
+    import diffusers.pipelines.flux.pipeline_flux_fill as m
+    repo, guidance, seq = "black-forest-labs/FLUX.1-Fill-dev", 30.0, 512
+    prompt = "a small wooden sailboat with a white sail on the sea"
+    d = os.path.dirname(os.path.abspath(out_json))
+    yy, xx = torch.meshgrid(torch.arange(size), torch.arange(size), indexing="ij")
+    sky = torch.stack([90 + xx * 120 // size, 140 + yy * 80 // size, 230 - yy * 60 // size], -1)
+    sky[size * 2 // 3:] = torch.tensor([20, 70, 140])
+    init = Image.fromarray(sky.to(torch.uint8).numpy())
+    ImageDraw.Draw(init).ellipse((size * 5 // 8, size // 10, size * 3 // 4, size // 4), fill=(250, 220, 80))
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rectangle((size // 4, size // 3, size * 5 // 8, size * 7 // 8), fill=255)
+    init.save(os.path.join(d, "fill_init.png"))
+    mask.save(os.path.join(d, "fill_mask.png"))
+    m.retrieve_latents = lambda enc, generator=None, sample_mode="sample": enc.latent_dist.mode()
+    m.randn_tensor = patched_randn
+    pipe = FluxFillPipeline.from_pretrained(repo, torch_dtype=torch.bfloat16)
+    if os.environ.get("FILL_OFFLOAD"):
+        pipe.enable_model_cpu_offload()
+    else:
+        pipe.to("cuda")
+    times = []
+    def on_step(p, i, t, kw):
+        torch.cuda.synchronize()
+        times.append(time.perf_counter())
+        return {}
+    torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    img = pipe(prompt=prompt, image=init, mask_image=mask, height=size, width=size, num_inference_steps=steps,
+               guidance_scale=guidance, max_sequence_length=seq, output_type="pt", callback_on_step_end=on_step).images
+    st = [b - a for a, b in zip([t0] + times[:-1], times)]
+    print("fill: total %.1f s, step times %s" % (time.perf_counter() - t0, [round(x, 3) for x in st]))
+    extra = {"step_s": torch.tensor(st)}
 else:
-    sys.exit("zimage, klein, klein-f32, flux2dev, schnell or flux1dev")
+    sys.exit("zimage, klein, klein-f32, flux2dev, schnell, flux1dev or fill")
 
 lat = captured["latents"]
 img = img[0].float().clamp(0, 1).cpu()
