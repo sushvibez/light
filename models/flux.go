@@ -185,7 +185,7 @@ func newFluxTransformer(cfg FluxConfig, dev device.Device, mode fluxWeightMode) 
 				l.Mixed16 = mixed // quantized weights: BF16 GEMM after the dequantize
 			}
 		default:
-			l, err = nn.NewLinearUninit(in, out, true, dtype.F32, dev)
+			l, err = nn.NewLinearEmpty(in, out, true, dtype.F32, dev) // the loader overwrites every weight
 		}
 		return l
 	}

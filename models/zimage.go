@@ -111,7 +111,7 @@ func newZImageTransformer(cfg ZImageConfig, dev device.Device, placeholder bool)
 		if placeholder {
 			l, err = nn.NewLinearPlaceholder(in, out, bias, dev)
 		} else {
-			l, err = nn.NewLinearUninit(in, out, bias, dtype.F32, dev)
+			l, err = nn.NewLinearEmpty(in, out, bias, dtype.F32, dev) // the loader overwrites every weight
 		}
 		return l
 	}

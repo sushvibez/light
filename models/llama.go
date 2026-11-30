@@ -185,7 +185,8 @@ func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, 
 	}
 	mkLinear := nn.NewLinearWithDType
 	if cfg.SkipInit {
-		mkLinear = nn.NewLinearUninit
+		// The loader overwrites every weight (or fails): no memset.
+		mkLinear = nn.NewLinearEmpty
 	}
 	if cfg.LazyLinear {
 		mkLinear = func(in, out int, bias bool, _ dtype.DType, dev device.Device) (*nn.Linear, error) {
@@ -830,7 +831,7 @@ func NewLlama(cfg LlamaConfig, dev device.Device) (*Llama, error) {
 	} else if cfg.LazyLinear {
 		head, err = nn.NewLinearPlaceholder(cfg.HiddenSize, cfg.VocabSize, false, dev)
 	} else if cfg.SkipInit {
-		head, err = nn.NewLinearUninit(cfg.HiddenSize, cfg.VocabSize, false, headDT, dev)
+		head, err = nn.NewLinearEmpty(cfg.HiddenSize, cfg.VocabSize, false, headDT, dev)
 	} else {
 		head, err = nn.NewLinearWithDType(cfg.HiddenSize, cfg.VocabSize, false, headDT, dev)
 	}

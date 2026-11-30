@@ -79,6 +79,14 @@ func NewLinearUninit(inFeatures, outFeatures int, bias bool, wdt dtype.DType, de
 	return newLinearImpl(inFeatures, outFeatures, bias, wdt, dev, false)
 }
 
+// NewLinearEmpty is NewLinearUninit without zeroing the weight (a bias is
+// still zeroed):
+// for loaders that overwrite every element or fail (a CUDA checkpoint load
+// then skips one memset per layer).
+func NewLinearEmpty(inFeatures, outFeatures int, bias bool, wdt dtype.DType, dev device.Device) (*Linear, error) {
+	return newLinear(inFeatures, outFeatures, bias, wdt, dev, false, false)
+}
+
 // NewLinearPlaceholder builds a Linear whose weight is nil until a loader
 // calls SetWeight. It allocates nothing for W (only an F32 zero bias when
 // bias is true), so a quantized GGUF model can be constructed without ever
@@ -134,6 +142,14 @@ func NewLinearTied(weight *tensor.Tensor, bias bool, dev device.Device) (*Linear
 }
 
 func newLinearImpl(inFeatures, outFeatures int, bias bool, wdt dtype.DType, dev device.Device, kaiming bool) (*Linear, error) {
+	return newLinear(inFeatures, outFeatures, bias, wdt, dev, kaiming, true)
+}
+
+func newLinear(inFeatures, outFeatures int, bias bool, wdt dtype.DType, dev device.Device, kaiming, zero bool) (*Linear, error) {
+	alloc := tensor.Zeros
+	if !zero {
+		alloc = tensor.Empty
+	}
 	if inFeatures <= 0 || outFeatures <= 0 {
 		return nil, fmt.Errorf("nn.Linear: features must be positive (in=%d, out=%d)", inFeatures, outFeatures)
 	}
@@ -171,7 +187,7 @@ func newLinearImpl(inFeatures, outFeatures int, bias bool, wdt dtype.DType, dev 
 		// before any forward.
 		wd, w16, m := weightDType16Mixed(wdt, inFeatures) // 16-bit storage loads
 		mixed = m && w16
-		w, err = tensor.Zeros(wd, []int{outFeatures, inFeatures}, dev)
+		w, err = alloc(wd, []int{outFeatures, inFeatures}, dev)
 		if err != nil {
 			return nil, err
 		}
