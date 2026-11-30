@@ -43,6 +43,11 @@ type QwenImage21LoadOptions struct {
 	Storage16     bool          // BF16 weight storage for the text encoder and transformer
 	EncoderDevice device.Device // the text encoder's device (nil: dev)
 	Sequential    bool          // load the text encoder and transformer in turn
+	// Mixed16 computes the transformer at BF16 on CUDA tensor cores
+	// (nn.WithWeightStorage16Mixed: GEMMs with F32 accumulation), as
+	// diffusers runs it; needs Storage16. The text encoder stays exact; the
+	// CPU and WebGPU paths are unchanged.
+	Mixed16 bool
 }
 
 // LoadQwenImage21 loads a QwenImage21Pipeline folder (or Hub repo).
@@ -114,7 +119,11 @@ func (p *QwenImage21) loadEncoder() error {
 }
 
 func (p *QwenImage21) loadTransformer() error {
-	return p.load16(func() (err error) {
+	load := p.load16
+	if p.opts.Storage16 && p.opts.Mixed16 {
+		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
+	}
+	return load(func() (err error) {
 		if p.Transformer, err = models.LoadQwenImage21Transformer(filepath.Join(p.dir, "transformer"), p.Dev); err != nil {
 			return fmt.Errorf("qwen-image 2.1 transformer: %w", err)
 		}

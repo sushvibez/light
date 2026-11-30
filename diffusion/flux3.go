@@ -44,6 +44,11 @@ type Flux3LoadOptions struct {
 	Storage16     bool          // BF16 weight storage for the text encoder and transformer
 	EncoderDevice device.Device // the text encoder's device (nil: dev)
 	Sequential    bool          // load the text encoder and transformer in turn (see Flux2LoadOptions)
+	// Mixed16 computes the transformer at BF16 on CUDA tensor cores
+	// (nn.WithWeightStorage16Mixed: GEMMs with F32 accumulation), as
+	// diffusers runs it; needs Storage16. The text encoder stays exact; the
+	// CPU and WebGPU paths are unchanged.
+	Mixed16 bool
 }
 
 // LoadFlux3 loads a FLUX 3 Image (Klein) repo or folder: transformer/,
@@ -127,7 +132,11 @@ func (p *Flux3) loadEncoder() error {
 }
 
 func (p *Flux3) loadTransformer() error {
-	return p.load16(func() (err error) {
+	load := p.load16
+	if p.opts.Storage16 && p.opts.Mixed16 {
+		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
+	}
+	return load(func() (err error) {
 		if p.Transformer, err = models.LoadFlux3Transformer(filepath.Join(p.dir, "transformer"), p.Dev); err != nil {
 			return fmt.Errorf("flux3 transformer: %w", err)
 		}
