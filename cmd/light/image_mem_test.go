@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"light/device"
 	"light/diffusion"
+	"light/hub"
 	"light/tensor"
 )
 
@@ -142,5 +144,141 @@ func TestImageSessionOOMFallback(t *testing.T) {
 	// error and hint are reported.
 	if sessionFallback(&fakePipe{}, memPlan{}) != nil {
 		t.Error("a fallback without auto")
+	}
+}
+
+// streamPipe is a fakePipe that can stream its text encoder (FLUX.2).
+type streamPipe struct{ fakePipe }
+
+func (s *streamPipe) StreamHostErr() error { return nil }
+
+// A pipeline that can stream its encoder degrades Resident -> transformer
+// resident with the encoder streamed -> host-cached swap -> in turn, one
+// notice per step; a plain one skips the streamed step.
+func TestDegradeChainStreamedEncoder(t *testing.T) {
+	sp := &streamPipe{fakePipe{res: diffusion.Resident}}
+	fb := sessionFallback(sp, memPlan{auto: true, swap: true})
+	var notes []string
+	for range 4 {
+		notes = append(notes, fb())
+	}
+	if fmt.Sprint(sp.sets) != fmt.Sprint([]diffusion.Residency{diffusion.StreamedEncoder, diffusion.HostCached}) {
+		t.Errorf("residencies %v, want streamed-encoder then host-cached", sp.sets)
+	}
+	if !strings.Contains(notes[0], "keeping the transformer loaded and running the text encoder layer by layer") ||
+		!strings.Contains(notes[1], "out of memory with the transformer loaded and the text encoder streamed: switching to the host-cached swap mode") ||
+		notes[2] != "" || notes[3] != "" {
+		t.Errorf("notices %q", notes)
+	}
+	fp := &fakePipe{res: diffusion.Resident}
+	if n := sessionFallback(fp, memPlan{auto: true, swap: true})(); fp.res != diffusion.HostCached || !strings.Contains(n, "host-cached") {
+		t.Errorf("plain pipeline: %v, %q", fp.res, n)
+	}
+}
+
+// pickResidency: both resident when they fit with the margin, else the
+// transformer resident with the encoder streamed when that fits, else
+// resident (the out-of-memory fallback takes over). klein-9B at FP8 on a
+// 16 GB card (about 15.3 GB free) streams.
+func TestPickResidency(t *testing.T) {
+	const gb = 1 << 30
+	b := func(g float64) int64 { return int64(g * gb) }
+	k9 := diffusion.Flux2Sizes{Encoder: b(6.45), EncoderEmbed: b(1.24), EncoderLayer: b(0.193), EncoderLayers: 27, Transformer: b(9.1)}
+	for _, c := range []struct {
+		free float64
+		want diffusion.Residency
+	}{{24, diffusion.Resident}, {15.3, diffusion.StreamedEncoder}, {12.6, diffusion.StreamedEncoder}, {12, diffusion.Resident}} {
+		r, note := pickResidency(int64(c.free*gb), k9)
+		if r != c.want || (r == diffusion.StreamedEncoder) != (note != "") {
+			t.Errorf("%.1f GB free: %v %q, want %v", c.free, r, note, c.want)
+		}
+		if r == diffusion.StreamedEncoder && !strings.Contains(note, "streaming the encoder's 27 layers (5.2 GB uploaded per new prompt)") {
+			t.Errorf("note %q", note)
+		}
+	}
+}
+
+// captureStderr runs f with os.Stderr going to a buffer.
+func captureStderr(t *testing.T, f func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() {
+		var b bytes.Buffer
+		_, _ = b.ReadFrom(r)
+		done <- b.String()
+	}()
+	ferr := f()
+	os.Stderr = old
+	w.Close()
+	return <-done, ferr
+}
+
+// light image's session on the tiny FLUX.2 klein pipeline with a device
+// memory limit injected between "the transformer + two encoder layers" and
+// "both models": it picks the transformer resident with the text encoder
+// streamed, says so, and its images equal the one-shot runs (loading in
+// turn); the second image, same prompt and the next seed, reuses the
+// prompt embeddings (one notice), still equal to its one-shot image.
+func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
+	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	pipe := filepath.Join(dir, "pipe")
+	copyTree(t, "../../diffusion/testdata/flux2-tiny-pipe", pipe)
+	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))
+	layers := []int{1, 2, 3}
+	sz, err := diffusion.Flux2Footprint(pipe, diffusion.Flux2LoadOptions{Storage16: true, KeepFP8: true, Layers: layers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sz.EncoderLayers != 3 || sz.EncoderLayer == 0 || sz.Transformer == 0 || sz.Encoder <= sz.EncoderEmbed {
+		t.Fatalf("footprint %+v", sz)
+	}
+	defer func(f func(device.Device) (int64, bool)) { deviceFreeBytes = f }(deviceFreeBytes)
+	deviceFreeBytes = func(device.Device) (int64, bool) { return sz.Transformer + sz.StreamedEncoder() + planMargin, true }
+
+	args := []string{"-device", "cpu", "-steps", "2", "-width", "64", "-height", "64", "-guidance", "3", "-text-layers", "1,2,3"}
+	defer func(r io.Reader) { imageStdin = r }(imageStdin)
+	imageStdin = strings.NewReader("a red cube on a blue table\na red cube on a blue table\n/q\n")
+	out := filepath.Join(dir, "s.png")
+	log, err := captureStderr(t, func() error { return cmdImage(append(args, "-o", out, pipe)) })
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	for _, want := range []string{"keeping the transformer loaded and streaming the encoder's 3 layers",
+		"keeping the transformer loaded; the text encoder runs layer by layer"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no %q in:\n%s", want, log)
+		}
+	}
+	if n := strings.Count(log, "reusing prompt embeddings"); n != 1 {
+		t.Errorf("%d reuse notices, want 1:\n%s", n, log)
+	}
+	for i, seed := range []string{"0", "1"} {
+		ref := filepath.Join(dir, "ref.png")
+		if _, err := captureStderr(t, func() error {
+			return cmdImage(append(args, "-seed", seed, "-o", ref, pipe, "a red cube on a blue table"))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, want := readPNG(t, filepath.Join(dir, fmt.Sprintf("s_%03d.png", i+1))), readPNG(t, ref)
+		if got.Bounds() != want.Bounds() {
+			t.Fatalf("image %d: %v vs %v", i+1, got.Bounds(), want.Bounds())
+		}
+		for y := got.Bounds().Min.Y; y < got.Bounds().Max.Y; y++ {
+			for x := got.Bounds().Min.X; x < got.Bounds().Max.X; x++ {
+				if got.At(x, y) != want.At(x, y) {
+					t.Fatalf("session image %d differs from the one-shot run with seed %s at (%d, %d)", i+1, seed, x, y)
+				}
+			}
+		}
 	}
 }

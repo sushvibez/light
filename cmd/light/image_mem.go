@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"light/device"
 	"light/diffusion"
 )
 
@@ -16,13 +17,22 @@ type residencyPipe interface {
 	HostCache() (bytes int64, pinned bool)
 }
 
+// encoderStreamer is a pipeline that can keep its transformer resident and
+// stream its text encoder (diffusion.StreamedEncoder: FLUX.2).
+type encoderStreamer interface {
+	StreamHostErr() error
+}
+
 // memPlan is how light image holds a two-model pipeline.
 type memPlan struct {
 	start diffusion.Residency
 	// auto: an out-of-memory error with both models resident (at load or
-	// generating) switches to the host-cached swap mode, or failing that
-	// to loading in turn, with one notice line (a session without an
-	// explicit -keep-loaded).
+	// generating) switches to keeping the transformer resident with the
+	// text encoder streamed (FLUX.2), then to the host-cached swap mode,
+	// or failing that to loading in turn, with one notice line each (a
+	// session without an explicit -keep-loaded / -host-cache /
+	// -stream-encoder). A FLUX.2 session also picks its start from the
+	// free device memory (pickResidency).
 	auto bool
 	// swap: the host-cached mode is worth trying (a CUDA device).
 	swap bool
@@ -33,16 +43,17 @@ type memPlan struct {
 // the models load per phase) as plan says, falling back on an
 // out-of-memory error at load when plan.auto.
 func loadTwoModel[P residencyPipe](plan memPlan, load func(inTurn bool) (P, error)) (P, error) {
-	p, err := load(plan.start != diffusion.Resident)
+	both := plan.start == diffusion.Resident || plan.start == diffusion.StreamedEncoder // loaded at load time
+	p, err := load(!both)
 	if err != nil {
-		if plan.start != diffusion.Resident || !plan.auto || !isOOM(err) {
+		if !both || !plan.auto || !isOOM(err) {
 			return p, err
 		}
 		diffusion.ReleaseMemory() // whatever the failed load left
 		if p, err = load(true); err != nil {
 			return p, err
 		}
-		fmt.Fprintln(plan.msg, degrade(p, plan.swap))
+		fmt.Fprintln(plan.msg, degrade(p, plan.start, plan.swap))
 		return p, nil
 	}
 	if plan.start == diffusion.HostCached {
@@ -53,11 +64,21 @@ func loadTwoModel[P residencyPipe](plan memPlan, load func(inTurn bool) (P, erro
 	return p, nil
 }
 
-// degrade moves a pipeline off the resident mode after an out-of-memory
-// error, to the host-cached swap mode when swap and the host memory allow,
-// else to loading in turn; it returns the notice to print.
-func degrade(p residencyPipe, swap bool) string {
-	const head = "out of memory with the text encoder and transformer both on the device: "
+// degrade moves a pipeline off mode from after an out-of-memory error:
+// from Resident to the transformer resident with the text encoder streamed
+// (FLUX.2), else (and from that) to the host-cached swap mode when swap and
+// the host memory allow, else to loading in turn; it returns the notice to
+// print.
+func degrade(p residencyPipe, from diffusion.Residency, swap bool) string {
+	head := "out of memory with the text encoder and transformer both on the device: "
+	if _, ok := p.(encoderStreamer); ok && from == diffusion.Resident {
+		if err := p.SetResidency(diffusion.StreamedEncoder); err == nil {
+			return head + "keeping the transformer loaded and running the text encoder layer by layer"
+		}
+	}
+	if from == diffusion.StreamedEncoder {
+		head = "out of memory with the transformer loaded and the text encoder streamed: "
+	}
 	why := ""
 	if swap {
 		err := p.SetResidency(diffusion.HostCached)
@@ -89,6 +110,8 @@ func hostCacheText(p residencyPipe) string {
 // pipeline.
 func residentText(p residencyPipe, resident string) string {
 	switch p.Residency() {
+	case diffusion.StreamedEncoder:
+		return "keeping the transformer loaded; " + streamedText(p)
 	case diffusion.HostCached:
 		return "host-cached swap mode: " + hostCacheText(p)
 	case diffusion.SequentialLoad:
@@ -101,13 +124,72 @@ func residentText(p residencyPipe, resident string) string {
 // out-of-memory error while generating with both models resident: degrade
 // and report; nil when it does not apply.
 func sessionFallback(p residencyPipe, plan memPlan) func() string {
-	if !plan.auto || p.Residency() != diffusion.Resident {
+	degradable := func() bool {
+		r := p.Residency()
+		return r == diffusion.Resident || r == diffusion.StreamedEncoder
+	}
+	if !plan.auto || !degradable() {
 		return nil
 	}
 	return func() string {
-		if p.Residency() != diffusion.Resident {
+		if !degradable() {
 			return ""
 		}
-		return degrade(p, plan.swap)
+		return degrade(p, p.Residency(), plan.swap)
 	}
+}
+
+// streamedText describes a streamed text encoder's weights.
+func streamedText(p residencyPipe) string {
+	const s = "the text encoder runs layer by layer, each uploaded before it runs"
+	b, pinned := p.HostCache()
+	if b > 0 {
+		kind := "pageable"
+		if pinned {
+			kind = "pinned"
+		}
+		return fmt.Sprintf("%s (%.1f GB of its layers in %s host memory)", s, float64(b)/(1<<30), kind)
+	}
+	if es, ok := p.(encoderStreamer); ok {
+		if err := es.StreamHostErr(); err != nil {
+			return fmt.Sprintf("%s (from the mapped files: %v)", s, err)
+		}
+	}
+	return s + " (from the mapped files)"
+}
+
+// deviceFreeBytes reports the device's free memory, when it can tell
+// (CUDA); tests inject limits.
+var deviceFreeBytes = func(d device.Device) (int64, bool) {
+	if !device.IsCUDA(d) {
+		return 0, false
+	}
+	f, _, err := device.CUDAMemInfo(d.Ordinal())
+	if err != nil {
+		return 0, false
+	}
+	return int64(f), true
+}
+
+// planMargin is the device memory a plan leaves for activations, the VAE
+// decode and the allocator.
+const planMargin = 3 << 30
+
+// pickResidency is a FLUX.2 session's start from the free device memory:
+// both models resident when they fit, else the transformer resident with
+// the text encoder streamed when that fits (each prompt pays one upload
+// of the encoder's layers instead of loading both models), else resident
+// (the out-of-memory fallback takes over). It returns the notice to print
+// ("" for resident).
+func pickResidency(free int64, s diffusion.Flux2Sizes) (diffusion.Residency, string) {
+	gb := func(b int64) float64 { return float64(b) / (1 << 30) }
+	if s.Encoder+s.Transformer+planMargin <= free {
+		return diffusion.Resident, ""
+	}
+	if s.Transformer+s.StreamedEncoder()+planMargin <= free {
+		return diffusion.StreamedEncoder, fmt.Sprintf("%.1f GB free on the device: the text encoder (%.1f GB) and transformer (%.1f GB) do not both fit with %.0f GB to work in; "+
+			"keeping the transformer loaded and streaming the encoder's %d layers (%.1f GB uploaded per new prompt)",
+			gb(free), gb(s.Encoder), gb(s.Transformer), gb(planMargin), s.EncoderLayers, gb(s.StreamedBytes()))
+	}
+	return diffusion.Resident, ""
 }

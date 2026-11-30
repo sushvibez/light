@@ -128,8 +128,14 @@ func TestResidencyModesMatch(t *testing.T) {
 					t.Errorf("host-cached image %d (seed %d) differs from the resident one", i, seed)
 				}
 			}
-			if n := safetensors.HostCopyLoads() - hits; n < 6 {
-				t.Errorf("host-cached loads read %d files from the host copies, want >= 6 (3 images x 2 models)", n)
+			// 3 images x 2 models; FLUX.2 loads its encoder once (the
+			// unchanged prompt's conditioning is reused).
+			wantLoads := int64(6)
+			if c.name == "flux2" {
+				wantLoads = 4
+			}
+			if n := safetensors.HostCopyLoads() - hits; n < wantLoads {
+				t.Errorf("host-cached loads read %d files from the host copies, want >= %d", n, wantLoads)
 			}
 			if err := hc.SetResidency(SequentialLoad); err != nil {
 				t.Fatal(err)

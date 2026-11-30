@@ -88,6 +88,11 @@ type LlamaConfig struct {
 	// the three position streams agree.
 	MRoPESection []int
 	ImageTokenID int64
+	// HiddenOnly builds a text encoder: no LM head (logit forwards error;
+	// HiddenStates only). HostEmbedding keeps the token embedding in host
+	// memory on any device (rows gathered on the host, then uploaded).
+	HiddenOnly    bool
+	HostEmbedding bool
 }
 
 // IsMoELayer reports whether layer i uses the routed-expert FFN.
@@ -382,6 +387,29 @@ type Llama struct {
 	// applied after the first len(deepstack) blocks.
 	mrope     *[2]*tensor.Tensor
 	deepstack []*tensor.Tensor
+
+	// full > 0 is the checkpoint's layer count when only the first
+	// Cfg.NumLayers were loaded (CausalLMOptions.Layers); stream, when set,
+	// builds those layers per HiddenStates call (CausalLMOptions.Stream)
+	// and Blocks is empty.
+	full   int
+	stream *llamaStream
+}
+
+// keptLayers is the number of decoder layers HiddenStates can run.
+func (m *Llama) keptLayers() int {
+	if m.stream != nil {
+		return m.Cfg.NumLayers
+	}
+	return len(m.Blocks)
+}
+
+// fullLayers is the checkpoint's number of decoder layers.
+func (m *Llama) fullLayers() int {
+	if m.full > 0 {
+		return m.full
+	}
+	return m.keptLayers()
 }
 
 // ropeTables caches one RoPE scheme's tables on a device.
@@ -778,13 +806,17 @@ func NewLlama(cfg LlamaConfig, dev device.Device) (*Llama, error) {
 	}
 	var tokEmb *nn.Embedding
 	var err error
+	embDev := dev
+	if cfg.HostEmbedding {
+		embDev = device.CPU()
+	}
 	if cfg.SkipInit {
-		tokEmb, err = nn.NewEmbeddingUninit(cfg.VocabSize, cfg.HiddenSize, embedDT, dev)
+		tokEmb, err = nn.NewEmbeddingUninit(cfg.VocabSize, cfg.HiddenSize, embedDT, embDev)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		tokEmb, err = nn.NewEmbedding(cfg.VocabSize, cfg.HiddenSize, dev)
+		tokEmb, err = nn.NewEmbedding(cfg.VocabSize, cfg.HiddenSize, embDev)
 		if err != nil {
 			return nil, err
 		}
@@ -823,7 +855,9 @@ func NewLlama(cfg LlamaConfig, dev device.Device) (*Llama, error) {
 		headDT = dtype.F32
 	}
 	var head *nn.Linear
-	if cfg.TieEmbed {
+	if cfg.HiddenOnly {
+		// a text encoder: no head
+	} else if cfg.TieEmbed {
 		// Reuse the embedding's storage — no fresh (V, D) allocation. Saves
 		// ~300 MB of throwaway BF16 weight on Qwen2.5-3B that otherwise sits
 		// in pending-finalizer state and inflates the post-load GPU reading.
@@ -876,7 +910,7 @@ func (m *Llama) Parameters() []*tensor.Tensor {
 	} else {
 		ps = append(ps, m.FinalNorm.Parameters()...)
 	}
-	if !m.Cfg.TieEmbed {
+	if !m.Cfg.TieEmbed && m.LMHead != nil {
 		ps = append(ps, m.LMHead.Parameters()...)
 	}
 	return ps
@@ -987,24 +1021,41 @@ func (m *Llama) HiddenStatesPadPos(tokens *tensor.Tensor, layers []int, valid in
 		}
 	}
 	take(0)
-	maxL := 0
+	maxL, kept := 0, m.keptLayers()
 	for _, k := range layers {
-		if k < 0 || k > len(m.Blocks) {
-			return nil, fmt.Errorf("Llama.HiddenStates: layer %d out of range (0..%d)", k, len(m.Blocks))
+		if k < 0 || k > kept {
+			if kept < m.fullLayers() {
+				return nil, fmt.Errorf("Llama.HiddenStates: layer %d out of range (the encoder was loaded with its first %d of %d layers)", k, kept, m.fullLayers())
+			}
+			return nil, fmt.Errorf("Llama.HiddenStates: layer %d out of range (0..%d)", k, kept)
 		}
 		maxL = max(maxL, k)
 	}
-	for i, blk := range m.Blocks[:maxL] {
+	step := func(i int, blk *llamaBlock) error {
 		if h, err = m.runBlock(blk, h, B, T, 0, dev, nil, i); err != nil {
-			return nil, err
+			return err
 		}
-		if i+1 == len(m.Blocks) && !m.noFinalNorm {
+		// transformers normalises the last layer's entry only: never a
+		// truncated model's last kept layer.
+		if i+1 == m.fullLayers() && !m.noFinalNorm {
 			if h, err = m.FinalNorm.Forward(h); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		take(i + 1)
 		prefillGC(dev, T, i)
+		return nil
+	}
+	if m.stream != nil {
+		if err := m.stream.each(m, maxL, step); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	for i, blk := range m.Blocks[:maxL] {
+		if err := step(i, blk); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -1022,6 +1073,9 @@ func (m *Llama) Embed(tokens *tensor.Tensor) (*tensor.Tensor, error) {
 func (m *Llama) ForwardEmbeds(h *tensor.Tensor, cache *KVCache) (*tensor.Tensor, error) {
 	if h.Rank() != 3 || h.Dim(2) != m.Cfg.HiddenSize {
 		return nil, fmt.Errorf("Llama.ForwardEmbeds: want (B, T, %d), got %v", m.Cfg.HiddenSize, h.Shape())
+	}
+	if m.LMHead == nil || m.stream != nil || m.full > 0 {
+		return nil, fmt.Errorf("Llama.ForwardEmbeds: loaded as a text encoder (no LM head or not every layer); only HiddenStates runs")
 	}
 	B := h.Dim(0)
 	T := h.Dim(1)

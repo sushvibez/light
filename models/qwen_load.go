@@ -87,6 +87,10 @@ func LoadQwen2FromHFMixed(repo string, dev device.Device) (*Llama, error) {
 }
 
 func loadQwen2(repo string, dev device.Device, weightDT dtype.DType) (*Llama, error) {
+	return loadQwen2Opts(repo, dev, weightDT, CausalLMOptions{})
+}
+
+func loadQwen2Opts(repo string, dev device.Device, weightDT dtype.DType, o CausalLMOptions) (*Llama, error) {
 	cfg, err := fetchLlamaConfig(repo)
 	if err != nil {
 		return nil, err
@@ -105,14 +109,23 @@ func loadQwen2(repo string, dev device.Device, weightDT dtype.DType) (*Llama, er
 	if err != nil {
 		return nil, fmt.Errorf("LoadQwen2FromHF: %w", err)
 	}
+	enc, err := planEncoder(&cfg, tensors, o) // text-encoder use: trimmed / streamed
+	if err != nil {
+		return nil, err
+	}
+	if o.enabled() && q4 != nil {
+		return nil, fmt.Errorf("LoadQwen2FromHF: encoder options with 4-bit weights are not supported")
+	}
 	fp8, err := prepareLlamaFP8(&cfg, tensors, weightDT) // FP8 linears: kept under 16-bit storage
 	if err != nil {
 		return nil, fmt.Errorf("LoadQwen2FromHF: %w", err)
 	}
-	llama, err := NewLlama(cfg, dev)
+	llama, err := enc.newLlama(cfg, dev)
 	if err != nil {
 		return nil, err
 	}
+	prefix := llamaHFPrefix(tensors)
+	enc.beforeMap(llama, tensors, prefix)
 	if q4 != nil {
 		if err := installInt4Llama(llama, tensors, q4, dev); err != nil {
 			return nil, err
@@ -123,9 +136,10 @@ func loadQwen2(repo string, dev device.Device, weightDT dtype.DType) (*Llama, er
 			return nil, fmt.Errorf("LoadQwen2FromHF: %w", err)
 		}
 	}
-	if err := mapHFToLlama(llama, tensors); err != nil {
+	if err := mapHFToLlamaPrefix(llama, tensors, prefix); err != nil {
 		return nil, err
 	}
+	enc.finish(llama, tensors, prefix, fp8, dev)
 	linkExpertStreams(llama)
 	// MiMo-7B ships one multi-token-prediction layer: keep it as a draft
 	// head for speculative decoding (the forward never uses it).
@@ -247,7 +261,9 @@ func llamaHFPrefix(hf map[string]*tensor.Tensor) string {
 // multimodal wrapper such as Qwen3-ASR). The LM head is read from
 // "lm_head.weight" when untied.
 func mapHFToLlamaPrefix(m *Llama, hf map[string]*tensor.Tensor, prefix string) error {
-	if err := copyExactCast(m.TokenEmb.Weight, hf, prefix+"embed_tokens.weight"); err != nil {
+	if emb := prefix + "embed_tokens.weight"; hf[emb] != nil && hf[emb] == m.TokenEmb.Weight {
+		delete(hf, emb) // the checkpoint's table itself (a streamed encoder's)
+	} else if err := copyExactCast(m.TokenEmb.Weight, hf, emb); err != nil {
 		return err
 	}
 	// Linear weights go through copyLinearW: 4-bit layers are already
@@ -256,7 +272,7 @@ func mapHFToLlamaPrefix(m *Llama, hf map[string]*tensor.Tensor, prefix string) e
 	if linDT != dtype.BF16 {
 		linDT = dtype.F32
 	}
-	dev := m.TokenEmb.Weight.Device()
+	dev := m.scaleDev // the model's device (the embedding may be in host memory)
 	lin := func(l *nn.Linear, name string) error { return copyLinearW(l, hf, name, linDT, dev) }
 	for i, blk := range m.Blocks {
 		p := prefix + "layers." + strconv.Itoa(i) + "."
@@ -326,7 +342,7 @@ func mapHFToLlamaPrefix(m *Llama, hf map[string]*tensor.Tensor, prefix string) e
 	if err := copyExactCast(m.FinalNorm.Weight, hf, prefix+"norm.weight"); err != nil {
 		return err
 	}
-	if !m.Cfg.TieEmbed {
+	if !m.Cfg.TieEmbed && m.LMHead != nil {
 		if _, ok := hf["lm_head.weight"]; !ok && prefix == "" {
 			return nil // headless base model: only its hidden states are used
 		}
