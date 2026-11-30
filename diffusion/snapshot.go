@@ -30,7 +30,12 @@ func SnapshotWithProgress(repo string, progress DownloadProgress) (string, error
 	}
 	idx, err := hub.Download(repo, "main", "model_index.json")
 	if err != nil {
-		return "", fmt.Errorf("diffusion: %s: %w", repo, err)
+		// Modular pipelines (FLUX 3 Image Klein) ship modular_model_index.json
+		// instead; its keys name the component folders just the same.
+		var merr error
+		if idx, merr = hub.Download(repo, "main", "modular_model_index.json"); merr != nil {
+			return "", fmt.Errorf("diffusion: %s: %w", repo, err)
+		}
 	}
 	raw, err := os.ReadFile(idx)
 	if err != nil {
