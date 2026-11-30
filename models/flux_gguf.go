@@ -150,7 +150,8 @@ func loadFluxLinear(l *nn.Linear, hf map[string]*tensor.Tensor, name string, dev
 			}
 		} else {
 			wdt, _ := nn.WeightStorage(src.Dim(1))
-			w, err := tensor.Zeros(wdt, src.Shape().Dims(), dev)
+			// Uninitialised: cp overwrites every element.
+			w, err := tensor.Empty(wdt, src.Shape().Dims(), dev)
 			if err != nil {
 				return err
 			}
