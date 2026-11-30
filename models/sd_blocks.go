@@ -74,6 +74,16 @@ const (
 // forward runs the block. `temb` may be nil when the block has no time
 // embedding (VAE case).
 func (r *resnetBlock2D) forward(x, temb *tensor.Tensor) (*tensor.Tensor, error) {
+	if r.fusedOK(x, temb) {
+		var ta *tensor.Tensor
+		if temb != nil && r.TimeEmbProj != nil {
+			var err error
+			if ta, err = autograd.SiLU(temb); err != nil {
+				return nil, err
+			}
+		}
+		return r.forwardFused(x, ta)
+	}
 	h, err := r.N1.Forward(x)
 	if err != nil {
 		return nil, err

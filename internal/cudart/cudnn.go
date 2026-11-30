@@ -24,6 +24,16 @@ var convTF32 = os.Getenv("LIGHT_CONV_TF32") == "1"
 // convProfile prints each convolution's algorithm and workspace (LIGHT_CONV_PROFILE=1).
 var convProfile = os.Getenv("LIGHT_CONV_PROFILE") == "1"
 
+// convFind (LIGHT_CONV_FIND=1) times every forward algorithm once per
+// shape and keeps the fastest (cudnnFindConvolutionForwardAlgorithm, as
+// torch's cudnn.benchmark) instead of the heuristic's pick. Off by default:
+// on SD 1.5's UNet (L4, F32) it saved ~1 % of a step for ~10 s of timing
+// on the first run, and timed picks vary run to run. convFindMaxWS caps the
+// workspace of the algorithm picked.
+var convFind = os.Getenv("LIGHT_CONV_FIND") == "1"
+
+const convFindMaxWS = 512 << 20
+
 // convAlgo forces a forward algorithm (LIGHT_CONV_ALGO=0..7), for measurement.
 var convAlgo = func() int {
 	if v := os.Getenv("LIGHT_CONV_ALGO"); v != "" {
@@ -232,6 +242,28 @@ func (h *DnnHandle) buildConvPlan(k convKey) (*convPlan, error) {
 		return p, cudnnErr("GetConvolutionForwardAlgorithm_v7", rc)
 	}
 	algo := algoPerf.algo
+	if convFind {
+		// Time the algorithms on this shape once (as torch's
+		// cudnn.benchmark): the heuristic's pick is several times slower
+		// than the best on some shapes (small spatial sizes, large
+		// channel counts). Only FMA-math results count for F32.
+		var perfs [8]C.cudnnConvolutionFwdAlgoPerf_t
+		var n C.int
+		if rc := C.cudnnFindConvolutionForwardAlgorithm(h.handle, p.xDesc, p.wDesc, p.convDesc, p.yDesc,
+			C.int(len(perfs)), &n, &perfs[0]); rc == C.CUDNN_STATUS_SUCCESS {
+			for i := 0; i < int(n); i++ {
+				pf := perfs[i]
+				if pf.status != C.CUDNN_STATUS_SUCCESS || pf.memory > C.size_t(convFindMaxWS) || (math == C.CUDNN_FMA_MATH && pf.mathType != C.CUDNN_FMA_MATH) {
+					continue
+				}
+				if convProfile {
+					fmt.Fprintf(os.Stderr, "cudnn find (%d,%d,%d,%d)->%d k%d: algo %d %.3f ms (heuristic %d)\n", k.n, k.cin, k.hIn, k.wIn, k.cout, k.kH, int(pf.algo), float32(pf.time), int(algo))
+				}
+				algo = pf.algo
+				break
+			}
+		}
+	}
 	if convAlgo >= 0 {
 		algo = C.cudnnConvolutionFwdAlgo_t(convAlgo)
 	}

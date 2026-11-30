@@ -87,6 +87,9 @@ type basicTransformerBlock struct {
 	Attn2 *nn.CrossAttention // cross-attn (kvDim=ctxDim)
 	N3    *nn.LayerNorm
 	FF    *feedForward
+	heads int
+	// qkv / kv: the fused projections of the F32 flash path (sdAttention).
+	qkv, kv sdFused
 }
 
 func newBasicTransformerBlock(dim, numHeads, ctxDim int, wdt dtype.DType, dev device.Device) (*basicTransformerBlock, error) {
@@ -114,7 +117,7 @@ func newBasicTransformerBlock(dim, numHeads, ctxDim int, wdt dtype.DType, dev de
 	if err != nil {
 		return nil, err
 	}
-	return &basicTransformerBlock{N1: n1, Attn1: a1, N2: n2, Attn2: a2, N3: n3, FF: ff}, nil
+	return &basicTransformerBlock{N1: n1, Attn1: a1, N2: n2, Attn2: a2, N3: n3, FF: ff, heads: numHeads}, nil
 }
 
 func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, error) {
@@ -123,7 +126,7 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 	if err != nil {
 		return nil, err
 	}
-	h, err = b.Attn1.Forward(h, h)
+	h, err = b.attend(b.Attn1, h, nil, &b.qkv)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +139,7 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 	if err != nil {
 		return nil, err
 	}
-	h, err = b.Attn2.Forward(h, ctx)
+	h, err = b.attend(b.Attn2, h, ctx, &b.kv)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +157,18 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 		return nil, err
 	}
 	return autograd.Add(x, h)
+}
+
+// attend is a.Forward(x, ctx) (ctx nil: self-attention), on the F32 flash
+// kernel where it applies.
+func (b *basicTransformerBlock) attend(a *nn.CrossAttention, x, ctx *tensor.Tensor, f *sdFused) (*tensor.Tensor, error) {
+	if o, ok, err := sdAttention(a, b.heads, x, ctx, f); ok || err != nil {
+		return o, err
+	}
+	if ctx == nil {
+		ctx = x
+	}
+	return a.Forward(x, ctx)
 }
 
 func (b *basicTransformerBlock) parameters() []*tensor.Tensor {
@@ -211,6 +226,9 @@ func (t *transformer2DModel) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, err
 	if C != t.c {
 		return nil, fmt.Errorf("transformer2D: channels %d != %d", C, t.c)
 	}
+	if t.fusedOK(x, ctx) {
+		return t.forwardFused(x, ctx)
+	}
 	h, err := t.GN.Forward(x)
 	if err != nil {
 		return nil, err
@@ -263,8 +281,10 @@ func (t *transformer2DModel) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, err
 	// GC between layers, three back-to-back transformer2D calls in the
 	// last up_block of SD's UNet pile up >2 GB of pending finalizer
 	// memory and OOM the device. Forcing a GC here keeps the per-layer
-	// peak at one layer's worth.
-	runtime.GC()
+	// peak at one layer's worth. The flash path keeps no scores.
+	if len(t.Blocks) == 0 || !sdFlashOn(x, C/t.Blocks[0].heads) {
+		runtime.GC()
+	}
 	return out, nil
 }
 
@@ -962,6 +982,12 @@ func (m *SDUNet) ForwardControl(latent, timestepEmb, ctx, addEmb *tensor.Tensor,
 		}
 	}
 	// conv_norm_out → SiLU → conv_out
+	if sdFusedOn(h) && m.NormOut.Gamma.DType() == dtype.F32 {
+		if h, err = ops.SDGroupNorm(h, nil, m.NormOut.Gamma, m.NormOut.Beta, m.NormOut.Groups, m.NormOut.Eps, true, false); err != nil {
+			return nil, err
+		}
+		return m.ConvOut.Forward(h)
+	}
 	h, err = m.NormOut.Forward(h)
 	if err != nil {
 		return nil, err

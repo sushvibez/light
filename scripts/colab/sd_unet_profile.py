@@ -21,7 +21,7 @@ dt = {"f32": torch.float32, "bf16": torch.bfloat16}[sys.argv[2] if len(sys.argv)
 repo = {"sd15": "stable-diffusion-v1-5/stable-diffusion-v1-5", "sdxl": "stabilityai/stable-diffusion-xl-base-1.0"}[model]
 size = int(sys.argv[3]) if len(sys.argv) > 3 else (512 if model == "sd15" else 1024)
 kw = {}
-if model == "sdxl" and dt == torch.bfloat16:
+if model == "sdxl":  # fp16 files, upcast for F32 (as Light loads them)
     kw["variant"] = "fp16"
 unet = UNet2DConditionModel.from_pretrained(repo, subfolder="unet", torch_dtype=dt, **kw).to("cuda").eval()
 g = torch.Generator("cpu").manual_seed(0)

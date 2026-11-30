@@ -20,7 +20,16 @@ import (
 type BlasHandle struct {
 	handle C.cublasHandle_t
 	stream uintptr // the stream the handle was last pointed at
+	ws     uintptr // blasWorkspace bytes of device memory (0 = cuBLAS's own)
 }
+
+// blasWorkspace is the workspace each handle owns. Without one cuBLAS
+// cudaMallocs its own on first use of an algorithm that needs it, outside
+// the caching pool's OOM retry: with the pool holding most of the device
+// (dead activations not yet collected) that malloc fails and the GEMM
+// returns CUBLAS_STATUS_INTERNAL_ERROR (14), as SD 1.5's and Wan's first
+// F32 GEMMs did on an L4.
+const blasWorkspace = 32 << 20
 
 var blasHandleMu sync.Mutex
 var blasHandleByOrd = map[int]*BlasHandle{}
@@ -41,6 +50,10 @@ func GetBlasHandle(ordinal int) (*BlasHandle, error) {
 		return nil, fmt.Errorf("cublasCreate: status %d", int(rc))
 	}
 	bh := &BlasHandle{handle: h}
+	if ws, err := MallocRetry(blasWorkspace); err == nil {
+		bh.ws = ws
+	}
+	bh.stream = ^uintptr(0) // useStream sets the stream and the workspace
 	blasHandleByOrd[ordinal] = bh
 	return bh, bh.useStream(current.Load())
 }
@@ -53,6 +66,12 @@ func (bh *BlasHandle) useStream(s uintptr) error {
 	}
 	if rc := C.cublasSetStream(bh.handle, C.cudaStream_t(unsafe.Pointer(s))); rc != C.CUBLAS_STATUS_SUCCESS {
 		return fmt.Errorf("cublasSetStream: status %d", int(rc))
+	}
+	// cublasSetStream resets the workspace to cuBLAS's default pool.
+	if bh.ws != 0 {
+		if rc := C.cublasSetWorkspace(bh.handle, unsafe.Pointer(bh.ws), C.size_t(blasWorkspace)); rc != C.CUBLAS_STATUS_SUCCESS {
+			return fmt.Errorf("cublasSetWorkspace: status %d", int(rc))
+		}
 	}
 	bh.stream = s
 	return nil
