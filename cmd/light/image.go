@@ -63,6 +63,16 @@ func cmdImage(args []string) error {
 		return errors.New("need a pipeline repo")
 	}
 	repo, prompt := fs.Arg(0), fs.Arg(1)
+	if fs.NArg() > 2 {
+		// An unquoted prompt arrives as several words: keep all of them
+		// (flags after the repo are not parsed, so say so if one is there).
+		for _, a := range fs.Args()[2:] {
+			if strings.HasPrefix(a, "-") {
+				return fmt.Errorf("%q after the prompt: put flags before %s", a, repo)
+			}
+		}
+		prompt = strings.Join(fs.Args()[1:], " ")
+	}
 	interactive := fs.NArg() == 1
 	strengthSet, keepSet := false, false
 	fs.Visit(func(f *flag.Flag) {
