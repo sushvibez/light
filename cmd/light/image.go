@@ -35,14 +35,16 @@ func cmdImage(args []string) error {
 	guidance := fs.Float64("guidance", 0, "classifier-free / distilled guidance (default: the pipeline's)")
 	seed := fs.Uint64("seed", 0, "noise seed")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
-	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.2 klein / Z-Image (default: cpu with webgpu, which shares system memory; else -device)")
-	keep := fs.Bool("keep-loaded", false, "FLUX.2 klein / Z-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory)")
+	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image (default: cpu with webgpu, which shares system memory; else -device)")
+	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image does this whenever weights are 16-bit")
+	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2: keep the transformer blocks on the host and upload each per step (12B FLUX.1 on a 16 GB card)")
+	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / Z-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory)")
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
 	mask := fs.String("mask", "", "inpainting (SD 1.5 / SDXL, FLUX.1 Fill): mask image, white = repaint; needs -image. Strength defaults to the pipeline's (1; SDXL 0.9999)")
 	var controls, controlNets stringList
-	fs.Var(&controls, "control", "SD 1.5 / SDXL ControlNet: conditioning image (an edge / depth / pose map, preprocessed); repeatable, one per -controlnet")
-	fs.Var(&controlNets, "controlnet", "SD 1.5 / SDXL: ControlNetModel repo (e.g. lllyasviel/sd-controlnet-canny); repeatable")
+	fs.Var(&controls, "control", "SD 1.5 / SDXL / FLUX.1 ControlNet: conditioning image (an edge / depth / pose map, preprocessed); repeatable, one per -controlnet")
+	fs.Var(&controlNets, "controlnet", "SD 1.5 / SDXL: ControlNetModel repo (e.g. lllyasviel/sd-controlnet-canny); FLUX.1: FluxControlNetModel (InstantX/FLUX.1-dev-Controlnet-Canny); repeatable")
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
 	var refs stringList
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's")
@@ -119,7 +121,8 @@ func cmdImage(args []string) error {
 	var img diffusion.Image
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline":
-		p, err := diffusion.LoadFlux2(repo, d, diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep})
+		p, err := diffusion.LoadFlux2(repo, d, diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep,
+			Mixed16: *mixed && s16, StreamBlocks: *stream})
 		if err != nil {
 			return err
 		}
@@ -187,12 +190,31 @@ func cmdImage(args []string) error {
 			b := i2i.Image.Bounds()
 			*width, *height = b.Dx()/16*16, b.Dy()/16*16
 		}
-		p, err := diffusion.LoadFlux(repo, d)
+		// 16-bit weights (24 GB for the 12B DiT, 9.5 for T5-XXL), the
+		// encoders and the transformer loaded in turn: FLUX.1 fits a 40 GB card.
+		p, err := diffusion.LoadFluxOpts(repo, d, diffusion.FluxLoadOptions{Storage16: s16, EncoderDevice: ed,
+			Sequential: !*keep, Mixed16: *mixed && s16, StreamBlocks: *stream})
 		if err != nil {
 			return err
 		}
+		var fctl []diffusion.FluxControl
+		if len(controls) != len(controlNets) {
+			return fmt.Errorf("%s: %d -control images for %d -controlnet repos", repo, len(controls), len(controlNets))
+		}
+		for k, cr := range controlNets {
+			net, err := diffusion.LoadFluxControlNet(cr, d, s16)
+			if err != nil {
+				return fmt.Errorf("controlnet %s: %w", cr, err)
+			}
+			im, err := engine.LoadImage(controls[k])
+			if err != nil {
+				return err
+			}
+			fctl = append(fctl, diffusion.FluxControl{Net: net, Image: im, Scale: float32(*controlScale)})
+		}
+		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 		res, err := p.Generate(diffusion.FluxOptions{Prompt: prompt, Width: *width, Height: *height,
-			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Img2Img: i2i, Mask: maskImg})
+			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Img2Img: i2i, Mask: maskImg, Controls: fctl})
 		if err != nil {
 			return err
 		}
