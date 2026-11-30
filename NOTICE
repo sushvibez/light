@@ -53,6 +53,13 @@ wgpu-native — https://github.com/gfx-rs/wgpu-native
     MIT / Apache-2.0. Loaded at run time by the WebGPU backend; fetched by
     scripts/fetch-wgpu.sh, not distributed with this repository.
 
+TripoSplat — https://github.com/VAST-AI-Research/TripoSplat
+    Copyright (c) 2026 VAST. MIT (code and the VAST-AI/TripoSplat weights).
+    models/triposplat.go, diffusion/triposplat.go and splat/triposplat.go
+    follow its model.py / triposplat.py (flow model, octree and Gaussian
+    decoders, preprocessing, PLY / .splat export) and are verified against
+    them; scripts/verify/ref_triposplat.py drives it for the tiny fixtures.
+
 NVIDIA CUDA Toolkit, cuBLAS, cuBLASLt and cuDNN are used through their C
 APIs under the NVIDIA Software License Agreement; they are not distributed
 with this repository.

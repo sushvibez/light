@@ -264,7 +264,10 @@ func idolSinusoidal(ts []float32, maxPeriod float64, twoPi bool, dev device.Devi
 	v := make([]float32, len(ts)*2*half)
 	for b, t := range ts {
 		for i := range half {
-			a := float64(float32(t) * float32(math.Exp(-math.Log(maxPeriod)*float64(i)/half)))
+			// exp(−ln(maxPeriod)·i / half) in F32 as torch rounds it (t
+			// reaches 1000, so one ulp of a frequency moves the angle 6e-5).
+			f := float32(math.Exp(float64(float32(-math.Log(maxPeriod)) * float32(i) / half)))
+			a := float64(float32(t) * f)
 			if twoPi {
 				a = float64(float32(a) * float32(2*math.Pi))
 			}
@@ -546,7 +549,8 @@ func (b *idolCrossBlock) forward(o *iop, c *idolCommon, x, ctx, mod *tensor.Tens
 // input_layer: per coordinate [sin | cos] of π·x·2^linspace(0, 10).
 type idolPointEmbed struct {
 	InProj, Input *nn.Linear
-	freqs         *tensor.Tensor // (F,) π·2^linspace(0, 10, F)
+	freqs         *tensor.Tensor // (F,) 2^linspace(0, 10, F)
+	pi            *tensor.Tensor // (1,) π
 	pad           int
 }
 
@@ -558,17 +562,22 @@ func (e *idolPointEmbed) forward(o *iop, c *idolCommon, pts *tensor.Tensor) *ten
 	if e.freqs == nil {
 		fd := c.C / 3 / 2
 		f := make([]float32, fd)
+		// torch.linspace in F32 (from both ends), then 2^l; the angles are
+		// (x·f)·π in F32, upstream's order (the top frequency is ~3200 rad
+		// per unit, so x·(f·π) would be 5e-5 off).
+		step := float32(10) / float32(max(fd-1, 1))
 		for i := range f {
-			l := float32(0)
-			if fd > 1 {
-				l = float32(10 * float64(i) / float64(fd-1))
+			l := step * float32(i)
+			if i >= fd/2 {
+				l = 10 - step*float32(fd-1-i)
 			}
-			f[i] = float32(math.Pow(2, float64(l))) * float32(math.Pi)
+			f[i] = float32(math.Pow(2, float64(l)))
 		}
 		e.freqs = o.do(func() (*tensor.Tensor, error) { return tensor.New(f, []int{fd}, c.dev) })
+		e.pi = o.do(func() (*tensor.Tensor, error) { return tensor.New([]float32{math.Pi}, []int{1}, c.dev) })
 		e.pad = c.C - 6*fd
 	}
-	ang := o.mul(o.reshape(pts, B*L, 3, 1), e.freqs) // (N, 3, F)
+	ang := o.mul(o.mul(o.reshape(pts, B*L, 3, 1), e.freqs), e.pi) // (N, 3, F)
 	emb := o.reshape(o.cat(2, o.un(ops.Sin, ang), o.un(ops.Cos, ang)), B, L, 3*2*e.freqs.Dim(0))
 	if e.pad > 0 {
 		z := o.do(func() (*tensor.Tensor, error) { return tensor.Zeros(dtype.F32, []int{B, L, e.pad}, c.dev) })
@@ -860,6 +869,13 @@ func loadIdolDenoiser(path string, a IdolDenoiserArgs, dev device.Device) (*Idol
 		return nil, err
 	}
 	l.dev = dev
+	return loadIdolDenoiserFrom(l, a, l.host("pos_pe"))
+}
+
+// loadIdolDenoiserFrom builds the denoiser from l's tensors with the
+// positions pos (N × 3) as pos_pe.
+func loadIdolDenoiserFrom(l *idolLoader, a IdolDenoiserArgs, pos []float32) (*IdolDenoiser, error) {
+	dev := l.dev
 	if a.ModelChannels/a.NumHeads != idolHeadDim {
 		return nil, fmt.Errorf("idol denoiser: head dim %d, RePo needs %d", a.ModelChannels/a.NumHeads, idolHeadDim)
 	}
@@ -881,7 +897,6 @@ func loadIdolDenoiser(path string, a IdolDenoiserArgs, dev device.Device) (*Idol
 	for i := range a.NumBlocks {
 		m.Blocks = append(m.Blocks, l.unified(fmt.Sprintf("blocks.%d", i), fmt.Sprintf("repo_layers.%d", i), true))
 	}
-	pos := l.host("pos_pe")
 	if l.err != nil {
 		return nil, fmt.Errorf("idol denoiser: %w", l.err)
 	}
@@ -898,6 +913,11 @@ func loadIdolOctree(path string, a IdolDecoderArgs, dev device.Device) (*IdolOct
 		return nil, err
 	}
 	l.dev = dev
+	return loadIdolOctreeFrom(l, a)
+}
+
+func loadIdolOctreeFrom(l *idolLoader, a IdolDecoderArgs) (*IdolOctreeDecoder, error) {
+	dev := l.dev
 	c, err := newIdolCommon(a.ModelChannels, a.NumHeads, dev)
 	if err != nil {
 		return nil, err
@@ -923,6 +943,11 @@ func loadIdolGaussian(path string, a IdolDecoderArgs, dev device.Device) (*IdolG
 		return nil, err
 	}
 	l.dev = dev
+	return loadIdolGaussianFrom(l, a)
+}
+
+func loadIdolGaussianFrom(l *idolLoader, a IdolDecoderArgs) (*IdolGaussianDecoder, error) {
+	dev := l.dev
 	c, err := newIdolCommon(a.ModelChannels, a.NumHeads, dev)
 	if err != nil {
 		return nil, err
