@@ -198,8 +198,9 @@ func cmdImage(args []string) error {
 		fmt.Fprintf(os.Stderr, "generated in %.1f s\n", time.Since(t1).Seconds())
 		img = diffusion.Image{Pixels: res.Image}
 	case "QwenImage21Pipeline":
-		if len(refs) > 0 {
-			return fmt.Errorf("%s: reference images are not supported for Qwen-Image 2.1 yet", repo)
+		i2i, err := initImage()
+		if err != nil {
+			return err
 		}
 		p, err := diffusion.LoadQwenImage21(repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep})
 		if err != nil {
@@ -207,7 +208,7 @@ func cmdImage(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 		t1 := time.Now()
-		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: prompt, Width: *width, Height: *height, Steps: *steps, Seed: *seed})
+		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: prompt, Width: *width, Height: *height, Steps: *steps, Seed: *seed, Img2Img: i2i})
 		if err != nil {
 			return err
 		}

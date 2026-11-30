@@ -3,6 +3,8 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -127,6 +129,11 @@ type QwenImage21Options struct {
 	Steps         int // default 40
 	Seed          uint64
 	Latents       *tensor.Tensor // (1, 64, H/16, W/16) initial noise, to match a reference run
+	// Img2Img, when its Image is set, starts from that image (RGBA; resized
+	// to Width x Height, which default to its size) VAE-encoded and noised
+	// to the schedule's strength point (SDEdit, FluxImg2ImgPipeline's
+	// recipe); Latents is then the noise.
+	Img2Img Img2Img
 	// OnStep, when set, sees the latents after each step and the velocity
 	// the transformer predicted, as FluxOptions.OnStep.
 	OnStep func(step int, x, v *tensor.Tensor)
@@ -184,13 +191,16 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if o.Steps == 0 {
 		o.Steps = p.DefaultSteps()
 	}
+	unit := p.VAE.Scale()
+	if o.Img2Img.Image != nil && o.Width == 0 && o.Height == 0 {
+		o.Width, o.Height = defaultSize(o.Img2Img.Image, 2*unit)
+	}
 	if o.Width == 0 {
 		o.Width = 1024
 	}
 	if o.Height == 0 {
 		o.Height = 1024
 	}
-	unit := p.VAE.Scale()
 	// One vision-language image slot stands for 2 x 2 latent tokens: the grid is even.
 	if o.Width%(2*unit) != 0 || o.Height%(2*unit) != 0 {
 		return nil, fmt.Errorf("qwen-image 2.1: width and height must be multiples of %d", 2*unit)
@@ -229,6 +239,23 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if lat.Dim(1) != C || lat.Dim(2) != h || lat.Dim(3) != w {
 		return nil, fmt.Errorf("qwen-image 2.1: latents %v, want (1, %d, %d, %d)", lat.Shape(), C, h, w)
 	}
+	sigmas := p.Scheduler.Sigmas(o.Steps, h*w)
+	first := 0
+	if o.Img2Img.Image != nil {
+		if !p.VAE.HasEncoder() {
+			return nil, fmt.Errorf("qwen-image 2.1: the VAE has no encoder weights; image-to-image needs them")
+		}
+		if first = startStep(o.Steps, o.Img2Img.Strength); first >= o.Steps {
+			return nil, fmt.Errorf("qwen-image 2.1: strength %g leaves no steps", o.Img2Img.Strength)
+		}
+		z, err := p.imageLatents(o.Img2Img.Image, o.Width, o.Height)
+		if err != nil {
+			return nil, err
+		}
+		if lat, err = noised(z, lat, sigmas[first]); err != nil {
+			return nil, err
+		}
+	}
 	x, err := lat.Reshape(1, C, h*w)
 	if err != nil {
 		return nil, err
@@ -236,8 +263,7 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if x, err = transposeTokens(x); err != nil {
 		return nil, err
 	}
-	sigmas := p.Scheduler.Sigmas(o.Steps, h*w)
-	for i := range o.Steps {
+	for i := first; i < o.Steps; i++ {
 		t := (sigmas[i] * 1000) / 1000
 		v, err := p.Transformer.Forward(models.QwenImage21Inputs{Image: x, Text: embeds, TextLen: embeds.Dim(1),
 			H: h, W: w, Timestep: t})
@@ -290,4 +316,57 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 		return nil, err
 	}
 	return &QwenImage21Result{Image: img, PromptEmbeds: embeds, IDs: ids, Sigmas: sigmas}, nil
+}
+
+// imageLatents VAE-encodes img (as RGBA: an image without alpha is opaque;
+// resized to w x h when its size differs, Pillow bicubic where diffusers
+// uses Lanczos) to normalised latents (z − mean) / std, (1, C, h/s, w/s).
+func (p *QwenImage21) imageLatents(img image.Image, w, h int) (*tensor.Tensor, error) {
+	b := img.Bounds()
+	iw, ih := b.Dx(), b.Dy()
+	rgba := make([]uint8, iw*ih*4)
+	for y := range ih {
+		for x := range iw {
+			c := color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
+			copy(rgba[(y*iw+x)*4:], []uint8{c.R, c.G, c.B, c.A})
+		}
+	}
+	nc := p.VAE.Cfg.InChannels
+	if nc != 3 && nc != 4 {
+		return nil, fmt.Errorf("qwen-image 2.1: VAE in_channels %d not supported", nc)
+	}
+	px := make([]float32, nc*h*w)
+	for c := range nc {
+		plane := make([]uint8, iw*ih*3) // resize one channel at a time through the RGB resizer
+		for i := range iw * ih {
+			plane[i*3] = rgba[i*4+c]
+		}
+		if iw != w || ih != h {
+			plane = models.ResizeRGB(plane, iw, ih, w, h)
+		}
+		for i := range h * w {
+			px[c*h*w+i] = float32(plane[i*3])/255*2 - 1
+		}
+	}
+	x, err := tensor.New(px, []int{1, nc, h, w}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	z, err := p.VAE.EncodeMean(x)
+	if err != nil {
+		return nil, err
+	}
+	C := z.Dim(1)
+	mean, err := tensor.New(p.VAE.Cfg.LatentsMean, []int{1, C, 1, 1}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	std, err := tensor.New(p.VAE.Cfg.LatentsStd, []int{1, C, 1, 1}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	if z, err = ops.Sub(z, mean); err != nil {
+		return nil, err
+	}
+	return ops.Div(z, std)
 }
