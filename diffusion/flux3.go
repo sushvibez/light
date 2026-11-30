@@ -36,6 +36,7 @@ type Flux3 struct {
 	inC      int
 	dir      string
 	opts     Flux3LoadOptions
+	residency
 }
 
 // Flux3LoadOptions adjust LoadFlux3.
@@ -44,6 +45,10 @@ type Flux3LoadOptions struct {
 	Storage16     bool          // BF16 weight storage for the text encoder and transformer
 	EncoderDevice device.Device // the text encoder's device (nil: dev)
 	Sequential    bool          // load the text encoder and transformer in turn (see Flux2LoadOptions)
+	// HostCache is Sequential with the models' checkpoint files held in
+	// host memory (pinned on CUDA): each per-phase load is one fast upload
+	// per tensor (Residency HostCached; ErrHostMemory when they do not fit).
+	HostCache bool
 	// Mixed16 computes the transformer at BF16 on CUDA tensor cores
 	// (nn.WithWeightStorage16Mixed: GEMMs with F32 accumulation), as
 	// diffusers runs it; needs Storage16. The text encoder stays exact; the
@@ -121,13 +126,17 @@ func LoadFlux3(repo string, dev device.Device, o Flux3LoadOptions) (*Flux3, erro
 		return nil, err
 	}
 	p.vaeScale = 1 << (len(vc.BlockOut) - 1)
-	if !o.Sequential {
+	p.res = residencyOf(o.Sequential, o.HostCache)
+	if !p.inTurn() {
 		if err := p.loadEncoder(); err != nil {
 			return nil, err
 		}
 		if err := p.loadTransformer(); err != nil {
 			return nil, err
 		}
+	}
+	if err := p.finishLoad(p.SetResidency); err != nil {
+		return nil, err
 	}
 	return p, nil
 }
@@ -300,7 +309,7 @@ func (p *Flux3) Generate(o Flux3Options) (*Flux3Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.TextEncoder = nil
 		releaseMemory()
 	}
@@ -367,7 +376,7 @@ func (p *Flux3) Generate(o Flux3Options) (*Flux3Result, error) {
 			o.OnStep(i, x, vel)
 		}
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.Transformer = nil
 		releaseMemory()
 	}
@@ -435,7 +444,7 @@ func (p *Flux3) decode(x *tensor.Tensor, C4, h, w int) (*tensor.Tensor, error) {
 	if u, err = u.Reshape(1, C, 2*h, 2*w); err != nil {
 		return nil, err
 	}
-	img, err := p.VAE.Decoder.Decode(u)
+	img, err := decodeVAE(p.VAE.Decoder.Decode, u, p.vaeScale, p.offload)
 	if err != nil {
 		return nil, err
 	}
@@ -601,4 +610,22 @@ func (p *Flux3) encodeReferences(imgs []image.Image) (*tensor.Tensor, []float32,
 		return nil, nil, 0, 0, nil, err
 	}
 	return all, ids, refs[0].w, refs[0].h, box, nil
+}
+
+// SetResidency switches how the text encoder and transformer are held
+// (Residency); leaving Resident frees them. On an error (ErrHostMemory)
+// the residency is unchanged.
+func (p *Flux3) SetResidency(r Residency) error {
+	return p.set(r, p.Dev, p.drop, p.sub("text_encoder"), p.sub("transformer"))
+}
+
+func (p *Flux3) drop() { p.TextEncoder, p.Transformer = nil, nil }
+
+// offload frees resident models for the decode (Flux2.offload).
+func (p *Flux3) offload() bool {
+	if p.TextEncoder == nil && p.Transformer == nil {
+		return false
+	}
+	p.drop()
+	return true
 }

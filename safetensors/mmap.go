@@ -30,7 +30,12 @@ func loadMapped(path string) (map[string]*tensor.Tensor, map[string]string, erro
 		}
 	}
 	defer drop()
-	data := m.Data
+	return tensorsOver(m.Data, func() { refs.Add(1) }, drop)
+}
+
+// tensorsOver builds CPU tensors over a safetensors file's bytes in data
+// (read-only to them); retain / drop count the tensors holding them.
+func tensorsOver(data []byte, retain, drop func()) (map[string]*tensor.Tensor, map[string]string, error) {
 	infos, metadata, dataStart, dataLen, err := readHeader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, nil, err
@@ -59,7 +64,7 @@ func loadMapped(path string) (map[string]*tensor.Tensor, map[string]string, erro
 			// copied to an aligned buffer on first use, or slice by slice.
 			wrap = storage.WrapCPUUnaligned
 		}
-		refs.Add(1)
+		retain()
 		t, err := tensor.FromStorage(wrap(dt, n, buf, drop), info.Shape)
 		if err != nil {
 			drop()

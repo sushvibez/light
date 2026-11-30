@@ -35,6 +35,7 @@ type QwenImage21 struct {
 	encDev device.Device
 	dir    string
 	opts   QwenImage21LoadOptions
+	residency
 }
 
 // QwenImage21LoadOptions adjust LoadQwenImage21.
@@ -43,6 +44,10 @@ type QwenImage21LoadOptions struct {
 	Storage16     bool          // BF16 weight storage for the text encoder and transformer
 	EncoderDevice device.Device // the text encoder's device (nil: dev)
 	Sequential    bool          // load the text encoder and transformer in turn
+	// HostCache is Sequential with the models' checkpoint files held in
+	// host memory (pinned on CUDA): each per-phase load is one fast upload
+	// per tensor (Residency HostCached; ErrHostMemory when they do not fit).
+	HostCache bool
 	// Mixed16 computes the transformer at BF16 on CUDA tensor cores
 	// (nn.WithWeightStorage16Mixed: GEMMs with F32 accumulation), as
 	// diffusers runs it; needs Storage16. The text encoder stays exact; the
@@ -91,13 +96,17 @@ func LoadQwenImage21(repo string, dev device.Device, o QwenImage21LoadOptions) (
 	if p.Scheduler, err = LoadFlowMatchEuler(sub("scheduler")); err != nil {
 		return nil, err
 	}
-	if !o.Sequential {
+	p.res = residencyOf(o.Sequential, o.HostCache)
+	if !p.inTurn() {
 		if err := p.loadEncoder(); err != nil {
 			return nil, err
 		}
 		if err := p.loadTransformer(); err != nil {
 			return nil, err
 		}
+	}
+	if err := p.finishLoad(p.SetResidency); err != nil {
+		return nil, err
 	}
 	return p, nil
 }
@@ -223,7 +232,7 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if err != nil {
 		return nil, err
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.TextEncoder = nil
 		releaseMemory()
 	}
@@ -291,7 +300,7 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 			o.OnStep(i, x, vel)
 		}
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.Transformer = nil
 		releaseMemory()
 	}
@@ -317,7 +326,7 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if z, err = ops.Add(z, mean); err != nil {
 		return nil, err
 	}
-	img, err := p.VAE.Decode(z)
+	img, err := decodeVAE(p.VAE.Decode, z, 0, p.offload) // no tiles: a different VAE
 	if err != nil {
 		return nil, err
 	}
@@ -378,4 +387,22 @@ func (p *QwenImage21) imageLatents(img image.Image, w, h int) (*tensor.Tensor, e
 		return nil, err
 	}
 	return ops.Div(z, std)
+}
+
+// SetResidency switches how the text encoder and transformer are held
+// (Residency); leaving Resident frees them. On an error (ErrHostMemory)
+// the residency is unchanged.
+func (p *QwenImage21) SetResidency(r Residency) error {
+	return p.set(r, p.Dev, p.drop, filepath.Join(p.dir, "text_encoder"), filepath.Join(p.dir, "transformer"))
+}
+
+func (p *QwenImage21) drop() { p.TextEncoder, p.Transformer = nil, nil }
+
+// offload frees resident models for the decode (Flux2.offload).
+func (p *QwenImage21) offload() bool {
+	if p.TextEncoder == nil && p.Transformer == nil {
+		return false
+	}
+	p.drop()
+	return true
 }

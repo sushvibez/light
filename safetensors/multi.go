@@ -26,7 +26,11 @@ func LoadFiles(paths []string, dev device.Device) (map[string]*tensor.Tensor, ma
 		var meta map[string]string
 		var err error
 		if dev.Kind() == device.KindCPU {
-			shard, meta, err = loadMapped(p) // no heap copy of the weights
+			if data := hostCopy(p); data != nil {
+				shard, meta, err = tensorsOver(data, func() {}, func() {})
+			} else {
+				shard, meta, err = loadMapped(p) // no heap copy of the weights
+			}
 		}
 		if shard == nil {
 			f, err2 := os.Open(p)
