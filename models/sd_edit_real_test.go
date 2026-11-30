@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,9 @@ func TestSDEditRealMatchesDiffusers(t *testing.T) {
 	if os.Getenv("LIGHT_SD_EDIT_DTYPE") == "bf16" {
 		wdt, tol = dtype.BF16, 0.04
 	}
+	// LIGHT_SD_EDIT_ONLY=t2i,control,... runs only those (speed work).
+	only := os.Getenv("LIGHT_SD_EDIT_ONLY")
+	want := func(name string) bool { return only == "" || slices.Contains(strings.Split(only, ","), name) }
 	run := func(name string, gen func(SDGenerateOpts, device.Device) (*tensor.Tensor, error), edit func(*SDGenerateOpts), refStep float64) {
 		o := DefaultSDGenerateOpts(meta.Prompts[name])
 		o.Width, o.Height, o.NumInference, o.GuidanceScale = S, S, meta.Steps, meta.Guidance
@@ -123,15 +127,22 @@ func TestSDEditRealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run("t2i", sd.Generate, func(*SDGenerateOpts) {}, meta.T2I.StepS)
-	cn, err := LoadSDControlNet("lllyasviel/sd-controlnet-canny", wdt, dev)
-	if err != nil {
-		t.Fatal(err)
+	if want("t2i") {
+		run("t2i", sd.Generate, func(*SDGenerateOpts) {}, meta.T2I.StepS)
 	}
-	ctl := load("sd_edit_control.png")
-	run("control", sd.Generate, func(o *SDGenerateOpts) { o.Controls = []SDControl{{Net: cn, Image: ctl, Scale: 1}} }, meta.Control.StepS)
-	sd, cn = nil, nil
+	if want("control") {
+		cn, err := LoadSDControlNet("lllyasviel/sd-controlnet-canny", wdt, dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctl := load("sd_edit_control.png")
+		run("control", sd.Generate, func(o *SDGenerateOpts) { o.Controls = []SDControl{{Net: cn, Image: ctl, Scale: 1}} }, meta.Control.StepS)
+	}
+	sd = nil
 	releaseModelMemory(t)
+	if !want("inpaint") {
+		return
+	}
 	// The inpainting repo ships F32 weights only as .bin: sd_edit_check.py
 	// re-saves the pipeline as safetensors in <out_dir>/inpainting.
 	inp, err := LoadSD15FromHFWithDType(filepath.Join(dir, "inpainting"), wdt, dev)

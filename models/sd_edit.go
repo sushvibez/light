@@ -138,6 +138,7 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 	n := len(r.sched.Timesteps)
 	for step := r.first; step < n; step++ {
 		start := time.Now()
+		traced := sdStepTrace(step, r.first, dev)
 		t := r.sched.Timesteps[step]
 		temb, err := TimestepEmbedding([]float32{float32(t)}, r.unet.Cfg.BlockOutChannels[0], 10000, dev)
 		if err != nil {
@@ -177,6 +178,7 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 			}
 		}
 		runtime.GC()
+		traced()
 		if r.onStep != nil {
 			r.onStep(step, n, t, time.Since(start))
 		}
