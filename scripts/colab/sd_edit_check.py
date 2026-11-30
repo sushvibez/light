@@ -99,6 +99,8 @@ torch.cuda.empty_cache()
 ipipe = StableDiffusionInpaintPipeline.from_pretrained(INP, scheduler=DDIMScheduler.from_pretrained(INP, subfolder="scheduler"),
                                                        safety_checker=None, requires_safety_checker=False,
                                                        torch_dtype=torch.float32).to(dev)
+# Its F32 weights are .bin only (Light reads safetensors): keep a safetensors copy.
+ipipe.save_pretrained(os.path.join(out, "inpainting"), safe_serialization=True)
 n = noise(2)
 tensors["inpaint_noise"] = n
 m_inp.randn_tensor = lambda shape, generator=None, device=None, dtype=None, layout=None: n.to(device=device, dtype=dtype)

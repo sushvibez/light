@@ -99,7 +99,8 @@ func loadSDVAERepo(repo, variant string, defScale float32, wdt dtype.DType, dev 
 	if _, ok := weights["encoder.conv_in.weight"]; !ok {
 		return d, nil, info, nil
 	}
-	e, err := loadVAEEncoder(weights, cfg, quant, wdt, dev)
+	// The encoder runs once per edit: F32 (some backends lack 16-bit pad).
+	e, err := loadVAEEncoder(weights, cfg, quant, dtype.F32, dev)
 	return d, e, info, err
 }
 

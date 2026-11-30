@@ -74,6 +74,12 @@ func TestSDEditRealMatchesDiffusers(t *testing.T) {
 		return img
 	}
 	S := meta.Size
+	// LIGHT_SD_EDIT_DTYPE=bf16: BF16 UNet / VAE / ControlNet weights and
+	// activations (the CUDA path SD 1.5 has run on); default F32.
+	wdt, tol := dtype.F32, 0.02
+	if os.Getenv("LIGHT_SD_EDIT_DTYPE") == "bf16" {
+		wdt, tol = dtype.BF16, 0.04
+	}
 	run := func(name string, gen func(SDGenerateOpts, device.Device) (*tensor.Tensor, error), edit func(*SDGenerateOpts), refStep float64) {
 		o := DefaultSDGenerateOpts(meta.Prompts[name])
 		o.Width, o.Height, o.NumInference, o.GuidanceScale = S, S, meta.Steps, meta.Guidance
@@ -103,9 +109,9 @@ func TestSDEditRealMatchesDiffusers(t *testing.T) {
 		}
 		mean := sum / float64(3*S*S)
 		slices.Sort(steps)
-		t.Logf("%s on %v: mean |Δ| %.4g, max %.4g; step %.3f s (diffusers %.3f s), total %.1f s", name, dev, mean, mx,
+		t.Logf("%s on %v (%v): mean |Δ| %.4g, max %.4g; step %.3f s (diffusers %.3f s), total %.1f s", name, dev, wdt, mean, mx,
 			steps[len(steps)/2], refStep, total)
-		if mean > 0.02 {
+		if mean > tol {
 			t.Errorf("%s: mean pixel difference %.4g", name, mean)
 		}
 		if p := os.Getenv("LIGHT_SD_EDIT_OUT"); p != "" {
@@ -113,12 +119,12 @@ func TestSDEditRealMatchesDiffusers(t *testing.T) {
 		}
 	}
 	releaseModelMemory(t)
-	sd, err := LoadSD15FromHFWithDType("stable-diffusion-v1-5/stable-diffusion-v1-5", dtype.F32, dev)
+	sd, err := LoadSD15FromHFWithDType("stable-diffusion-v1-5/stable-diffusion-v1-5", wdt, dev)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run("t2i", sd.Generate, func(*SDGenerateOpts) {}, meta.T2I.StepS)
-	cn, err := LoadSDControlNet("lllyasviel/sd-controlnet-canny", dtype.F32, dev)
+	cn, err := LoadSDControlNet("lllyasviel/sd-controlnet-canny", wdt, dev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +132,9 @@ func TestSDEditRealMatchesDiffusers(t *testing.T) {
 	run("control", sd.Generate, func(o *SDGenerateOpts) { o.Controls = []SDControl{{Net: cn, Image: ctl, Scale: 1}} }, meta.Control.StepS)
 	sd, cn = nil, nil
 	releaseModelMemory(t)
-	inp, err := LoadSD15FromHFWithDType("stable-diffusion-v1-5/stable-diffusion-inpainting", dtype.F32, dev)
+	// The inpainting repo ships F32 weights only as .bin: sd_edit_check.py
+	// re-saves the pipeline as safetensors in <out_dir>/inpainting.
+	inp, err := LoadSD15FromHFWithDType(filepath.Join(dir, "inpainting"), wdt, dev)
 	if err != nil {
 		t.Fatal(err)
 	}
