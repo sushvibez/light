@@ -184,6 +184,31 @@ func TestFlux2KleinRealCUDA(t *testing.T) {
 	if ref.Steps > 4 {
 		tol += 0.015
 	}
+	// LIGHT_FLUX2_LORA: path[:strength] (ref_real_pipe.py with REF_LORA).
+	if l := os.Getenv("LIGHT_FLUX2_LORA"); l != "" {
+		s := float32(1)
+		if i := strings.LastIndex(l, ":"); i > 0 {
+			if v, err := strconv.ParseFloat(l[i+1:], 32); err == nil {
+				l, s = l[:i], float32(v)
+			}
+		}
+		lo.Loras = []FluxLoRA{{Path: l, Scale: s}}
+		t.Logf("LoRA %s at %v", filepath.Base(l), s)
+	}
+	// LIGHT_FLUX2_REF_IMAGE: a reference image to edit (REF_IMAGE there).
+	var refs []image.Image
+	if f := os.Getenv("LIGHT_FLUX2_REF_IMAGE"); f != "" {
+		r, err := os.Open(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		im, err := png.Decode(r)
+		r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, im)
+	}
 	t0 := time.Now()
 	p, err := LoadFlux2(ref.Repo, dev, lo)
 	if err != nil {
@@ -198,7 +223,7 @@ func TestFlux2KleinRealCUDA(t *testing.T) {
 		_ = cudart.DeviceSynchronize()
 		marks = append(marks, time.Now())
 	}
-	res, err := p.Generate(Flux2Options{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: ref.Steps, Guidance: ref.Guidance, Latents: lat, OnStep: onStep})
+	res, err := p.Generate(Flux2Options{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: ref.Steps, Guidance: ref.Guidance, Latents: lat, OnStep: onStep, Images: refs})
 	if err != nil {
 		t.Fatal(err)
 	}

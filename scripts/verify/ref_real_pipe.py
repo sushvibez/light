@@ -29,6 +29,11 @@ which, out_json = sys.argv[1], sys.argv[2]
 size = int(sys.argv[3]) if len(sys.argv) > 3 else 512
 steps = int(sys.argv[4]) if len(sys.argv) > 4 else 4
 prompt = "a watercolour painting of a red lighthouse on a rocky shore at dawn, soft light"
+# klein only: REF_PROMPT overrides the prompt, REF_IMAGE is a reference image
+# to edit, REF_LORA a LoRA file loaded with load_lora_weights (unfused) at
+# REF_LORA_SCALE (default 1).
+import os
+prompt = os.environ.get("REF_PROMPT") or prompt
 torch.manual_seed(7)
 gen = torch.Generator("cpu").manual_seed(7)
 captured = {}
@@ -104,6 +109,14 @@ elif which in ("klein", "klein-f32"):
     if wide:
         f32_compute(pipe.transformer)
         pipe.vae.to(f32)
+    if os.environ.get("REF_LORA"):
+        pipe.load_lora_weights(os.environ["REF_LORA"], adapter_name="lora")
+        pipe.set_adapters(["lora"], [float(os.environ.get("REF_LORA_SCALE", "1"))])
+        print("LoRA", os.environ["REF_LORA"], "at", os.environ.get("REF_LORA_SCALE", "1"))
+    kw = {}
+    if os.environ.get("REF_IMAGE"):
+        from PIL import Image
+        kw["image"] = Image.open(os.environ["REF_IMAGE"]).convert("RGB")
     pipe.to("cuda")
     marks = []
     def on_step(p, i, t, kw):
@@ -111,7 +124,7 @@ elif which in ("klein", "klein-f32"):
         marks.append(time.time())
         return {}
     img = pipe(prompt_embeds=prompt_embeds, height=size, width=size, num_inference_steps=steps, output_type="pt",
-               callback_on_step_end=on_step).images
+               callback_on_step_end=on_step, **kw).images
     if len(marks) > 1:
         print("per step: %.2f s (mean of the steps after the first), embeds %s, transformer %s" % (
             (marks[-1] - marks[0]) / (len(marks) - 1), prompt_embeds.dtype, pipe.transformer.dtype))
