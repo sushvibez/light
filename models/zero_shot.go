@@ -24,8 +24,8 @@ import (
 type ZeroShotClassifier struct {
 	Model *ImageText
 	Proc  ImageProcessorConfig
-	// Tokenize returns a label's token ids and, for SigLIP, the number of
-	// real tokens before the padding (0: no attention mask).
+	// Tokenize returns a label's token ids and the number of real tokens
+	// to mask the rest with (0: no attention mask, what both pipelines do).
 	Tokenize func(text string) ([]int32, int)
 	dev      device.Device
 }
@@ -139,11 +139,13 @@ func siglipTokenize(tok *tokenizer.SentencePieceModel, maxLen int) func(string) 
 			ids = ids[:maxLen-1]
 		}
 		ids = append(ids, eos)
-		n := len(ids)
 		for len(ids) < maxLen {
 			ids = append(ids, eos)
 		}
-		return ids, n
+		// No attention mask: SiglipTokenizer returns none, so the model
+		// attends to the padding as it was trained (checked on
+		// google/siglip-base-patch16-224).
+		return ids, 0
 	}
 }
 

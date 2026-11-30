@@ -93,6 +93,42 @@ func LoadImageProcessor(dir, family string) (ImageProcessorConfig, error) {
 	if err != nil {
 		return c, err
 	}
+	// Older configs give size / crop_size as one number: the shortest
+	// edge for CLIP's size (get_size_dict, default_to_square=False), else a
+	// square.
+	var ints struct {
+		Size     json.RawMessage `json:"size"`
+		CropSize json.RawMessage `json:"crop_size"`
+	}
+	if err := json.Unmarshal(raw, &ints); err != nil {
+		return c, fmt.Errorf("preprocessor_config.json: %w", err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return c, fmt.Errorf("preprocessor_config.json: %w", err)
+	}
+	square := func(key string, shortest bool) error {
+		var n int
+		if json.Unmarshal(m[key], &n) != nil {
+			return nil
+		}
+		v := map[string]int{"height": n, "width": n}
+		if shortest {
+			v = map[string]int{"shortest_edge": n}
+		}
+		b, err := json.Marshal(v)
+		m[key] = b
+		return err
+	}
+	if err := square("size", family == "clip"); err != nil {
+		return c, err
+	}
+	if err := square("crop_size", false); err != nil {
+		return c, err
+	}
+	if raw, err = json.Marshal(m); err != nil {
+		return c, err
+	}
 	var o ImageProcessorConfig
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return c, fmt.Errorf("preprocessor_config.json: %w", err)

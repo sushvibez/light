@@ -185,11 +185,12 @@ Light already has. Sizes are BF16 safetensors.
     1. Image editing: done 2026-11-30 (img2img SDXL / Qwen-Image 2.1 /
        FLUX.2, inpainting SD 1.5 / SDXL / FLUX.1 Fill, ControlNet SD 1.5 /
        SDXL / FLUX.1; SD 1.5 inpaint + ControlNet real on the L4). Left:
-       FLUX.1 Fill real run (scripted, A100), IP-Adapter (needs 21.2's CLIP
-       vision tower).
-    2. Vision basics: CLIP / SigLIP vision towers (zero-shot image
-       classification), Depth-Anything-V2, SAM (prerequisites for
-       LocateAnything and WeVisOne).
+       FLUX.1 Fill real run (scripted, A100), IP-Adapter (the CLIP vision
+       tower is in, 21.2).
+    2. Vision basics: done 2026-11-30 (CLIP / SigLIP zero-shot,
+       Depth-Anything-V2, SAM; real weights = transformers on Colab CPU;
+       `light classify / depth / segment`). Left: SAM mask prompts, a CUDA
+       run, SigLIP 2 / NaFlex.
     3. TripoSplat (VAST, MIT; image -> 3D Gaussians, reuses `splat/`), then
        AniGen (rigged 3D assets; its BVH part is non-commercial) and Pixal3D
        (SIGGRAPH 2026).
