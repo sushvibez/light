@@ -108,3 +108,89 @@ func loadLinearKeepFP8(l *nn.Linear, hf map[string]*tensor.Tensor, name string, 
 	}
 	return nil
 }
+
+// prepareLlamaFP8 readies a Llama-family checkpoint whose linears are
+// weight-only FP8 (2-D F8E4M3 weights with an optional per-tensor
+// `weight_scale`, e.g. scripts/verify/make_flux2_encoder_fp8_real.py).
+// Under 16-bit weight storage (an F32 model loaded inside
+// nn.WithWeightStorage16, as LoadMinistralFromHF keeps FP8) the FP8
+// linears stay F8E4M3: it returns their scales by weight name and sets
+// cfg.LazyLinear, so no 16-bit weight is ever allocated for them (install
+// with installLlamaFP8 after NewLlama). Otherwise (F32 storage, BF16
+// models, MoE) the scaled weights are dequantized to F32 in hf, which the
+// regular mapping then casts; it returns nil.
+func prepareLlamaFP8(cfg *LlamaConfig, hf map[string]*tensor.Tensor, weightDT dtype.DType) (map[string]float32, error) {
+	fp8 := false
+	for name, t := range hf {
+		if t.DType() == dtype.F8E4M3 && t.Rank() == 2 && strings.HasSuffix(name, ".weight") {
+			fp8 = true
+			break
+		}
+	}
+	if !fp8 {
+		return nil, nil
+	}
+	keep := weightDT == dtype.F32 && cfg.NumExperts == 0 && !cfg.HeadwiseGate && !cfg.LazyLinear
+	if keep {
+		dt, _ := nn.WeightStorage(cfg.HiddenSize)
+		keep = dt != dtype.F32
+	}
+	if !keep {
+		return nil, dequantFP8Scales(hf)
+	}
+	scales := map[string]float32{}
+	for name, t := range hf {
+		if t.DType() != dtype.F8E4M3 || t.Rank() != 2 || !strings.HasSuffix(name, ".weight") {
+			continue
+		}
+		sc, err := fp8WeightScale(hf, name)
+		if err != nil {
+			return nil, err
+		}
+		if sc == 0 {
+			sc = 1
+		}
+		scales[name] = sc
+	}
+	cfg.LazyLinear = true
+	return scales, nil
+}
+
+// installLlamaFP8 installs the decoder linears (names under prefix) of a
+// lazily built (placeholder) Llama from hf: the FP8 ones as F8E4M3 weights
+// times their per-tensor scale (F8WeightOnly, removed from hf), any other
+// at the 16-bit storage dtype (left in hf for mapHFToLlama, which copies
+// it in place).
+func installLlamaFP8(m *Llama, hf map[string]*tensor.Tensor, prefix string, scales map[string]float32, dev device.Device) error {
+	for mod, l := range llamaLinears(m, prefix) {
+		name := mod + ".weight"
+		w, ok := hf[name]
+		if !ok {
+			continue // e.g. a tied head; mapHFToLlama reports what is missing
+		}
+		dt, mixed := nn.WeightStorage(l.InFeatures())
+		sc, fp8 := scales[name]
+		if !fp8 {
+			if w.DType() != dt {
+				var err error
+				if w, err = ops.Cast(w, dt); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+				hf[name] = w
+			}
+		}
+		t, err := w.To(dev)
+		if err != nil {
+			return err
+		}
+		if err := l.SetWeight(t); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		l.Mixed16 = mixed
+		if fp8 {
+			l.F8WeightOnly, l.WScale = true, sc
+			delete(hf, name)
+		}
+	}
+	return nil
+}

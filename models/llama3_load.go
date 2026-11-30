@@ -204,6 +204,10 @@ func loadLlama3(repo string, dev device.Device, weightDT dtype.DType) (*Llama, e
 	if err != nil {
 		return nil, fmt.Errorf("LoadLlama3FromHF: %w", err)
 	}
+	fp8, err := prepareLlamaFP8(&cfg, tensors, weightDT) // FP8 linears: kept under 16-bit storage
+	if err != nil {
+		return nil, fmt.Errorf("LoadLlama3FromHF: %w", err)
+	}
 	llama, err := NewLlama(cfg, dev)
 	if err != nil {
 		return nil, err
@@ -211,6 +215,11 @@ func loadLlama3(repo string, dev device.Device, weightDT dtype.DType) (*Llama, e
 	if q4 != nil {
 		if err := installInt4Llama(llama, tensors, q4, dev); err != nil {
 			return nil, err
+		}
+	}
+	if fp8 != nil {
+		if err := installLlamaFP8(llama, tensors, llamaHFPrefix(tensors), fp8, dev); err != nil {
+			return nil, fmt.Errorf("LoadLlama3FromHF: %w", err)
 		}
 	}
 	if err := mapHFToLlama(llama, tensors); err != nil {
@@ -367,7 +376,10 @@ func splitPhi3Fused(hf map[string]*tensor.Tensor, cfg LlamaConfig) error {
 // LoadCausalLMFromHF picks the loader from config.json's model_type and
 // returns the model: "llama" (Llama 2/3.x, incl. Llama-3 RoPE scaling),
 // "qwen2"/"qwen2_5", "mistral" all share the Llama architecture. weightDT is
-// dtype.F32 or dtype.BF16.
+// dtype.F32 or dtype.BF16. Weight-only FP8 checkpoints (2-D F8E4M3 weights,
+// per-tensor scales) of the llama / qwen / mistral3 families keep their
+// linears at 8 bits under nn.WithWeightStorage16 and are dequantized
+// otherwise.
 func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*Llama, error) {
 	path, err := hub.Download(repo, "main", "config.json")
 	if err != nil {

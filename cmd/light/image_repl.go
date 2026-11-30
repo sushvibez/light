@@ -41,7 +41,7 @@ var (
 )
 
 // oomHint is printed with an out-of-memory error in the interactive mode.
-const oomHint = "out of memory with the text encoder and transformer both loaded: try an FP8 -transformer folder (half the transformer's memory), " +
+const oomHint = "out of memory with the text encoder and transformer both loaded: try an FP8 -transformer folder (half the transformer's memory) and an FP8 -text-encoder folder (half the encoder's), " +
 	"-encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
 	"or -keep-loaded=false (load them in turn for each prompt, as a one-shot run does)"
 
@@ -67,7 +67,7 @@ func devName(d device.Device) string {
 	return "cpu"
 }
 
-// folderHasFP8 reports whether a -transformer folder (or file) holds FP8
+// folderHasFP8 reports whether a -transformer / -text-encoder folder (or file) holds FP8
 // weights, from the first safetensors header.
 func folderHasFP8(path string) bool {
 	files := []string{path}

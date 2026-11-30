@@ -78,7 +78,11 @@ type Flux2LoadOptions struct {
 	// (FluxLoadOptions.Mixed16).
 	Mixed16 bool
 	// Components overrides a component folder by its model_index name
-	// ("transformer", "vae", "text_encoder", "tokenizer", "scheduler").
+	// ("transformer", "vae", "text_encoder", "tokenizer", "scheduler");
+	// the repo's weights for it are not downloaded. An FP8 text encoder
+	// (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits under
+	// Storage16 (as models.LoadCausalLMFromHF keeps FP8 linears inside
+	// 16-bit weight storage; F32 compute), else is dequantized to F32.
 	Components map[string]string
 	// Loras are adapters applied to the transformer, in order
 	// (models.LoadFlux2LoRA: diffusers / PEFT, ai-toolkit / ComfyUI and
