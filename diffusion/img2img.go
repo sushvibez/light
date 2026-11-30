@@ -11,8 +11,8 @@ import (
 )
 
 // Img2Img holds the image-to-image inputs shared by the flow-matching
-// pipelines (FLUX.1, Z-Image): the init image and how much of the schedule
-// to run.
+// pipelines (FLUX.1, FLUX.2, Z-Image, Qwen-Image 2.1): the init image and
+// how much of the schedule to run.
 type Img2Img struct {
 	Image    image.Image
 	Strength float32 // 0..1: the fraction of the schedule that runs (1 = from pure noise)
@@ -25,13 +25,9 @@ func startStep(n int, strength float32) int {
 	return int(max(float64(n)-init, 0))
 }
 
-// imageLatents encodes img at (w, h) pixels to normalised latents
-// (1, C, h/s, w/s): the VAE's mean, then (z − shift) · scale. The image is
-// resized when its size differs (Pillow bicubic; diffusers uses Lanczos).
-func imageLatents(vae *models.FluxVAE, img image.Image, w, h int, dev device.Device) (*tensor.Tensor, error) {
-	if vae.Encoder == nil {
-		return nil, fmt.Errorf("img2img: the VAE has no encoder weights")
-	}
+// pixelsAt is img resized to (w, h) when its size differs (Pillow
+// bicubic; diffusers uses Lanczos) as (3, h, w) values in [-1, 1].
+func pixelsAt(img image.Image, w, h int) []float32 {
 	rgb, iw, ih := models.ImageRGB(img)
 	if iw != w || ih != h {
 		rgb = models.ResizeRGB(rgb, iw, ih, w, h)
@@ -42,7 +38,17 @@ func imageLatents(vae *models.FluxVAE, img image.Image, w, h int, dev device.Dev
 			px[c*h*w+i] = float32(rgb[i*3+c])/255*2 - 1
 		}
 	}
-	x, err := tensor.New(px, []int{1, 3, h, w}, dev)
+	return px
+}
+
+// imageLatents encodes img at (w, h) pixels to normalised latents
+// (1, C, h/s, w/s): the VAE's mean, then (z − shift) · scale. The image is
+// resized when its size differs (Pillow bicubic; diffusers uses Lanczos).
+func imageLatents(vae *models.FluxVAE, img image.Image, w, h int, dev device.Device) (*tensor.Tensor, error) {
+	if vae.Encoder == nil {
+		return nil, fmt.Errorf("img2img: the VAE has no encoder weights")
+	}
+	x, err := tensor.New(pixelsAt(img, w, h), []int{1, 3, h, w}, dev)
 	if err != nil {
 		return nil, err
 	}
