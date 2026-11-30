@@ -32,7 +32,8 @@ func cudaCopyHostImpl(dst, src *tensor.Tensor) error {
 	if nbytes > len(srcBytes) {
 		nbytes = len(srcBytes)
 	}
-	return cudart.MemcpyHtoD(dst.Storage().CUDAPtr(), srcBytes[:nbytes])
+	// Spans with the next one's pages faulted in ahead (a mapped checkpoint).
+	return tensor.UploadHtoD(dst.Storage().CUDAPtr(), srcBytes[:nbytes])
 }
 
 func init() {
