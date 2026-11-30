@@ -133,7 +133,8 @@ func newFlux2Transformer(cfg Flux2Config, dev device.Device, mode fluxWeightMode
 				l.Mixed16 = mixed
 			}
 		default:
-			l, err = nn.NewLinearUninit(in, out, false, dtype.F32, dev)
+			// loadFluxLinear overwrites every weight: no memset.
+			l, err = nn.NewLinearEmpty(in, out, false, dtype.F32, dev)
 		}
 		return l
 	}

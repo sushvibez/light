@@ -46,18 +46,36 @@ func (t *Tensor) toCUDA(dev device.Device) (*Tensor, error) {
 	return newTensor(s, src.shape, shape.DefaultStrides(src.shape), 0), nil
 }
 
-// uploadPiece is the span UploadHtoD copies while the next span's pages are
-// faulted in.
+// uploadPiece is the span uploadPaged copies while the next span's pages
+// are faulted in.
 const uploadPiece = 8 << 20
 
 // UploadHtoD copies data to the device at dst; toCUDA and the CUDA
-// CopyFrom-from-host kernel (every checkpoint loader's path) use it. A
-// large source (a tensor of a mapped checkpoint) goes in uploadPiece spans whose pages are faulted in
-// on several goroutines one span ahead of the copy: the driver's
-// single-threaded read of pageable memory otherwise takes every page fault
-// itself (~0.3 GB/s from a mapped FLUX.2 checkpoint on a desktop with an
-// RTX 5060 Ti, where WebGPU's same fix reached 3.7 GB/s on a laptop).
+// CopyFrom-from-host kernel (every checkpoint loader's path) use it. Data
+// already in pinned memory (AllocPinnedHost: a host-cached checkpoint) is
+// one direct copy; a large pageable range goes through the pinned staging
+// buffers (uploadStaged), else through uploadPaged.
 func UploadHtoD(dst uintptr, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	if isPinned(data) {
+		return cudart.MemcpyHtoD(dst, data)
+	}
+	if len(data) >= stagedMin {
+		if done, err := uploadStaged(dst, data); done {
+			return err
+		}
+	}
+	return uploadPaged(dst, data)
+}
+
+// uploadPaged is the fallback when no pinned staging memory could be
+// allocated: uploadPiece spans whose pages are faulted in on several
+// goroutines one span ahead of the copy (the driver's single-threaded read
+// of pageable memory otherwise takes every page fault itself: ~0.3 GB/s
+// from a mapped FLUX.2 checkpoint on a desktop RTX 5060 Ti).
+func uploadPaged(dst uintptr, data []byte) error {
 	if len(data) <= uploadPiece {
 		return cudart.MemcpyHtoD(dst, data)
 	}
