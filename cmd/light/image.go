@@ -161,7 +161,7 @@ func cmdImage(args []string) error {
 			}
 			i2i, imgs = diffusion.Img2Img{Image: imgs[0], Strength: float32(*strength)}, nil
 		}
-		res, err := p.Generate(diffusion.Flux2Options{Prompt: prompt, Width: *width, Height: *height,
+		res, err := p.Generate(diffusion.Flux2Options{OnStep: stepLog(t1), Prompt: prompt, Width: *width, Height: *height,
 			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Images: imgs, Img2Img: i2i})
 		if err != nil {
 			return err
@@ -180,7 +180,7 @@ func cmdImage(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 		t1 := time.Now()
-		res, err := p.Generate(diffusion.ZImageOptions{Prompt: prompt, Width: *width, Height: *height,
+		res, err := p.Generate(diffusion.ZImageOptions{OnStep: stepLog(t1), Prompt: prompt, Width: *width, Height: *height,
 			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Img2Img: i2i})
 		if err != nil {
 			return err
@@ -232,7 +232,8 @@ func cmdImage(args []string) error {
 			fctl = append(fctl, diffusion.FluxControl{Net: net, Image: im, Scale: float32(*controlScale)})
 		}
 		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
-		res, err := p.Generate(diffusion.FluxOptions{Prompt: prompt, Width: *width, Height: *height,
+		t1 := time.Now()
+		res, err := p.Generate(diffusion.FluxOptions{OnStep: stepLog(t1), Prompt: prompt, Width: *width, Height: *height,
 			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Img2Img: i2i, Mask: maskImg, Controls: fctl})
 		if err != nil {
 			return err
@@ -254,7 +255,7 @@ func cmdImage(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 		t1 := time.Now()
-		res, err := p.Generate(diffusion.Flux3Options{Prompt: prompt, Width: *width, Height: *height, Steps: *steps, Seed: *seed, Images: imgs})
+		res, err := p.Generate(diffusion.Flux3Options{OnStep: stepLog(t1), Prompt: prompt, Width: *width, Height: *height, Steps: *steps, Seed: *seed, Images: imgs})
 		if err != nil {
 			return err
 		}
@@ -271,7 +272,7 @@ func cmdImage(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 		t1 := time.Now()
-		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: prompt, Width: *width, Height: *height, Steps: *steps, Seed: *seed, Img2Img: i2i})
+		res, err := p.Generate(diffusion.QwenImage21Options{OnStep: stepLog(t1), Prompt: prompt, Width: *width, Height: *height, Steps: *steps, Seed: *seed, Img2Img: i2i})
 		if err != nil {
 			return err
 		}
@@ -372,4 +373,24 @@ func cmdImage(args []string) error {
 	abs, _ := filepath.Abs(*out)
 	fmt.Fprintln(os.Stderr, "wrote", abs)
 	return nil
+}
+
+// stepLog prints each denoising step's wall time and the time since t1 (so
+// the gap before step 1 is the text encoding, plus the encoder / transformer
+// loads when they load in turn). It waits for the step's latents first, so
+// the times are the device's, not just the launch queue's.
+func stepLog(t1 time.Time) func(int, *tensor.Tensor, *tensor.Tensor) {
+	last := t1
+	return func(i int, x, _ *tensor.Tensor) {
+		if x != nil {
+			x.To(device.CPU()) // a small read-back: waits for the step to finish
+		}
+		now := time.Now()
+		if i == 0 {
+			fmt.Fprintf(os.Stderr, "step 1 done at %.1f s (text encoding, the encoder / transformer loads and step 1)\n", now.Sub(t1).Seconds())
+		} else {
+			fmt.Fprintf(os.Stderr, "step %d: %.2f s (at %.1f s)\n", i+1, now.Sub(last).Seconds(), now.Sub(t1).Seconds())
+		}
+		last = now
+	}
 }
