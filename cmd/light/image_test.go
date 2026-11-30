@@ -1,14 +1,21 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"image"
 	"image/png"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"light/device"
+	"light/diffusion"
 	"light/hub"
+	"light/tensor"
 )
 
 // copyTree copies src into dst (dst's existing files win).
@@ -158,4 +165,131 @@ func TestImageCommandTinyFP8Transformer(t *testing.T) {
 	if err := cmdImage([]string{"-device", "cpu", "-transformer", filepath.Join(dir, "missing"), zi, "x"}); err == nil {
 		t.Error("a missing -transformer folder was accepted")
 	}
+}
+
+// light image without a prompt: an interactive session on the tiny FLUX.1
+// pipeline driven by a scripted stdin. The pipeline loads once; outputs are
+// numbered past an existing file (never overwriting it) or named by /o;
+// seeds count up from -seed unless /seed sets them, and /size and /guidance
+// apply to the next images: each image matches the one-shot run with the
+// same settings.
+func TestImageCommandTinyInteractive(t *testing.T) {
+	dir := t.TempDir()
+	pipe := "../../diffusion/testdata/flux-tiny-pipe"
+	out := filepath.Join(dir, "image.png")
+	taken := filepath.Join(dir, "image_001.png")
+	if err := os.WriteFile(taken, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	custom := filepath.Join(dir, "custom.png")
+	script := strings.Join([]string{
+		"a red cube on a blue table",
+		"/seed 7",
+		"/size 48x32",
+		"/steps x", // a usage line, not a quit
+		"/guidance 3.5",
+		"",
+		"a red cube on a blue table",
+		"/o " + custom,
+		"a red cube on a blue table",
+		"/q",
+		"never generated",
+	}, "\n") + "\n"
+	defer func(r io.Reader) { imageStdin = r }(imageStdin)
+	imageStdin = strings.NewReader(script)
+	loads := imageLoads
+	if err := cmdImage([]string{"-device", "cpu", "-steps", "2", "-width", "32", "-height", "32", "-guidance", "2", "-o", out, pipe}); err != nil {
+		t.Fatal(err)
+	}
+	if n := imageLoads - loads; n != 1 {
+		t.Errorf("the session loaded the pipeline %d times, want 1", n)
+	}
+	if b, _ := os.ReadFile(taken); string(b) != "keep" {
+		t.Error("the session overwrote an existing image_001.png")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "image_004.png")); err == nil {
+		t.Error("an image after /q")
+	}
+	// Each session image against a one-shot run with its settings.
+	for _, c := range []struct {
+		path, seed, w, h, guidance string
+	}{
+		{filepath.Join(dir, "image_002.png"), "0", "32", "32", "2"},
+		{filepath.Join(dir, "image_003.png"), "7", "48", "32", "3.5"},
+		{custom, "8", "48", "32", "3.5"},
+	} {
+		ref := filepath.Join(dir, "ref.png")
+		if err := cmdImage([]string{"-device", "cpu", "-steps", "2", "-seed", c.seed, "-width", c.w, "-height", c.h,
+			"-guidance", c.guidance, "-o", ref, pipe, "a red cube on a blue table"}); err != nil {
+			t.Fatal(err)
+		}
+		got, want := readPNG(t, c.path), readPNG(t, ref)
+		if got.Bounds() != want.Bounds() {
+			t.Errorf("%s: %v, want %v", c.path, got.Bounds(), want.Bounds())
+			continue
+		}
+		same := true
+		for y := got.Bounds().Min.Y; y < got.Bounds().Max.Y && same; y++ {
+			for x := got.Bounds().Min.X; x < got.Bounds().Max.X; x++ {
+				if got.At(x, y) != want.At(x, y) {
+					same = false
+					break
+				}
+			}
+		}
+		if !same {
+			t.Errorf("%s differs from the one-shot image with seed %s", c.path, c.seed)
+		}
+	}
+}
+
+// The session survives a failing image: an out-of-memory error is reported
+// with the memory hint, a panic as an error, and the next prompt still runs.
+func TestImageSessionErrors(t *testing.T) {
+	dir := t.TempDir()
+	calls := 0
+	pix, err := tensor.New(make([]float32, 3*16*16), []int{1, 3, 16, 16}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg bytes.Buffer
+	s := &imageSession{msg: &msg, usesGuidance: true, base: filepath.Join(dir, "x.png"), req: imageReq{seed: 5}, gen: func(r imageReq, _ stepFunc) (diffusion.Image, error) {
+		calls++
+		switch calls {
+		case 1:
+			return diffusion.Image{}, errors.New("cudart: cudaMalloc: out of memory (code 2)")
+		case 2:
+			panic("boom")
+		}
+		return diffusion.Image{Pixels: pix}, nil
+	}}
+	if err := s.run(strings.NewReader("a\nb\n/guidance 2\nc"), false); err != nil {
+		t.Fatal(err)
+	}
+	out := msg.String()
+	for _, want := range []string{"seed 5", "error: cudart: cudaMalloc: out of memory", "FP8 -transformer", "error: boom", "seed 7", "x_001.png"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("session output lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "x_001.png")); err != nil {
+		t.Error(err)
+	}
+	if s.req.guidance != 2 {
+		t.Errorf("/guidance: %v", s.req.guidance)
+	}
+}
+
+func readPNG(t *testing.T, path string) image.Image {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
 }
