@@ -27,9 +27,10 @@ type QwenImageVAEConfig struct {
 	LatentsStd         []float32 `json:"latents_std"`
 }
 
-// QwenImageVAE is the decoder of Qwen-Image 2.1's VAE: the Wan VAE (see
-// WanVAE) with 2-D "causal" convolutions (kT = 1), run on one frame — the
-// first chunk of diffusers' frame-by-frame decode.
+// QwenImageVAE is Qwen-Image 2.1's VAE: the Wan VAE (see WanVAE) with 2-D
+// "causal" convolutions (kT = 1), run on one frame — the first chunk of
+// diffusers' frame-by-frame encode / decode. The encoder is loaded when the
+// checkpoint has it (image-to-image).
 type QwenImageVAE struct {
 	Cfg QwenImageVAEConfig
 	wan *WanVAE
@@ -52,7 +53,26 @@ func (v *QwenImageVAE) Decode(z *tensor.Tensor) (*tensor.Tensor, error) {
 	return x.Reshape(1, x.Dim(1), x.Dim(3), x.Dim(4))
 }
 
-// LoadQwenImageVAE loads the decoder of an AutoencoderKLQwenImage21 folder.
+// HasEncoder reports whether the encoder weights were loaded.
+func (v *QwenImageVAE) HasEncoder() bool { return v.wan.EncConvIn != nil }
+
+// EncodeMean maps an image (1, in_channels, H, W) in [-1, 1] to the
+// posterior mean (1, z_dim, H/s, W/s) — latent_dist.mode(), before the
+// latents mean / std normalisation.
+func (v *QwenImageVAE) EncodeMean(x *tensor.Tensor) (*tensor.Tensor, error) {
+	x5, err := x.Reshape(1, x.Dim(1), 1, x.Dim(2), x.Dim(3))
+	if err != nil {
+		return nil, err
+	}
+	z, err := v.wan.EncodeMean(x5)
+	if err != nil {
+		return nil, fmt.Errorf("qwen-image vae: %w", err)
+	}
+	return z.Reshape(1, z.Dim(1), z.Dim(3), z.Dim(4))
+}
+
+// LoadQwenImageVAE loads an AutoencoderKLQwenImage21 folder: the decoder,
+// and the encoder when the checkpoint has it.
 func LoadQwenImageVAE(dir string, dev device.Device) (*QwenImageVAE, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -73,7 +93,7 @@ func LoadQwenImageVAE(dir string, dev device.Device) (*QwenImageVAE, error) {
 	wan, err := buildWanVAE(WanVAEConfig{BaseDim: cfg.BaseDim, DecoderBaseDim: cfg.DecoderBaseDim, ZDim: cfg.ZDim,
 		DimMult: cfg.DimMult, NumResBlocks: cfg.NumResBlocks, TemperalDownsample: cfg.TemperalDownsample,
 		IsResidual: true, InChannels: cfg.InChannels, OutChannels: cfg.OutChannels, PatchSize: cfg.PatchSize,
-		LatentsMean: cfg.LatentsMean, LatentsStd: cfg.LatentsStd}, w, dev, false)
+		LatentsMean: cfg.LatentsMean, LatentsStd: cfg.LatentsStd}, w, dev, w["encoder.conv_in.weight"] != nil)
 	if err != nil {
 		return nil, fmt.Errorf("LoadQwenImageVAE: %w", err)
 	}

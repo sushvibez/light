@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"math"
 	"os"
 	"slices"
@@ -120,6 +121,88 @@ func TestQwenImage21PipelineTinyMatchesDiffusers(t *testing.T) {
 				t.Fatalf("image %v, want %v", res.Image.Shape(), ref.ImageShape)
 			}
 			cmp(t, "image", res.Image, ref.Image, 1e-4)
+		})
+	}
+}
+
+// Qwen-Image 2.1 image-to-image (SDEdit) on the tiny pipeline
+// (scripts/verify/ref_qwenimage21_i2i.py: an RGBA init image with an alpha
+// ramp through the VAE encoder, scale_noise at strength 0.6 of 4 steps,
+// QwenImage21Pipeline run from those latents): the normalised image latents
+// and the final RGBA image, on the CPU and WebGPU.
+func TestQwenImage21Img2ImgTinyMatchesDiffusers(t *testing.T) {
+	raw, err := os.ReadFile("testdata/qwenimage21-tiny-i2i.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Width, Height, Steps int
+		Strength             float32
+		Noise                []float32 `json:"noise"`
+		NoiseShape           []int     `json:"noise_shape"`
+		Z                    []float32 `json:"z"`
+		Image                []float32 `json:"image"`
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	tj, err := hub.Download("Qwen/Qwen-Image-2.1", "main", "processor/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	f, err := os.Open("testdata/qwenimage21-i2i.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	init, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	cmp := func(t *testing.T, name string, x *tensor.Tensor, want []float32, tol float64) {
+		t.Helper()
+		x, err := x.To(device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tensor.MustSlice[float32](x)
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d values, want %d", name, len(got), len(want))
+		}
+		md := 0.0
+		for i := range got {
+			md = math.Max(md, math.Abs(float64(got[i]-want[i])))
+		}
+		t.Logf("%s: max diff %.3g over %d values", name, md, len(got))
+		if md > tol {
+			t.Errorf("%s differs by %.3g", name, md)
+		}
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadQwenImage21("testdata/qwenimage21-tiny-pipe", dev, QwenImage21LoadOptions{TokenizerJSON: tj})
+			if err != nil {
+				t.Fatal(err)
+			}
+			z, err := p.imageLatents(init, ref.Width, ref.Height)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmp(t, "image latents", z, ref.Z, 1e-4)
+			noise, err := tensor.New(ref.Noise, ref.NoiseShape, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := p.Generate(QwenImage21Options{Prompt: "a red cube on a blue table, studio light", Steps: ref.Steps,
+				Latents: noise, Img2Img: Img2Img{Image: init, Strength: ref.Strength}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmp(t, "img2img image", res.Image, ref.Image, 1e-4)
 		})
 	}
 }
