@@ -41,7 +41,7 @@ func init() {
 		{"serve", "[-model <model>]", "serve models through an OpenAI-compatible HTTP API", cmdServe},
 		{"bench", "<model>", "measure load / RAM / GPU memory / prefill / decode on each device", cmdBench},
 		{"perf", "[model]", "this host's measured performance table", cmdPerf},
-		{"image", "<org/repo> <prompt>", "generate or edit an image (FLUX.2 klein, Z-Image, FLUX.1) into a PNG", cmdImage},
+		{"image", "<org/repo> [prompt]", "generate or edit an image (FLUX.2 klein, Z-Image, FLUX.1) into a PNG; no prompt: an interactive session", cmdImage},
 		{"video", "<org/repo> <prompt>", "text-to-video (Wan2.1 T2V) into an .mp4 / .avi / .gif", cmdVideo},
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol},
 		{"triposplat", "<image>", "one image of an object to a 3D Gaussian splat .ply / .splat (VAST-AI/TripoSplat)", cmdTripoSplat},

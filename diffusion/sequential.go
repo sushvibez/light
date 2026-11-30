@@ -12,6 +12,10 @@ import (
 	"light/tensor"
 )
 
+// ReleaseMemory is releaseMemory for callers that drop a pipeline's
+// intermediates between images (light image's interactive mode).
+func ReleaseMemory() { releaseMemory() }
+
 // releaseMemory hands freed model weights back: collections (device
 // storages are freed by GC cleanups, which run on their own goroutine after a
 // collection, so it waits briefly for them), the Go heap to the OS, idle
