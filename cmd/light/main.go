@@ -47,6 +47,7 @@ func init() {
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis},
 		{"energraft", "<prompt>", "continue a prompt with Energraft-EBT, an energy-based LM (gradient-refined next tokens)", cmdEnergraft},
 		{"classify", "-labels a,b <model> <image>", "zero-shot image classification (CLIP, SigLIP)", cmdClassify},
+		{"depth", "<image>", "monocular relative depth into a PNG (Depth-Anything V2)", cmdDepth},
 	}
 }
 

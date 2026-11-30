@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -42,6 +43,9 @@ type DINOv2 struct {
 	NormW  *tensor.Tensor
 	NormB  *tensor.Tensor
 	dev    device.Device
+
+	posHost []float32 // the position table on the host, for interpolation
+	posDev  map[[2]int]*tensor.Tensor
 }
 
 type dinov2Layer struct {
@@ -82,8 +86,14 @@ func LoadDINOv2(dir string, dev device.Device) (*DINOv2, error) {
 			}
 		}
 	}
+	return loadDINOv2Tensors(hf, cfg, dev)
+}
+
+// loadDINOv2Tensors builds the model from its tensors (unprefixed names).
+func loadDINOv2Tensors(hf map[string]*tensor.Tensor, cfg DINOv2Config, dev device.Device) (*DINOv2, error) {
+	var err error
 	l := &idolLoader{hf: hf, dev: dev}
-	m := &DINOv2{Cfg: cfg, dev: dev}
+	m := &DINOv2{Cfg: cfg, dev: dev, posDev: map[[2]int]*tensor.Tensor{}}
 	pw := "embeddings.patch_embeddings.projection.weight"
 	if w, ok := hf[pw]; ok {
 		if hf[pw], err = w.Reshape(w.Dim(0), w.Dim(1)*w.Dim(2)*w.Dim(3)); err != nil {
@@ -91,6 +101,7 @@ func LoadDINOv2(dir string, dev device.Device) (*DINOv2, error) {
 		}
 	}
 	m.Patch = l.linear("embeddings.patch_embeddings.projection")
+	m.posHost = l.host("embeddings.position_embeddings")
 	m.CLS, m.Pos = l.param("embeddings.cls_token"), l.param("embeddings.position_embeddings")
 	if cfg.NumRegisterTokens > 0 {
 		m.Regs = l.param("embeddings.register_tokens")
@@ -121,20 +132,70 @@ func LoadDINOv2(dir string, dev device.Device) (*DINOv2, error) {
 	return m, nil
 }
 
+// posFor is the (1, 1 + gh·gw, D) position table for a gh x gw patch
+// grid: the stored one for its own square grid, else the patch positions
+// bicubically interpolated (Dinov2Embeddings.interpolate_pos_encoding).
+func (m *DINOv2) posFor(gh, gw int) (*tensor.Tensor, error) {
+	n := m.Pos.Dim(1) - 1
+	if gh*gw == n && gh == gw {
+		return m.Pos, nil
+	}
+	if t, ok := m.posDev[[2]int{gh, gw}]; ok {
+		return t, nil
+	}
+	D := m.Cfg.HiddenSize
+	g := int(math.Round(math.Sqrt(float64(n))))
+	if g*g != n {
+		return nil, fmt.Errorf("dinov2: %d positions are not a square grid", n)
+	}
+	planes := make([]float32, D*n)
+	for i := range n {
+		for d := range D {
+			planes[d*n+i] = m.posHost[(1+i)*D+d]
+		}
+	}
+	r := BicubicResize(planes, D, g, g, gh, gw)
+	tab := append(make([]float32, 0, (1+gh*gw)*D), m.posHost[:D]...)
+	for i := range gh * gw {
+		for d := range D {
+			tab = append(tab, r[d*gh*gw+i])
+		}
+	}
+	t, err := tensor.New(tab, []int{1, 1 + gh*gw, D}, m.dev)
+	if err != nil {
+		return nil, err
+	}
+	m.posDev[[2]int{gh, gw}] = t
+	return t, nil
+}
+
 // Hidden returns the last block's output before the final LayerNorm (the
 // hub model's x_prenorm, transformers' hidden_states[-1]): (B, 1 +
 // registers + patches, D) for pixel values (B, 3, H, W), already
-// normalised. The image must give the position table's patch grid (518 x
-// 518 for the released models): positions are not interpolated.
+// normalised, H and W multiples of the patch size (positions are
+// interpolated for grids other than the table's).
 func (m *DINOv2) Hidden(pixels *tensor.Tensor) (*tensor.Tensor, error) {
+	hs, err := m.Stages(pixels, []int{len(m.Layers)})
+	if err != nil {
+		return nil, err
+	}
+	return hs[0], nil
+}
+
+// Stages returns hidden_states[i] for each i in stages: the embeddings for
+// 0, else layer i's output (1-based), before the final LayerNorm.
+func (m *DINOv2) Stages(pixels *tensor.Tensor, stages []int) ([]*tensor.Tensor, error) {
 	o := &iop{}
 	cfg := m.Cfg
 	B, C, H, W := pixels.Dim(0), pixels.Dim(1), pixels.Dim(2), pixels.Dim(3)
 	P := cfg.PatchSize
 	h, w := H/P, W/P
-	if H%P != 0 || W%P != 0 || 1+h*w != m.Pos.Dim(1) {
-		return nil, fmt.Errorf("dinov2: image %dx%d does not give the %d positions of the model (resize to %d x %d)",
-			H, W, m.Pos.Dim(1)-1, cfg.ImageSize, cfg.ImageSize)
+	if H%P != 0 || W%P != 0 {
+		return nil, fmt.Errorf("dinov2: image %dx%d is not a multiple of the %d-pixel patches", H, W, P)
+	}
+	pos, err := m.posFor(h, w)
+	if err != nil {
+		return nil, err
 	}
 	D, NH := cfg.HiddenSize, cfg.NumHeads
 	Dh := D / NH
@@ -151,16 +212,29 @@ func (m *DINOv2) Hidden(pixels *tensor.Tensor) (*tensor.Tensor, error) {
 		}
 		return o.cat(0, ts...)
 	}
-	x = o.add(o.cat(1, rep(m.CLS), x), m.Pos)
+	x = o.add(o.cat(1, rep(m.CLS), x), pos)
 	if m.Regs != nil {
 		x = o.cat(1, o.narrow(x, 1, 0, 1), rep(m.Regs), o.narrow(x, 1, 1, h*w))
 	}
 	if o.err != nil {
 		return nil, o.err
 	}
+	out := make([]*tensor.Tensor, len(stages))
+	keep := func(i int) {
+		for j, s := range stages {
+			if s == i {
+				out[j] = x
+			}
+		}
+	}
+	keep(0)
 	L := x.Dim(1)
 	heads := func(t *tensor.Tensor) *tensor.Tensor { return o.perm(o.reshape(t, B, L, NH, Dh), 0, 2, 1, 3) }
-	for _, ly := range m.Layers {
+	last := 0
+	for _, s := range stages {
+		last = max(last, s)
+	}
+	for i, ly := range m.Layers[:min(last, len(m.Layers))] {
 		n := o.ln(x, ly.Norm1W, ly.Norm1B, cfg.LayerNormEps)
 		a := o.do(func() (*tensor.Tensor, error) {
 			return nn.SDPA(heads(o.lin(ly.Q, n)), heads(o.lin(ly.K, n)), heads(o.lin(ly.V, n)), nil)
@@ -170,8 +244,17 @@ func (m *DINOv2) Hidden(pixels *tensor.Tensor) (*tensor.Tensor, error) {
 		n = o.ln(x, ly.Norm2W, ly.Norm2B, cfg.LayerNormEps)
 		f := o.lin(ly.FC2, m.act(o, o.lin(ly.FC1, n)))
 		x = o.add(x, o.mul(f, ly.LS2))
+		keep(i + 1)
 	}
-	return x, o.err
+	if o.err != nil {
+		return nil, o.err
+	}
+	for j, t := range out {
+		if t == nil {
+			return nil, fmt.Errorf("dinov2: stage %d outside 0..%d", stages[j], len(m.Layers))
+		}
+	}
+	return out, nil
 }
 
 // Forward returns last_hidden_state: Hidden with the final LayerNorm.

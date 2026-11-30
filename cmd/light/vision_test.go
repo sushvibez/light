@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image/png"
 	"os"
 	"strings"
 	"testing"
@@ -34,5 +35,26 @@ func TestClassifyCommandTiny(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "dog") {
 		t.Fatalf("unexpected output:\n%s", out)
+	}
+}
+
+// light depth on the tiny Depth-Anything: a grayscale PNG at the image's size.
+func TestDepthCommandTiny(t *testing.T) {
+	o := t.TempDir() + "/d.png"
+	for _, deep := range []string{"-16bit=false", "-16bit"} {
+		runLight(t, cmdDepth, "-device", "cpu", deep, "-o", o, "-model", "../../models/testdata/depth-tiny/relative",
+			"../../models/testdata/vision-pre/a.png")
+		f, err := os.Open(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != 61 || b.Dy() != 47 {
+			t.Fatalf("%s: depth PNG %v, want 61x47", deep, b)
+		}
 	}
 }
