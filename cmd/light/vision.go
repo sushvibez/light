@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -169,5 +170,187 @@ func cmdDepth(args []string) error {
 		return err
 	}
 	fmt.Println(*out)
+	return nil
+}
+
+// pointList is a repeatable -point / -neg flag of "x,y" pairs.
+type pointList [][2]float64
+
+func (p *pointList) String() string { return fmt.Sprint(*p) }
+func (p *pointList) Set(s string) error {
+	v, err := parseFloats(s, 2)
+	if err != nil {
+		return err
+	}
+	*p = append(*p, [2]float64{v[0], v[1]})
+	return nil
+}
+
+func parseFloats(s string, n int) ([]float64, error) {
+	parts := strings.Split(s, ",")
+	if len(parts) != n {
+		return nil, fmt.Errorf("%q: want %d comma-separated numbers", s, n)
+	}
+	out := make([]float64, n)
+	for i, p := range parts {
+		v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", s, err)
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// cmdSegment is promptable segmentation with SAM.
+func cmdSegment(args []string) error {
+	fs := flag.NewFlagSet("segment", flag.ContinueOnError)
+	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
+	model := fs.String("model", "facebook/sam-vit-base", "a SamModel repo or folder")
+	out := fs.String("o", "", "mask PNG (default: <image name>_mask.png); the overlay goes next to it as <name>_overlay.png")
+	var pos, neg pointList
+	fs.Var(&pos, "point", "a foreground point x,y in image pixels (repeatable)")
+	fs.Var(&neg, "neg", "a background point x,y (repeatable)")
+	box := fs.String("box", "", "a box x1,y1,x2,y2 in image pixels")
+	single := fs.Bool("single", false, "one mask (multimask_output=False) instead of the best of three by predicted IoU")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: light segment -point x,y [-neg x,y] [-box x1,y1,x2,y2] [flags] <image>\n\nPromptable segmentation with SAM (transformers SamModel, e.g. facebook/sam-vit-base): writes the\nmask as a black-and-white PNG and an overlay on the image.\n\nflags:")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || (len(pos)+len(neg) == 0 && *box == "") {
+		fs.Usage()
+		return fmt.Errorf("want an image and at least one -point, -neg or -box")
+	}
+	in := fs.Arg(0)
+	if *out == "" {
+		*out = strings.TrimSuffix(in, ext(in)) + "_mask.png"
+	}
+	var pr models.SAMPrompt
+	for _, p := range pos {
+		pr.Points, pr.Labels = append(pr.Points, p), append(pr.Labels, 1)
+	}
+	for _, p := range neg {
+		pr.Points, pr.Labels = append(pr.Points, p), append(pr.Labels, 0)
+	}
+	if *box != "" {
+		v, err := parseFloats(*box, 4)
+		if err != nil {
+			return err
+		}
+		pr.Box = &[4]float64{v[0], v[1], v[2], v[3]}
+	}
+	d, err := engine.PickDevice(*dev)
+	if err != nil {
+		return err
+	}
+	img, err := engine.LoadImage(in)
+	if err != nil {
+		return err
+	}
+	dir, err := visionSnapshot(*model)
+	if err != nil {
+		return err
+	}
+	t0 := time.Now()
+	m, err := models.LoadSAM(dir, d)
+	if err != nil {
+		return err
+	}
+	t1 := time.Now()
+	im, err := m.EncodeImage(img)
+	if err != nil {
+		return err
+	}
+	t2 := time.Now()
+	res, err := m.Segment(im, pr, !*single)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded in %.1f s, image encoded in %.2f s, masks in %.2f s on %v\n",
+		t1.Sub(t0).Seconds(), t2.Sub(t1).Seconds(), time.Since(t2).Seconds(), d)
+	best := 0
+	for i, s := range res.IoU {
+		if s > res.IoU[best] {
+			best = i
+		}
+	}
+	fmt.Printf("predicted IoU %v, writing mask %d\n", res.IoU, best)
+	w, h := res.W, res.H
+	mask := image.NewGray(image.Rect(0, 0, w, h))
+	ov := image.NewRGBA(image.Rect(0, 0, w, h))
+	b := img.Bounds()
+	area := 0
+	for y := range h {
+		for x := range w {
+			r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			c := [3]float64{float64(r >> 8), float64(g >> 8), float64(bl >> 8)}
+			if res.Masks[(best*h+y)*w+x] > 0 {
+				mask.Pix[y*w+x] = 255
+				area++
+				for i, t := range [3]float64{30, 144, 255} {
+					c[i] = 0.45*c[i] + 0.55*t
+				}
+			}
+			i := (y*w + x) * 4
+			ov.Pix[i], ov.Pix[i+1], ov.Pix[i+2], ov.Pix[i+3] = uint8(c[0]), uint8(c[1]), uint8(c[2]), 255
+		}
+	}
+	mark := func(px, py float64, col [3]uint8) {
+		for d := -4; d <= 4; d++ {
+			for _, q := range [][2]int{{int(px) + d, int(py)}, {int(px), int(py) + d}} {
+				if q[0] >= 0 && q[0] < w && q[1] >= 0 && q[1] < h {
+					i := (q[1]*w + q[0]) * 4
+					ov.Pix[i], ov.Pix[i+1], ov.Pix[i+2] = col[0], col[1], col[2]
+				}
+			}
+		}
+	}
+	for i, p := range pr.Points {
+		col := [3]uint8{0, 255, 0}
+		if pr.Labels[i] == 0 {
+			col = [3]uint8{255, 0, 0}
+		}
+		mark(p[0], p[1], col)
+	}
+	if bx := pr.Box; bx != nil {
+		for x := int(bx[0]); x <= int(bx[2]); x++ {
+			for _, y := range []int{int(bx[1]), int(bx[3])} {
+				if x >= 0 && x < w && y >= 0 && y < h {
+					i := (y*w + x) * 4
+					ov.Pix[i], ov.Pix[i+1], ov.Pix[i+2] = 255, 220, 0
+				}
+			}
+		}
+		for y := int(bx[1]); y <= int(bx[3]); y++ {
+			for _, x := range []int{int(bx[0]), int(bx[2])} {
+				if x >= 0 && x < w && y >= 0 && y < h {
+					i := (y*w + x) * 4
+					ov.Pix[i], ov.Pix[i+1], ov.Pix[i+2] = 255, 220, 0
+				}
+			}
+		}
+	}
+	over := strings.TrimSuffix(*out, ".png")
+	over = strings.TrimSuffix(over, "_mask") + "_overlay.png"
+	for _, f := range []struct {
+		path string
+		pic  image.Image
+	}{{*out, mask}, {over, ov}} {
+		fh, err := os.Create(f.path)
+		if err != nil {
+			return err
+		}
+		if err := png.Encode(fh, f.pic); err != nil {
+			fh.Close()
+			return err
+		}
+		if err := fh.Close(); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("%s (%d of %d pixels), %s\n", *out, area, w*h, over)
 	return nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -14,17 +15,18 @@ func runLight(t *testing.T, f func([]string) error, args ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	done := make(chan []byte)
+	go func() { b, _ := io.ReadAll(r); done <- b }()
 	old := os.Stdout
 	os.Stdout = w
 	err = f(args)
 	w.Close()
 	os.Stdout = old
-	b := make([]byte, 1<<16)
-	n, _ := r.Read(b)
+	b := <-done
 	if err != nil {
 		t.Fatalf("%v: %v", args, err)
 	}
-	return string(b[:n])
+	return string(b)
 }
 
 // light classify on the tiny CLIP (models/testdata/clip-tiny/clip).
@@ -55,6 +57,28 @@ func TestDepthCommandTiny(t *testing.T) {
 		}
 		if b := img.Bounds(); b.Dx() != 61 || b.Dy() != 47 {
 			t.Fatalf("%s: depth PNG %v, want 61x47", deep, b)
+		}
+	}
+}
+
+// light segment on the tiny SAM: a mask and an overlay PNG at the image's size.
+func TestSegmentCommandTiny(t *testing.T) {
+	dir := t.TempDir()
+	out := runLight(t, cmdSegment, "-device", "cpu", "-model", "../../models/testdata/sam-tiny", "-point", "20,15", "-neg", "40,30",
+		"-box", "5,6,50,40", "-o", dir+"/m_mask.png", "../../models/testdata/vision-pre/a.png")
+	t.Log(out)
+	for _, p := range []string{"/m_mask.png", "/m_overlay.png"} {
+		f, err := os.Open(dir + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != 61 || b.Dy() != 47 {
+			t.Fatalf("%s: %v, want 61x47", p, b)
 		}
 	}
 }
