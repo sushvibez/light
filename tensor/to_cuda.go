@@ -19,13 +19,6 @@ func (t *Tensor) toCUDA(dev device.Device) (*Tensor, error) {
 		}
 		src = c
 	}
-	s, err := storage.NewCUDA(dev, src.DType(), src.NumElements())
-	if err != nil {
-		return nil, err
-	}
-	if err := cudart.SetDevice(dev.Ordinal()); err != nil {
-		return nil, err
-	}
 	// Slice CPUBytes to exactly the tensor's logical byte length — a
 	// `Narrow(0, 0, n)` view shares the parent storage, so the underlying
 	// byte slice can be much larger than what the destination CUDA buffer
@@ -35,10 +28,56 @@ func (t *Tensor) toCUDA(dev device.Device) (*Tensor, error) {
 	if nbytes > len(srcBytes) {
 		nbytes = len(srcBytes)
 	}
-	if err := cudart.MemcpyHtoD(s.CUDAPtr(), srcBytes[:nbytes]); err != nil {
+	// The copy overwrites every byte, so the buffer needs no memset first.
+	alloc := storage.NewCUDAUninit
+	if nbytes < src.DType().ByteSize(src.NumElements()) {
+		alloc = storage.NewCUDA
+	}
+	s, err := alloc(dev, src.DType(), src.NumElements())
+	if err != nil {
+		return nil, err
+	}
+	if err := cudart.SetDevice(dev.Ordinal()); err != nil {
+		return nil, err
+	}
+	if err := uploadHtoD(s.CUDAPtr(), srcBytes[:nbytes]); err != nil {
 		return nil, err
 	}
 	return newTensor(s, src.shape, shape.DefaultStrides(src.shape), 0), nil
+}
+
+// uploadPiece is the span uploadHtoD copies while the next span's pages are
+// faulted in.
+const uploadPiece = 8 << 20
+
+// uploadHtoD copies data to the device at dst. A large source (a tensor of
+// a mapped checkpoint) goes in uploadPiece spans whose pages are faulted in
+// on several goroutines one span ahead of the copy: the driver's
+// single-threaded read of pageable memory otherwise takes every page fault
+// itself (~0.3 GB/s from a mapped FLUX.2 checkpoint on a desktop with an
+// RTX 5060 Ti, where WebGPU's same fix reached 3.7 GB/s on a laptop).
+func uploadHtoD(dst uintptr, data []byte) error {
+	if len(data) <= uploadPiece {
+		return cudart.MemcpyHtoD(dst, data)
+	}
+	next := make(chan struct{})
+	go func() { storage.PrefetchChunked(1<<20, data[:uploadPiece]); close(next) }()
+	for off := 0; off < len(data); off += uploadPiece {
+		<-next
+		end := min(off+uploadPiece, len(data))
+		if end < len(data) {
+			next = make(chan struct{})
+			span := data[end:min(end+uploadPiece, len(data))]
+			go func() { storage.PrefetchChunked(1<<20, span); close(next) }()
+		}
+		if err := cudart.MemcpyHtoD(dst+uintptr(off), data[off:end]); err != nil {
+			if end < len(data) {
+				<-next
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // toCPU copies a CUDA tensor down to the CPU. If the source has strides that
