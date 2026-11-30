@@ -44,6 +44,7 @@ type Flux2 struct {
 	dir      string
 	opts     Flux2LoadOptions
 	loras    []*models.FluxLoRA // parsed once, applied per transformer load
+	residency
 }
 
 // Flux2LoadOptions adjust LoadFlux2.
@@ -62,6 +63,12 @@ type Flux2LoadOptions struct {
 	// transformer, denoises and frees it before decoding. Peak memory is the
 	// larger model instead of both, at the cost of loading per image.
 	Sequential bool
+	// HostCache is Sequential with the text encoder's and transformer's
+	// checkpoint files held in host memory (pinned on CUDA), so each
+	// per-phase load is one fast upload per tensor (Residency HostCached).
+	// It needs host memory for both (LoadFlux2 fails with ErrHostMemory
+	// otherwise).
+	HostCache bool
 	// StreamBlocks, KeepFP8 and StreamSlots are FluxLoadOptions' (the
 	// transformer's blocks streamed per step; FP8 checkpoints kept at 8 bits).
 	StreamBlocks bool
@@ -117,7 +124,8 @@ func LoadFlux2(repo string, dev device.Device, o Flux2LoadOptions) (*Flux2, erro
 	if p.inC, err = transformerInChannels(sub("transformer")); err != nil {
 		return nil, fmt.Errorf("flux2 transformer: %w", err)
 	}
-	if !o.Sequential {
+	p.res = residencyOf(o.Sequential, o.HostCache)
+	if !p.inTurn() {
 		if err = p.loadEncoder(); err != nil {
 			return nil, err
 		}
@@ -129,7 +137,7 @@ func LoadFlux2(repo string, dev device.Device, o Flux2LoadOptions) (*Flux2, erro
 	if p.Tok, err = tokenizer.Load(tj); err != nil {
 		return nil, fmt.Errorf("flux2 tokenizer: %w", err)
 	}
-	if !o.Sequential {
+	if !p.inTurn() {
 		if err = p.loadTransformer(); err != nil {
 			return nil, err
 		}
@@ -154,7 +162,17 @@ func LoadFlux2(repo string, dev device.Device, o Flux2LoadOptions) (*Flux2, erro
 		return nil, err
 	}
 	p.vaeScale = 1 << (len(vc.BlockOut) - 1)
+	if err := p.finishLoad(p.SetResidency); err != nil {
+		return nil, err
+	}
 	return p, nil
+}
+
+// SetResidency switches how the text encoder and transformer are held
+// (Residency); leaving Resident frees them. On an error (ErrHostMemory)
+// the residency is unchanged.
+func (p *Flux2) SetResidency(r Residency) error {
+	return p.set(r, p.Dev, func() { p.TextEncoder, p.Transformer = nil, nil }, p.sub("text_encoder"), p.sub("transformer"))
 }
 
 func (p *Flux2) load16(f func() error) error {
@@ -362,7 +380,7 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 			return nil, err
 		}
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.TextEncoder = nil
 		releaseMemory()
 		pt.mark("free encoder", nil)
@@ -487,7 +505,7 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	}
 
 	pt.mark("denoise", x)
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.Transformer = nil
 		releaseMemory()
 		pt.mark("free transformer", nil)
@@ -531,7 +549,7 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	if u, err = u.Reshape(1, C, 2*h, 2*w); err != nil {
 		return nil, err
 	}
-	img, err := p.VAE.Decoder.Decode(u)
+	img, err := decodeVAE(p.VAE.Decoder.Decode, u, p.vaeScale, p.offload)
 	if err != nil {
 		return nil, err
 	}
@@ -703,4 +721,14 @@ func toUnitRange(img *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	return ops.Clamp(img, 0, 1)
+}
+
+// offload frees a resident text encoder and transformer (the next image
+// loads them again); it reports whether there was anything to free.
+func (p *Flux2) offload() bool {
+	if p.TextEncoder == nil && p.Transformer == nil {
+		return false
+	}
+	p.TextEncoder, p.Transformer = nil, nil
+	return true
 }

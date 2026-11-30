@@ -435,6 +435,14 @@ func CUDAPoolStats() PoolStats {
 // DrainCUDAPool frees the allocator's cached device blocks.
 func DrainCUDAPool() { cudaPool.Drain() }
 
+// CUDAPoolCachedBytes is the device memory the allocator holds in its free
+// lists (reusable by any allocation, and freed before a cudaMalloc fails).
+func CUDAPoolCachedBytes() int64 {
+	cudaPool.mu.Lock()
+	defer cudaPool.mu.Unlock()
+	return int64(cudaPool.cached)
+}
+
 // CUDAPtr returns the device pointer stored alongside this Storage. Panics
 // if the storage is not CUDA-backed.
 func (s *Storage) CUDAPtr() uintptr {

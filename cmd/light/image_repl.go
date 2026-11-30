@@ -42,7 +42,8 @@ var (
 
 // oomHint is printed with an out-of-memory error in the interactive mode.
 const oomHint = "out of memory with the text encoder and transformer both loaded: try an FP8 -transformer folder (half the transformer's memory), " +
-	"-encoder-device cpu (the encoder in system memory), or -keep-loaded=false (load them in turn for each prompt, as a one-shot run does)"
+	"-encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
+	"or -keep-loaded=false (load them in turn for each prompt, as a one-shot run does)"
 
 func isOOM(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "out of memory")
@@ -104,6 +105,10 @@ type imageSession struct {
 	usesGuidance bool
 	msg          io.Writer
 	busy         atomic.Bool
+	// fallback, when set, moves the pipeline off keeping both models
+	// resident after an out-of-memory error and returns the notice; the
+	// image is then retried once.
+	fallback func() string
 }
 
 const imageHelp = `Type a prompt to generate an image. Commands:
@@ -254,6 +259,16 @@ func (s *imageSession) generate(prompt string) {
 		}()
 		t1 := time.Now()
 		img, err := s.gen(r, stepLog(t1))
+		if isOOM(err) && s.fallback != nil {
+			note := s.fallback()
+			s.fallback = nil
+			diffusion.ReleaseMemory()
+			if note != "" {
+				fmt.Fprintln(s.msg, note)
+			}
+			t1 = time.Now()
+			img, err = s.gen(r, stepLog(t1))
+		}
 		if err != nil {
 			return err
 		}

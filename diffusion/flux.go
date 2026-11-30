@@ -36,6 +36,7 @@ type Flux struct {
 	cfg      models.FluxConfig // the transformer's, known before it loads
 	encDev   device.Device
 	loras    []*models.FluxLoRA // parsed once, applied per transformer load
+	residency
 }
 
 func fluxTransformerConfig(path string) (models.FluxConfig, error) {
@@ -53,6 +54,10 @@ type FluxLoadOptions struct {
 	// transformer, denoises and frees it before decoding. Peak memory is
 	// the largest model instead of the sum, at the cost of loading per image.
 	Sequential bool
+	// HostCache is Sequential with the models' checkpoint files held in
+	// host memory (pinned on CUDA): each per-phase load is one fast upload
+	// per tensor (Residency HostCached; ErrHostMemory when they do not fit).
+	HostCache bool
 	// StreamBlocks keeps the transformer's blocks on the host and uploads
 	// each right before it runs (models.FluxTransformerLoadOptions.Stream):
 	// the 12B transformer then fits a 16 GB device, reading its checkpoint
@@ -158,7 +163,8 @@ func LoadFluxOpts(repo string, dev device.Device, o FluxLoadOptions) (*Flux, err
 		p.encDev = o.EncoderDevice
 	}
 	sub := p.sub
-	if !o.Sequential {
+	p.res = residencyOf(o.Sequential, o.HostCache)
+	if !p.inTurn() {
 		if err = p.loadEncoders(); err != nil {
 			return nil, err
 		}
@@ -182,7 +188,7 @@ func LoadFluxOpts(repo string, dev device.Device, o FluxLoadOptions) (*Flux, err
 	if p.cfg, err = fluxTransformerConfig(sub("transformer")); err != nil {
 		return nil, err
 	}
-	if !o.Sequential {
+	if !p.inTurn() {
 		if err = p.loadTransformer(); err != nil {
 			return nil, err
 		}
@@ -204,6 +210,9 @@ func LoadFluxOpts(repo string, dev device.Device, o FluxLoadOptions) (*Flux, err
 		return nil, err
 	}
 	p.vaeScale = 1 << (len(vc.BlockOut) - 1)
+	if err := p.finishLoad(p.SetResidency); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -370,7 +379,7 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	if embeds, err = embeds.To(p.Dev); err != nil {
 		return nil, err
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.CLIP, p.T5 = nil, nil
 		releaseMemory()
 	}
@@ -531,7 +540,7 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 		}
 	}
 
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.Transformer = nil
 		releaseMemory()
 	}
@@ -564,7 +573,7 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	if u, err = ops.Add(u, sh); err != nil {
 		return nil, err
 	}
-	img, err := p.VAE.Decoder.Decode(u)
+	img, err := decodeVAE(p.VAE.Decoder.Decode, u, p.vaeScale, p.offload)
 	if err != nil {
 		return nil, err
 	}
@@ -687,4 +696,22 @@ func sumResiduals(a, b []*tensor.Tensor) ([]*tensor.Tensor, error) {
 		}
 	}
 	return out, nil
+}
+
+// SetResidency switches how the text encoders and transformer are held
+// (Residency); leaving Resident frees them. On an error (ErrHostMemory)
+// the residency is unchanged.
+func (p *Flux) SetResidency(r Residency) error {
+	return p.set(r, p.Dev, p.drop, p.sub("text_encoder"), p.sub("text_encoder_2"), p.sub("transformer"))
+}
+
+func (p *Flux) drop() { p.CLIP, p.T5, p.Transformer = nil, nil, nil }
+
+// offload frees resident models for the decode (Flux2.offload).
+func (p *Flux) offload() bool {
+	if p.CLIP == nil && p.T5 == nil && p.Transformer == nil {
+		return false
+	}
+	p.drop()
+	return true
 }

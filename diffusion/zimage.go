@@ -34,6 +34,7 @@ type ZImage struct {
 	inC      int           // the transformer's in_channels
 	dir      string
 	opts     ZImageLoadOptions
+	residency
 }
 
 // ZImageLoadOptions adjust LoadZImage.
@@ -48,6 +49,10 @@ type ZImageLoadOptions struct {
 	// transformer, denoises and frees it before decoding. Peak memory is the
 	// larger model instead of both, at the cost of loading per image.
 	Sequential bool
+	// HostCache is Sequential with the models' checkpoint files held in
+	// host memory (pinned on CUDA): each per-phase load is one fast upload
+	// per tensor (Residency HostCached; ErrHostMemory when they do not fit).
+	HostCache bool
 	// KeepFP8 keeps an FP8 transformer checkpoint (2-D weights F8E4M3, per-
 	// tensor weight_scale optional; scripts/verify/make_zimage_fp8_real.py)
 	// at 8 bits, widened inside each matmul (BF16 GEMMs on CUDA under
@@ -94,7 +99,8 @@ func LoadZImage(repo string, dev device.Device, o ZImageLoadOptions) (*ZImage, e
 	if p.inC, err = transformerInChannels(sub("transformer")); err != nil {
 		return nil, fmt.Errorf("z-image transformer: %w", err)
 	}
-	if !o.Sequential {
+	p.res = residencyOf(o.Sequential, o.HostCache)
+	if !p.inTurn() {
 		if err = p.loadEncoder(); err != nil {
 			return nil, err
 		}
@@ -106,7 +112,7 @@ func LoadZImage(repo string, dev device.Device, o ZImageLoadOptions) (*ZImage, e
 	if p.Tok, err = tokenizer.Load(tj); err != nil {
 		return nil, fmt.Errorf("z-image tokenizer: %w", err)
 	}
-	if !o.Sequential {
+	if !p.inTurn() {
 		if err = p.loadTransformer(); err != nil {
 			return nil, err
 		}
@@ -128,6 +134,9 @@ func LoadZImage(repo string, dev device.Device, o ZImageLoadOptions) (*ZImage, e
 		return nil, err
 	}
 	p.vaeScale = 1 << (len(vc.BlockOut) - 1)
+	if err := p.finishLoad(p.SetResidency); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -266,7 +275,7 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 			return nil, err
 		}
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.TextEncoder = nil
 		releaseMemory()
 	}
@@ -355,7 +364,7 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 		endProfile()
 		pt.mark(fmt.Sprintf("step %d", i), x)
 	}
-	if p.opts.Sequential {
+	if p.inTurn() {
 		p.Transformer = nil
 		releaseMemory()
 	}
@@ -372,7 +381,7 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 	if z, err = ops.Add(z, sh); err != nil {
 		return nil, err
 	}
-	img, err := p.VAE.Decoder.Decode(z)
+	img, err := decodeVAE(p.VAE.Decoder.Decode, z, p.vaeScale, p.offload)
 	if err != nil {
 		return nil, err
 	}
@@ -381,4 +390,22 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 	}
 	pt.mark("vae decode", img)
 	return &ZImageResult{Image: img, Caption: cap, IDs: ids, Sigmas: sigmas}, nil
+}
+
+// SetResidency switches how the text encoder and transformer are held
+// (Residency); leaving Resident frees them. On an error (ErrHostMemory)
+// the residency is unchanged.
+func (p *ZImage) SetResidency(r Residency) error {
+	return p.set(r, p.Dev, p.drop, p.sub("text_encoder"), p.sub("transformer"))
+}
+
+func (p *ZImage) drop() { p.TextEncoder, p.Transformer = nil, nil }
+
+// offload frees resident models for the decode (Flux2.offload).
+func (p *ZImage) offload() bool {
+	if p.TextEncoder == nil && p.Transformer == nil {
+		return false
+	}
+	p.drop()
+	return true
 }

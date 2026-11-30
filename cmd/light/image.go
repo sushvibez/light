@@ -40,6 +40,7 @@ func cmdImage(args []string) error {
 	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2: keep the transformer blocks on the host and upload each per step (12B FLUX.1 on a 16 GB card)")
 	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image: load the transformer from this folder (config.json + safetensors; FLUX.1 also a single file) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
 	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory; the interactive mode keeps them loaded unless -keep-loaded=false)")
+	hostCache := fs.Bool("host-cache", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder's and transformer's weights in host memory (pinned on CUDA) and move each to the device for its phase: the peak of loading in turn, but each swap is one fast upload (needs host memory for both; an interactive session switches to it by itself when both models do not fit the device)")
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
 	mask := fs.String("mask", "", "inpainting (SD 1.5 / SDXL, FLUX.1 Fill): mask image, white = repaint; needs -image. Strength defaults to the pipeline's (1; SDXL 0.9999)")
@@ -79,6 +80,17 @@ func cmdImage(args []string) error {
 	if err != nil {
 		return err
 	}
+	// How the two-model pipelines hold their text encoder and transformer.
+	plan := memPlan{start: diffusion.Resident, msg: os.Stderr, swap: d.Kind() == device.KindCUDA,
+		auto: interactive && !keepSet && !*hostCache}
+	switch {
+	case *hostCache:
+		plan.start = diffusion.HostCached
+	case seq:
+		plan.start = diffusion.SequentialLoad
+	}
+	var pipe residencyPipe // the loaded two-model pipeline, if any
+
 	s16 := !*f32 // 16-bit weight storage, widened inside matmul_w16 (CPU, WebGPU, CUDA)
 	// -transformer: a component override; FP8 checkpoints (there or in the
 	// repo) stay at 8 bits unless -f32 asked for F32 weights.
@@ -197,11 +209,14 @@ func cmdImage(args []string) error {
 			}
 			i2i, imgs = diffusion.Img2Img{Image: imgs[0], Strength: float32(*strength)}, nil
 		}
-		p, err := diffusion.LoadFlux2(repo, d, diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: seq,
-			Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
+		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.Flux2, error) {
+			return diffusion.LoadFlux2(repo, d, diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: inTurn,
+				Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
+		})
 		if err != nil {
 			return loadErr(err, interactive)
 		}
+		pipe = p
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.Flux2Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
 				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Images: imgs, Img2Img: i2i})
@@ -215,11 +230,14 @@ func cmdImage(args []string) error {
 		if err != nil {
 			return err
 		}
-		p, err := diffusion.LoadZImage(repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: seq,
-			KeepFP8: fp8, Components: comp})
+		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.ZImage, error) {
+			return diffusion.LoadZImage(repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: inTurn,
+				KeepFP8: fp8, Components: comp})
+		})
 		if err != nil {
 			return loadErr(err, interactive)
 		}
+		pipe = p
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.ZImageOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
 				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i})
@@ -255,11 +273,14 @@ func cmdImage(args []string) error {
 		}
 		// 16-bit weights (24 GB for the 12B DiT, 9.5 for T5-XXL), the
 		// encoders and the transformer loaded in turn: FLUX.1 fits a 40 GB card.
-		p, err := diffusion.LoadFluxOpts(repo, d, diffusion.FluxLoadOptions{Storage16: s16, EncoderDevice: ed,
-			Sequential: seq, Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
+		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.Flux, error) {
+			return diffusion.LoadFluxOpts(repo, d, diffusion.FluxLoadOptions{Storage16: s16, EncoderDevice: ed,
+				Sequential: inTurn, Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
+		})
 		if err != nil {
 			return loadErr(err, interactive)
 		}
+		pipe = p
 		var fctl []diffusion.FluxControl
 		for k, cr := range controlNets {
 			net, err := diffusion.LoadFluxControlNet(cr, d, s16)
@@ -290,11 +311,14 @@ func cmdImage(args []string) error {
 			}
 			imgs = append(imgs, im)
 		}
-		p, err := diffusion.LoadFlux3(repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: seq, Mixed16: *mixed && s16,
-			KeepFP8: fp8, Components: comp})
+		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.Flux3, error) {
+			return diffusion.LoadFlux3(repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: inTurn, Mixed16: *mixed && s16,
+				KeepFP8: fp8, Components: comp})
+		})
 		if err != nil {
 			return loadErr(err, interactive)
 		}
+		pipe = p
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.Flux3Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Images: imgs})
 			if err != nil {
@@ -308,10 +332,13 @@ func cmdImage(args []string) error {
 		if err != nil {
 			return err
 		}
-		p, err := diffusion.LoadQwenImage21(repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: seq, Mixed16: *mixed && s16})
+		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.QwenImage21, error) {
+			return diffusion.LoadQwenImage21(repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: inTurn, Mixed16: *mixed && s16})
+		})
 		if err != nil {
 			return loadErr(err, interactive)
 		}
+		pipe = p
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.QwenImage21Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Img2Img: i2i})
 			if err != nil {
@@ -415,8 +442,12 @@ func cmdImage(args []string) error {
 	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 	req := imageReq{prompt: prompt, width: *width, height: *height, steps: *steps, guidance: *guidance, seed: *seed}
 	if interactive {
-		fmt.Fprintln(os.Stderr, resident)
 		s := &imageSession{gen: gen, req: req, base: *out, usesGuidance: usesGuidance, msg: os.Stderr}
+		if pipe != nil {
+			resident = residentText(pipe, resident)
+			s.fallback = sessionFallback(pipe, plan)
+		}
+		fmt.Fprintln(os.Stderr, resident)
 		return s.run(imageStdin, true)
 	}
 	t1 := time.Now()

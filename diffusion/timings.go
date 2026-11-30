@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"runtime/metrics"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"light/device"
@@ -46,8 +48,58 @@ func newPhaseTimer() *phaseTimer {
 	pt := &phaseTimer{on: os.Getenv("LIGHT_TIMINGS") != "", t: now, total: now}
 	if pt.on {
 		pt.host = readHostCounts()
+		startPeakSampler()
+		devPeak()
 	}
 	return pt
+}
+
+// The device memory peak per phase: the driver's free memory sampled every
+// 2 ms (it counts the caching pool's blocks as used).
+var (
+	peakOnce    sync.Once
+	peakMinFree atomic.Int64
+	peakTotal   int64
+)
+
+func startPeakSampler() {
+	peakOnce.Do(func() {
+		f, t, err := cudart.MemInfo()
+		if err != nil {
+			return
+		}
+		peakTotal = int64(t)
+		peakMinFree.Store(int64(f))
+		go func() {
+			for {
+				time.Sleep(2 * time.Millisecond)
+				if f, _, err := cudart.MemInfo(); err == nil {
+					for {
+						m := peakMinFree.Load()
+						if int64(f) >= m || peakMinFree.CompareAndSwap(m, int64(f)) {
+							break
+						}
+					}
+				}
+			}
+		}()
+	})
+}
+
+// devPeak returns the most device memory in use since the last call (GB)
+// and restarts the window; 0 without CUDA.
+func devPeak() float64 {
+	if peakTotal == 0 {
+		return 0
+	}
+	min := peakMinFree.Swap(1 << 62)
+	if f, _, err := cudart.MemInfo(); err == nil && int64(f) < min {
+		min = int64(f)
+	}
+	if min == 1<<62 {
+		return 0
+	}
+	return float64(peakTotal-min) / (1 << 30)
 }
 
 func (pt *phaseTimer) mark(phase string, sync *tensor.Tensor) {
@@ -61,8 +113,12 @@ func (pt *phaseTimer) mark(phase string, sync *tensor.Tensor) {
 	h := readHostCounts()
 	d := h.cu.Sub(pt.host.cu)
 	p, q := h.pool, pt.host.pool
-	fmt.Fprintf(os.Stderr, "timing %-18s %7.2f s  (total %.1f s)  launch %d gemm %d malloc %d free %d memset %d dtoh %d htod %d dtod %d sync %d | gc %d (forced %d, %.0f ms) oom-retry %d evict %d (%.0f ms) bestfit %d\n",
-		phase, now.Sub(pt.t).Seconds(), now.Sub(pt.total).Seconds(), d.Launches, d.Gemms, d.Mallocs, d.Frees, d.Memsets,
+	peak := ""
+	if g := devPeak(); g > 0 {
+		peak = fmt.Sprintf("  dev-peak %.2f GB", g)
+	}
+	fmt.Fprintf(os.Stderr, "timing %-18s %7.2f s  (total %.1f s)%s  launch %d gemm %d malloc %d free %d memset %d dtoh %d htod %d dtod %d sync %d | gc %d (forced %d, %.0f ms) oom-retry %d evict %d (%.0f ms) bestfit %d\n",
+		phase, now.Sub(pt.t).Seconds(), now.Sub(pt.total).Seconds(), peak, d.Launches, d.Gemms, d.Mallocs, d.Frees, d.Memsets,
 		d.DtoH, d.HtoD, d.DtoD, d.Syncs, h.gcs-pt.host.gcs, p.ForcedGCs-q.ForcedGCs, (p.GCTime-q.GCTime).Seconds()*1e3,
 		p.OOMRetries-q.OOMRetries, p.Evictions-q.Evictions, (p.EvictTime-q.EvictTime).Seconds()*1e3, p.BestFits-q.BestFits)
 	pt.t, pt.host = now, h

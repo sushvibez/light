@@ -21,3 +21,6 @@ var (
 	PoolCapBytes          = 0
 	FreshBytesPerGC int64 = 1 << 30
 )
+
+// CUDAPoolCachedBytes is 0 without CUDA.
+func CUDAPoolCachedBytes() int64 { return 0 }
