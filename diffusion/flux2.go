@@ -344,15 +344,18 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	if p.Mistral {
 		guidance = []float32{o.Guidance}
 	}
+	pt := newPhaseTimer() // LIGHT_TIMINGS=1: per-phase times on stderr
 	if p.TextEncoder == nil {
 		if err := p.loadEncoder(); err != nil {
 			return nil, err
 		}
+		pt.mark("load encoder", nil)
 	}
 	embeds, ids, err := p.encode(o.Prompt, o.MaxSeqLen, o.Layers)
 	if err != nil {
 		return nil, err
 	}
+	pt.mark("encode", embeds)
 	var neg *tensor.Tensor
 	if cfg {
 		if neg, _, err = p.encode("", o.MaxSeqLen, o.Layers); err != nil {
@@ -362,11 +365,13 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	if p.opts.Sequential {
 		p.TextEncoder = nil
 		releaseMemory()
+		pt.mark("free encoder", nil)
 	}
 	if p.Transformer == nil {
 		if err := p.loadTransformer(); err != nil {
 			return nil, err
 		}
+		pt.mark("load transformer", nil)
 	}
 	txtIDs := make([]float32, o.MaxSeqLen*4)
 	for l := range o.MaxSeqLen {
@@ -481,9 +486,11 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 		}
 	}
 
+	pt.mark("denoise", x)
 	if p.opts.Sequential {
 		p.Transformer = nil
 		releaseMemory()
+		pt.mark("free transformer", nil)
 	}
 
 	// Unpack, undo the batch norm, unpatchify 2 x 2, decode.
@@ -531,6 +538,7 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	if img, err = toUnitRange(img); err != nil {
 		return nil, err
 	}
+	pt.mark("decode", img)
 	return &Flux2Result{Image: img, PromptEmbeds: embeds, IDs: ids, Sigmas: sigmas}, nil
 }
 
