@@ -114,6 +114,37 @@ func TestSDFlashAttentionCUDA(t *testing.T) {
 		d := time.Since(t0).Seconds() / n
 		fl := 4.0 * 2 * float64(c.S) * float64(c.Sk) * float64(c.H*c.D)
 		t.Logf("(2, %d, %d x %d), %d keys: %.3f ms, %.1f TFLOPS", c.S, c.H, c.D, c.Sk, d*1e3, fl/d/1e12)
+		if c.Sk != c.S {
+			continue
+		}
+		// q / k / v as column slices of one (2, S, 3·H·D) projection, as
+		// the UNet's fused q / k / v GEMM gives them.
+		qkv, err := randTensor(t, rng, []int{2, c.S, 3 * c.H * c.D}, 1, cpu, dtype.F32).To(gpu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		C := c.H * c.D
+		sl := func(i int) *tensor.Tensor {
+			p, err := qkv.Narrow(2, i*C, C)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		q3, k3, v3 := sl(0), sl(1), sl(2)
+		if _, err := ops.SDFlashAttention(q3, k3, v3, c.H); err != nil {
+			t.Fatal(err)
+		}
+		_ = cudart.DeviceSynchronize()
+		t0 = time.Now()
+		for range n {
+			if _, err := ops.SDFlashAttention(q3, k3, v3, c.H); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = cudart.DeviceSynchronize()
+		d = time.Since(t0).Seconds() / n
+		t.Logf("  fused q / k / v slices: %.3f ms, %.1f TFLOPS", d*1e3, fl/d/1e12)
 	}
 }
 
