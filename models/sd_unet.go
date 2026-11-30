@@ -638,6 +638,16 @@ type SDUNetConfig struct {
 	// time ids goes through linear_1 → SiLU → linear_2 and is added to the
 	// time embedding. 2816 = 1280 + 6 × 256 for SDXL base.
 	AddEmbedDim int
+	// AddTimeDim is addition_time_embed_dim, each time id's sinusoidal
+	// width (0 = SDXL's 256).
+	AddTimeDim int
+	// Heads is the attention head count per level (diffusers'
+	// num_attention_heads, or attention_head_dim, per block); nil uses
+	// HeadDim / NumHeads.
+	Heads []int
+	// noUp builds the encoder half only (ControlNetModel: conv_in, time
+	// embeddings, down and mid blocks).
+	noUp bool
 }
 
 // crossAttn reports whether level i has cross-attention transformers.
@@ -658,6 +668,9 @@ func (c SDUNetConfig) depth(i int) int {
 
 // heads is the attention head count at level i.
 func (c SDUNetConfig) heads(i int) int {
+	if c.Heads != nil {
+		return c.Heads[i]
+	}
 	if c.HeadDim > 0 {
 		return c.BlockOutChannels[i] / c.HeadDim
 	}
@@ -801,6 +814,10 @@ func NewSDUNet(cfg SDUNetConfig, dev device.Device) (*SDUNet, error) {
 	}
 	// Up blocks: reversed channel layout, layers_per_block + 1 = 3 resnets;
 	// up block i works at level L-1-i.
+	if cfg.noUp {
+		return &SDUNet{Cfg: cfg, ConvIn: convIn, TimeEmbed1: t1, TimeEmbed2: t2, AddEmbed1: add1, AddEmbed2: add2,
+			DownBlocks: downBlocks, Mid: mid}, nil
+	}
 	upBlocks := make([]sdUpBlock, L)
 	prev = bOC[L-1] // mid output
 	for i := 0; i < L; i++ {
@@ -852,6 +869,12 @@ func (m *SDUNet) Forward(latent, timestepEmb, ctx *tensor.Tensor) (*tensor.Tenso
 // add_embedding (linear → SiLU → linear) and added to the time embedding.
 // nil addEmb is SD 1.5.
 func (m *SDUNet) ForwardAug(latent, timestepEmb, ctx, addEmb *tensor.Tensor) (*tensor.Tensor, error) {
+	return m.ForwardControl(latent, timestepEmb, ctx, addEmb, nil, nil)
+}
+
+// embed is the time embedding (time_embedding, plus add_embedding for
+// SDXL): (B, TimeEmbDim).
+func (m *SDUNet) embed(timestepEmb, addEmb *tensor.Tensor) (*tensor.Tensor, error) {
 	// Time-embed MLP: (B, BlockOut[0]) → (B, TimeEmbDim) → SiLU → (B, TimeEmbDim)
 	t, err := m.TimeEmbed1.Forward(timestepEmb)
 	if err != nil {
@@ -883,6 +906,19 @@ func (m *SDUNet) ForwardAug(latent, timestepEmb, ctx, addEmb *tensor.Tensor) (*t
 			return nil, err
 		}
 	}
+	return temb, nil
+}
+
+// ForwardControl is ForwardAug with ControlNet residuals (diffusers'
+// down_block_additional_residuals / mid_block_additional_residual): down
+// holds one tensor per skip connection (conv_in's output first), added to
+// the skips before the up blocks; mid is added to the mid block's output.
+// nil down / mid is the plain UNet.
+func (m *SDUNet) ForwardControl(latent, timestepEmb, ctx, addEmb *tensor.Tensor, down []*tensor.Tensor, mid *tensor.Tensor) (*tensor.Tensor, error) {
+	temb, err := m.embed(timestepEmb, addEmb)
+	if err != nil {
+		return nil, err
+	}
 	// conv_in
 	h, err := m.ConvIn.Forward(latent)
 	if err != nil {
@@ -898,10 +934,25 @@ func (m *SDUNet) ForwardAug(latent, timestepEmb, ctx, addEmb *tensor.Tensor) (*t
 		}
 		skips = append(skips, bs...)
 	}
+	if down != nil {
+		if len(down) != len(skips) {
+			return nil, fmt.Errorf("SDUNet: %d ControlNet residuals for %d skips", len(down), len(skips))
+		}
+		for i := range skips {
+			if skips[i], err = autograd.Add(skips[i], down[i]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// Mid
 	h, err = m.Mid.forward(h, temb, ctx)
 	if err != nil {
 		return nil, err
+	}
+	if mid != nil {
+		if h, err = autograd.Add(h, mid); err != nil {
+			return nil, err
+		}
 	}
 	// Up blocks (consume skips in LIFO order)
 	for i := range m.UpBlocks {
@@ -939,8 +990,10 @@ func (m *SDUNet) Parameters() []*tensor.Tensor {
 	for _, b := range m.UpBlocks {
 		ps = append(ps, b.parameters()...)
 	}
-	ps = append(ps, m.NormOut.Parameters()...)
-	ps = append(ps, m.ConvOut.Parameters()...)
+	if m.NormOut != nil {
+		ps = append(ps, m.NormOut.Parameters()...)
+		ps = append(ps, m.ConvOut.Parameters()...)
+	}
 	return ps
 }
 

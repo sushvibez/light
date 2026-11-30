@@ -210,3 +210,10 @@ func collapseWhitespace(s string) string {
 	}
 	return b.String()
 }
+
+// TokenID is the id of a vocabulary entry (e.g. a pad token from
+// special_tokens_map.json).
+func (t *CLIPTokenizer) TokenID(s string) (int32, bool) {
+	id, ok := t.vocab[s]
+	return id, ok
+}

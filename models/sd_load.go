@@ -11,7 +11,6 @@ import (
 	"light/nn"
 	"light/safetensors"
 	"light/tensor"
-	"light/tokenizer"
 )
 
 // LoadSD15FromHF downloads `runwayml/stable-diffusion-v1-5` (or a SD 1.x
@@ -29,52 +28,79 @@ func LoadSD15FromHF(repo string, dev device.Device) (*StableDiffusion, error) {
 // activations.
 func LoadSD15FromHFWithDType(repo string, wdt dtype.DType, dev device.Device) (*StableDiffusion, error) {
 	// 1. Tokenizer.
-	vocabPath, err := hub.Download(repo, "main", "tokenizer/vocab.json")
-	if err != nil {
-		return nil, fmt.Errorf("tokenizer/vocab.json: %w", err)
-	}
-	mergesPath, err := hub.Download(repo, "main", "tokenizer/merges.txt")
-	if err != nil {
-		return nil, fmt.Errorf("tokenizer/merges.txt: %w", err)
-	}
-	vocabF, err := os.Open(vocabPath)
-	if err != nil {
-		return nil, err
-	}
-	mergesF, err := os.Open(mergesPath)
-	if err != nil {
-		vocabF.Close()
-		return nil, err
-	}
-	tok, err := tokenizer.LoadCLIPTokenizer(vocabF, mergesF)
-	vocabF.Close()
-	mergesF.Close()
+	tok, err := loadCLIPTokenizerDir(repo, "tokenizer")
 	if err != nil {
 		return nil, fmt.Errorf("CLIP tokenizer: %w", err)
 	}
 	// 2. Text encoder.
-	te, err := loadCLIPTextSD15(repo, dev)
+	te, err := loadCLIPTextVariant(repo, "text_encoder", "", CLIPTextSD15(), dev)
 	if err != nil {
 		return nil, fmt.Errorf("text encoder: %w", err)
 	}
-	// 3. UNet (at the requested dtype).
-	unet, err := loadSDUNetSD15(repo, wdt, dev)
+	// 3. UNet (at the requested dtype; the config's shapes).
+	unet, err := loadSDUNetRepo(repo, "unet", "", SDUNetSD15(), wdt, dev)
 	if err != nil {
 		return nil, fmt.Errorf("unet: %w", err)
 	}
-	// 4. VAE decoder (at the requested dtype).
-	vae, enc, err := loadSDVAESD15(repo, wdt, dev)
+	// 4. VAE decoder and encoder (at the requested dtype).
+	vae, enc, vs, err := loadSDVAERepo(repo, "", 0.18215, wdt, dev)
 	if err != nil {
 		return nil, fmt.Errorf("vae: %w", err)
 	}
 	return &StableDiffusion{
-		TextEncoder: te,
-		UNet:        unet,
-		VAE:         vae,
-		Encoder:     enc,
-		Tokenizer:   tok,
-		Scheduler:   NewDDIMScheduler(50),
+		TextEncoder:   te,
+		UNet:          unet,
+		VAE:           vae,
+		Encoder:       enc,
+		Tokenizer:     tok,
+		Scheduler:     NewDDIMScheduler(50),
+		ScalingFactor: vs.scale,
+		LatentScale:   vs.factor,
 	}, nil
+}
+
+// sdVAEInfo is what the pipelines need from the VAE config.
+type sdVAEInfo struct {
+	scale  float32 // scaling_factor
+	factor int     // pixels per latent (2^(levels−1))
+}
+
+// loadSDUNetRepo loads a UNet2DConditionModel folder with its config
+// (def when the folder has no config.json).
+func loadSDUNetRepo(repo, subdir, variant string, def SDUNetConfig, wdt dtype.DType, dev device.Device) (*SDUNet, error) {
+	cfg, _, err := sdUNetConfigFromRepo(repo, subdir, def)
+	if err != nil {
+		return nil, err
+	}
+	weights, err := loadComponentSafetensorsVariant(repo, subdir, variant, dev)
+	if err != nil {
+		return nil, err
+	}
+	cfg.WeightDType = wdt
+	return loadSDUNetWeights(cfg, weights, dev)
+}
+
+// loadSDVAERepo loads the pipeline's AutoencoderKL (decoder, and encoder
+// when present) with its config.
+func loadSDVAERepo(repo, variant string, defScale float32, wdt dtype.DType, dev device.Device) (*VAEDecoder, *VAEEncoder, sdVAEInfo, error) {
+	cfg, quant, scale, err := sdVAEConfigFromRepo(repo, defScale)
+	if err != nil {
+		return nil, nil, sdVAEInfo{}, err
+	}
+	weights, err := loadComponentSafetensorsVariant(repo, "vae", variant, dev)
+	if err != nil {
+		return nil, nil, sdVAEInfo{}, err
+	}
+	info := sdVAEInfo{scale: scale, factor: 1 << (len(cfg.BlockOut) - 1)}
+	d, err := loadVAEDecoder(weights, cfg, wdt, dev)
+	if err != nil {
+		return nil, nil, info, err
+	}
+	if _, ok := weights["encoder.conv_in.weight"]; !ok {
+		return d, nil, info, nil
+	}
+	e, err := loadVAEEncoder(weights, cfg, quant, wdt, dev)
+	return d, e, info, err
 }
 
 func loadComponentSafetensors(repo, subdir string, dev device.Device) (map[string]*tensor.Tensor, error) {
@@ -92,9 +118,16 @@ func loadComponentSafetensorsVariant(repo, subdir, variant string, dev device.De
 	if variant != "" {
 		suffix = "." + variant + ".safetensors"
 	}
+	dir := subdir + "/"
+	if subdir == "" { // a component repo (a ControlNet)
+		dir = ""
+	}
 	candidates := []string{
-		subdir + "/diffusion_pytorch_model" + suffix,
-		subdir + "/model" + suffix,
+		dir + "diffusion_pytorch_model" + suffix,
+		dir + "model" + suffix,
+	}
+	if variant != "" { // a repo without the variant (a fine-tune, a tiny test pipeline) has the plain files
+		candidates = append(candidates, dir+"diffusion_pytorch_model.safetensors", dir+"model.safetensors")
 	}
 	var path string
 	for _, c := range candidates {
@@ -485,6 +518,9 @@ func loadSDUNetWeights(cfg SDUNetConfig, weights map[string]*tensor.Tensor, dev 
 				}
 			}
 		}
+	}
+	if cfg.noUp {
+		return m, nil
 	}
 	// conv_norm_out + conv_out
 	if err := copyExactCast(m.NormOut.Gamma, weights, "conv_norm_out.weight"); err != nil {

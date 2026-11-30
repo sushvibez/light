@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 
@@ -33,25 +34,45 @@ func LoadSDXLFromHF(repo string, wdt dtype.DType, dev device.Device) (*StableDif
 	if err != nil {
 		return nil, fmt.Errorf("text encoder 2: %w", err)
 	}
-	weights, err := loadComponentSafetensorsVariant(repo, "unet", "fp16", dev)
+	unet, err := loadSDUNetRepo(repo, "unet", "fp16", SDUNetSDXL(), wdt, dev)
 	if err != nil {
 		return nil, fmt.Errorf("unet: %w", err)
 	}
-	cfg := SDUNetSDXL()
-	cfg.WeightDType = wdt
-	unet, err := loadSDUNetWeights(cfg, weights, dev)
-	if err != nil {
-		return nil, fmt.Errorf("unet: %w", err)
-	}
-	weights = nil
-	vae, _, err := loadSDVAEVariant(repo, "fp16", dtype.F32, dev)
+	vae, enc, vs, err := loadSDVAERepo(repo, "fp16", SDXLScalingFactor, dtype.F32, dev)
 	if err != nil {
 		return nil, fmt.Errorf("vae: %w", err)
 	}
 	return &StableDiffusionXL{
 		TextEncoder1: te1, TextEncoder2: te2, Tokenizer1: tok1, Tokenizer2: tok2,
-		UNet: unet, VAE: vae, Scheduler: NewDDIMScheduler(30),
+		Pad2: clipPadID(repo, "tokenizer_2", tok2, 0),
+		UNet: unet, VAE: vae, Encoder: enc, Scheduler: NewDDIMScheduler(30),
+		ScalingFactor: vs.scale, LatentScale: vs.factor, ForceZeros: sdForceZeros(repo),
 	}, nil
+}
+
+// clipPadID is the tokenizer's pad token id (special_tokens_map.json; def
+// when it cannot be read).
+func clipPadID(repo, subdir string, tok *tokenizer.CLIPTokenizer, def int32) int32 {
+	var m struct {
+		Pad json.RawMessage `json:"pad_token"`
+	}
+	if err := readRepoJSON(repo, subdir+"/special_tokens_map.json", &m); err != nil || m.Pad == nil {
+		return def
+	}
+	var s string
+	if json.Unmarshal(m.Pad, &s) != nil {
+		var o struct {
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(m.Pad, &o) != nil {
+			return def
+		}
+		s = o.Content
+	}
+	if id, ok := tok.TokenID(s); ok {
+		return id
+	}
+	return def
 }
 
 func loadCLIPTokenizerDir(repo, subdir string) (*tokenizer.CLIPTokenizer, error) {
@@ -77,8 +98,12 @@ func loadCLIPTokenizerDir(repo, subdir string) (*tokenizer.CLIPTokenizer, error)
 }
 
 // loadCLIPTextVariant loads a CLIPTextModel(WithProjection) checkpoint
-// (HF layout) into a CLIPText of cfg.
-func loadCLIPTextVariant(repo, subdir, variant string, cfg CLIPTextConfig, dev device.Device) (*CLIPText, error) {
+// (HF layout) with its config.json (def without one).
+func loadCLIPTextVariant(repo, subdir, variant string, def CLIPTextConfig, dev device.Device) (*CLIPText, error) {
+	cfg, err := clipTextConfigFromRepo(repo, subdir, def)
+	if err != nil {
+		return nil, err
+	}
 	weights, err := loadComponentSafetensorsVariant(repo, subdir, variant, dev)
 	if err != nil {
 		return nil, err
