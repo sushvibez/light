@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"math/rand/v2"
+	"os"
 	"runtime"
 	"time"
 
@@ -54,6 +55,37 @@ type sdLoop struct {
 	controls     []sdControlIn
 	onStep       func(step, total, t int, elapsed time.Duration)
 	unetDT       dtype.DType
+	// separate runs CFG as two batch-1 forwards (SDGenerateOpts.SeparateCFG,
+	// or LIGHT_SD_CFG=separate) instead of one batch-2 forward.
+	separate bool
+	both     sdCond // uncond ⊕ cond along the batch (batched CFG)
+}
+
+// sdRepeatBatch is t (1, ...) repeated to batch b (t itself when b is 1).
+func sdRepeatBatch(t *tensor.Tensor, b int) (*tensor.Tensor, error) {
+	if t == nil || b == 1 || t.Dim(0) == b {
+		return t, nil
+	}
+	ts := make([]*tensor.Tensor, b)
+	for i := range ts {
+		ts[i] = t
+	}
+	return ops.Concat(ts, 0)
+}
+
+// batchCond is uncond ⊕ cond along the batch dimension.
+func batchCond(u, c sdCond) (sdCond, error) {
+	var b sdCond
+	var err error
+	if b.Ctx, err = ops.Concat([]*tensor.Tensor{u.Ctx, c.Ctx}, 0); err != nil {
+		return b, err
+	}
+	if u.AddEmb != nil {
+		if b.AddEmb, err = ops.Concat([]*tensor.Tensor{u.AddEmb, c.AddEmb}, 0); err != nil {
+			return b, err
+		}
+	}
+	return b, nil
 }
 
 func castNil(t *tensor.Tensor, dt dtype.DType) (*tensor.Tensor, error) {
@@ -113,7 +145,15 @@ func (r *sdLoop) predict(xin, temb *tensor.Tensor, c sdCond) (*tensor.Tensor, er
 	uin := xin
 	if r.maskedLat != nil {
 		var err error
-		if uin, err = ops.Concat([]*tensor.Tensor{xin, r.mask, r.maskedLat}, 1); err != nil {
+		mask, err := sdRepeatBatch(r.mask, xin.Dim(0))
+		if err != nil {
+			return nil, err
+		}
+		masked, err := sdRepeatBatch(r.maskedLat, xin.Dim(0))
+		if err != nil {
+			return nil, err
+		}
+		if uin, err = ops.Concat([]*tensor.Tensor{xin, mask, masked}, 1); err != nil {
 			return nil, err
 		}
 	}
@@ -136,6 +176,13 @@ func (r *sdLoop) predict(xin, temb *tensor.Tensor, c sdCond) (*tensor.Tensor, er
 func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, error) {
 	r.unetDT = r.unet.ConvIn.Weight.DType()
 	n := len(r.sched.Timesteps)
+	batched := r.guidance > 1 && !r.separate && os.Getenv("LIGHT_SD_CFG") != "separate"
+	if batched {
+		var err error
+		if r.both, err = batchCond(r.uncond, r.cond); err != nil {
+			return nil, err
+		}
+	}
 	for step := r.first; step < n; step++ {
 		start := time.Now()
 		traced := sdStepTrace(step, r.first, dev)
@@ -145,13 +192,34 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 			return nil, err
 		}
 		xin := r.sched.ScaleModelInput(latent, step)
-		// Uncond and cond as two batch-1 forwards (half the attention
-		// memory of one batch-2 forward).
-		eps, err := r.predict(xin, temb, r.cond)
-		if err != nil {
+		var eps *tensor.Tensor
+		if batched {
+			// One batch-2 forward (uncond, cond), as diffusers runs CFG.
+			x2, err := sdRepeatBatch(xin, 2)
+			if err != nil {
+				return nil, err
+			}
+			e2, err := r.predict(x2, temb, r.both)
+			if err != nil {
+				return nil, fmt.Errorf("unet step %d: %w", step, err)
+			}
+			u, err := e2.Narrow(0, 0, 1)
+			if err != nil {
+				return nil, err
+			}
+			c, err := e2.Narrow(0, 1, 1)
+			if err != nil {
+				return nil, err
+			}
+			if eps, err = cfgGuide(u, c, r.guidance); err != nil {
+				return nil, err
+			}
+		} else if eps, err = r.predict(xin, temb, r.cond); err != nil {
 			return nil, fmt.Errorf("unet step %d: %w", step, err)
 		}
-		if r.guidance > 1 {
+		if r.guidance > 1 && !batched {
+			// Uncond and cond as two batch-1 forwards (half the attention
+			// memory of one batch-2 forward).
 			runtime.GC()
 			u, err := r.predict(xin, temb, r.uncond)
 			if err != nil {

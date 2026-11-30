@@ -6,7 +6,11 @@ import (
 	"time"
 
 	"light/device"
+	"light/dtype"
 	"light/internal/cudart"
+	"light/nn"
+	"light/ops"
+	"light/tensor"
 )
 
 // sdStepTrace brackets a denoising step with the per-kernel CUDA GPU-time
@@ -28,4 +32,381 @@ func sdStepTrace(step, first int, dev device.Device) func() {
 		}
 		fmt.Fprintf(os.Stderr, "gpu trace, SD step %d (%.0f ms on the clock):\n%s\n", step, time.Since(t0).Seconds()*1e3, cudart.GPUTraceTop(t, 60))
 	}
+}
+
+// sdFused is one attention's projections as a single GEMM: W (n·C, in) is
+// the Q / K / V (or K / V) weights stacked, and the separate Linears'
+// weights are row views of it (so it costs no memory and the module's
+// parameters stay as loaded).
+type sdFused struct {
+	lin *nn.Linear
+	ws  []*tensor.Tensor // the views handed to the Linears, to notice a reload
+}
+
+// get returns the fused Linear over ls, building it on first use (or after
+// any of ls got a new weight); nil when the Linears cannot be fused (bias,
+// LoRA, quantized or mismatched weights).
+func (f *sdFused) get(ls ...*nn.Linear) (*nn.Linear, error) {
+	if f.lin != nil {
+		same := true
+		for i, l := range ls {
+			same = same && l.W == f.ws[i]
+		}
+		if same {
+			return f.lin, nil
+		}
+	}
+	f.lin, f.ws = nil, nil
+	ws := make([]*tensor.Tensor, len(ls))
+	for i, l := range ls {
+		if l.W == nil || l.B != nil || l.LoRA != nil || l.W4 != nil || l.W.DType() != ls[0].W.DType() || l.W.DType().IsQuantized() ||
+			l.W.Dim(1) != ls[0].W.Dim(1) || !l.W.IsContiguous() {
+			return nil, nil
+		}
+		ws[i] = l.W
+	}
+	w, err := ops.Concat(ws, 0)
+	if err != nil {
+		return nil, err
+	}
+	lin, err := nn.NewLinearTied(w, false, w.Device())
+	if err != nil {
+		return nil, err
+	}
+	lin.B = nil
+	off := 0
+	for i, l := range ls {
+		n := ws[i].Dim(0)
+		v, err := w.Narrow(0, off, n)
+		if err != nil {
+			return nil, err
+		}
+		if err := l.SetWeight(v); err != nil {
+			return nil, err
+		}
+		ws[i] = v
+		off += n
+	}
+	f.lin, f.ws = lin, ws
+	return lin, nil
+}
+
+// sdFlashOn reports whether the SD UNet's attention runs on the F32 flash
+// kernel for x (LIGHT_SD_ATTN=gemm keeps the unfused path).
+func sdFlashOn(x *tensor.Tensor, headDim int) bool {
+	return x.DType() == dtype.F32 && os.Getenv("LIGHT_SD_ATTN") != "gemm" && ops.SDFlashOK(headDim, x.Device())
+}
+
+// sdAttention is a.Forward(x, ctx) (ctx nil: self-attention) on the F32
+// flash kernel: the projections as one GEMM (Q / K / V, or K / V of the
+// context), attention on their (B, S, H·D) layout and the output
+// projection. ok false when it does not apply (the caller runs a.Forward).
+func sdAttention(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fused *sdFused) (*tensor.Tensor, bool, error) {
+	C := a.QProj.OutFeatures()
+	if !sdFlashOn(x, C/heads) {
+		return nil, false, nil
+	}
+	var q, k, v *tensor.Tensor
+	if ctx == nil {
+		lin, err := fused.get(a.QProj, a.KProj, a.VProj)
+		if err != nil || lin == nil {
+			return nil, false, err
+		}
+		qkv, err := lin.Forward(x)
+		if err != nil {
+			return nil, false, err
+		}
+		if q, err = qkv.Narrow(2, 0, C); err != nil {
+			return nil, false, err
+		}
+		if k, err = qkv.Narrow(2, C, C); err != nil {
+			return nil, false, err
+		}
+		if v, err = qkv.Narrow(2, 2*C, C); err != nil {
+			return nil, false, err
+		}
+	} else {
+		if ctx.DType() != dtype.F32 {
+			return nil, false, nil
+		}
+		lin, err := fused.get(a.KProj, a.VProj)
+		if err != nil || lin == nil {
+			return nil, false, err
+		}
+		if q, err = a.QProj.Forward(x); err != nil {
+			return nil, false, err
+		}
+		kv, err := lin.Forward(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		if k, err = kv.Narrow(2, 0, C); err != nil {
+			return nil, false, err
+		}
+		if v, err = kv.Narrow(2, C, C); err != nil {
+			return nil, false, err
+		}
+	}
+	o, err := ops.SDFlashAttention(q, k, v, heads)
+	if err != nil {
+		return nil, false, err
+	}
+	o, err = a.OProj.Forward(o)
+	return o, err == nil, err
+}
+
+// sdFusedOn reports whether the SD UNet's blocks run on the fused F32 CUDA
+// kernels for x (LIGHT_SD_UNFUSED=1 keeps the separate ops).
+func sdFusedOn(x *tensor.Tensor) bool {
+	return x.IsContiguous() && (x.Rank() != 4 || (x.Dim(2)*x.Dim(3))%4 == 0) && os.Getenv("LIGHT_SD_UNFUSED") != "1" && ops.SDFusedOK(x)
+}
+
+// sdConvNoBias is c's convolution without its bias (stride 1, "same"
+// padding: the resnet convolutions); the bias goes into the next fused pass.
+func sdConvNoBias(c *nn.Conv2d, x *tensor.Tensor) (*tensor.Tensor, error) {
+	k := c.Weight.Dim(2)
+	return ops.Conv2d(x, c.Weight, nil, [2]int{1, 1}, [2]int{k / 2, k / 2})
+}
+
+// sdLinNoBias is x·Wᵀ for x (..., in), without l's bias.
+func sdLinNoBias(l *nn.Linear, x *tensor.Tensor) (*tensor.Tensor, error) {
+	dims := x.Shape().Dims()
+	in := dims[len(dims)-1]
+	flat, err := x.Reshape(x.NumElements()/in, in)
+	if err != nil {
+		return nil, err
+	}
+	wT, err := l.W.Transpose(0, 1)
+	if err != nil {
+		return nil, err
+	}
+	y, err := ops.MatMul(flat, wT)
+	if err != nil {
+		return nil, err
+	}
+	out := append([]int(nil), dims...)
+	out[len(out)-1] = l.W.Dim(0)
+	return y.Reshape(out...)
+}
+
+// forwardFused is forward on the fused kernels: GroupNorm + SiLU in one
+// pass each, conv1's bias and the time embedding's projection folded into
+// GroupNorm 2's input, conv2's bias (and the shortcut's) and the residual
+// in one pass. tembAct is SiLU(temb) (nil without a time embedding).
+func (r *resnetBlock2D) forwardFused(x, tembAct *tensor.Tensor) (*tensor.Tensor, error) {
+	h, err := ops.SDGroupNorm(x, nil, r.N1.Gamma, r.N1.Beta, r.N1.Groups, r.N1.Eps, true, false)
+	if err != nil {
+		return nil, err
+	}
+	if h, err = sdConvNoBias(r.Conv1, h); err != nil {
+		return nil, err
+	}
+	// cb (N, out) = conv1 bias + time_emb_proj(SiLU(temb)).
+	var cb *tensor.Tensor
+	N := x.Dim(0)
+	if r.TimeEmbProj != nil && tembAct != nil {
+		t, err := r.TimeEmbProj.Forward(tembAct)
+		if err != nil {
+			return nil, err
+		}
+		if r.Conv1.Bias != nil {
+			if t, err = ops.Add(t, r.Conv1.Bias); err != nil {
+				return nil, err
+			}
+		}
+		if t.Dim(0) != N {
+			if t, err = sdRepeatBatch(t, N); err != nil {
+				return nil, err
+			}
+		}
+		cb = t
+	} else if r.Conv1.Bias != nil {
+		b, err := r.Conv1.Bias.Reshape(1, r.out)
+		if err != nil {
+			return nil, err
+		}
+		if cb, err = sdRepeatBatch(b, N); err != nil {
+			return nil, err
+		}
+	}
+	if cb != nil && !cb.IsContiguous() {
+		if cb, err = cb.Contiguous(); err != nil {
+			return nil, err
+		}
+	}
+	if h, err = ops.SDGroupNorm(h, cb, r.N2.Gamma, r.N2.Beta, r.N2.Groups, r.N2.Eps, true, false); err != nil {
+		return nil, err
+	}
+	if h, err = sdConvNoBias(r.Conv2, h); err != nil {
+		return nil, err
+	}
+	skip, scBias := x, (*tensor.Tensor)(nil)
+	if r.ConvShortcut != nil {
+		if skip, err = sdConvNoBias(r.ConvShortcut, x); err != nil {
+			return nil, err
+		}
+		scBias = r.ConvShortcut.Bias
+	}
+	return ops.SDBiasRes(h, r.Conv2.Bias, scBias, skip)
+}
+
+// forwardFused is the Transformer2D forward on the fused kernels: the
+// GroupNorm writes the token layout, proj_in / proj_out run without their
+// biases (added by the next pass), each residual is added together with
+// the next LayerNorm, attention runs on the flash kernel, GEGLU takes its
+// projection's bias, and proj_out returns to the image layout together
+// with its bias and the residual.
+func (t *transformer2DModel) forwardFused(x, ctx *tensor.Tensor) (*tensor.Tensor, error) {
+	h, err := ops.SDGroupNorm(x, nil, t.GN.Gamma, t.GN.Beta, t.GN.Groups, t.GN.Eps, false, true)
+	if err != nil {
+		return nil, err
+	}
+	if h, err = sdLinNoBias(t.ProjIn, h); err != nil {
+		return nil, err
+	}
+	// tokens = proj_in + bias; y = LN1(tokens).
+	b0 := t.Blocks[0]
+	tok, y, err := ops.SDResLN(h, nil, t.ProjIn.B, b0.N1.Gamma, b0.N1.Beta, b0.N1.Eps, true)
+	if err != nil {
+		return nil, err
+	}
+	for i, b := range t.Blocks {
+		var next *nn.LayerNorm
+		if i+1 < len(t.Blocks) {
+			next = t.Blocks[i+1].N1
+		}
+		if tok, y, err = b.forwardFused(tok, y, ctx, next); err != nil {
+			return nil, err
+		}
+	}
+	if h, err = sdLinNoBias(t.ProjOut, tok); err != nil {
+		return nil, err
+	}
+	return ops.SDTokRes(h, t.ProjOut.B, x)
+}
+
+// sdAttnOut is the attention core of a block on the flash path: the fused
+// projections and flash attention, then to_out without its bias.
+func sdAttnOut(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor, fused *sdFused) (*tensor.Tensor, error) {
+	C := a.QProj.OutFeatures()
+	var q, k, v *tensor.Tensor
+	if ctx == nil {
+		lin, err := fused.get(a.QProj, a.KProj, a.VProj)
+		if err != nil {
+			return nil, err
+		}
+		if lin == nil {
+			return nil, fmt.Errorf("sdAttnOut: q / k / v cannot be fused")
+		}
+		qkv, err := lin.Forward(y)
+		if err != nil {
+			return nil, err
+		}
+		if q, err = qkv.Narrow(2, 0, C); err != nil {
+			return nil, err
+		}
+		if k, err = qkv.Narrow(2, C, C); err != nil {
+			return nil, err
+		}
+		if v, err = qkv.Narrow(2, 2*C, C); err != nil {
+			return nil, err
+		}
+	} else {
+		lin, err := fused.get(a.KProj, a.VProj)
+		if err != nil {
+			return nil, err
+		}
+		if lin == nil {
+			return nil, fmt.Errorf("sdAttnOut: k / v cannot be fused")
+		}
+		if q, err = a.QProj.Forward(y); err != nil {
+			return nil, err
+		}
+		kv, err := lin.Forward(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if k, err = kv.Narrow(2, 0, C); err != nil {
+			return nil, err
+		}
+		if v, err = kv.Narrow(2, C, C); err != nil {
+			return nil, err
+		}
+	}
+	o, err := ops.SDFlashAttention(q, k, v, heads)
+	if err != nil {
+		return nil, err
+	}
+	return sdLinNoBias(a.OProj, o)
+}
+
+// forwardFused runs the block on tok (the residual stream, updated in
+// place) given y = N1(tok); it returns the stream and next(stream) (nil
+// next: y nil).
+func (b *basicTransformerBlock) forwardFused(tok, y, ctx *tensor.Tensor, next *nn.LayerNorm) (*tensor.Tensor, *tensor.Tensor, error) {
+	o, err := sdAttnOut(b.Attn1, b.heads, y, nil, &b.qkv)
+	if err != nil {
+		return nil, nil, err
+	}
+	if tok, y, err = ops.SDResLN(tok, o, b.Attn1.OProj.B, b.N2.Gamma, b.N2.Beta, b.N2.Eps, true); err != nil {
+		return nil, nil, err
+	}
+	if o, err = sdAttnOut(b.Attn2, b.heads, y, ctx, &b.kv); err != nil {
+		return nil, nil, err
+	}
+	if tok, y, err = ops.SDResLN(tok, o, b.Attn2.OProj.B, b.N3.Gamma, b.N3.Beta, b.N3.Eps, true); err != nil {
+		return nil, nil, err
+	}
+	g, err := sdLinNoBias(b.FF.GEGLU.Proj, y)
+	if err != nil {
+		return nil, nil, err
+	}
+	if g, err = ops.SDGeGLU(g, b.FF.GEGLU.Proj.B); err != nil {
+		return nil, nil, err
+	}
+	f, err := sdLinNoBias(b.FF.Out, g)
+	if err != nil {
+		return nil, nil, err
+	}
+	var w, bb *tensor.Tensor
+	eps := 1e-5
+	if next != nil {
+		w, bb, eps = next.Gamma, next.Beta, next.Eps
+	}
+	return ops.SDResLN(tok, f, b.FF.Out.B, w, bb, eps, true)
+}
+
+// fusedOK reports whether t runs on the fused path for x.
+func (t *transformer2DModel) fusedOK(x, ctx *tensor.Tensor) bool {
+	if len(t.Blocks) == 0 || !sdFusedOn(x) || ctx == nil || ctx.DType() != dtype.F32 || !ctx.IsContiguous() || t.c > 1280 {
+		return false
+	}
+	if !sdPlain(t.ProjIn, t.ProjOut) || t.ProjIn.W.Dim(0) != t.c {
+		return false
+	}
+	for _, b := range t.Blocks {
+		if !sdFlashOn(x, t.c/b.heads) || b.FF.GEGLU.Proj.B == nil || b.FF.Out.B == nil || b.Attn1.OProj.B == nil || b.Attn2.OProj.B == nil ||
+			!sdPlain(b.Attn1.QProj, b.Attn1.KProj, b.Attn1.VProj, b.Attn1.OProj, b.Attn2.QProj, b.Attn2.KProj, b.Attn2.VProj,
+				b.Attn2.OProj, b.FF.GEGLU.Proj, b.FF.Out) {
+			return false
+		}
+	}
+	return true
+}
+
+// sdPlain reports whether each Linear is a plain F32 weight (no LoRA, no
+// quantized storage), as the fused path's bias-free GEMMs need.
+func sdPlain(ls ...*nn.Linear) bool {
+	for _, l := range ls {
+		if l.W == nil || l.W.DType() != dtype.F32 || l.LoRA != nil || l.W4 != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// resnetFusedOK reports whether r runs on the fused path for x.
+func (r *resnetBlock2D) fusedOK(x, temb *tensor.Tensor) bool {
+	return sdFusedOn(x) && (temb == nil || temb.DType() == dtype.F32) && r.N1.Gamma.DType() == dtype.F32 &&
+		r.N1.Groups > 0 && r.in%r.N1.Groups == 0 && r.out%r.N2.Groups == 0 && r.Conv1.Weight.DType() == dtype.F32
 }

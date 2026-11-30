@@ -240,7 +240,7 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 	phase("diffuse")
 	loop := e.loop
 	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, s.Scheduler, conds[0], conds[1]
-	loop.guidance, loop.first, loop.onStep = opts.GuidanceScale, e.first, opts.OnStep
+	loop.guidance, loop.first, loop.onStep, loop.separate = opts.GuidanceScale, e.first, opts.OnStep, opts.SeparateCFG
 	latent, err := loop.run(e.latent, dev)
 	if err != nil {
 		return nil, err

@@ -62,6 +62,9 @@ type SDGenerateOpts struct {
 	// Noise, when set, is the (1, 4, H/8, W/8) F32 initial noise instead of
 	// the seeded one (to match a reference run).
 	Noise *tensor.Tensor
+	// SeparateCFG runs classifier-free guidance as two batch-1 UNet
+	// forwards (half the activation memory) instead of one batch-2 forward.
+	SeparateCFG bool
 
 	// OnPhase fires at coarse pipeline phases ("tokenize", "encode prompt",
 	// "init noise", "diffuse", "vae decode") so callers can log progress
@@ -153,7 +156,7 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 	phase("diffuse")
 	loop := e.loop
 	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, s.Scheduler, conds[0], conds[1]
-	loop.guidance, loop.first, loop.onStep = opts.GuidanceScale, e.first, opts.OnStep
+	loop.guidance, loop.first, loop.onStep, loop.separate = opts.GuidanceScale, e.first, opts.OnStep, opts.SeparateCFG
 	latent, err := loop.run(e.latent, dev)
 	if err != nil {
 		return nil, err
