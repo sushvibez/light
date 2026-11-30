@@ -18,7 +18,8 @@ import (
 
 // visionSnapshot returns a local folder for a transformers vision model:
 // repo itself when it is a directory, else the Hub snapshot with its
-// configs, tokenizer files and safetensors (no .bin / .h5 / .msgpack).
+// configs, tokenizer files and safetensors (pytorch_model.bin only when
+// the repo has no safetensors; never .h5 / .msgpack).
 func visionSnapshot(repo string) (string, error) {
 	if st, err := os.Stat(repo); err == nil && st.IsDir() {
 		return repo, nil
@@ -27,6 +28,10 @@ func visionSnapshot(repo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	hasST := false
+	for _, f := range files {
+		hasST = hasST || (!strings.Contains(f.Name, "/") && strings.HasSuffix(f.Name, ".safetensors"))
+	}
 	dir := ""
 	for _, f := range files {
 		n := f.Name
@@ -34,7 +39,7 @@ func visionSnapshot(repo string) (string, error) {
 			continue
 		}
 		if !(strings.HasSuffix(n, ".json") || strings.HasSuffix(n, ".txt") || strings.HasSuffix(n, ".model") ||
-			strings.HasSuffix(n, ".safetensors")) {
+			strings.HasSuffix(n, ".safetensors") || (!hasST && n == "pytorch_model.bin")) {
 			continue
 		}
 		p, err := hub.Download(repo, "main", n)

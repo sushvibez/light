@@ -11,7 +11,6 @@ import (
 	"light/device"
 	"light/nn"
 	"light/ops"
-	"light/safetensors"
 	"light/tensor"
 )
 
@@ -470,6 +469,26 @@ func LoadImageText(dir string, dev device.Device) (*ImageText, error) {
 		ProjDim      int            `json:"projection_dim"`
 		LogitInit    *float64       `json:"logit_scale_init_value"`
 	}
+	var mt struct {
+		ModelType string `json:"model_type"`
+	}
+	if err := json.Unmarshal(raw, &mt); err != nil {
+		return nil, fmt.Errorf("config.json: %w", err)
+	}
+	// transformers' config defaults: released configs often list only what
+	// differs (google/siglip-base-patch16-224's vision_config has no sizes).
+	siglip := strings.HasPrefix(mt.ModelType, "siglip")
+	vdef := vtTowerConfig{HiddenSize: 768, IntermediateSize: 3072, NumLayers: 12, NumHeads: 12, ImageSize: 224, PatchSize: 32, NumChannels: 3}
+	tdef := vtTowerConfig{VocabSize: 49408, HiddenSize: 512, IntermediateSize: 2048, NumLayers: 12, NumHeads: 8, MaxPositions: 77, EOSTokenID: 2}
+	if siglip {
+		vdef.PatchSize = 16
+		tdef = vtTowerConfig{VocabSize: 32000, HiddenSize: 768, IntermediateSize: 3072, NumLayers: 12, NumHeads: 12, MaxPositions: 64, EOSTokenID: 2}
+	}
+	vd, td := vdef, tdef
+	c.TextConfig, c.VisionConfig = &td, &vd
+	if strings.HasSuffix(mt.ModelType, "_vision_model") {
+		c.vtTowerConfig = vdef
+	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("config.json: %w", err)
 	}
@@ -505,13 +524,11 @@ func LoadImageText(dir string, dev device.Device) (*ImageText, error) {
 	if strings.HasSuffix(c.ModelType, "_vision_model") {
 		vision = &c.vtTowerConfig
 	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.safetensors"))
-	if len(paths) == 0 {
-		return nil, fmt.Errorf("image-text: no safetensors in %s", dir)
-	}
-	hf, _, err := safetensors.LoadFiles(paths, device.CPU())
+	// safetensors, else pytorch_model.bin (openai/clip-vit-base-patch32
+	// has no safetensors on main)
+	hf, err := loadCheckpointTensors(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("image-text: %w", err)
 	}
 	l := &idolLoader{hf: hf, dev: dev}
 	if vision != nil {
