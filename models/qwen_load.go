@@ -105,6 +105,10 @@ func loadQwen2(repo string, dev device.Device, weightDT dtype.DType) (*Llama, er
 	if err != nil {
 		return nil, fmt.Errorf("LoadQwen2FromHF: %w", err)
 	}
+	fp8, err := prepareLlamaFP8(&cfg, tensors, weightDT) // FP8 linears: kept under 16-bit storage
+	if err != nil {
+		return nil, fmt.Errorf("LoadQwen2FromHF: %w", err)
+	}
 	llama, err := NewLlama(cfg, dev)
 	if err != nil {
 		return nil, err
@@ -112,6 +116,11 @@ func loadQwen2(repo string, dev device.Device, weightDT dtype.DType) (*Llama, er
 	if q4 != nil {
 		if err := installInt4Llama(llama, tensors, q4, dev); err != nil {
 			return nil, err
+		}
+	}
+	if fp8 != nil {
+		if err := installLlamaFP8(llama, tensors, llamaHFPrefix(tensors), fp8, dev); err != nil {
+			return nil, fmt.Errorf("LoadQwen2FromHF: %w", err)
 		}
 	}
 	if err := mapHFToLlama(llama, tensors); err != nil {
@@ -215,6 +224,13 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 }
 
 func mapHFToLlama(m *Llama, hf map[string]*tensor.Tensor) error {
+	return mapHFToLlamaPrefix(m, hf, llamaHFPrefix(hf))
+}
+
+// llamaHFPrefix is the prefix of a HF Llama-family decoder's tensors:
+// "model." for a causal LM, "" for a bare base model, "model.language_model."
+// for the text model of a VLM.
+func llamaHFPrefix(hf map[string]*tensor.Tensor) string {
 	prefix := "model."
 	if _, ok := hf["model.embed_tokens.weight"]; !ok {
 		if _, ok := hf["embed_tokens.weight"]; ok {
@@ -223,7 +239,7 @@ func mapHFToLlama(m *Llama, hf map[string]*tensor.Tensor) error {
 			prefix = "model.language_model." // the text model of a VLM (Qwen3-VL)
 		}
 	}
-	return mapHFToLlamaPrefix(m, hf, prefix)
+	return prefix
 }
 
 // mapHFToLlamaPrefix copies a HF Llama-family decoder whose tensors start

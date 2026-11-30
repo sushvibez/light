@@ -55,7 +55,7 @@ func LoadMinistralFromHF(repo string, dev device.Device, weightDT dtype.DType) (
 		return nil, err
 	}
 	if len(scales) > 0 {
-		if err := installMinistralFP8(m, hf, scales, dev); err != nil {
+		if err := installLlamaFP8(m, hf, "model.", scales, dev); err != nil {
 			return nil, fmt.Errorf("LoadMinistralFromHF: %w", err)
 		}
 	}
@@ -93,7 +93,7 @@ func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[str
 		return "", false // vision tower, projector
 	}
 	for k, t := range raw {
-		if strings.HasSuffix(k, ".weight_scale_inv") || strings.HasSuffix(k, ".activation_scale") {
+		if strings.HasSuffix(k, ".weight_scale_inv") || strings.HasSuffix(k, ".weight_scale") || strings.HasSuffix(k, ".activation_scale") {
 			continue
 		}
 		name, ok := rename(k)
@@ -103,8 +103,11 @@ func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[str
 		if t.DType() == dtype.F8E4M3 {
 			base := strings.TrimSuffix(k, ".weight")
 			s, ok := raw[base+".weight_scale_inv"]
+			if !ok { // make_flux2_encoder_fp8_real.py's name (also W ≈ codes · scale)
+				s, ok = raw[base+".weight_scale"]
+			}
 			if !ok {
-				return nil, nil, fmt.Errorf("ministral: FP8 weight %s has no weight_scale_inv", k)
+				return nil, nil, fmt.Errorf("ministral: FP8 weight %s has no weight_scale_inv / weight_scale", k)
 			}
 			if s.NumElements() != 1 {
 				return nil, nil, fmt.Errorf("ministral: %s.weight_scale_inv has %d elements; only per-tensor FP8 scales are supported", base, s.NumElements())
@@ -131,42 +134,4 @@ func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[str
 		out[name] = t
 	}
 	return out, scales, nil
-}
-
-// installMinistralFP8 installs the decoder linears of a lazily built
-// (placeholder) Llama from hf: the FP8 ones as F8E4M3 weights times their
-// per-tensor scale (F8WeightOnly, removed from hf), any other at the 16-bit
-// storage dtype (left in hf for mapHFToLlama, which copies it in place).
-func installMinistralFP8(m *Llama, hf map[string]*tensor.Tensor, scales map[string]float32, dev device.Device) error {
-	for mod, l := range llamaLinears(m, "model.") {
-		name := mod + ".weight"
-		w, ok := hf[name]
-		if !ok {
-			continue // e.g. a tied head; mapHFToLlama reports what is missing
-		}
-		dt, mixed := nn.WeightStorage(l.InFeatures())
-		sc, fp8 := scales[name]
-		if !fp8 {
-			if w.DType() != dt {
-				var err error
-				if w, err = ops.Cast(w, dt); err != nil {
-					return fmt.Errorf("%s: %w", name, err)
-				}
-				hf[name] = w
-			}
-		}
-		t, err := w.To(dev)
-		if err != nil {
-			return err
-		}
-		if err := l.SetWeight(t); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		l.Mixed16 = mixed
-		if fp8 {
-			l.F8WeightOnly, l.WScale = true, sc
-			delete(hf, name)
-		}
-	}
-	return nil
 }
