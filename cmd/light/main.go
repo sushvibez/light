@@ -48,6 +48,7 @@ func init() {
 		{"energraft", "<prompt>", "continue a prompt with Energraft-EBT, an energy-based LM (gradient-refined next tokens)", cmdEnergraft},
 		{"classify", "-labels a,b <model> <image>", "zero-shot image classification (CLIP, SigLIP)", cmdClassify},
 		{"depth", "<image>", "monocular relative depth into a PNG (Depth-Anything V2)", cmdDepth},
+		{"segment", "-point x,y | -box .. <image>", "promptable segmentation into a mask PNG + overlay (SAM)", cmdSegment},
 	}
 }
 
