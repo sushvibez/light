@@ -1,7 +1,9 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"sort"
@@ -16,16 +18,21 @@ import (
 	"light/tensor"
 )
 
-// FluxLoRA is a parsed LoRA adapter for the Flux transformer: per
-// diffusers module name (as LoadFluxTransformer names them, e.g.
-// "transformer_blocks.0.attn.to_q"), A (r, in), B (out, r) and the alpha
-// the file carries (0: none, scale is the strength alone). Files in the
-// diffusers / PEFT layout ("transformer.<module>.lora_A.weight"), the
-// kohya layout ("lora_unet_<module with _>.lora_down.weight" + ".alpha")
-// and the BFL module names either uses (double_blocks.N.img_attn.qkv,
-// single_blocks.N.linear1, ...) are read; fused qkv / linear1 adapters
-// split by output rows onto the separate projections. Keys for other
-// parts (text encoders) are ignored.
+// FluxLoRA is a parsed LoRA adapter for a Flux transformer (FLUX.1 or
+// FLUX.2, see LoadFluxLoRA / LoadFlux2LoRA): per diffusers module name (as
+// the loaders name them, e.g. "transformer_blocks.0.attn.to_q"), A (r, in),
+// B (out, r) and the alpha the file carries (0: none, scale is the
+// strength alone). Files in the diffusers / PEFT layout
+// ("transformer.<module>.lora_A.weight", with PEFT's lora_alpha /
+// alpha_pattern / use_rslora from the lora_adapter_metadata header when
+// present), the kohya layout ("lora_unet_<module with _>.lora_down.weight"
+// + ".alpha") and the BFL module names either uses
+// (double_blocks.N.img_attn.qkv, single_blocks.N.linear1, ...; with the
+// "diffusion_model." / "base_model.model." prefixes ai-toolkit and ComfyUI
+// write) are read; fused BFL adapters split by output rows onto the
+// separate projections (A shared), and the final modulation's B swaps its
+// [shift, scale] halves as the base weight conversion does. Keys for other
+// parts (text encoders) are skipped; LoKr / LoHa / DoRA files are refused.
 type FluxLoRA struct {
 	Modules map[string]*fluxLoRAModule
 	Skipped []string // keys of other parts, for the record
@@ -37,18 +44,33 @@ type fluxLoRAModule struct {
 	Alpha float64
 }
 
-// LoadFluxLoRA reads a LoRA safetensors file.
-func LoadFluxLoRA(path string) (*FluxLoRA, error) {
+// loraArch is how one transformer family names its LoRA modules.
+type loraArch struct {
+	name string
+	// kohya undoes kohya's "." → "_" on a module name.
+	kohya func(string) string
+	// targets maps a module name to the diffusers linears it adapts and,
+	// for fused ones, the output rows per target: -1 equal thirds, -2
+	// (D, D, D, 4D); -3 is one target whose B halves swap.
+	targets func(string) ([]string, []int)
+}
+
+var fluxArch = loraArch{"FLUX.1", kohyaToDotted, fluxLoRATargets}
+
+// LoadFluxLoRA reads a FLUX.1 LoRA safetensors file.
+func LoadFluxLoRA(path string) (*FluxLoRA, error) { return loadFluxFamilyLoRA(path, fluxArch) }
+
+func loadFluxFamilyLoRA(path string, arch loraArch) (*FluxLoRA, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	ts, _, err := safetensors.Load(f, device.CPU())
+	ts, meta, err := safetensors.Load(f, device.CPU())
 	if err != nil {
 		return nil, fmt.Errorf("lora %s: %w", path, err)
 	}
-	return ParseFluxLoRA(ts)
+	return parseLoRA(ts, meta, arch)
 }
 
 var (
@@ -58,19 +80,89 @@ var (
 	reDiffU = regexp.MustCompile(`^(transformer_blocks|single_transformer_blocks)_(\d+)_(.*)$`)
 )
 
-// ParseFluxLoRA groups a LoRA state dict by module.
+// ParseFluxLoRA groups a FLUX.1 LoRA state dict by module.
 func ParseFluxLoRA(ts map[string]*tensor.Tensor) (*FluxLoRA, error) {
+	return parseLoRA(ts, nil, fluxArch)
+}
+
+// peftMeta is the part of diffusers' lora_adapter_metadata header (PEFT's
+// LoraConfig, keys "transformer."-prefixed or not) that scales.
+type peftMeta struct {
+	Alpha        float64            `json:"lora_alpha"`
+	AlphaPattern map[string]float64 `json:"alpha_pattern"`
+	RSLoRA       bool               `json:"use_rslora"`
+	DoRA         bool               `json:"use_dora"`
+}
+
+func parsePEFTMeta(meta map[string]string) (*peftMeta, error) {
+	raw := meta["lora_adapter_metadata"]
+	if raw == "" {
+		return nil, nil
+	}
+	var kv map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &kv); err != nil {
+		return nil, fmt.Errorf("lora_adapter_metadata: %w", err)
+	}
+	flat := map[string]json.RawMessage{}
+	for k, v := range kv {
+		if !strings.HasPrefix(k, "text_encoder") {
+			flat[strings.TrimPrefix(k, "transformer.")] = v
+		}
+	}
+	b, err := json.Marshal(flat)
+	if err != nil {
+		return nil, err
+	}
+	var m peftMeta
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("lora_adapter_metadata: %w", err)
+	}
+	return &m, nil
+}
+
+// alpha is the metadata's alpha for module mod (an alpha_pattern key
+// matches the module name or a dotted suffix of it, the longest wins).
+func (m *peftMeta) alpha(mod string) float64 {
+	best, a := -1, m.Alpha
+	for k, v := range m.AlphaPattern {
+		if (mod == k || strings.HasSuffix(mod, "."+k)) && len(k) > best {
+			best, a = len(k), v
+		}
+	}
+	return a
+}
+
+// parseLoRA groups a LoRA state dict by module for arch.
+func parseLoRA(ts map[string]*tensor.Tensor, meta map[string]string, arch loraArch) (*FluxLoRA, error) {
 	type raw struct {
 		a, b  *tensor.Tensor
 		alpha float64
 	}
+	pm, err := parsePEFTMeta(meta)
+	if err != nil {
+		return nil, err
+	}
+	if pm != nil && pm.DoRA {
+		return nil, fmt.Errorf("lora: DoRA adapters are not supported")
+	}
 	byMod := map[string]*raw{}
 	ad := &FluxLoRA{Modules: map[string]*fluxLoRAModule{}, applied: map[string]bool{}}
 	for key, t := range ts {
-		mod, part, ok := splitLoRAKey(key)
+		switch {
+		case strings.Contains(key, ".lokr_") || strings.Contains(key, ".hada_"):
+			return nil, fmt.Errorf("lora: %s: LyCORIS LoKr / LoHa adapters are not supported (LoRA only)", key)
+		case strings.Contains(key, "dora_scale") || strings.Contains(key, "lora_magnitude_vector"):
+			return nil, fmt.Errorf("lora: %s: DoRA adapters are not supported", key)
+		case strings.Contains(key, ".lora_B.bias") || strings.Contains(key, ".lora_up.bias"):
+			return nil, fmt.Errorf("lora: %s: LoRA biases are not supported", key)
+		}
+		mod, part, kohya, ok := splitLoRAKeyRaw(key)
 		if !ok {
 			ad.Skipped = append(ad.Skipped, key)
 			continue
+		}
+		if kohya {
+			mod = arch.kohya(mod)
 		}
 		r := byMod[mod]
 		if r == nil {
@@ -90,6 +182,14 @@ func ParseFluxLoRA(ts map[string]*tensor.Tensor) (*FluxLoRA, error) {
 			r.alpha = v
 		}
 	}
+	sort.Strings(ad.Skipped)
+	if len(byMod) == 0 {
+		ex := ""
+		if len(ad.Skipped) > 0 {
+			ex = " (keys like " + ad.Skipped[0] + ")"
+		}
+		return nil, fmt.Errorf("lora: no %s transformer LoRA weights%s", arch.name, ex)
+	}
 	for mod, r := range byMod {
 		if r.a == nil || r.b == nil {
 			return nil, fmt.Errorf("lora: module %s has A %v and B %v", mod, r.a != nil, r.b != nil)
@@ -97,16 +197,27 @@ func ParseFluxLoRA(ts map[string]*tensor.Tensor) (*FluxLoRA, error) {
 		if r.a.Rank() != 2 || r.b.Rank() != 2 || r.a.Dim(0) != r.b.Dim(1) {
 			return nil, fmt.Errorf("lora: module %s: A %v, B %v", mod, r.a.Shape(), r.b.Shape())
 		}
-		targets, splits := fluxLoRATargets(mod)
+		if r.alpha == 0 && pm != nil {
+			if r.alpha = pm.alpha(mod); r.alpha != 0 && pm.RSLoRA {
+				r.alpha *= math.Sqrt(float64(r.a.Dim(0))) // alpha / sqrt(r) as an alpha over r
+			}
+		}
+		targets, splits := arch.targets(mod)
 		if targets == nil {
-			return nil, fmt.Errorf("lora: module %s is not a Flux transformer linear", mod)
+			return nil, fmt.Errorf("lora: module %s is not a %s transformer linear", mod, arch.name)
 		}
 		if len(targets) == 1 {
-			ad.Modules[targets[0]] = &fluxLoRAModule{A: r.a, B: r.b, Alpha: r.alpha}
+			b := r.b
+			if len(splits) == 1 && splits[0] == -3 {
+				if b, err = swapHalves(b); err != nil {
+					return nil, fmt.Errorf("lora: module %s: %w", mod, err)
+				}
+			}
+			ad.Modules[targets[0]] = &fluxLoRAModule{A: r.a, B: b, Alpha: r.alpha}
 			continue
 		}
 		// Fused projection: B's rows split onto the targets, A shared.
-		// qkv is three equal parts; single linear1 is (D, D, D, 4D).
+		// qkv is three equal parts; FLUX.1's single linear1 is (D, D, D, 4D).
 		out := r.b.Dim(0)
 		switch {
 		case splits[0] == -1 && out%3 == 0:
@@ -130,8 +241,25 @@ func ParseFluxLoRA(ts map[string]*tensor.Tensor) (*FluxLoRA, error) {
 			off += splits[i]
 		}
 	}
-	sort.Strings(ad.Skipped)
 	return ad, nil
+}
+
+// swapHalves returns B with its two row halves exchanged: BFL's final
+// modulation is [shift, scale], diffusers' norm_out.linear [scale, shift].
+func swapHalves(b *tensor.Tensor) (*tensor.Tensor, error) {
+	n := b.Dim(0)
+	if n%2 != 0 {
+		return nil, fmt.Errorf("B has %d rows, not [shift, scale]", n)
+	}
+	lo, err := b.Narrow(0, 0, n/2)
+	if err != nil {
+		return nil, err
+	}
+	hi, err := b.Narrow(0, n/2, n/2)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Concat([]*tensor.Tensor{hi, lo}, 0)
 }
 
 func scalarF64(t *tensor.Tensor) (float64, error) {
@@ -151,22 +279,31 @@ func scalarF64(t *tensor.Tensor) (float64, error) {
 	return float64(v[0]), nil
 }
 
-// splitLoRAKey returns the module name (BFL or diffusers form, dotted) and
-// which part of the adapter the key holds: "A" (lora_A / lora_down /
-// lora.down), "B", or "alpha". Keys of other parts are not ok.
+// splitLoRAKey returns the FLUX.1 module name (BFL or diffusers form,
+// dotted) and which part of the adapter the key holds: "A" (lora_A /
+// lora_down / lora.down), "B", or "alpha". Keys of other parts are not ok.
 func splitLoRAKey(key string) (mod, part string, ok bool) {
+	mod, part, kohya, ok := splitLoRAKeyRaw(key)
+	if ok && kohya {
+		mod = kohyaToDotted(mod)
+	}
+	return mod, part, ok
+}
+
+// splitLoRAKeyRaw is splitLoRAKey before kohya's "_" is undone (kohya:
+// the key had a lora_unet_ / lora_transformer_ prefix).
+func splitLoRAKeyRaw(key string) (mod, part string, kohya, ok bool) {
 	k := key
 	for _, pfx := range []string{"transformer.", "diffusion_model.", "model.diffusion_model.", "base_model.model."} {
 		k = strings.TrimPrefix(k, pfx)
 	}
-	kohya := false
 	switch {
 	case strings.HasPrefix(k, "lora_unet_"):
 		k, kohya = strings.TrimPrefix(k, "lora_unet_"), true
 	case strings.HasPrefix(k, "lora_transformer_"):
 		k, kohya = strings.TrimPrefix(k, "lora_transformer_"), true
 	case strings.HasPrefix(k, "lora_te") || strings.HasPrefix(k, "text_encoder"):
-		return "", "", false
+		return "", "", false, false
 	}
 	suffixes := []struct{ s, part string }{
 		{".lora_A.weight", "A"}, {".lora_B.weight", "B"},
@@ -177,18 +314,32 @@ func splitLoRAKey(key string) (mod, part string, ok bool) {
 	}
 	for _, s := range suffixes {
 		if strings.HasSuffix(k, s.s) {
-			mod = strings.TrimSuffix(k, s.s)
-			if kohya {
-				mod = kohyaToDotted(mod)
-			}
-			return mod, s.part, true
+			return strings.TrimSuffix(k, s.s), s.part, kohya, true
 		}
 	}
-	return "", "", false
+	return "", "", false, false
 }
 
-// kohyaToDotted undoes kohya's "." → "_" on a module name, for the names
-// the regexes above know.
+// kohyaTop maps kohya's "_" spelling of top-level module names to the
+// dotted ones.
+func kohyaTop(sets ...map[string]bool) map[string]string {
+	m := map[string]string{}
+	for _, set := range sets {
+		for n := range set {
+			m[strings.ReplaceAll(n, ".", "_")] = n
+		}
+	}
+	return m
+}
+
+var fluxBFLTop = map[string]bool{"img_in": true, "txt_in": true, "time_in.in_layer": true, "time_in.out_layer": true,
+	"vector_in.in_layer": true, "vector_in.out_layer": true, "guidance_in.in_layer": true, "guidance_in.out_layer": true,
+	"final_layer.linear": true, "final_layer.adaLN_modulation.1": true}
+
+var fluxKohyaTop = kohyaTop(fluxBFLTop, fluxTopLinears)
+
+// kohyaToDotted undoes kohya's "." → "_" on a FLUX.1 module name, for the
+// names the regexes above and the top-level tables know.
 func kohyaToDotted(m string) string {
 	if reDouble.MatchString(m) || reSingle.MatchString(m) {
 		return m // the regexes accept either separator
@@ -203,6 +354,9 @@ func kohyaToDotted(m string) string {
 			"ff_net_0_proj", "ff.net.0.proj", "ff_net_2", "ff.net.2",
 			"norm1_context_linear", "norm1_context.linear", "norm1_linear", "norm1.linear", "norm_linear", "norm.linear").Replace(rest)
 		return sm[1] + "." + sm[2] + "." + rest
+	}
+	if d, ok := fluxKohyaTop[m]; ok {
+		return d
 	}
 	return m
 }
@@ -272,7 +426,7 @@ func fluxLoRATargets(mod string) (targets []string, splits []int) {
 	case "final_layer.linear":
 		return []string{"proj_out"}, nil
 	case "final_layer.adaLN_modulation.1":
-		return []string{"norm_out.linear"}, nil
+		return []string{"norm_out.linear"}, []int{-3} // [shift, scale] → [scale, shift]
 	}
 	if strings.HasPrefix(mod, "transformer_blocks.") || strings.HasPrefix(mod, "single_transformer_blocks.") || fluxTopLinears[mod] {
 		return []string{mod}, nil
@@ -374,9 +528,14 @@ func applyFluxLoRA(ad *FluxLoRA, strength float32, lins map[string]*nn.Linear, d
 // unused reports adapter modules the model never matched (a resident
 // model: after all blocks; names from a different architecture).
 func (ad *FluxLoRA) unused(m *FluxTransformer) error {
+	return ad.missing(func(name string) bool { return ad.applied[name] }, m.Cfg.NumLayers, m.Cfg.NumSingleLayers)
+}
+
+// missing reports adapter modules have does not accept.
+func (ad *FluxLoRA) missing(have func(string) bool, nd, ns int) error {
 	var missing []string
 	for name := range ad.Modules {
-		if !ad.applied[name] {
+		if !have(name) {
 			missing = append(missing, name)
 		}
 	}
@@ -387,5 +546,5 @@ func (ad *FluxLoRA) unused(m *FluxTransformer) error {
 	if len(missing) > 4 {
 		missing = append(missing[:4], fmt.Sprintf("… %d more", len(missing)-4))
 	}
-	return fmt.Errorf("lora: %d modules not in the model (%d double, %d single blocks): %s", len(missing), m.Cfg.NumLayers, m.Cfg.NumSingleLayers, strings.Join(missing, ", "))
+	return fmt.Errorf("lora: %d modules not in the model (%d double, %d single blocks): %s", len(missing), nd, ns, strings.Join(missing, ", "))
 }
