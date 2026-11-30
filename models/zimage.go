@@ -84,6 +84,12 @@ func (c ZImageConfig) patch() int   { return c.PatchSizes[0] }
 
 // NewZImageTransformer allocates an uninitialised F32 model.
 func NewZImageTransformer(cfg ZImageConfig, dev device.Device) (*ZImageTransformer, error) {
+	return newZImageTransformer(cfg, dev, false)
+}
+
+// newZImageTransformer builds the model; placeholder leaves every linear's
+// weight unallocated for the loader (FP8 weights kept at 8 bits).
+func newZImageTransformer(cfg ZImageConfig, dev device.Device, placeholder bool) (*ZImageTransformer, error) {
 	if len(cfg.PatchSizes) != 1 || len(cfg.FPatchSizes) != 1 || cfg.FPatchSizes[0] != 1 {
 		return nil, fmt.Errorf("z-image: patch sizes %v / %v not supported (one spatial size, frame patch 1)", cfg.PatchSizes, cfg.FPatchSizes)
 	}
@@ -102,7 +108,11 @@ func NewZImageTransformer(cfg ZImageConfig, dev device.Device) (*ZImageTransform
 			return nil
 		}
 		var l *nn.Linear
-		l, err = nn.NewLinearUninit(in, out, bias, dtype.F32, dev)
+		if placeholder {
+			l, err = nn.NewLinearPlaceholder(in, out, bias, dev)
+		} else {
+			l, err = nn.NewLinearUninit(in, out, bias, dtype.F32, dev)
+		}
 		return l
 	}
 	rms := func(n int, eps float64) *nn.RMSNorm {
@@ -497,6 +507,20 @@ func zImageTimestep(t float32, dev device.Device) (*tensor.Tensor, error) {
 // LoadZImageTransformer loads a diffusers ZImageTransformer2DModel from a
 // directory with config.json and its safetensors, at F32 on dev.
 func LoadZImageTransformer(dir string, dev device.Device) (*ZImageTransformer, error) {
+	return LoadZImageTransformerOpts(dir, dev, ZImageTransformerLoadOptions{})
+}
+
+// ZImageTransformerLoadOptions adjust LoadZImageTransformerOpts.
+type ZImageTransformerLoadOptions struct {
+	// KeepFP8 keeps an FP8 checkpoint's F8E4M3 weights (with their
+	// per-tensor weight_scale) at 8 bits, widened inside each matmul, as
+	// FluxTransformerLoadOptions.KeepFP8. Otherwise they are dequantized at
+	// load to the storage dtype.
+	KeepFP8 bool
+}
+
+// LoadZImageTransformerOpts is LoadZImageTransformer with options.
+func LoadZImageTransformerOpts(dir string, dev device.Device, o ZImageTransformerLoadOptions) (*ZImageTransformer, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return nil, err
@@ -510,7 +534,13 @@ func LoadZImageTransformer(dir string, dev device.Device) (*ZImageTransformer, e
 	if err != nil {
 		return nil, err
 	}
-	m, err := NewZImageTransformer(cfg, dev)
+	keep := o.KeepFP8 && checkpointIsFP8(hf)
+	if !keep {
+		if err := dequantFP8Scales(hf); err != nil {
+			return nil, fmt.Errorf("LoadZImageTransformer: %w", err)
+		}
+	}
+	m, err := newZImageTransformer(cfg, dev, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -521,6 +551,10 @@ func LoadZImageTransformer(dir string, dev device.Device) (*ZImageTransformer, e
 		}
 	}
 	lin := func(l *nn.Linear, name string) {
+		if lerr == nil && l.W == nil {
+			lerr = loadLinearKeepFP8(l, hf, name, dev)
+			return
+		}
 		cp(l.W, name+".weight")
 		if l.B != nil {
 			cp(l.B, name+".bias")

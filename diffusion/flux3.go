@@ -49,17 +49,34 @@ type Flux3LoadOptions struct {
 	// diffusers runs it; needs Storage16. The text encoder stays exact; the
 	// CPU and WebGPU paths are unchanged.
 	Mixed16 bool
+	// KeepFP8 keeps an FP8 transformer checkpoint (2-D weights F8E4M3, per-
+	// tensor weight_scale optional; scripts/verify/make_flux3_fp8_real.py)
+	// at 8 bits, widened inside each matmul (BF16 GEMMs under Mixed16 on
+	// CUDA): the 9B Klein transformer is then ~9 GB instead of 18.
+	KeepFP8 bool
+	// Components overrides a component folder ("transformer", "vae",
+	// "text_encoder"); the repo's weights for it are not downloaded.
+	Components map[string]string
+}
+
+// sub is the folder of component s (Components or the repo's).
+func (p *Flux3) sub(s string) string {
+	if d := p.opts.Components[s]; d != "" {
+		return d
+	}
+	return filepath.Join(p.dir, s)
 }
 
 // LoadFlux3 loads a FLUX 3 Image (Klein) repo or folder: transformer/,
 // vae/ and text_encoder/ in diffusers layout.
 func LoadFlux3(repo string, dev device.Device, o Flux3LoadOptions) (*Flux3, error) {
-	dir, err := Snapshot(repo)
+	dir, err := snapshotExcept(repo, o.Components)
 	if err != nil {
 		return nil, err
 	}
-	sub := func(s string) string { return filepath.Join(dir, s) }
-	raw, err := os.ReadFile(sub("transformer/config.json"))
+	p := &Flux3{Dev: dev, encDev: dev, dir: dir, opts: o}
+	sub := p.sub
+	raw, err := os.ReadFile(filepath.Join(sub("transformer"), "config.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -77,13 +94,13 @@ func LoadFlux3(repo string, dev device.Device, o Flux3LoadOptions) (*Flux3, erro
 	if !tc.FlowMap {
 		return nil, fmt.Errorf("flux3: %s is not a flow-map (distilled) checkpoint; only FLUX 3 Image Klein is supported", repo)
 	}
-	p := &Flux3{Dev: dev, encDev: dev, dir: dir, opts: o, inC: tc.InCh}
+	p.inC = tc.InCh
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
 	}
 	tj := o.TokenizerJSON
 	if tj == "" {
-		tj = sub("text_encoder/tokenizer.json")
+		tj = filepath.Join(sub("text_encoder"), "tokenizer.json")
 	}
 	if p.Tok, err = tokenizer.Load(tj); err != nil {
 		return nil, fmt.Errorf("flux3 tokenizer: %w", err)
@@ -94,7 +111,7 @@ func LoadFlux3(repo string, dev device.Device, o Flux3LoadOptions) (*Flux3, erro
 	if p.VAE.BNMean == nil {
 		return nil, fmt.Errorf("flux3 vae: no batch-norm statistics (not an AutoencoderKLFlux2)")
 	}
-	if raw, err = os.ReadFile(sub("vae/config.json")); err != nil {
+	if raw, err = os.ReadFile(filepath.Join(sub("vae"), "config.json")); err != nil {
 		return nil, err
 	}
 	var vc struct {
@@ -124,7 +141,7 @@ func (p *Flux3) load16(f func() error) error {
 
 func (p *Flux3) loadEncoder() error {
 	return p.load16(func() (err error) {
-		if p.TextEncoder, err = models.LoadCausalLMFromHF(filepath.Join(p.dir, "text_encoder"), p.encDev, dtype.F32); err != nil {
+		if p.TextEncoder, err = models.LoadCausalLMFromHF(p.sub("text_encoder"), p.encDev, dtype.F32); err != nil {
 			return fmt.Errorf("flux3 text_encoder: %w", err)
 		}
 		return nil
@@ -137,7 +154,8 @@ func (p *Flux3) loadTransformer() error {
 		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
 	}
 	return load(func() (err error) {
-		if p.Transformer, err = models.LoadFlux3Transformer(filepath.Join(p.dir, "transformer"), p.Dev); err != nil {
+		if p.Transformer, err = models.LoadFlux3TransformerOpts(p.sub("transformer"), p.Dev,
+			models.Flux3TransformerLoadOptions{KeepFP8: p.opts.KeepFP8}); err != nil {
 			return fmt.Errorf("flux3 transformer: %w", err)
 		}
 		return nil

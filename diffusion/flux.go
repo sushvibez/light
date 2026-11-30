@@ -149,7 +149,7 @@ func (p *Flux) loadTransformer() error {
 
 // LoadFluxOpts is LoadFlux with options.
 func LoadFluxOpts(repo string, dev device.Device, o FluxLoadOptions) (*Flux, error) {
-	dir, err := Snapshot(repo)
+	dir, err := snapshotExcept(repo, o.Components)
 	if err != nil {
 		return nil, err
 	}

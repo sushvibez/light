@@ -84,7 +84,7 @@ func (p *Flux2) sub(s string) string {
 
 // LoadFlux2 loads a Flux2KleinPipeline folder (or Hub repo) onto dev at F32.
 func LoadFlux2(repo string, dev device.Device, o Flux2LoadOptions) (*Flux2, error) {
-	dir, err := Snapshot(repo)
+	dir, err := snapshotExcept(repo, o.Components)
 	if err != nil {
 		return nil, err
 	}

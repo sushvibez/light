@@ -38,6 +38,7 @@ func cmdImage(args []string) error {
 	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image (default: cpu with webgpu, which shares system memory; else -device)")
 	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2 / FLUX 3 / Qwen-Image 2.1: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image does this whenever weights are 16-bit")
 	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2: keep the transformer blocks on the host and upload each per step (12B FLUX.1 on a 16 GB card)")
+	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image: load the transformer from this folder (config.json + safetensors; FLUX.1 also a single file) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
 	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / Z-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory)")
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
@@ -67,6 +68,16 @@ func cmdImage(args []string) error {
 		return err
 	}
 	s16 := !*f32 // 16-bit weight storage, widened inside matmul_w16 (CPU, WebGPU, CUDA)
+	// -transformer: a component override; FP8 checkpoints (there or in the
+	// repo) stay at 8 bits unless -f32 asked for F32 weights.
+	var comp map[string]string
+	if *transformer != "" {
+		if _, err := os.Stat(*transformer); err != nil {
+			return fmt.Errorf("-transformer: %w", err)
+		}
+		comp = map[string]string{"transformer": *transformer}
+	}
+	fp8 := !*f32
 	var mi struct {
 		Class string `json:"_class_name"`
 	}
@@ -117,12 +128,19 @@ func cmdImage(args []string) error {
 	case d.Kind() == device.KindWebGPU:
 		ed = device.CPU()
 	}
+	switch mi.Class {
+	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline":
+	default:
+		if comp != nil {
+			return fmt.Errorf("-transformer: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image only)", mi.Class)
+		}
+	}
 	t0 := time.Now()
 	var img diffusion.Image
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline":
 		p, err := diffusion.LoadFlux2(repo, d, diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep,
-			Mixed16: *mixed && s16, StreamBlocks: *stream})
+			Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp})
 		if err != nil {
 			return err
 		}
@@ -155,7 +173,8 @@ func cmdImage(args []string) error {
 		if err != nil {
 			return err
 		}
-		p, err := diffusion.LoadZImage(repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep})
+		p, err := diffusion.LoadZImage(repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep,
+			KeepFP8: fp8, Components: comp})
 		if err != nil {
 			return err
 		}
@@ -193,7 +212,7 @@ func cmdImage(args []string) error {
 		// 16-bit weights (24 GB for the 12B DiT, 9.5 for T5-XXL), the
 		// encoders and the transformer loaded in turn: FLUX.1 fits a 40 GB card.
 		p, err := diffusion.LoadFluxOpts(repo, d, diffusion.FluxLoadOptions{Storage16: s16, EncoderDevice: ed,
-			Sequential: !*keep, Mixed16: *mixed && s16, StreamBlocks: *stream})
+			Sequential: !*keep, Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp})
 		if err != nil {
 			return err
 		}
@@ -228,7 +247,8 @@ func cmdImage(args []string) error {
 			}
 			imgs = append(imgs, im)
 		}
-		p, err := diffusion.LoadFlux3(repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep, Mixed16: *mixed && s16})
+		p, err := diffusion.LoadFlux3(repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep, Mixed16: *mixed && s16,
+			KeepFP8: fp8, Components: comp})
 		if err != nil {
 			return err
 		}
