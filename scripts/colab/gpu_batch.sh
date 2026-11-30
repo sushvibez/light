@@ -17,8 +17,9 @@
 # (end-to-end speech-to-speech through the engine's OpenAI handler, same
 # checkpoints; not in the default set), trellis (TRELLIS image to Gaussians / mesh against
 # TRELLIS's own code), idol (three demo objects) and idolcheck (Idol's
-# real weights against idol-sdk; after idol). NO_UPDATE=1 runs the
-# checkout in $WORK as is.
+# real weights against idol-sdk; after idol), triposplat (VAST-AI/TripoSplat on
+# its four examples) and tsplatcheck (its real weights against upstream).
+# NO_UPDATE=1 runs the checkout in $WORK as is.
 # Everything fits an L4 (24 GB); an A100 is not needed, except flux2dev
 # (FLUX.2-dev: the 32B transformer and the Mistral-3 24B encoder, 112 GB of
 # BF16 weights): an H100 (80 GB), ~100 GB of downloads, HF_TOKEN (gated).
@@ -418,6 +419,40 @@ PY
 		else
 			SUMMARY+=("flux-3-image-klein          SKIP  (no HF_TOKEN for the gated repo)")
 		fi
+		;;
+	triposplat)
+		# VAST-AI/TripoSplat (~3.8 GB) on its four example inputs (RGBA webp,
+		# converted to PNG), 20 steps, 262,144 Gaussians: PLY + .splat +
+		# turntable views in $LOGS/triposplat/.
+		[ -x "$WORK/light-bin" ] || go build -o "$WORK/light-bin" ./cmd/light || { SUMMARY+=("$g FAIL build"); continue; }
+		[ -d /content/TripoSplat ] || git clone -q --depth 1 https://github.com/VAST-AI-Research/TripoSplat /content/TripoSplat
+		fetch VAST-AI/TripoSplat
+		mkdir -p "$LOGS/triposplat"
+		W=$(ls -d "$HF_HUB"/models--VAST-AI--TripoSplat/snapshots/*/ | head -1)
+		for f in /content/TripoSplat/static/example_inputs/*.webp; do
+			ex=$(basename "$f" .webp)
+			python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$f" "$LOGS/triposplat/$ex.png"
+			say "triposplat $ex"
+			t0=$SECONDS
+			"$WORK/light-bin" triposplat -device gpu -repo "$W" -splat -o "$LOGS/triposplat/$ex.ply" "$LOGS/triposplat/$ex.png" 2>&1 |
+				tr '\r' '\n' | grep -v '^step' | tee "$LOGS/triposplat-$ex.log"
+			SUMMARY+=("triposplat $ex: $(grep -oE '(loaded TripoSplat|generated [0-9]+ Gaussians) in [0-9.]+ s' "$LOGS/triposplat-$ex.log" | paste -sd ' ')  wall $((SECONDS - t0))s")
+		done
+		;;
+	tsplatcheck)
+		# TripoSplat on the real weights against upstream:
+		# scripts/colab/triposplat_check.py records upstream's networks as
+		# shipped and in F32 for the stone-house example (torch keeps the
+		# original LD_LIBRARY_PATH), then the models / diffusion
+		# TestTripoSplat*RealMatchesUpstream compare Light's CUDA path.
+		[ -d /content/TripoSplat ] || git clone -q --depth 1 https://github.com/VAST-AI-Research/TripoSplat /content/TripoSplat
+		fetch VAST-AI/TripoSplat
+		W=$(ls -d "$HF_HUB"/models--VAST-AI--TripoSplat/snapshots/*/ | head -1)
+		python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' \
+			/content/TripoSplat/static/example_inputs/building_stone_house.webp /content/tsplat_house.png
+		LD_LIBRARY_PATH=$ORIG_LD_LIBRARY_PATH python3 scripts/colab/triposplat_check.py /content/TripoSplat "$W" /content/tsplat_house.png /content/tsplat_ref 2>&1 |
+			tee "$LOGS/$STAMP-tsplat-ref.log" | tail -16
+		LIGHT_TSPLAT_REF=/content/tsplat_ref LIGHT_TSPLAT_DIR=$W run tsplatcheck './models ./diffusion' 'TestTripoSplat.*RealMatchesUpstream' -p 1
 		;;
 	*) echo "unknown group $g" ;;
 	esac

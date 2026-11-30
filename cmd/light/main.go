@@ -44,6 +44,7 @@ func init() {
 		{"image", "<org/repo> <prompt>", "generate or edit an image (FLUX.2 klein, Z-Image, FLUX.1) into a PNG", cmdImage},
 		{"video", "<org/repo> <prompt>", "text-to-video (Wan2.1 T2V) into an .mp4 / .avi / .gif", cmdVideo},
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol},
+		{"triposplat", "<image>", "one image of an object to a 3D Gaussian splat .ply / .splat (VAST-AI/TripoSplat)", cmdTripoSplat},
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis},
 		{"energraft", "<prompt>", "continue a prompt with Energraft-EBT, an energy-based LM (gradient-refined next tokens)", cmdEnergraft},
 		{"classify", "-labels a,b <model> <image>", "zero-shot image classification (CLIP, SigLIP)", cmdClassify},
