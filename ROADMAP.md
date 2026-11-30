@@ -179,6 +179,18 @@ Light already has. Sizes are BF16 safetensors.
     architecture from the config and the safetensors header, and a
     reference may have to come from that runtime.
 20. **Jeveration** (single-pass text-to-image): done 2026-11-29 (released weights match upstream on CPU; `light jeveration`). Next: profile the CPU decision pass (~4x torch), a CUDA run, image-to-image / dense prediction.
+21. **Next, in order (2026-11-30)**:
+    1. Image editing across the image pipelines: img2img for the rest
+       (SDXL, Qwen-Image 2.1, FLUX.2-dev), inpainting (SD 1.5 / SDXL
+       inpaint, FLUX.1 Fill), ControlNet (SD 1.5 / SDXL, FLUX.1), IP-Adapter.
+    2. Vision basics: CLIP / SigLIP vision towers (zero-shot image
+       classification), Depth-Anything-V2, SAM (prerequisites for
+       LocateAnything and WeVisOne).
+    3. TripoSplat (VAST, MIT; image -> 3D Gaussians, reuses `splat/`), then
+       AniGen (rigged 3D assets; its BVH part is non-commercial) and Pixal3D
+       (SIGGRAPH 2026).
+    4. Kokoro-82M TTS (first speech output).
+    5. SD3.5, LTX-2 (Colab).
 
 ## 4. Backends
 
