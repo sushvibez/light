@@ -43,6 +43,7 @@ type Flux2 struct {
 	inC      int           // the transformer's in_channels
 	dir      string
 	opts     Flux2LoadOptions
+	loras    []*models.FluxLoRA // parsed once, applied per transformer load
 }
 
 // Flux2LoadOptions adjust LoadFlux2.
@@ -72,6 +73,11 @@ type Flux2LoadOptions struct {
 	// Components overrides a component folder by its model_index name
 	// ("transformer", "vae", "text_encoder", "tokenizer", "scheduler").
 	Components map[string]string
+	// Loras are adapters applied to the transformer, in order
+	// (models.LoadFlux2LoRA: diffusers / PEFT, ai-toolkit / ComfyUI and
+	// kohya files). They run as a side path next to each adapted linear,
+	// whatever its storage (F32, BF16, Mixed16, FP8, streamed).
+	Loras []FluxLoRA
 }
 
 // sub is the folder of component s (Components or the repo's).
@@ -176,7 +182,22 @@ func (p *Flux2) loadTransformer() (err error) {
 	if err = load(func() (err error) {
 		p.Transformer, err = models.LoadFlux2TransformerOpts(p.sub("transformer"), p.Dev,
 			models.Flux2TransformerLoadOptions{Stream: p.opts.StreamBlocks, Slots: p.opts.StreamSlots, KeepFP8: p.opts.KeepFP8})
-		return
+		if err != nil {
+			return err
+		}
+		for i, l := range p.opts.Loras {
+			if len(p.loras) <= i {
+				ad, err := models.LoadFlux2LoRA(l.Path)
+				if err != nil {
+					return fmt.Errorf("lora %s: %w", filepath.Base(l.Path), err)
+				}
+				p.loras = append(p.loras, ad)
+			}
+			if err := p.Transformer.ApplyLoRA(p.loras[i], l.Scale); err != nil {
+				return fmt.Errorf("lora %s: %w", filepath.Base(l.Path), err)
+			}
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("flux2 transformer: %w", err)
 	}

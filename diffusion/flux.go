@@ -135,7 +135,7 @@ func (p *Flux) loadTransformer() error {
 			if len(p.loras) <= i {
 				ad, err := models.LoadFluxLoRA(l.Path)
 				if err != nil {
-					return err
+					return fmt.Errorf("flux lora %s: %w", filepath.Base(l.Path), err)
 				}
 				p.loras = append(p.loras, ad)
 			}

@@ -62,6 +62,7 @@ type flux2Stream struct {
 	mode   fluxWeightMode
 	double *nn.ExpertCache[*flux2DoubleBlock]
 	single *nn.ExpertCache[*flux2SingleBlock]
+	loras  []fluxLoRAUse // applied to each block as it is built
 }
 
 // Flux2TransformerLoadOptions adjust LoadFlux2TransformerOpts (see
@@ -666,6 +667,9 @@ func (m *Flux2Transformer) streamBlocks(hf map[string]*tensor.Tensor, dev device
 		if err := build(func(lin func(*nn.Linear, string), cp2 func(*nn.RMSNorm, string)) { loadFlux2Double(b, i, lin, cp2) }); err != nil {
 			return nil, fmt.Errorf("flux2: double block %d: %w", i, err)
 		}
+		if err := s.applyLoRAs(b.linears(i)); err != nil {
+			return nil, err
+		}
 		return b, nil
 	})
 	if err != nil {
@@ -680,6 +684,9 @@ func (m *Flux2Transformer) streamBlocks(hf map[string]*tensor.Tensor, dev device
 		}
 		if err := build(func(lin func(*nn.Linear, string), cp2 func(*nn.RMSNorm, string)) { loadFlux2Single(b, i, lin, cp2) }); err != nil {
 			return nil, fmt.Errorf("flux2: single block %d: %w", i, err)
+		}
+		if err := s.applyLoRAs(b.linears(i)); err != nil {
+			return nil, err
 		}
 		return b, nil
 	})

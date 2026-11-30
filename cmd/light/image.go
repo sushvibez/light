@@ -47,7 +47,8 @@ func cmdImage(args []string) error {
 	fs.Var(&controls, "control", "SD 1.5 / SDXL / FLUX.1 ControlNet: conditioning image (an edge / depth / pose map, preprocessed); repeatable, one per -controlnet")
 	fs.Var(&controlNets, "controlnet", "SD 1.5 / SDXL: ControlNetModel repo (e.g. lllyasviel/sd-controlnet-canny); FLUX.1: FluxControlNetModel (InstantX/FLUX.1-dev-Controlnet-Canny); repeatable")
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
-	var refs stringList
+	var refs, loraSpecs stringList
+	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed)")
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> <prompt>\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
@@ -128,6 +129,17 @@ func cmdImage(args []string) error {
 	case d.Kind() == device.KindWebGPU:
 		ed = device.CPU()
 	}
+	loras, err := parseLoRAs(loraSpecs)
+	if err != nil {
+		return err
+	}
+	switch mi.Class {
+	case "Flux2KleinPipeline", "Flux2Pipeline", "FluxPipeline", "FluxFillPipeline":
+	default:
+		if len(loras) > 0 {
+			return fmt.Errorf("-lora: not supported for %s yet (FLUX.1 and FLUX.2 only: FLUX 3 / Z-Image LoRAs use other module layouts)", mi.Class)
+		}
+	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline":
 	default:
@@ -140,7 +152,7 @@ func cmdImage(args []string) error {
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline":
 		p, err := diffusion.LoadFlux2(repo, d, diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep,
-			Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp})
+			Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
 		if err != nil {
 			return err
 		}
@@ -212,7 +224,7 @@ func cmdImage(args []string) error {
 		// 16-bit weights (24 GB for the 12B DiT, 9.5 for T5-XXL), the
 		// encoders and the transformer loaded in turn: FLUX.1 fits a 40 GB card.
 		p, err := diffusion.LoadFluxOpts(repo, d, diffusion.FluxLoadOptions{Storage16: s16, EncoderDevice: ed,
-			Sequential: !*keep, Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp})
+			Sequential: !*keep, Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
 		if err != nil {
 			return err
 		}
