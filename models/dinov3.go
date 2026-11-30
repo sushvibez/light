@@ -66,6 +66,13 @@ func LoadDINOv3(dir string, dev device.Device) (*DINOv3, error) {
 		return nil, fmt.Errorf("dinov3 config: %w", err)
 	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.safetensors"))
+	return LoadDINOv3Files(paths, cfg, dev)
+}
+
+// LoadDINOv3Files loads DINOv3ViTModel weights (transformers' names) from
+// safetensors files with the given config, for checkpoints shipped without
+// a config.json (TripoSplat's clip_vision/dino_v3_vit_h.safetensors).
+func LoadDINOv3Files(paths []string, cfg DINOv3Config, dev device.Device) (*DINOv3, error) {
 	hf, _, err := safetensors.LoadFiles(paths, device.CPU())
 	if err != nil {
 		return nil, err

@@ -22,7 +22,10 @@ var PLYProperties = []string{"x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1"
 // rotations as utils3d's matrix_to_quaternion(T · quaternion_to_matrix(q)).
 // An opacity that rounds to 0 or 1 in F32 (an infinite logit in TRELLIS)
 // is clamped to ±16.64 (the logit of 1 − 2⁻²⁴) so the file stays finite.
-func PLYRows(g *Gaussians) []float32 {
+func PLYRows(g *Gaussians) []float32 { return plyRows(g, plyRotation) }
+
+// plyRows is PLYRows with rot turning a z-up rotation into the y-up frame.
+func plyRows(g *Gaussians, rot func([4]float64) [4]float64) []float32 {
 	n := len(g.Opacity)
 	const W = 17
 	out := make([]float32, n*W)
@@ -40,7 +43,7 @@ func PLYRows(g *Gaussians) []float32 {
 		for k := range 3 {
 			r[10+k] = float32(math.Log(float64(g.Scaling[3*i+k])))
 		}
-		q := plyRotation([4]float64{float64(g.Rotation[4*i]), float64(g.Rotation[4*i+1]), float64(g.Rotation[4*i+2]), float64(g.Rotation[4*i+3])})
+		q := rot([4]float64{float64(g.Rotation[4*i]), float64(g.Rotation[4*i+1]), float64(g.Rotation[4*i+2]), float64(g.Rotation[4*i+3])})
 		for k := range 4 {
 			r[13+k] = float32(q[k])
 		}
@@ -118,14 +121,16 @@ func plyRotation(q [4]float64) [4]float64 {
 
 // WritePLY writes g as a binary little-endian 3DGS PLY with TRELLIS's
 // Gaussian.save_ply conventions (PLYRows).
-func WritePLY(path string, g *Gaussians) error {
-	rows := PLYRows(g)
+func WritePLY(path string, g *Gaussians) error { return writePLYRows(path, len(g.Opacity), PLYRows(g)) }
+
+// writePLYRows writes n vertex rows of PLYProperties.
+func writePLYRows(path string, n int, rows []float32) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	w := bufio.NewWriter(f)
-	fmt.Fprintf(w, "ply\nformat binary_little_endian 1.0\nelement vertex %d\n", len(g.Opacity))
+	fmt.Fprintf(w, "ply\nformat binary_little_endian 1.0\nelement vertex %d\n", n)
 	for _, n := range PLYProperties {
 		fmt.Fprintf(w, "property float %s\n", n)
 	}

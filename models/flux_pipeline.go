@@ -10,6 +10,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/ops"
+	"light/safetensors"
 	"light/tensor"
 )
 
@@ -68,32 +69,67 @@ func LoadFluxVAE(dir string, dev device.Device) (*FluxVAE, error) {
 			return nil, fmt.Errorf("LoadFluxVAE: %w", err)
 		}
 	}
-	if mean, ok := w["bn.running_mean"]; ok {
-		vr, ok := w["bn.running_var"]
-		if !ok {
-			return nil, fmt.Errorf("LoadFluxVAE: bn.running_mean without bn.running_var")
-		}
-		f32 := func(t *tensor.Tensor) ([]float32, error) {
-			c, err := ops.Cast(t, dtype.F32)
-			if err != nil {
-				return nil, err
-			}
-			if c, err = c.To(device.CPU()); err != nil {
-				return nil, err
-			}
-			return append([]float32(nil), tensor.MustSlice[float32](c)...), nil
-		}
-		if v.BNMean, err = f32(mean); err != nil {
-			return nil, err
-		}
-		vs, err := f32(vr)
+	if err := v.loadBN(w, c.BatchNormEps); err != nil {
+		return nil, fmt.Errorf("LoadFluxVAE: %w", err)
+	}
+	return v, nil
+}
+
+// loadBN reads FLUX.2's latent BatchNorm statistics (bn.running_mean /
+// running_var) when w has them.
+func (v *FluxVAE) loadBN(w map[string]*tensor.Tensor, eps float64) error {
+	mean, ok := w["bn.running_mean"]
+	if !ok {
+		return nil
+	}
+	vr, ok := w["bn.running_var"]
+	if !ok {
+		return fmt.Errorf("bn.running_mean without bn.running_var")
+	}
+	f32 := func(t *tensor.Tensor) ([]float32, error) {
+		c, err := ops.Cast(t, dtype.F32)
 		if err != nil {
 			return nil, err
 		}
-		v.BNStd = make([]float32, len(vs))
-		for i, x := range vs {
-			v.BNStd[i] = float32(math.Sqrt(float64(x + float32(c.BatchNormEps))))
+		if c, err = c.To(device.CPU()); err != nil {
+			return nil, err
 		}
+		return append([]float32(nil), tensor.MustSlice[float32](c)...), nil
+	}
+	var err error
+	if v.BNMean, err = f32(mean); err != nil {
+		return err
+	}
+	vs, err := f32(vr)
+	if err != nil {
+		return err
+	}
+	v.BNStd = make([]float32, len(vs))
+	for i, x := range vs {
+		v.BNStd[i] = float32(math.Sqrt(float64(x + float32(eps))))
+	}
+	return nil
+}
+
+// Flux2VAEConfig is the FLUX.2 autoencoder's geometry (AutoencoderKLFlux2:
+// 32 latent channels, blocks 128 / 256 / 512 / 512, two resnets each).
+var Flux2VAEConfig = VAEDecoderConfig{LatentChannels: 32, BlockOut: []int{128, 256, 512, 512}, LayersPerBlock: 2, PostQuantConv: true}
+
+// LoadFluxVAEEncoderFile loads only the encoder (with quant_conv) and the
+// latent BatchNorm statistics of an AutoencoderKL from one safetensors file
+// in diffusers' names (TripoSplat's vae/flux2-vae.safetensors), at F32;
+// the decoder half is skipped.
+func LoadFluxVAEEncoderFile(path string, cfg VAEDecoderConfig, bnEps float64, dev device.Device) (*FluxVAE, error) {
+	w, _, err := safetensors.LoadFiles([]string{path}, device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	v := &FluxVAE{ScalingFactor: 1}
+	if v.Encoder, err = loadVAEEncoder(w, cfg, true, dtype.F32, dev); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := v.loadBN(w, bnEps); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return v, nil
 }
