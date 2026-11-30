@@ -147,7 +147,9 @@ Light already has. Sizes are BF16 safetensors.
    CUDA Conv3d on cuDNN since, real VAE checked on the L4), ~~flow
    UniPC~~ (done), ~~a video writer~~ (done: AVI / GIF, MP4 via ffmpeg), ~~Qwen3-VL deepstack~~ (done, tiny-verified).
    Wan2.1 T2V DiT + pipeline: done, real 1.3B matches diffusers on the L4; step speed
-   (F32 7.4 s vs 7.5, BF16 1.5 s vs 1.85) and `light video` done; next Wan2.2-TI2V-5B.
+   (F32 7.4 s vs 7.5, BF16 1.5 s vs 1.85) and `light video` done. Wan2.2-TI2V-5B
+   (per-frame timesteps, first-frame I2V, `light video -image`): tiny parity done;
+   real 5B check on the L4 (`scripts/colab/wan22_check.py`). Next: two-stage Wan2.2 A14B.
    Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
    audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
    video DiT (66 GB BF16; Comfy-Org repacks 16–21 GB), Qwen3-VL-32B
