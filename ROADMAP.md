@@ -191,9 +191,11 @@ Light already has. Sizes are BF16 safetensors.
        Depth-Anything-V2, SAM; real weights = transformers on Colab CPU;
        `light classify / depth / segment`). Left: SAM mask prompts, a CUDA
        run, SigLIP 2 / NaFlex.
-    3. TripoSplat (VAST, MIT; image -> 3D Gaussians, reuses `splat/`), then
-       AniGen (rigged 3D assets; its BVH part is non-commercial) and Pixal3D
-       (SIGGRAPH 2026).
+    3. TripoSplat: done 2026-11-30 (Idol's networks on VAST-AI/TripoSplat's
+       files; real weights = upstream on the L4, 26 s per object;
+       `light triposplat`). Left: a CPU / WebGPU timing on real weights.
+       Next: AniGen (rigged 3D assets; its BVH part is non-commercial) and
+       Pixal3D (SIGGRAPH 2026).
     4. Kokoro-82M TTS (first speech output).
     5. SD3.5, LTX-2 (Colab).
 

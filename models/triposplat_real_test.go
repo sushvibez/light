@@ -128,16 +128,30 @@ func TestTripoSplatRealMatchesUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("octree descent: 8 levels in %.1f s", time.Since(t0).Seconds())
-	want := host(ref["anchors_half"])
-	same := 0
-	for i := 0; i < len(want); i += 3 {
-		if anchors[i] == want[i] && anchors[i+1] == want[i+1] && anchors[i+2] == want[i+2] {
-			same++
+	// One count moved between sibling cells shifts every later anchor, so
+	// the leaf cells are compared as multisets (rand 0.5 puts each anchor at
+	// its cell's centre); cells near a split boundary move with rounding,
+	// so Light must agree with upstream F32 about as well as upstream's own
+	// FP16 run does.
+	overlap := func(a, b []float32) int {
+		cells := map[[3]float32]int{}
+		for i := 0; i < len(b); i += 3 {
+			cells[[3]float32{b[i], b[i+1], b[i+2]}]++
 		}
+		same := 0
+		for i := 0; i < len(a); i += 3 {
+			if k := [3]float32{a[i], a[i+1], a[i+2]}; cells[k] > 0 {
+				cells[k]--
+				same++
+			}
+		}
+		return same
 	}
-	t.Logf("anchors (rand 0.5): %d / %d identical", same, len(want)/3)
-	if same < len(want)/3*99/100 {
-		t.Errorf("anchors: only %d / %d identical", same, len(want)/3)
+	a32, a16 := host(ref["anchors_half_f32"]), host(ref["anchors_half_f16"])
+	same, upSame := overlap(anchors, a32), overlap(a16, a32)
+	t.Logf("anchors (rand 0.5): %d / 8192 in the same leaf cells as upstream F32 (upstream FP16: %d)", same, upSame)
+	if float64(same) < float64(upSame)-0.005*8192 {
+		t.Errorf("anchors: %d / 8192 in the same cells, upstream FP16 %d", same, upSame)
 	}
 
 	gs, err := m.Gaussian.Forward(up("anchors"), lat)
@@ -154,12 +168,49 @@ func TestTripoSplatRealMatchesUpstream(t *testing.T) {
 	if len(rows) != len(wr) {
 		t.Fatalf("PLY rows: %d values, want %d", len(rows), len(wr))
 	}
-	var md float64
-	for i := range rows {
-		md = math.Max(md, math.Abs(float64(rows[i]-wr[i]))/math.Max(1, math.Abs(float64(wr[i]))))
+	// Per column group: positions, colours and log scales as stored;
+	// opacities through the sigmoid (upstream writes an infinite logit where
+	// sigmoid rounds to 1 in F32 and a saturated logit is rounding noise;
+	// Light clamps to ±16.64); quaternions up to sign. Near a 180° rotation
+	// (|w| < 0.02 on either side) _matrix_to_quat divides by 4w, so there its
+	// output (sign included) is rounding noise: those rows are counted, not
+	// compared.
+	sig := func(x float32) float64 { return 1 / (1 + math.Exp(-float64(x))) }
+	groups := []struct {
+		name   string
+		lo, hi int
+	}{{"xyz", 0, 3}, {"f_dc", 6, 9}, {"opacity", 9, 10}, {"log scale", 10, 13}, {"rotation", 13, 17}}
+	flips, nearPi := 0, 0
+	for _, gr := range groups {
+		var md float64
+		for r := 0; r < len(rows); r += 17 {
+			if gr.name == "rotation" && math.Min(math.Abs(float64(wr[r+13])), math.Abs(float64(rows[r+13]))) < 0.02 {
+				nearPi++
+				continue
+			}
+			var dp, dm float64
+			for k := gr.lo; k < gr.hi; k++ {
+				a, b := rows[r+k], wr[r+k]
+				if gr.name == "opacity" {
+					dp = math.Max(dp, math.Abs(sig(a)-sig(b)))
+					continue
+				}
+				dp = math.Max(dp, math.Abs(float64(a-b)))
+				dm = math.Max(dm, math.Abs(float64(a+b)))
+			}
+			if gr.name == "rotation" && dm < dp {
+				flips++
+				dp = dm
+			}
+			md = math.Max(md, dp)
+		}
+		t.Logf("PLY %s from upstream's F32 decoder outputs: max diff %.3g", gr.name, md)
+		if md > 1e-4 {
+			t.Errorf("PLY %s differs by %.3g", gr.name, md)
+		}
 	}
-	t.Logf("PLY rows from upstream's F32 decoder outputs: max rel diff %.3g", md)
-	if md > 1e-4 {
-		t.Errorf("PLY rows differ by %.3g", md)
+	t.Logf("PLY: %d quaternions of opposite sign, %d near 180° (|w| < 0.02) skipped", flips, nearPi)
+	if nearPi > len(rows)/17/50 {
+		t.Errorf("PLY: %d quaternions with |w| < 0.02", nearPi)
 	}
 }

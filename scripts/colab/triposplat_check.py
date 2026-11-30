@@ -18,7 +18,7 @@ inputs and saves them with the outputs to <out_dir>/ref.safetensors:
   fwd_*                one flow-model forward at t = 700 (F32 tokens)
   sample_*             20 Euler steps, guidance 3, shift 3 (F32 tokens)
   cells, octree_*      octree logits for seeded cells at resolution 64
-  anchors_half         OctreeProbabilityFixedlenDecoder.sample's 8192
+  anchors_half_*       OctreeProbabilityFixedlenDecoder.sample's 8192
                        anchors from sample_latent_f32 with torch.rand /
                        rand_like fixed at 0.5 (deterministic)
   anchors, gs_*        the Gaussian decoder's outputs for seeded anchors
@@ -130,13 +130,13 @@ for tag, dt in [("f16", torch.float16), ("f32", torch.float32)]:
             ply = gg.to_ply_bytes()
             body = ply[ply.index(b"end_header\n") + len(b"end_header\n"):]
             out["ply_rows"] = torch.from_numpy(np.frombuffer(body, dtype="<f4").copy()).view(-1, 17)
-            real_rand, real_rand_like = torch.rand, torch.rand_like
-            torch.rand = lambda *s, **k: torch.full(s if s and not isinstance(s[0], (tuple, list)) else s[0], 0.5,
-                                                    device=k.get("device"))
-            torch.rand_like = lambda x, **k: torch.full_like(x, 0.5, dtype=k.get("dtype", x.dtype))
-            out["anchors_half"] = M.OctreeProbabilityFixedlenDecoder.sample(
-                dec.octree, lat32, num_points=8192, level=8)["points"].float().cpu()
-            torch.rand, torch.rand_like = real_rand, real_rand_like
+        real_rand, real_rand_like = torch.rand, torch.rand_like
+        torch.rand = lambda *s, **k: torch.full(s if s and not isinstance(s[0], (tuple, list)) else s[0], 0.5,
+                                                device=k.get("device"))
+        torch.rand_like = lambda x, **k: torch.full_like(x, 0.5, dtype=k.get("dtype", x.dtype))
+        out[f"anchors_half_{tag}"] = M.OctreeProbabilityFixedlenDecoder.sample(
+            dec.octree, lat32, num_points=8192, level=8)["points"].float().cpu()
+        torch.rand, torch.rand_like = real_rand, real_rand_like
     del dec
     torch.cuda.empty_cache()
     print("decoders", tag, flush=True)
