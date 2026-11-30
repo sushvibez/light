@@ -36,7 +36,7 @@ func cmdImage(args []string) error {
 	seed := fs.Uint64("seed", 0, "noise seed")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
 	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image (default: cpu with webgpu, which shares system memory; else -device)")
-	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image does this whenever weights are 16-bit")
+	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2 / FLUX 3 / Qwen-Image 2.1: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image does this whenever weights are 16-bit")
 	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2: keep the transformer blocks on the host and upload each per step (12B FLUX.1 on a 16 GB card)")
 	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / Z-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory)")
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
@@ -228,7 +228,7 @@ func cmdImage(args []string) error {
 			}
 			imgs = append(imgs, im)
 		}
-		p, err := diffusion.LoadFlux3(repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep})
+		p, err := diffusion.LoadFlux3(repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep, Mixed16: *mixed && s16})
 		if err != nil {
 			return err
 		}
@@ -245,7 +245,7 @@ func cmdImage(args []string) error {
 		if err != nil {
 			return err
 		}
-		p, err := diffusion.LoadQwenImage21(repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep})
+		p, err := diffusion.LoadQwenImage21(repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: !*keep, Mixed16: *mixed && s16})
 		if err != nil {
 			return err
 		}
