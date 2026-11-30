@@ -36,7 +36,7 @@ func cmdImage(args []string) error {
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
 	var refs stringList
-	fs.Var(&refs, "image", "FLUX.2 klein / FLUX 3: reference image for editing (repeatable); Z-Image / FLUX.1 / SD 1.5: init image for image-to-image. The output size defaults to the (first) image's")
+	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> <prompt>\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1), StableDiffusionPipeline (SD 1.5, DDIM), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nflags:")
 		fs.PrintDefaults()
@@ -49,6 +49,8 @@ func cmdImage(args []string) error {
 		return errors.New("need a pipeline repo and a prompt")
 	}
 	repo, prompt := fs.Arg(0), fs.Arg(1)
+	strengthSet := false
+	fs.Visit(func(f *flag.Flag) { strengthSet = strengthSet || f.Name == "strength" })
 	d, err := engine.PickDevice(*dev)
 	if err != nil {
 		return err
@@ -115,6 +117,7 @@ func cmdImage(args []string) error {
 		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 		t1 := time.Now()
 		var imgs []image.Image
+		var i2i diffusion.Img2Img
 		for _, r := range refs {
 			im, err := engine.LoadImage(r)
 			if err != nil {
@@ -122,8 +125,14 @@ func cmdImage(args []string) error {
 			}
 			imgs = append(imgs, im)
 		}
+		if strengthSet { // -strength: -image is the init image (SDEdit), not a reference
+			if len(imgs) != 1 {
+				return fmt.Errorf("%s: -strength takes one -image (the init image)", repo)
+			}
+			i2i, imgs = diffusion.Img2Img{Image: imgs[0], Strength: float32(*strength)}, nil
+		}
 		res, err := p.Generate(diffusion.Flux2Options{Prompt: prompt, Width: *width, Height: *height,
-			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Images: imgs})
+			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Images: imgs, Img2Img: i2i})
 		if err != nil {
 			return err
 		}

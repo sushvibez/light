@@ -199,6 +199,11 @@ type Flux2Options struct {
 	// Latents, when set, is the initial noise (1, 4·C, H/2, W/2) before
 	// packing (to match a reference run).
 	Latents *tensor.Tensor
+	// Img2Img, when its Image is set, starts from that image (resized to
+	// Width x Height, which default to its size) noised to the schedule's
+	// strength point (SDEdit, as FluxImg2ImgPipeline); Latents is then the
+	// noise. It combines with Images.
+	Img2Img Img2Img
 	// OnStep, when set, sees the packed latents after each step and the
 	// velocity the step used (after guidance), as FluxOptions.OnStep.
 	OnStep func(step int, x, v *tensor.Tensor)
@@ -298,6 +303,9 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if o.Img2Img.Image != nil && o.Width == 0 && o.Height == 0 {
+		rw, rh = defaultSize(o.Img2Img.Image, p.vaeScale*2)
+	}
 	if o.Width == 0 {
 		o.Width = 1024
 		if rw > 0 {
@@ -362,6 +370,24 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	if lat.Dim(1) != C4 || lat.Dim(2) != h || lat.Dim(3) != w {
 		return nil, fmt.Errorf("flux2: latents %v, want (1, %d, %d, %d)", lat.Shape(), C4, h, w)
 	}
+	sigmas := p.Scheduler.SigmasMu(o.Steps, flux2EmpiricalMu(h*w, o.Steps))
+	first := 0
+	if o.Img2Img.Image != nil {
+		if p.VAE.Encoder == nil {
+			return nil, fmt.Errorf("flux2: the VAE has no encoder weights; image-to-image needs them")
+		}
+		if first = startStep(o.Steps, o.Img2Img.Strength); first >= o.Steps {
+			return nil, fmt.Errorf("flux2: strength %g leaves no steps", o.Img2Img.Strength)
+		}
+		W, H := w*2*p.vaeScale, h*2*p.vaeScale
+		z, err := p.encodeLatents(pixelsAt(o.Img2Img.Image, W, H), W, H)
+		if err != nil {
+			return nil, err
+		}
+		if lat, err = noised(z, lat, sigmas[first]); err != nil {
+			return nil, err
+		}
+	}
 	x, err := lat.Reshape(1, C4, h*w)
 	if err != nil {
 		return nil, err
@@ -379,9 +405,8 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 			imgIDs[i+1], imgIDs[i+2] = float32(r), float32(c)
 		}
 	}
-	sigmas := p.Scheduler.SigmasMu(o.Steps, flux2EmpiricalMu(h*w, o.Steps))
 	scalar := func(v float32) (*tensor.Tensor, error) { return tensor.New([]float32{v}, []int{1}, p.Dev) }
-	for i := range o.Steps {
+	for i := first; i < o.Steps; i++ {
 		endProfile := stepProfile(i, p.Dev)
 		t := sigmas[i] * float32(p.Scheduler.NumTrainTimesteps)
 		run := func(txt *tensor.Tensor) (*tensor.Tensor, error) {
@@ -512,37 +537,11 @@ func (p *Flux2) encodeReferences(imgs []image.Image) (*tensor.Tensor, []float32,
 		if i == 0 {
 			fw, fh = w, h
 		}
-		x, err := tensor.New(px, []int{1, 3, h, w}, p.Dev)
+		z, err := p.encodeLatents(px, w, h)
 		if err != nil {
 			return nil, nil, 0, 0, err
 		}
-		z, err := p.VAE.Encoder.Mode(x) // (1, C, h/s, w/s)
-		if err != nil {
-			return nil, nil, 0, 0, err
-		}
-		C, zh, zw := z.Dim(1), z.Dim(2), z.Dim(3)
-		// Patchify 2 x 2 into channels: (1, C, zh/2, 2, zw/2, 2) → (1, C, 2, 2, zh/2, zw/2).
-		if z, err = z.Reshape(1, C, zh/2, 2, zw/2, 2); err != nil {
-			return nil, nil, 0, 0, err
-		}
-		if z, err = z.Permute(0, 1, 3, 5, 2, 4); err != nil {
-			return nil, nil, 0, 0, err
-		}
-		if z, err = z.Contiguous(); err != nil {
-			return nil, nil, 0, 0, err
-		}
-		ph, pw := zh/2, zw/2
-		if z, err = z.Reshape(1, C4, ph, pw); err != nil {
-			return nil, nil, 0, 0, err
-		}
-		mean, _ := tensor.New(p.VAE.BNMean, []int{1, C4, 1, 1}, p.Dev)
-		std, _ := tensor.New(p.VAE.BNStd, []int{1, C4, 1, 1}, p.Dev)
-		if z, err = ops.Sub(z, mean); err != nil {
-			return nil, nil, 0, 0, err
-		}
-		if z, err = ops.Div(z, std); err != nil {
-			return nil, nil, 0, 0, err
-		}
+		ph, pw := z.Dim(2), z.Dim(3)
 		if z, err = z.Reshape(1, C4, ph*pw); err != nil {
 			return nil, nil, 0, 0, err
 		}
@@ -567,6 +566,41 @@ func (p *Flux2) encodeReferences(imgs []image.Image) (*tensor.Tensor, []float32,
 		}
 	}
 	return all, ids, fw, fh, nil
+}
+
+// encodeLatents VAE-encodes pixels (3, h, w) in [-1, 1] to the
+// patchified, batch-normalised latents (1, 4·C, h/(2s), w/(2s)) the
+// transformer works in (the pipeline's _encode_vae_image: the mode).
+func (p *Flux2) encodeLatents(px []float32, w, h int) (*tensor.Tensor, error) {
+	x, err := tensor.New(px, []int{1, 3, h, w}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	z, err := p.VAE.Encoder.Mode(x) // (1, C, h/s, w/s)
+	if err != nil {
+		return nil, err
+	}
+	C, zh, zw := z.Dim(1), z.Dim(2), z.Dim(3)
+	// Patchify 2 x 2 into channels: (1, C, zh/2, 2, zw/2, 2) → (1, C, 2, 2, zh/2, zw/2).
+	if z, err = z.Reshape(1, C, zh/2, 2, zw/2, 2); err != nil {
+		return nil, err
+	}
+	if z, err = z.Permute(0, 1, 3, 5, 2, 4); err != nil {
+		return nil, err
+	}
+	if z, err = z.Contiguous(); err != nil {
+		return nil, err
+	}
+	C4 := 4 * C
+	if z, err = z.Reshape(1, C4, zh/2, zw/2); err != nil {
+		return nil, err
+	}
+	mean, _ := tensor.New(p.VAE.BNMean, []int{1, C4, 1, 1}, p.Dev)
+	std, _ := tensor.New(p.VAE.BNStd, []int{1, C4, 1, 1}, p.Dev)
+	if z, err = ops.Sub(z, mean); err != nil {
+		return nil, err
+	}
+	return ops.Div(z, std)
 }
 
 // flux2ImagePixels is the pipeline's reference-image preprocessing: images
