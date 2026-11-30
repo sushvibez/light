@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -306,5 +307,96 @@ func TestFluxPipelineTinyFP8(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// FLUX.1 Fill (FluxFillPipeline) on a tiny pipeline (scripts/verify/
+// ref_flux_fill.py: 2-channel 2x VAE, so the mask is pixel-shuffled 2 x 2,
+// a guidance-embedding transformer over latents ⊕ masked-image latents ⊕
+// mask) at guidance 30: the packed conditioning and the image at strength
+// 1 and 0.6, on the CPU and WebGPU.
+func TestFluxFillTinyMatchesDiffusers(t *testing.T) {
+	raw, err := os.ReadFile("testdata/flux-fill-tiny.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type run struct {
+		Strength   float32   `json:"strength"`
+		Noise      []float32 `json:"noise"`
+		NoiseShape []int     `json:"noise_shape"`
+		Image      []float32 `json:"image"`
+	}
+	var ref struct {
+		Prompt               string
+		Width, Height, Steps int
+		MaxSeqLen            int `json:"max_seq_len"`
+		Guidance             float32
+		Full                 run       `json:"full"`
+		S06                  run       `json:"s06"`
+		FillCond             []float32 `json:"fill_cond"`
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open("testdata/flux-fill-mask.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "testdata/flux-tiny-pipe/"
+	comps := map[string]string{"text_encoder": base + "text_encoder", "text_encoder_2": base + "text_encoder_2",
+		"tokenizer": base + "tokenizer", "tokenizer_2": base + "tokenizer_2"}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	cmp := func(t *testing.T, name string, x *tensor.Tensor, want []float32) {
+		t.Helper()
+		x, err := x.To(device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tensor.MustSlice[float32](x)
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d values, want %d", name, len(got), len(want))
+		}
+		md := 0.0
+		for i := range got {
+			md = math.Max(md, math.Abs(float64(got[i]-want[i])))
+		}
+		t.Logf("%s: max diff %.3g over %d values", name, md, len(got))
+		if md > 1e-4 {
+			t.Errorf("%s differs by %.3g", name, md)
+		}
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadFluxOpts("testdata/flux-fill-tiny-pipe", dev, FluxLoadOptions{Components: comps})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := p.fillCondition(refPNG(t), mask, ref.Width, ref.Height, 2, 24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmp(t, "fill conditioning", c, ref.FillCond)
+			for _, r := range []run{ref.Full, ref.S06} {
+				noise, err := tensor.New(r.Noise, r.NoiseShape, dev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := p.Generate(FluxOptions{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: ref.Steps,
+					Guidance: ref.Guidance, MaxSeqLen: ref.MaxSeqLen, Noise: noise, Mask: mask,
+					Img2Img: Img2Img{Image: refPNG(t), Strength: r.Strength}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmp(t, fmt.Sprintf("fill image (strength %g)", r.Strength), res.Image, r.Image)
+			}
+		})
 	}
 }

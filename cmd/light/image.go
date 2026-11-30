@@ -47,7 +47,7 @@ func cmdImage(args []string) error {
 	var refs stringList
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> <prompt>\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> <prompt>\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -165,10 +165,22 @@ func cmdImage(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "generated in %.1f s\n", time.Since(t1).Seconds())
 		img = diffusion.Image{Pixels: res.Image}
-	case "FluxPipeline":
+	case "FluxPipeline", "FluxFillPipeline":
 		i2i, err := initImage()
 		if err != nil {
 			return err
+		}
+		var maskImg image.Image
+		if *mask != "" {
+			if i2i.Image == nil {
+				return errors.New("-mask needs -image (the picture to inpaint)")
+			}
+			if maskImg, err = engine.LoadImage(*mask); err != nil {
+				return err
+			}
+			if !strengthSet {
+				i2i.Strength = 1 // FluxFillPipeline's default
+			}
 		}
 		if i2i.Image != nil && *width == 0 && *height == 0 {
 			// FluxImg2ImgPipeline defaults to 1024²; the image's size is the useful default.
@@ -180,7 +192,7 @@ func cmdImage(args []string) error {
 			return err
 		}
 		res, err := p.Generate(diffusion.FluxOptions{Prompt: prompt, Width: *width, Height: *height,
-			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Img2Img: i2i})
+			Steps: *steps, Guidance: float32(*guidance), Seed: *seed, Img2Img: i2i, Mask: maskImg})
 		if err != nil {
 			return err
 		}
@@ -310,7 +322,7 @@ func cmdImage(args []string) error {
 		}
 		img = diffusion.Image{Pixels: chw}
 	default:
-		return fmt.Errorf("%s: pipeline %q not supported (Flux2KleinPipeline, Flux2Pipeline, ZImagePipeline, FluxPipeline, StableDiffusion(XL)Pipeline and their inpaint / ControlNet variants, QwenImage21Pipeline, FLUX 3 modular)", repo, mi.Class)
+		return fmt.Errorf("%s: pipeline %q not supported (Flux2KleinPipeline, Flux2Pipeline, ZImagePipeline, FluxPipeline, FluxFillPipeline, StableDiffusion(XL)Pipeline and their inpaint / ControlNet variants, QwenImage21Pipeline, FLUX 3 modular)", repo, mi.Class)
 	}
 	if err := img.SavePNG(*out); err != nil {
 		return err
