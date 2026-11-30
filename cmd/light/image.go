@@ -9,18 +9,22 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/pprof"
+	"strings"
 	"time"
 
 	"light/device"
 	"light/diffusion"
+	"light/dtype"
 	"light/engine"
 	"light/hub"
 	"light/models"
+	"light/tensor"
 )
 
-// cmdImage generates an image with a diffusers pipeline (FLUX.2 klein,
-// Z-Image, FLUX.1) and writes it as a PNG. -image is a reference image for
-// klein editing and the init image (image-to-image) for the others.
+// cmdImage generates an image with a diffusers pipeline (FLUX.2, FLUX 3,
+// Z-Image, FLUX.1, SD 1.5 / SDXL, Qwen-Image 2.1) and writes it as a PNG.
+// -image is a reference image for FLUX.2 / FLUX 3 editing and the init image
+// (image-to-image, inpainting with -mask) for the others.
 func cmdImage(args []string) error {
 	fs := flag.NewFlagSet("image", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
@@ -35,10 +39,15 @@ func cmdImage(args []string) error {
 	keep := fs.Bool("keep-loaded", false, "FLUX.2 klein / Z-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory)")
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
+	mask := fs.String("mask", "", "inpainting (SD 1.5 / SDXL, FLUX.1 Fill): mask image, white = repaint; needs -image. Strength defaults to the pipeline's (1; SDXL 0.9999)")
+	var controls, controlNets stringList
+	fs.Var(&controls, "control", "SD 1.5 / SDXL ControlNet: conditioning image (an edge / depth / pose map, preprocessed); repeatable, one per -controlnet")
+	fs.Var(&controlNets, "controlnet", "SD 1.5 / SDXL: ControlNetModel repo (e.g. lllyasviel/sd-controlnet-canny); repeatable")
+	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
 	var refs stringList
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> <prompt>\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1), StableDiffusionPipeline (SD 1.5, DDIM), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> <prompt>\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -214,19 +223,52 @@ func cmdImage(args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "generated in %.1f s\n", time.Since(t1).Seconds())
 		img = diffusion.Image{Pixels: res.Image}
-	case "StableDiffusionPipeline":
+	case "StableDiffusionPipeline", "StableDiffusionImg2ImgPipeline", "StableDiffusionInpaintPipeline",
+		"StableDiffusionXLPipeline", "StableDiffusionXLImg2ImgPipeline", "StableDiffusionXLInpaintPipeline",
+		"StableDiffusionControlNetPipeline", "StableDiffusionXLControlNetPipeline":
 		i2i, err := initImage()
 		if err != nil {
 			return err
 		}
-		// F32 weights: the CPU convolution has no 16-bit kernel.
-		sd, err := models.LoadSD15FromHF(repo, d)
-		if err != nil {
-			return err
+		xl := strings.HasPrefix(mi.Class, "StableDiffusionXL")
+		// F32 weights on the CPU: its convolution has no 16-bit kernel.
+		wdt := dtype.F32
+		if xl && !*f32 && d.Kind() != device.KindCPU {
+			wdt = dtype.BF16
+		}
+		var gen func(models.SDGenerateOpts) (*tensor.Tensor, error)
+		var o models.SDGenerateOpts
+		if xl {
+			sd, err := models.LoadSDXLFromHF(repo, wdt, d)
+			if err != nil {
+				return err
+			}
+			o = models.DefaultSDXLGenerateOpts(prompt)
+			gen = func(o models.SDGenerateOpts) (*tensor.Tensor, error) { return sd.Generate(o, d) }
+		} else {
+			sd, err := models.LoadSD15FromHFWithDType(repo, wdt, d)
+			if err != nil {
+				return err
+			}
+			o = models.DefaultSDGenerateOpts(prompt)
+			gen = func(o models.SDGenerateOpts) (*tensor.Tensor, error) { return sd.Generate(o, d) }
+		}
+		if len(controls) != len(controlNets) {
+			return fmt.Errorf("%s: %d -control images for %d -controlnet repos", repo, len(controls), len(controlNets))
+		}
+		for k, cr := range controlNets {
+			net, err := models.LoadSDControlNet(cr, wdt, d)
+			if err != nil {
+				return fmt.Errorf("controlnet %s: %w", cr, err)
+			}
+			im, err := engine.LoadImage(controls[k])
+			if err != nil {
+				return err
+			}
+			o.Controls = append(o.Controls, models.SDControl{Net: net, Image: im, Scale: float32(*controlScale)})
 		}
 		fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 		t1 := time.Now()
-		o := models.DefaultSDGenerateOpts(prompt)
 		if *width != 0 || *height != 0 || i2i.Image != nil {
 			o.Width, o.Height = *width, *height
 		}
@@ -237,7 +279,21 @@ func cmdImage(args []string) error {
 			o.GuidanceScale = float32(*guidance)
 		}
 		o.Seed, o.InitImage, o.Strength = *seed, i2i.Image, i2i.Strength
-		hwc, err := sd.Generate(o, d)
+		if *mask != "" {
+			if i2i.Image == nil {
+				return errors.New("-mask needs -image (the picture to inpaint)")
+			}
+			if o.Mask, err = engine.LoadImage(*mask); err != nil {
+				return err
+			}
+			if !strengthSet { // the inpainting pipelines' defaults
+				o.Strength = 1
+				if xl {
+					o.Strength = 0.9999
+				}
+			}
+		}
+		hwc, err := gen(o)
 		if err != nil {
 			return err
 		}
@@ -254,7 +310,7 @@ func cmdImage(args []string) error {
 		}
 		img = diffusion.Image{Pixels: chw}
 	default:
-		return fmt.Errorf("%s: pipeline %q not supported (Flux2KleinPipeline, ZImagePipeline, FluxPipeline, StableDiffusionPipeline, QwenImage21Pipeline, FLUX 3 modular)", repo, mi.Class)
+		return fmt.Errorf("%s: pipeline %q not supported (Flux2KleinPipeline, Flux2Pipeline, ZImagePipeline, FluxPipeline, StableDiffusion(XL)Pipeline and their inpaint / ControlNet variants, QwenImage21Pipeline, FLUX 3 modular)", repo, mi.Class)
 	}
 	if err := img.SavePNG(*out); err != nil {
 		return err

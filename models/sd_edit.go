@@ -1,0 +1,425 @@
+package models
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"math/rand/v2"
+	"runtime"
+	"time"
+
+	"light/device"
+	"light/dtype"
+	"light/ops"
+	"light/tensor"
+)
+
+// The Stable Diffusion family's shared denoising: text-to-image,
+// image-to-image (StableDiffusionImg2ImgPipeline), inpainting
+// (StableDiffusionInpaintPipeline: a 9-channel inpainting UNet, or a
+// 4-channel one with the known region pasted back after each step) and
+// ControlNet (StableDiffusionControlNetPipeline), for SD 1.x and SDXL.
+
+// SDControl is one ControlNet with its conditioning image (an edge map,
+// a depth map, ... — preprocessing is the caller's).
+type SDControl struct {
+	Net   *SDControlNet
+	Image image.Image // resized to the output size when it differs; RGB in [0, 1]
+	Scale float32     // controlnet_conditioning_scale; 0 means 1
+}
+
+// sdCond is what one prompt contributes to a UNet forward: the context
+// and, for SDXL, the addition embedding.
+type sdCond struct{ Ctx, AddEmb *tensor.Tensor }
+
+type sdControlIn struct {
+	net   *SDControlNet
+	image *tensor.Tensor // (1, 3, H, W) in [0, 1] at the net's dtype
+	scale float32
+}
+
+// sdLoop is one denoising run.
+type sdLoop struct {
+	unet         *SDUNet
+	sched        *DDIMScheduler
+	uncond, cond sdCond
+	guidance     float32
+	first        int
+	mask         *tensor.Tensor // (1, 1, h, w) latent mask, 1 = repaint
+	maskedLat    *tensor.Tensor // 9-channel UNet: the masked image's latents
+	blend        bool           // 4-channel UNet: paste the known region back
+	imageLat     *tensor.Tensor // the init image's latents (blending)
+	noise        *tensor.Tensor // the initial noise (blending)
+	controls     []sdControlIn
+	onStep       func(step, total, t int, elapsed time.Duration)
+	unetDT       dtype.DType
+}
+
+func castNil(t *tensor.Tensor, dt dtype.DType) (*tensor.Tensor, error) {
+	if t == nil || t.DType() == dt {
+		return t, nil
+	}
+	return ops.Cast(t, dt)
+}
+
+// predict is one guided noise prediction.
+func (r *sdLoop) predict(xin, temb *tensor.Tensor, c sdCond) (*tensor.Tensor, error) {
+	var down []*tensor.Tensor
+	var mid *tensor.Tensor
+	for _, ctl := range r.controls {
+		dt := ctl.net.DType()
+		x, err := castNil(xin, dt)
+		if err != nil {
+			return nil, err
+		}
+		te, err := castNil(temb, dt)
+		if err != nil {
+			return nil, err
+		}
+		ctx, err := castNil(c.Ctx, dt)
+		if err != nil {
+			return nil, err
+		}
+		add, err := castNil(c.AddEmb, dt)
+		if err != nil {
+			return nil, err
+		}
+		d, m, err := ctl.net.Forward(x, te, ctx, add, ctl.image, ctl.scale)
+		if err != nil {
+			return nil, err
+		}
+		// MultiControlNetModel sums the nets' residuals.
+		for i := range d {
+			if d[i], err = castNil(d[i], r.unetDT); err != nil {
+				return nil, err
+			}
+			if down != nil {
+				if d[i], err = ops.Add(down[i], d[i]); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if m, err = castNil(m, r.unetDT); err != nil {
+			return nil, err
+		}
+		if mid != nil {
+			if m, err = ops.Add(mid, m); err != nil {
+				return nil, err
+			}
+		}
+		down, mid = d, m
+	}
+	uin := xin
+	if r.maskedLat != nil {
+		var err error
+		if uin, err = ops.Concat([]*tensor.Tensor{xin, r.mask, r.maskedLat}, 1); err != nil {
+			return nil, err
+		}
+	}
+	uin, err := castNil(uin, r.unetDT)
+	if err != nil {
+		return nil, err
+	}
+	te, err := castNil(temb, r.unetDT)
+	if err != nil {
+		return nil, err
+	}
+	eps, err := r.unet.ForwardControl(uin, te, c.Ctx, c.AddEmb, down, mid)
+	if err != nil {
+		return nil, err
+	}
+	return castNil(eps, dtype.F32)
+}
+
+// run denoises latent from step first to the end and returns the result.
+func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, error) {
+	r.unetDT = r.unet.ConvIn.Weight.DType()
+	n := len(r.sched.Timesteps)
+	for step := r.first; step < n; step++ {
+		start := time.Now()
+		t := r.sched.Timesteps[step]
+		temb, err := TimestepEmbedding([]float32{float32(t)}, r.unet.Cfg.BlockOutChannels[0], 10000, dev)
+		if err != nil {
+			return nil, err
+		}
+		xin := r.sched.ScaleModelInput(latent, step)
+		// Uncond and cond as two batch-1 forwards (half the attention
+		// memory of one batch-2 forward).
+		eps, err := r.predict(xin, temb, r.cond)
+		if err != nil {
+			return nil, fmt.Errorf("unet step %d: %w", step, err)
+		}
+		if r.guidance > 1 {
+			runtime.GC()
+			u, err := r.predict(xin, temb, r.uncond)
+			if err != nil {
+				return nil, fmt.Errorf("unet step %d (uncond): %w", step, err)
+			}
+			if eps, err = cfgGuide(u, eps, r.guidance); err != nil {
+				return nil, err
+			}
+		}
+		if latent, err = r.sched.Step(step, latent, eps); err != nil {
+			return nil, err
+		}
+		if r.blend {
+			// (1 − m) · known + m · latent, known noised to the next timestep.
+			known := r.imageLat
+			if step < n-1 {
+				ac := r.sched.AlphasCumprod[r.sched.Timesteps[step+1]]
+				if known, err = ddimAxBy(r.imageLat, r.noise, float32(math.Sqrt(ac)), float32(math.Sqrt(1-ac))); err != nil {
+					return nil, err
+				}
+			}
+			if latent, err = sdBlend(known, latent, r.mask); err != nil {
+				return nil, err
+			}
+		}
+		runtime.GC()
+		if r.onStep != nil {
+			r.onStep(step, n, t, time.Since(start))
+		}
+	}
+	return latent, nil
+}
+
+// sdBlend is (1 − m) · a + m · b with m (1, 1, h, w) broadcast over
+// channels (F32, on the host: the latents are small).
+func sdBlend(a, b, m *tensor.Tensor) (*tensor.Tensor, error) {
+	cpu := device.CPU()
+	ac, err := a.To(cpu)
+	if err != nil {
+		return nil, err
+	}
+	bc, err := b.To(cpu)
+	if err != nil {
+		return nil, err
+	}
+	mc, err := m.To(cpu)
+	if err != nil {
+		return nil, err
+	}
+	as, bs, ms := tensor.MustSlice[float32](ac), tensor.MustSlice[float32](bc), tensor.MustSlice[float32](mc)
+	hw := len(ms)
+	out := make([]float32, len(as))
+	for i := range out {
+		k := ms[i%hw]
+		out[i] = (1-k)*as[i] + k*bs[i]
+	}
+	return tensor.New(out, b.Shape().Dims(), b.Device())
+}
+
+// sdNoise is the seeded (1, C, h, w) N(0, 1) draw (Box-Muller), or
+// opts.Noise.
+func sdNoise(opts SDGenerateOpts, C, h, w int, dev device.Device) (*tensor.Tensor, error) {
+	if opts.Noise != nil {
+		if opts.Noise.Dim(1) != C || opts.Noise.Dim(2) != h || opts.Noise.Dim(3) != w {
+			return nil, fmt.Errorf("SD: noise %v, want (1, %d, %d, %d)", opts.Noise.Shape(), C, h, w)
+		}
+		return opts.Noise.To(dev)
+	}
+	seed := opts.Seed
+	if seed == 0 {
+		seed = rand.Uint64()
+	}
+	rng := rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))
+	noise := make([]float32, C*h*w)
+	for i := range noise {
+		u1, u2 := rng.Float64(), rng.Float64()
+		if u1 < 1e-30 {
+			u1 = 1e-30
+		}
+		noise[i] = float32(math.Sqrt(-2*math.Log(u1)) * math.Cos(2*math.Pi*u2))
+	}
+	return tensor.New(noise, []int{1, C, h, w}, dev)
+}
+
+// sdPixels is img at (w, h) (resized when its size differs: Pillow
+// bicubic, diffusers Lanczos) as (3, h, w) values in [lo, lo + span].
+func sdPixels(img image.Image, w, h int, lo, span float32) []float32 {
+	rgb, iw, ih := ImageRGB(img)
+	if iw != w || ih != h {
+		rgb = ResizeRGB(rgb, iw, ih, w, h)
+	}
+	px := make([]float32, 3*h*w)
+	for c := range 3 {
+		for i := range h * w {
+			px[c*h*w+i] = float32(rgb[i*3+c])/255*span + lo
+		}
+	}
+	return px
+}
+
+// sdMask is diffusers' mask preprocessing (mask_processor: grayscale as
+// Pillow's "L", resized to (w, h) when it differs, / 255, binarised at
+// 0.5): h·w values, 1 = repaint.
+func sdMask(mask image.Image, w, h int) []float32 {
+	b := mask.Bounds()
+	iw, ih := b.Dx(), b.Dy()
+	g := make([]uint8, iw*ih*3)
+	for y := range ih {
+		for x := range iw {
+			c := color.RGBAModel.Convert(mask.At(b.Min.X+x, b.Min.Y+y)).(color.RGBA)
+			r, gg, bb := uint32(c.R), uint32(c.G), uint32(c.B)
+			if c.A != 0 && c.A != 255 { // un-premultiply, as Pillow sees the RGB of an RGBA image
+				r, gg, bb = r*255/uint32(c.A), gg*255/uint32(c.A), bb*255/uint32(c.A)
+			}
+			// Pillow's L: (R·19595 + G·38470 + B·7471 + 0x8000) >> 16.
+			g[(y*iw+x)*3] = uint8((r*19595 + gg*38470 + bb*7471 + 0x8000) >> 16)
+		}
+	}
+	if iw != w || ih != h {
+		g = ResizeRGB(g, iw, ih, w, h)
+	}
+	m := make([]float32, w*h)
+	for i := range m {
+		if float32(g[i*3])/255 >= 0.5 {
+			m[i] = 1
+		}
+	}
+	return m
+}
+
+// sdLatentMask is torch's nearest interpolation of the (h, w) pixel mask to
+// (h/f, w/f): every f-th pixel. (1, 1, h/f, w/f).
+func sdLatentMask(m []float32, w, h, f int, dev device.Device) (*tensor.Tensor, error) {
+	lw, lh := w/f, h/f
+	out := make([]float32, lw*lh)
+	for y := range lh {
+		for x := range lw {
+			out[y*lw+x] = m[y*f*w+x*f]
+		}
+	}
+	return tensor.New(out, []int{1, 1, lh, lw}, dev)
+}
+
+// vaeEncodeScaled is the VAE encoder's mean of pixels (3, h, w) in [-1, 1]
+// times the scaling factor, (1, C, h/f, w/f) at F32.
+func vaeEncodeScaled(enc *VAEEncoder, px []float32, w, h int, scale float32, dev device.Device) (*tensor.Tensor, error) {
+	x, err := tensor.New(px, []int{1, 3, h, w}, dev)
+	if err != nil {
+		return nil, err
+	}
+	if x, err = castNil(x, enc.ConvIn.Weight.DType()); err != nil {
+		return nil, err
+	}
+	z, err := enc.Mode(x)
+	if err != nil {
+		return nil, err
+	}
+	if z, err = castNil(z, dtype.F32); err != nil {
+		return nil, err
+	}
+	sc, err := tensor.New([]float32{scale}, []int{1}, dev)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Mul(z, sc)
+}
+
+// sdEdit is the image-conditioned part of a run.
+type sdEdit struct {
+	first  int
+	latent *tensor.Tensor
+	loop   sdLoop // mask, maskedLat, blend, imageLat, noise, controls filled
+}
+
+// sdPrepare builds the initial latents and the editing inputs for opts
+// (sizes already resolved): pure noise (text-to-image, or inpainting at
+// strength 1), or the init image's latents noised to the strength point.
+func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched *DDIMScheduler, scale float32, f int, dev device.Device) (*sdEdit, error) {
+	W, H := opts.Width, opts.Height
+	h, w := H/f, W/f
+	C := unet.Cfg.OutChannels
+	noise, err := sdNoise(opts, C, h, w, dev)
+	if err != nil {
+		return nil, err
+	}
+	e := &sdEdit{latent: noise}
+	inpaintUNet := unet.Cfg.InChannels == 2*C+1
+	if inpaintUNet && opts.Mask == nil {
+		return nil, fmt.Errorf("SD: this is an inpainting UNet (%d input channels): it needs a mask and an init image", unet.Cfg.InChannels)
+	}
+	if !inpaintUNet && unet.Cfg.InChannels != C {
+		return nil, fmt.Errorf("SD: UNet with %d input channels not supported", unet.Cfg.InChannels)
+	}
+	if opts.Mask != nil && opts.InitImage == nil {
+		return nil, fmt.Errorf("SD: inpainting needs the init image")
+	}
+	n := opts.NumInference
+	for _, c := range opts.Controls {
+		if c.Net == nil || c.Image == nil {
+			return nil, fmt.Errorf("SD: a ControlNet needs its net and its image")
+		}
+		img, err := tensor.New(sdPixels(c.Image, W, H, 0, 1), []int{1, 3, H, W}, dev)
+		if err != nil {
+			return nil, err
+		}
+		if img, err = castNil(img, c.Net.DType()); err != nil {
+			return nil, err
+		}
+		s := c.Scale
+		if s == 0 {
+			s = 1
+		}
+		e.loop.controls = append(e.loop.controls, sdControlIn{net: c.Net, image: img, scale: s})
+	}
+	if opts.InitImage == nil {
+		return e, nil
+	}
+	if enc == nil {
+		return nil, fmt.Errorf("SD: image-to-image / inpainting needs the VAE encoder weights")
+	}
+	// get_timesteps: init_timestep = min(int(n · strength), n).
+	e.first = max(n-min(int(float64(n)*float64(opts.Strength)), n), 0)
+	if e.first >= n {
+		return nil, fmt.Errorf("SD: strength %g leaves no steps", opts.Strength)
+	}
+	px := sdPixels(opts.InitImage, W, H, -1, 2)
+	noisedImage := func() error {
+		x0, err := vaeEncodeScaled(enc, px, W, H, scale, dev)
+		if err != nil {
+			return err
+		}
+		// add_noise: sqrt(ᾱ_t) · x0 + sqrt(1 − ᾱ_t) · noise.
+		ac := sched.AlphasCumprod[sched.Timesteps[e.first]]
+		e.loop.imageLat = x0
+		e.latent, err = ddimAxBy(x0, noise, float32(math.Sqrt(ac)), float32(math.Sqrt(1-ac)))
+		return err
+	}
+	if opts.Mask == nil {
+		return e, noisedImage()
+	}
+	m := sdMask(opts.Mask, W, H)
+	if e.loop.mask, err = sdLatentMask(m, W, H, f, dev); err != nil {
+		return nil, err
+	}
+	e.loop.noise = noise
+	// Strength 1 starts from pure noise (the image latents are then only
+	// needed to paste back with a 4-channel UNet).
+	if opts.Strength < 1 || !inpaintUNet {
+		latent := e.latent
+		if err := noisedImage(); err != nil {
+			return nil, err
+		}
+		if opts.Strength >= 1 {
+			e.latent = latent
+		}
+	}
+	if !inpaintUNet {
+		e.loop.blend = true
+		return e, nil
+	}
+	// The masked image: the init image where the mask is < 0.5, 0 elsewhere.
+	mp := make([]float32, len(px))
+	for i := range px {
+		if m[i%(W*H)] < 0.5 {
+			mp[i] = px[i]
+		}
+	}
+	if e.loop.maskedLat, err = vaeEncodeScaled(enc, mp, W, H, scale, dev); err != nil {
+		return nil, err
+	}
+	return e, nil
+}

@@ -2,13 +2,9 @@ package models
 
 import (
 	"fmt"
-	"math"
-	"math/rand/v2"
 	"runtime"
-	"time"
 
 	"light/device"
-	"light/dtype"
 	"light/ops"
 	"light/tensor"
 	"light/tokenizer"
@@ -58,7 +54,17 @@ type StableDiffusionXL struct {
 	Tokenizer2   *tokenizer.CLIPTokenizer
 	UNet         *SDUNet
 	VAE          *VAEDecoder
+	Encoder      *VAEEncoder // nil when the VAE checkpoint has no encoder
 	Scheduler    *DDIMScheduler
+	// Pad2 is tokenizer_2's pad id ("!", 0, for SDXL base).
+	Pad2 int32
+	// ScalingFactor is the VAE config's scaling_factor (0: the options').
+	ScalingFactor float32
+	// LatentScale is pixels per latent (0 means 8).
+	LatentScale int
+	// ForceZeros is force_zeros_for_empty_prompt: an empty negative prompt
+	// is all-zero conditioning, not the encoded "".
+	ForceZeros bool
 }
 
 // DefaultSDXLGenerateOpts returns SDXL's canonical defaults: 1024², 30 DDIM
@@ -85,7 +91,7 @@ type SDXLCondition struct {
 // conditioning: original and target size = the output, crop (0, 0)).
 func (s *StableDiffusionXL) Encode(prompt string, width, height int, dev device.Device) (*SDXLCondition, error) {
 	ids1 := s.Tokenizer1.Encode(prompt, s.TextEncoder1.Cfg.MaxPosition)
-	ids2 := s.Tokenizer2.EncodeWithPad(prompt, s.TextEncoder2.Cfg.MaxPosition, 0)
+	ids2 := s.Tokenizer2.EncodeWithPad(prompt, s.TextEncoder2.Cfg.MaxPosition, s.Pad2)
 	t1, err := tokensToI64Tensor(ids1, dev)
 	if err != nil {
 		return nil, err
@@ -106,7 +112,7 @@ func (s *StableDiffusionXL) Encode(prompt string, width, height int, dev device.
 	if err != nil {
 		return nil, err
 	}
-	addEmb, err := SDXLAddEmbedding(pooled, width, height, 0, 0, width, height, dev)
+	addEmb, err := sdxlAddEmbedding(pooled, height, width, 0, 0, height, width, s.UNet.Cfg.AddTimeDim, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -117,12 +123,21 @@ func (s *StableDiffusionXL) Encode(prompt string, width, height int, dev device.
 // crop top / left, target h / w), each sinusoidally embedded to 256 dims
 // (flip_sin_to_cos, no shift: cos first) → (B, 2816).
 func SDXLAddEmbedding(pooled *tensor.Tensor, origH, origW, cropTop, cropLeft, targetH, targetW int, dev device.Device) (*tensor.Tensor, error) {
+	return sdxlAddEmbedding(pooled, origH, origW, cropTop, cropLeft, targetH, targetW, sdxlAddTimeDim, dev)
+}
+
+// sdxlAddEmbedding is SDXLAddEmbedding with addition_time_embed_dim dim
+// (0 = 256).
+func sdxlAddEmbedding(pooled *tensor.Tensor, origH, origW, cropTop, cropLeft, targetH, targetW, dim int, dev device.Device) (*tensor.Tensor, error) {
+	if dim == 0 {
+		dim = sdxlAddTimeDim
+	}
 	ids := []float32{float32(origH), float32(origW), float32(cropTop), float32(cropLeft), float32(targetH), float32(targetW)}
-	te, err := TimestepEmbedding(ids, sdxlAddTimeDim, 10000, dev) // (6, 256)
+	te, err := TimestepEmbedding(ids, dim, 10000, dev) // (6, dim)
 	if err != nil {
 		return nil, err
 	}
-	flat, err := te.Reshape(1, sdxlNumTimeIDs*sdxlAddTimeDim)
+	flat, err := te.Reshape(1, sdxlNumTimeIDs*dim)
 	if err != nil {
 		return nil, err
 	}
@@ -144,119 +159,100 @@ func SDXLAddEmbedding(pooled *tensor.Tensor, origH, origW, cropTop, cropLeft, ta
 	return ops.Concat([]*tensor.Tensor{pooled, flat}, 1)
 }
 
-// Generate runs text-to-image. Returns an (H, W, 3) F32 image in [0, 1].
+// Generate runs text-to-image, image-to-image (InitImage:
+// StableDiffusionXLImg2ImgPipeline), inpainting (InitImage + Mask:
+// StableDiffusionXLInpaintPipeline) and ControlNet (Controls:
+// StableDiffusionXLControlNetPipeline), with SDXL's size conditioning for
+// the output size (original = target, crop (0, 0)). Returns an (H, W, 3)
+// F32 image in [0, 1].
 func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*tensor.Tensor, error) {
-	if opts.Width%8 != 0 || opts.Height%8 != 0 {
-		return nil, fmt.Errorf("SDXL.Generate: width/height must be multiples of 8 (got %dx%d)", opts.Width, opts.Height)
+	f := s.LatentScale
+	if f == 0 {
+		f = 8
 	}
-	if opts.ScalingFactor == 0 {
-		opts.ScalingFactor = SDXLScalingFactor
+	scale := s.ScalingFactor
+	if scale == 0 {
+		scale = opts.ScalingFactor
 	}
-	latH, latW := opts.Height/8, opts.Width/8
-	timeEmbDim := s.UNet.Cfg.BlockOutChannels[0]
+	if scale == 0 {
+		scale = SDXLScalingFactor
+	}
+	if opts.InitImage != nil && opts.Width == 0 && opts.Height == 0 {
+		b := opts.InitImage.Bounds()
+		opts.Width, opts.Height = b.Dx()/f*f, b.Dy()/f*f
+	}
+	if opts.Width%f != 0 || opts.Height%f != 0 || opts.Width == 0 || opts.Height == 0 {
+		return nil, fmt.Errorf("SDXL.Generate: width/height must be multiples of %d (got %dx%d)", f, opts.Width, opts.Height)
+	}
 	unetDT := s.UNet.ConvIn.Weight.DType()
 	phase := func(name string) {
 		if opts.OnPhase != nil {
 			opts.OnPhase(name)
 		}
 	}
-	castTo := func(t *tensor.Tensor, dt dtype.DType) (*tensor.Tensor, error) {
-		if t.DType() == dt {
-			return t, nil
-		}
-		return ops.Cast(t, dt)
-	}
 	phase("encode prompt")
 	cond, err := s.Encode(opts.Prompt, opts.Width, opts.Height, dev)
 	if err != nil {
 		return nil, err
 	}
-	uncond, err := s.Encode(opts.Negative, opts.Width, opts.Height, dev)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range []*SDXLCondition{cond, uncond} {
-		if c.Ctx, err = castTo(c.Ctx, unetDT); err != nil {
+	var uncond *SDXLCondition
+	if opts.Negative == "" && s.ForceZeros {
+		uncond = &SDXLCondition{}
+		if uncond.Ctx, err = tensor.New(make([]float32, cond.Ctx.NumElements()), cond.Ctx.Shape().Dims(), dev); err != nil {
 			return nil, err
 		}
-		if c.AddEmb, err = castTo(c.AddEmb, unetDT); err != nil {
+		// Zero pooled text, the same time ids.
+		td := s.UNet.Cfg.AddTimeDim
+		if td == 0 {
+			td = sdxlAddTimeDim
+		}
+		pooledW := s.UNet.Cfg.AddEmbedDim - sdxlNumTimeIDs*td
+		zp, err := tensor.New(make([]float32, pooledW), []int{1, pooledW}, dev)
+		if err != nil {
+			return nil, err
+		}
+		if uncond.AddEmb, err = sdxlAddEmbedding(zp, opts.Height, opts.Width, 0, 0, opts.Height, opts.Width, s.UNet.Cfg.AddTimeDim, dev); err != nil {
+			return nil, err
+		}
+	} else if uncond, err = s.Encode(opts.Negative, opts.Width, opts.Height, dev); err != nil {
+		return nil, err
+	}
+	var conds [2]sdCond
+	for i, c := range []*SDXLCondition{uncond, cond} {
+		if conds[i].Ctx, err = castNil(c.Ctx, unetDT); err != nil {
+			return nil, err
+		}
+		if conds[i].AddEmb, err = castNil(c.AddEmb, unetDT); err != nil {
 			return nil, err
 		}
 	}
 	runtime.GC()
 
 	phase("init noise")
-	seed := opts.Seed
-	if seed == 0 {
-		seed = rand.Uint64()
-	}
-	rng := rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))
-	noise := make([]float32, 4*latH*latW)
-	for i := range noise {
-		u1, u2 := rng.Float64(), rng.Float64()
-		if u1 < 1e-30 {
-			u1 = 1e-30
-		}
-		noise[i] = float32(math.Sqrt(-2*math.Log(u1)) * math.Cos(2*math.Pi*u2))
-	}
-	latent, err := tensor.New(noise, []int{1, 4, latH, latW}, dev)
-	if err != nil {
-		return nil, err
-	}
 	if s.Scheduler == nil || len(s.Scheduler.Timesteps) != opts.NumInference {
 		s.Scheduler = NewDDIMScheduler(opts.NumInference)
 	}
+	e, err := sdPrepare(opts, s.UNet, s.Encoder, s.Scheduler, scale, f, dev)
+	if err != nil {
+		return nil, err
+	}
 
 	phase("diffuse")
-	for step := range opts.NumInference {
-		stepStart := time.Now()
-		t := s.Scheduler.Timesteps[step]
-		temb, err := TimestepEmbedding([]float32{float32(t)}, timeEmbDim, 10000, dev)
-		if err != nil {
-			return nil, err
-		}
-		if temb, err = castTo(temb, unetDT); err != nil {
-			return nil, err
-		}
-		xin := s.Scheduler.ScaleModelInput(latent, step)
-		if xin, err = castTo(xin, unetDT); err != nil {
-			return nil, err
-		}
-		epsUncond, err := s.UNet.ForwardAug(xin, temb, uncond.Ctx, uncond.AddEmb)
-		if err != nil {
-			return nil, fmt.Errorf("unet step %d (uncond): %w", step, err)
-		}
-		runtime.GC()
-		epsCond, err := s.UNet.ForwardAug(xin, temb, cond.Ctx, cond.AddEmb)
-		if err != nil {
-			return nil, fmt.Errorf("unet step %d (cond): %w", step, err)
-		}
-		runtime.GC()
-		if epsUncond, err = castTo(epsUncond, dtype.F32); err != nil {
-			return nil, err
-		}
-		if epsCond, err = castTo(epsCond, dtype.F32); err != nil {
-			return nil, err
-		}
-		guided, err := cfgGuide(epsUncond, epsCond, opts.GuidanceScale)
-		if err != nil {
-			return nil, err
-		}
-		if latent, err = s.Scheduler.Step(step, latent, guided); err != nil {
-			return nil, err
-		}
-		if opts.OnStep != nil {
-			opts.OnStep(step, opts.NumInference, t, time.Since(stepStart))
-		}
+	loop := e.loop
+	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, s.Scheduler, conds[0], conds[1]
+	loop.guidance, loop.first, loop.onStep = opts.GuidanceScale, e.first, opts.OnStep
+	latent, err := loop.run(e.latent, dev)
+	if err != nil {
+		return nil, err
 	}
 
 	phase("vae decode")
 	runtime.GC()
-	lat, err := castTo(latent, s.VAE.ConvIn.Weight.DType())
+	lat, err := castNil(latent, s.VAE.ConvIn.Weight.DType())
 	if err != nil {
 		return nil, err
 	}
-	decoded, err := s.VAE.DecodeWithScaling(lat, opts.ScalingFactor)
+	decoded, err := s.VAE.DecodeWithScaling(lat, scale)
 	if err != nil {
 		return nil, err
 	}
