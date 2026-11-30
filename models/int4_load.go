@@ -78,7 +78,7 @@ func llamaLinears(m *Llama, prefix string) map[string]*nn.Linear {
 			}
 		}
 	}
-	if !m.Cfg.TieEmbed {
+	if !m.Cfg.TieEmbed && m.LMHead != nil {
 		out["lm_head"] = m.LMHead
 	}
 	return out

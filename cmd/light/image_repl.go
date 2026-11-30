@@ -42,7 +42,7 @@ var (
 
 // oomHint is printed with an out-of-memory error in the interactive mode.
 const oomHint = "out of memory with the text encoder and transformer both loaded: try an FP8 -transformer folder (half the transformer's memory) and an FP8 -text-encoder folder (half the encoder's), " +
-	"-encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
+	"-stream-encoder (FLUX.2: the transformer loaded, the encoder run layer by layer), -encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
 	"or -keep-loaded=false (load them in turn for each prompt, as a one-shot run does)"
 
 func isOOM(err error) bool {
@@ -105,9 +105,9 @@ type imageSession struct {
 	usesGuidance bool
 	msg          io.Writer
 	busy         atomic.Bool
-	// fallback, when set, moves the pipeline off keeping both models
-	// resident after an out-of-memory error and returns the notice; the
-	// image is then retried once.
+	// fallback, when set, moves the pipeline to a lighter residency after
+	// an out-of-memory error and returns the notice ("" when there is none
+	// left); the image is then retried.
 	fallback func() string
 }
 
@@ -259,13 +259,13 @@ func (s *imageSession) generate(prompt string) {
 		}()
 		t1 := time.Now()
 		img, err := s.gen(r, stepLog(t1))
-		if isOOM(err) && s.fallback != nil {
-			note := s.fallback()
-			s.fallback = nil
+		for try := 0; isOOM(err) && s.fallback != nil && try < 3; try++ {
+			note := s.fallback() // "" once there is nothing lighter to switch to
 			diffusion.ReleaseMemory()
-			if note != "" {
-				fmt.Fprintln(s.msg, note)
+			if note == "" {
+				break
 			}
+			fmt.Fprintln(s.msg, note)
 			t1 = time.Now()
 			img, err = s.gen(r, stepLog(t1))
 		}

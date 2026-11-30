@@ -28,6 +28,10 @@ import (
 // the bytes of BF16, the codes widened inside the matmul, f32(w) · scale
 // without the BF16 rounding).
 func LoadMinistralFromHF(repo string, dev device.Device, weightDT dtype.DType) (*Llama, error) {
+	return loadMinistral(repo, dev, weightDT, CausalLMOptions{})
+}
+
+func loadMinistral(repo string, dev device.Device, weightDT dtype.DType, o CausalLMOptions) (*Llama, error) {
 	cfg, err := fetchLlamaConfig(repo)
 	if err != nil {
 		return nil, err
@@ -37,6 +41,10 @@ func LoadMinistralFromHF(repo string, dev device.Device, weightDT dtype.DType) (
 	raw, err := loadSafetensorsAuto(repo)
 	if err != nil {
 		return nil, fmt.Errorf("LoadMinistralFromHF: %w", err)
+	}
+	enc, err := planEncoder(&cfg, raw, o) // text-encoder use: trimmed (before any dequantization) / streamed
+	if err != nil {
+		return nil, err
 	}
 	keep := false
 	if weightDT == dtype.F32 {
@@ -50,18 +58,20 @@ func LoadMinistralFromHF(repo string, dev device.Device, weightDT dtype.DType) (
 	if len(scales) > 0 {
 		cfg.LazyLinear = true // the FP8 linears are installed below; nothing allocated at 16 bits first
 	}
-	m, err := NewLlama(cfg, dev)
+	m, err := enc.newLlama(cfg, dev)
 	if err != nil {
 		return nil, err
 	}
+	enc.beforeMap(m, hf, "model.")
 	if len(scales) > 0 {
 		if err := installLlamaFP8(m, hf, "model.", scales, dev); err != nil {
 			return nil, fmt.Errorf("LoadMinistralFromHF: %w", err)
 		}
 	}
-	if err := mapHFToLlama(m, hf); err != nil {
+	if err := mapHFToLlamaPrefix(m, hf, "model."); err != nil {
 		return nil, fmt.Errorf("LoadMinistralFromHF: %w", err)
 	}
+	enc.finish(m, hf, "model.", scales, dev)
 	return m, nil
 }
 

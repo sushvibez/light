@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/pprof"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,8 @@ func cmdImage(args []string) error {
 	textEncoder := fs.String("text-encoder", "", "FLUX.2 / FLUX 3 / Z-Image: load the text encoder from this folder (config.json + safetensors) instead of the repo's, whose text encoder weights are then not downloaded. An FP8 folder (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
 	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory; the interactive mode keeps them loaded unless -keep-loaded=false)")
 	hostCache := fs.Bool("host-cache", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder's and transformer's weights in host memory (pinned on CUDA) and move each to the device for its phase: the peak of loading in turn, but each swap is one fast upload (needs host memory for both; an interactive session switches to it by itself when both models do not fit the device)")
+	streamEnc := fs.Bool("stream-encoder", false, "FLUX.2: keep the transformer loaded and run the text encoder layer by layer, each layer uploaded right before it runs (from pinned host memory when it fits, else the mapped files): the device holds the transformer plus about two encoder layers. An interactive session picks this by itself when both models do not fit the device")
+	textLayers := fs.String("text-layers", "", "FLUX.2: the text encoder hidden-state layers to condition on, comma-separated (default 9,18,27 for klein, 10,20,30 for dev); only the layers up to the deepest are loaded")
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
 	mask := fs.String("mask", "", "inpainting (SD 1.5 / SDXL, FLUX.1 Fill): mask image, white = repaint; needs -image. Strength defaults to the pipeline's (1; SDXL 0.9999)")
@@ -93,8 +96,10 @@ func cmdImage(args []string) error {
 	}
 	// How the two-model pipelines hold their text encoder and transformer.
 	plan := memPlan{start: diffusion.Resident, msg: os.Stderr, swap: d.Kind() == device.KindCUDA,
-		auto: interactive && !keepSet && !*hostCache}
+		auto: interactive && !keepSet && !*hostCache && !*streamEnc}
 	switch {
+	case *streamEnc:
+		plan.start = diffusion.StreamedEncoder
 	case *hostCache:
 		plan.start = diffusion.HostCached
 	case seq:
@@ -190,6 +195,23 @@ func cmdImage(args []string) error {
 			return fmt.Errorf("-transformer: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image only)", mi.Class)
 		}
 	}
+	var layers []int
+	switch mi.Class {
+	case "Flux2KleinPipeline", "Flux2Pipeline":
+		if *textLayers != "" {
+			for _, f := range strings.Split(*textLayers, ",") {
+				n, err := strconv.Atoi(strings.TrimSpace(f))
+				if err != nil || n < 0 {
+					return fmt.Errorf("-text-layers %q: want comma-separated layer numbers", *textLayers)
+				}
+				layers = append(layers, n)
+			}
+		}
+	default:
+		if *streamEnc || *textLayers != "" {
+			return fmt.Errorf("-stream-encoder / -text-layers: FLUX.2 only")
+		}
+	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline":
 	default:
@@ -240,12 +262,28 @@ func cmdImage(args []string) error {
 			}
 			i2i, imgs = diffusion.Img2Img{Image: imgs[0], Strength: float32(*strength)}, nil
 		}
+		o := diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Mixed16: *mixed && s16, StreamBlocks: *stream,
+			KeepFP8: fp8, Components: comp, Loras: loras, Layers: layers}
+		if plan.auto && !*stream && ed.SameAs(d) {
+			if free, ok := deviceFreeBytes(d); ok {
+				if sz, err := diffusion.Flux2Footprint(repo, o); err == nil {
+					var note string
+					if plan.start, note = pickResidency(free, sz); note != "" {
+						fmt.Fprintln(os.Stderr, note)
+					}
+				}
+			}
+		}
 		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.Flux2, error) {
-			return diffusion.LoadFlux2(repo, d, diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: inTurn,
-				Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
+			o := o
+			o.Sequential, o.StreamEncoder = inTurn, !inTurn && plan.start == diffusion.StreamedEncoder
+			return diffusion.LoadFlux2(repo, d, o)
 		})
 		if err != nil {
 			return loadErr(err, interactive)
+		}
+		if interactive {
+			p.Notes = os.Stderr // "reusing prompt embeddings"
 		}
 		pipe = p
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {

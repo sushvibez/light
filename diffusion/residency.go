@@ -33,6 +33,14 @@ const (
 	// SequentialLoad loads each model from its files for its phase
 	// (LoadOptions.Sequential).
 	SequentialLoad
+	// StreamedEncoder keeps the transformer resident and runs the text
+	// encoder layer by layer: each decoder layer is uploaded right before it
+	// runs and dropped after (models.CausalLMOptions.Stream), from a host
+	// copy of the layers it runs (pinned on CUDA) when host memory allows,
+	// else from the mapped files. The device holds the transformer plus about two encoder
+	// layers; each prompt pays one upload of the encoder's weights instead
+	// of loading both models. FLUX.2 only.
+	StreamedEncoder
 )
 
 func (r Residency) String() string {
@@ -41,6 +49,8 @@ func (r Residency) String() string {
 		return "host-cached"
 	case SequentialLoad:
 		return "sequential"
+	case StreamedEncoder:
+		return "streamed-encoder"
 	}
 	return "resident"
 }
@@ -187,16 +197,25 @@ func residencyOf(sequential, hostCache bool) Residency {
 }
 
 // inTurn reports whether the models are loaded per phase.
-func (r *residency) inTurn() bool { return r.res != Resident }
+func (r *residency) inTurn() bool { return r.res != Resident && r.res != StreamedEncoder }
 
 // set switches to to: drop frees the loaded models (so the next image loads
 // them as the new mode does), comps are the folders to host-cache. On an
 // error (ErrHostMemory) the residency is unchanged, but the models have
 // been dropped.
 func (r *residency) set(to Residency, dev device.Device, drop func(), comps ...string) error {
+	if to == StreamedEncoder {
+		return fmt.Errorf("the streamed text encoder mode is FLUX.2 only")
+	}
 	if to != Resident {
 		drop()
 		releaseMemory()
+	}
+	if to != HostCached && r.cache != nil {
+		drop() // the models may be over the cached bytes (a CPU encoder)
+		releaseMemory()
+		r.cache.close()
+		r.cache = nil
 	}
 	if to == HostCached && r.cache == nil {
 		c, err := newHostCache(dev, comps...)
@@ -205,14 +224,42 @@ func (r *residency) set(to Residency, dev device.Device, drop func(), comps ...s
 		}
 		r.cache = c
 	}
-	if to != HostCached && r.cache != nil {
-		drop() // the models may be over the cached bytes (a CPU encoder)
+	r.res = to
+	return nil
+}
+
+// setStreamed switches to StreamedEncoder: dropEncoder frees the text
+// encoder (reloaded streamed), dropAll both models (when the host cache of
+// both backs the transformer, which is closed).
+func (r *residency) setStreamed(dropEncoder, dropAll func()) {
+	if r.cache != nil {
+		dropAll()
 		releaseMemory()
 		r.cache.close()
 		r.cache = nil
+	} else {
+		dropEncoder()
+		releaseMemory()
 	}
-	r.res = to
-	return nil
+	r.res = StreamedEncoder
+}
+
+// streamHostAlloc allocates a streamed encoder's host copy of its layers:
+// pinned on CUDA when it can be had, else ordinary memory; ErrHostMemory
+// when n bytes would not fit in the available host memory with a margin.
+func streamHostAlloc(dev device.Device) func(n int) ([]byte, func(), error) {
+	return func(n int) ([]byte, func(), error) {
+		gb := float64(n) / (1 << 30)
+		if avail := hostmem.AvailableGB(); avail > 0 && gb+hostCacheMarginGB > avail {
+			return nil, nil, fmt.Errorf("%w: %.1f GB of encoder layers, %.1f GB available", ErrHostMemory, gb, avail)
+		}
+		if device.IsCUDA(dev) {
+			if b, free, err := pinnedAlloc(n); err == nil && len(b) >= n {
+				return b, free, nil
+			}
+		}
+		return make([]byte, n), func() {}, nil
+	}
 }
 
 // Residency reports how the models are held.

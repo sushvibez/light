@@ -187,6 +187,10 @@ func LoadLlama3FromHFMixed(repo string, dev device.Device) (*Llama, error) {
 }
 
 func loadLlama3(repo string, dev device.Device, weightDT dtype.DType) (*Llama, error) {
+	return loadLlama3Opts(repo, dev, weightDT, CausalLMOptions{})
+}
+
+func loadLlama3Opts(repo string, dev device.Device, weightDT dtype.DType, o CausalLMOptions) (*Llama, error) {
 	cfg, err := fetchLlamaConfig(repo)
 	if err != nil {
 		return nil, err
@@ -204,14 +208,23 @@ func loadLlama3(repo string, dev device.Device, weightDT dtype.DType) (*Llama, e
 	if err != nil {
 		return nil, fmt.Errorf("LoadLlama3FromHF: %w", err)
 	}
+	enc, err := planEncoder(&cfg, tensors, o) // text-encoder use: trimmed / streamed
+	if err != nil {
+		return nil, err
+	}
+	if o.enabled() && q4 != nil {
+		return nil, fmt.Errorf("LoadLlama3FromHF: encoder options with 4-bit weights are not supported")
+	}
 	fp8, err := prepareLlamaFP8(&cfg, tensors, weightDT) // FP8 linears: kept under 16-bit storage
 	if err != nil {
 		return nil, fmt.Errorf("LoadLlama3FromHF: %w", err)
 	}
-	llama, err := NewLlama(cfg, dev)
+	llama, err := enc.newLlama(cfg, dev)
 	if err != nil {
 		return nil, err
 	}
+	prefix := llamaHFPrefix(tensors)
+	enc.beforeMap(llama, tensors, prefix)
 	if q4 != nil {
 		if err := installInt4Llama(llama, tensors, q4, dev); err != nil {
 			return nil, err
@@ -222,9 +235,10 @@ func loadLlama3(repo string, dev device.Device, weightDT dtype.DType) (*Llama, e
 			return nil, fmt.Errorf("LoadLlama3FromHF: %w", err)
 		}
 	}
-	if err := mapHFToLlama(llama, tensors); err != nil {
+	if err := mapHFToLlamaPrefix(llama, tensors, prefix); err != nil {
 		return nil, err
 	}
+	enc.finish(llama, tensors, prefix, fp8, dev)
 	return llama, nil
 }
 
