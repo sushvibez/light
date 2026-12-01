@@ -385,6 +385,9 @@ func (t *transformer2DModel) fusedOK(x, ctx *tensor.Tensor) bool {
 		return false
 	}
 	for _, b := range t.Blocks {
+		if b.ip.active() { // the fused path has no IP-Adapter branch
+			return false
+		}
 		if !sdFlashOn(x, t.c/b.heads) || b.FF.GEGLU.Proj.B == nil || b.FF.Out.B == nil || b.Attn1.OProj.B == nil || b.Attn2.OProj.B == nil ||
 			!sdPlain(b.Attn1.QProj, b.Attn1.KProj, b.Attn1.VProj, b.Attn1.OProj, b.Attn2.QProj, b.Attn2.KProj, b.Attn2.VProj,
 				b.Attn2.OProj, b.FF.GEGLU.Proj, b.FF.Out) {

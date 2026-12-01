@@ -30,9 +30,9 @@ type SDControl struct {
 	Scale float32     // controlnet_conditioning_scale; 0 means 1
 }
 
-// sdCond is what one prompt contributes to a UNet forward: the context
-// and, for SDXL, the addition embedding.
-type sdCond struct{ Ctx, AddEmb *tensor.Tensor }
+// sdCond is what one prompt contributes to a UNet forward: the context,
+// for SDXL the addition embedding, with an IP-Adapter its image tokens.
+type sdCond struct{ Ctx, AddEmb, IP *tensor.Tensor }
 
 type sdControlIn struct {
 	net   *SDControlNet
@@ -82,6 +82,11 @@ func batchCond(u, c sdCond) (sdCond, error) {
 	}
 	if u.AddEmb != nil {
 		if b.AddEmb, err = ops.Concat([]*tensor.Tensor{u.AddEmb, c.AddEmb}, 0); err != nil {
+			return b, err
+		}
+	}
+	if u.IP != nil {
+		if b.IP, err = ops.Concat([]*tensor.Tensor{u.IP, c.IP}, 0); err != nil {
 			return b, err
 		}
 	}
@@ -164,6 +169,10 @@ func (r *sdLoop) predict(xin, temb *tensor.Tensor, c sdCond) (*tensor.Tensor, er
 	te, err := castNil(temb, r.unetDT)
 	if err != nil {
 		return nil, err
+	}
+	if r.unet.ip != nil {
+		r.unet.ip.tokens = c.IP
+		defer func() { r.unet.ip.tokens = nil }()
 	}
 	eps, err := r.unet.ForwardControl(uin, te, c.Ctx, c.AddEmb, down, mid)
 	if err != nil {

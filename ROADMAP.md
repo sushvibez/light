@@ -193,8 +193,9 @@ Light already has. Sizes are BF16 safetensors.
     1. Image editing: done 2026-11-30 (img2img SDXL / Qwen-Image 2.1 /
        FLUX.2, inpainting SD 1.5 / SDXL / FLUX.1 Fill, ControlNet SD 1.5 /
        SDXL / FLUX.1; SD 1.5 inpaint + ControlNet real on the L4). Left:
-       FLUX.1 Fill real run (scripted, A100), IP-Adapter (the CLIP vision
-       tower is in, 21.2).
+       FLUX.1 Fill real run (scripted, A100); IP-Adapter: SD 1.5 / SDXL
+       tiny-verified 2026-12-01, left: a real h94 run, Plus (Resampler),
+       FLUX.1 (XLabs flux-ip-adapter).
     2. Vision basics: done 2026-11-30 (CLIP / SigLIP zero-shot,
        Depth-Anything-V2, SAM; real weights = transformers on Colab CPU;
        `light classify / depth / segment`). Left: SAM mask prompts, a CUDA

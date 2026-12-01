@@ -67,6 +67,11 @@ type SDGenerateOpts struct {
 	// SeparateCFG runs classifier-free guidance as two batch-1 UNet
 	// forwards (half the activation memory) instead of one batch-2 forward.
 	SeparateCFG bool
+	// IPAdapter, with IPImage, adds an image prompt (LoadIPAdapter) at
+	// IPScale (0 means 1; diffusers' set_ip_adapter_scale).
+	IPAdapter *IPAdapter
+	IPImage   image.Image
+	IPScale   float32
 
 	// OnPhase fires at coarse pipeline phases ("tokenize", "encode prompt",
 	// "init noise", "diffuse", "vae decode") so callers can log progress
@@ -153,6 +158,11 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 	if err != nil {
 		return nil, err
 	}
+	detach, err := ipConds(opts, s.UNet, &conds, unetDT)
+	if err != nil {
+		return nil, err
+	}
+	defer detach()
 
 	// 4. Diffusion loop.
 	phase("diffuse")

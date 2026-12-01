@@ -90,6 +90,8 @@ type basicTransformerBlock struct {
 	heads int
 	// qkv / kv: the fused projections of the F32 flash path (sdAttention).
 	qkv, kv sdFused
+	// ip is an IP-Adapter's image cross-attention (nil without one).
+	ip *sdIPBlock
 }
 
 func newBasicTransformerBlock(dim, numHeads, ctxDim int, wdt dtype.DType, dev device.Device) (*basicTransformerBlock, error) {
@@ -135,13 +137,18 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 		return nil, err
 	}
 	// Cross-attn
-	h, err = b.N2.Forward(x)
+	n2, err := b.N2.Forward(x)
 	if err != nil {
 		return nil, err
 	}
-	h, err = b.attend(b.Attn2, h, ctx, &b.kv)
+	h, err = b.attend(b.Attn2, n2, ctx, &b.kv)
 	if err != nil {
 		return nil, err
+	}
+	if b.ip.active() {
+		if h, err = b.ip.add(b.Attn2, b.heads, n2, h); err != nil {
+			return nil, err
+		}
 	}
 	x, err = autograd.Add(x, h)
 	if err != nil {
@@ -727,6 +734,7 @@ type SDUNet struct {
 	UpBlocks   []sdUpBlock // mixed: crossAttnUpBlock or upBlock
 	NormOut    *nn.GroupNorm
 	ConvOut    *nn.Conv2d
+	ip         *sdIPState // the attached IP-Adapter's per-forward state
 }
 
 // sdDownBlock is a sum-type wrapper so DownBlocks can mix the CrossAttn and
