@@ -25,7 +25,8 @@ import (
 // the pipeline from the reference's noise: video and audio latents, the
 // video and the waveform. Writes <dir>/ltx2_light.mp4 (+ .wav). Runs when
 // LIGHT_LTX2_REF names that folder; LIGHT_LTX2_RESIDENT=n streams the DiT
-// blocks after the first n (a 40 GB GPU: 40).
+// blocks after the first n (a 40 GB GPU: 40); LIGHT_LTX2_CPU=1 runs on the
+// CPU when there is no CUDA device (a High-RAM CPU runtime: stream with 0).
 func TestLTX2RealMatchesDiffusers(t *testing.T) {
 	dir := os.Getenv("LIGHT_LTX2_REF")
 	if dir == "" {
@@ -54,7 +55,10 @@ func TestLTX2RealMatchesDiffusers(t *testing.T) {
 	}
 	dev, err := device.CUDA(0)
 	if err != nil {
-		t.Skip("no CUDA device")
+		if os.Getenv("LIGHT_LTX2_CPU") == "" {
+			t.Skip("no CUDA device (LIGHT_LTX2_CPU=1 runs on the CPU)")
+		}
+		dev = device.CPU()
 	}
 	t.Logf("diffusers timings: %v", meta.Timings)
 	compare := func(name string, got, want *tensor.Tensor) (mean float64) {
@@ -203,9 +207,11 @@ func TestLTX2RealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("pipeline %.1f s (diffusers %.1f s)", time.Since(start).Seconds(), meta.Timings["pipeline_full"])
+	t.Logf("pipeline %.1f s (diffusers %.1f s)", time.Since(start).Seconds(), meta.Timings["pipeline"])
 	compare("latents", res.Latents, ref["latents"])
-	compare("audio latents", res.AudioLatents, ref["audio_latents"])
+	if r, ok := ref["audio_latents"]; ok {
+		compare("audio latents", res.AudioLatents, r)
+	}
 	if mv := compare("video", res.Video, ref["video"]); mv > 0.08 {
 		t.Errorf("video mean |diff| %.3g", mv)
 	}
