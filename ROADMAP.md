@@ -75,9 +75,9 @@ GPTQ / AWQ) is complete as of 2026-11-08 except for the items below.
   (quantized path), Whisper beyond tiny.
 - LLaDA-8B / Dream-7B (done, F32): a 16-bit or quantized path to fit 16 GB.
 - **TTS**: Kokoro-82M done 2026-12-01 (English; other languages need their
-  G2P: misaki's ja / zh or an espeak-free phonemizer). Next: Indic
-  Parler-TTS (queued, 21.8); EnCodec / SNAC codecs, since both emit codec
-  tokens. Indic candidates after it: IndicF5 (AI4Bharat, voice cloning, flow
+  G2P: misaki's ja / zh or an espeak-free phonemizer). Indic Parler-TTS
+  done 2026-12-01 (21.8). Next: EnCodec / SNAC codecs, since both emit codec
+  tokens. Indic candidates: IndicF5 (AI4Bharat, voice cloning, flow
   matching), Kokoro Hindi voices (needs a Hindi G2P), Veena (Hindi/English,
   Llama + SNAC), MMS-TTS (per-language VITS, CC-BY-NC). Check licences first.
 - **Speech-to-speech in one model**: Qwen2.5-Omni / Qwen3-Omni (thinker +
@@ -219,7 +219,10 @@ Light already has. Sizes are BF16 safetensors.
     8. Indic Parler-TTS (AI4Bharat, Apache-2.0, ~20 Indian languages) behind
        `light tts -repo`, then a voice-chat loop: streamed STT (Whisper /
        Qwen3-ASR) → chat LLM → TTS sentence by sentence; `/v1/audio/speech`
-       and a `light voice` session.
+       and a `light voice` session. Done 2026-12-01 (real weights = parler_tts
+       on Colab CPU, greedy 400 / 400 steps equal; RTF 6.1 on 8 vCPU). Left:
+       speed (BF16 / CUDA, batched sentences), a real `light voice` run with
+       Whisper large-v3 + a chat model, streaming within a sentence.
 
 ## 4. Backends
 
