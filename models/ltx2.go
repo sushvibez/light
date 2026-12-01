@@ -971,8 +971,8 @@ func (m *LTX2Transformer) rms(x, ones *tensor.Tensor) (*tensor.Tensor, error) {
 	return ops.RMSNorm(x, ones, m.Cfg.NormEps)
 }
 
-// modulate is x · (1 + scale) + shift.
-func modulate(x, shift, scale, ones *tensor.Tensor) (*tensor.Tensor, error) {
+// ltx2Modulate is x · (1 + scale) + shift.
+func ltx2Modulate(x, shift, scale, ones *tensor.Tensor) (*tensor.Tensor, error) {
 	s1, err := ops.Add(scale, ones)
 	if err != nil {
 		return nil, err
@@ -1012,7 +1012,7 @@ func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2Step
 		if err != nil {
 			return nil, err
 		}
-		return modulate(n, vc[0], vc[1], st.ones)
+		return ltx2Modulate(n, vc[0], vc[1], st.ones)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -1031,7 +1031,7 @@ func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2Step
 	if err != nil {
 		return nil, nil, err
 	}
-	if an, err = modulate(an, ac[0], ac[1], st.aones); err != nil {
+	if an, err = ltx2Modulate(an, ac[0], ac[1], st.aones); err != nil {
 		return nil, nil, err
 	}
 	aa, err := b.AudioAttn1.forward(an, nil, st.ar, [2]*tensor.Tensor{})
@@ -1070,27 +1070,27 @@ func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2Step
 		if err != nil {
 			return nil, nil, err
 		}
-		vss, err := ltx2Chunks(narrowRows(b.VideoCATable, 0, 4), st.vca, 4) // a2v scale, shift, v2a scale, shift
+		vss, err := ltx2Chunks(ltx2Rows(b.VideoCATable, 0, 4), st.vca, 4) // a2v scale, shift, v2a scale, shift
 		if err != nil {
 			return nil, nil, err
 		}
-		vg, err := ltx2Chunks(narrowRows(b.VideoCATable, 4, 1), st.vgate, 1)
+		vg, err := ltx2Chunks(ltx2Rows(b.VideoCATable, 4, 1), st.vgate, 1)
 		if err != nil {
 			return nil, nil, err
 		}
-		ass, err := ltx2Chunks(narrowRows(b.AudioCATable, 0, 4), st.aca, 4)
+		ass, err := ltx2Chunks(ltx2Rows(b.AudioCATable, 0, 4), st.aca, 4)
 		if err != nil {
 			return nil, nil, err
 		}
-		ag, err := ltx2Chunks(narrowRows(b.AudioCATable, 4, 1), st.agate, 1)
+		ag, err := ltx2Chunks(ltx2Rows(b.AudioCATable, 4, 1), st.agate, 1)
 		if err != nil {
 			return nil, nil, err
 		}
-		qv, err := modulate(nv, vss[1], vss[0], st.ones)
+		qv, err := ltx2Modulate(nv, vss[1], vss[0], st.ones)
 		if err != nil {
 			return nil, nil, err
 		}
-		kva, err := modulate(na, ass[1], ass[0], st.aones)
+		kva, err := ltx2Modulate(na, ass[1], ass[0], st.aones)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1098,11 +1098,11 @@ func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2Step
 		if err != nil {
 			return nil, nil, err
 		}
-		qa, err := modulate(na, ass[3], ass[2], st.aones)
+		qa, err := ltx2Modulate(na, ass[3], ass[2], st.aones)
 		if err != nil {
 			return nil, nil, err
 		}
-		kvv, err := modulate(nv, vss[3], vss[2], st.ones)
+		kvv, err := ltx2Modulate(nv, vss[3], vss[2], st.ones)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1123,7 +1123,7 @@ func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2Step
 		if err != nil {
 			return nil, err
 		}
-		return modulate(n, vc[3], vc[4], st.ones)
+		return ltx2Modulate(n, vc[3], vc[4], st.ones)
 	}); err != nil {
 		return nil, nil, err
 	}
@@ -1140,7 +1140,7 @@ func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2Step
 	if an, err = m.rms(ax, st.aones); err != nil {
 		return nil, nil, err
 	}
-	if an, err = modulate(an, ac[3], ac[4], st.aones); err != nil {
+	if an, err = ltx2Modulate(an, ac[3], ac[4], st.aones); err != nil {
 		return nil, nil, err
 	}
 	af, err := mlp(b.AudioFF1, b.AudioFF2, an)
@@ -1153,8 +1153,8 @@ func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2Step
 	return x, ax, nil
 }
 
-// narrowRows is rows [start, start+n) of a (R, D) table (contiguous).
-func narrowRows(t *tensor.Tensor, start, n int) *tensor.Tensor {
+// ltx2Rows is rows [start, start+n) of a (R, D) table (contiguous).
+func ltx2Rows(t *tensor.Tensor, start, n int) *tensor.Tensor {
 	r, err := narrowContig(t, 0, start, n)
 	if err != nil {
 		panic(err) // static shapes checked at load
@@ -1318,7 +1318,7 @@ func (m *LTX2Transformer) Forward(in LTX2Inputs) (*tensor.Tensor, *tensor.Tensor
 			if err != nil {
 				return nil, err
 			}
-			return modulate(n, shift, scale, ones)
+			return ltx2Modulate(n, shift, scale, ones)
 		})
 		if err != nil {
 			return nil, err

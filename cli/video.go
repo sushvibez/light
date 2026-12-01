@@ -27,6 +27,9 @@ import (
 // to the model's (model_index.json's expand_timesteps marks Wan2.2-TI2V,
 // boundary_ratio the A14B experts).
 func cmdVideo(args []string) error {
+	if isLTX2Video(args) { // an LTX2Pipeline: cli/video_ltx2.go
+		return cmdVideoLTX2(args)
+	}
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")

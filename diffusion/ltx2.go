@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -8,6 +9,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"light/ops"
 	"light/tensor"
 	"light/tokenizer"
+	"light/video"
 )
 
 // LTX2 is diffusers' LTX2Pipeline (Lightricks/LTX-2: text to video with
@@ -798,4 +801,76 @@ func permuteVideo(t *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	return p.Contiguous()
+}
+
+// WriteWAVStereo16 writes interleaved 16-bit PCM of a (1, C, N) waveform
+// in [-1, 1] (C channels, 1 or 2).
+func WriteWAVStereo16(path string, wav *tensor.Tensor, rate int) error {
+	v, err := host(wav)
+	if err != nil {
+		return err
+	}
+	if wav.Rank() != 3 || wav.Dim(0) != 1 {
+		return fmt.Errorf("ltx2: waveform %v, want (1, C, N)", wav.Shape())
+	}
+	C, N := wav.Dim(1), wav.Dim(2)
+	n := N * C * 2
+	buf := make([]byte, 44+n)
+	copy(buf[0:], "RIFF")
+	binary.LittleEndian.PutUint32(buf[4:], uint32(36+n))
+	copy(buf[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(buf[16:], 16)
+	binary.LittleEndian.PutUint16(buf[20:], 1)
+	binary.LittleEndian.PutUint16(buf[22:], uint16(C))
+	binary.LittleEndian.PutUint32(buf[24:], uint32(rate))
+	binary.LittleEndian.PutUint32(buf[28:], uint32(rate*C*2))
+	binary.LittleEndian.PutUint16(buf[32:], uint16(C*2))
+	binary.LittleEndian.PutUint16(buf[34:], 16)
+	copy(buf[36:], "data")
+	binary.LittleEndian.PutUint32(buf[40:], uint32(n))
+	for i := range N {
+		for c := range C {
+			s := math.Round(float64(max(-1, min(1, v[c*N+i]))) * 32767)
+			binary.LittleEndian.PutUint16(buf[44+2*(i*C+c):], uint16(int16(s)))
+		}
+	}
+	return os.WriteFile(path, buf, 0o644)
+}
+
+// SaveLTX2 writes a result's clip to path at fps (.avi, .gif, or through
+// ffmpeg) and, when it has a waveform, the soundtrack next to it
+// (<path without extension>.wav); for .mp4 / .mkv / .mov with ffmpeg on
+// PATH the soundtrack is also muxed into the video (AAC). It returns the
+// files written.
+func SaveLTX2(path string, res *LTX2Result, fps float64) ([]string, error) {
+	if res.Video == nil {
+		return nil, fmt.Errorf("ltx2: no decoded video")
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	mux := res.Audio != nil && video.HaveFFmpeg() && (ext == ".mp4" || ext == ".mkv" || ext == ".mov")
+	vpath := path
+	if mux {
+		vpath = strings.TrimSuffix(path, filepath.Ext(path)) + ".silent" + filepath.Ext(path)
+	}
+	if err := SaveWanVideo(vpath, res.Video, fps); err != nil {
+		return nil, err
+	}
+	files := []string{path}
+	if res.Audio == nil {
+		return files, nil
+	}
+	wpath := strings.TrimSuffix(path, filepath.Ext(path)) + ".wav"
+	if err := WriteWAVStereo16(wpath, res.Audio, res.SampleRate); err != nil {
+		return nil, err
+	}
+	files = append(files, wpath)
+	if mux {
+		cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", vpath, "-i", wpath,
+			"-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", path)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("ltx2: ffmpeg mux: %v: %s", err, out)
+		}
+		os.Remove(vpath)
+	}
+	return files, nil
 }
