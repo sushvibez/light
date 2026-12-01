@@ -18,8 +18,9 @@ import (
 
 // CausalLMOptions load a Llama-family checkpoint as a text encoder, for
 // pipelines that read hidden states (HiddenStates) and never logits (FLUX.2:
-// Qwen3 layers 9 / 18 / 27, Mistral layers 10 / 20 / 30). The zero value is
-// the plain causal LM.
+// Qwen3 layers 9 / 18 / 27, Mistral layers 10 / 20 / 30; Z-Image: Qwen3's
+// second-to-last; FLUX 3: Qwen3-VL's text layers 4, 8, ..., 32). The zero
+// value is the plain causal LM.
 type CausalLMOptions struct {
 	// Layers > 0 loads only the first Layers decoder layers (clamped to the
 	// checkpoint's) and no LM head: the deepest hidden state the caller
@@ -49,9 +50,10 @@ type CausalLMOptions struct {
 func (o CausalLMOptions) enabled() bool { return o.Layers > 0 || o.Stream }
 
 // LoadCausalLMFromHFOpts is LoadCausalLMFromHF with encoder options; they
-// apply to the dense llama / mistral, qwen2 / qwen3 and mistral3 /
-// ministral3 checkpoints (other families: an error unless o is the zero
-// value).
+// apply to the dense llama / mistral, qwen2 / qwen3, qwen3_vl (its text
+// model, which a text-only forward runs with plain RoPE; the vision tower
+// is never read) and mistral3 / ministral3 checkpoints (other families: an
+// error unless o is the zero value).
 func LoadCausalLMFromHFOpts(repo string, dev device.Device, weightDT dtype.DType, o CausalLMOptions) (*Llama, error) {
 	if !o.enabled() {
 		return LoadCausalLMFromHF(repo, dev, weightDT)
@@ -63,12 +65,12 @@ func LoadCausalLMFromHFOpts(repo string, dev device.Device, weightDT dtype.DType
 	switch mt {
 	case "llama", "mistral":
 		return loadLlama3Opts(repo, dev, weightDT, o)
-	case "qwen2", "qwen2_5", "qwen3":
+	case "qwen2", "qwen2_5", "qwen3", "qwen3_vl":
 		return loadQwen2Opts(repo, dev, weightDT, o)
 	case "mistral3", "ministral3", "ministral":
 		return loadMinistral(repo, dev, weightDT, o)
 	}
-	return nil, fmt.Errorf("LoadCausalLMFromHFOpts: encoder options are not supported for model_type %q (llama, mistral, qwen2, qwen3, mistral3)", mt)
+	return nil, fmt.Errorf("LoadCausalLMFromHFOpts: encoder options are not supported for model_type %q (llama, mistral, qwen2, qwen3, qwen3_vl, mistral3)", mt)
 }
 
 // decoderLayerKey matches a decoder layer's tensors under the prefixes the
@@ -357,3 +359,17 @@ func (m *Llama) Streamed() bool { return m.stream != nil }
 
 // KeptLayers is the number of decoder layers loaded (or streamed).
 func (m *Llama) KeptLayers() int { return m.keptLayers() }
+
+// FullLayers is the checkpoint's number of decoder layers (more than
+// KeptLayers for a trimmed encoder).
+func (m *Llama) FullLayers() int { return m.fullLayers() }
+
+// HFNumLayers reads the decoder layer count of a Llama-family checkpoint's
+// config.json (a VLM's text_config) without loading weights.
+func HFNumLayers(repo string) (int, error) {
+	cfg, err := fetchLlamaConfig(repo)
+	if err != nil {
+		return 0, err
+	}
+	return cfg.NumLayers, nil
+}

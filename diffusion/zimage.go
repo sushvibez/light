@@ -34,6 +34,11 @@ type ZImage struct {
 	inC      int           // the transformer's in_channels
 	dir      string
 	opts     ZImageLoadOptions
+	encFull  int // the text encoder checkpoint's decoder layers
+	// promptMemo is the last prompt's caption (and the negative prompt's
+	// under guidance): Generate reuses it for the same prompts and length,
+	// with no encoder load or run; Notes and Encodes come with it.
+	promptMemo
 	residency
 }
 
@@ -62,6 +67,10 @@ type ZImageLoadOptions struct {
 	// ("transformer", "vae", "text_encoder", "tokenizer", "scheduler");
 	// the repo's weights for it are not downloaded.
 	Components map[string]string
+	// StreamEncoder starts in the StreamedEncoder residency: the
+	// transformer resident, the text encoder run layer by layer from host
+	// memory (or the mapped files).
+	StreamEncoder bool
 }
 
 // sub is the folder of component s (Components or the repo's).
@@ -99,7 +108,16 @@ func LoadZImage(repo string, dev device.Device, o ZImageLoadOptions) (*ZImage, e
 	if p.inC, err = transformerInChannels(sub("transformer")); err != nil {
 		return nil, fmt.Errorf("z-image transformer: %w", err)
 	}
+	if p.encFull, err = models.HFNumLayers(sub("text_encoder")); err != nil {
+		return nil, fmt.Errorf("z-image text_encoder: %w", err)
+	}
+	if p.encFull < 2 {
+		return nil, fmt.Errorf("z-image text_encoder: %d decoder layers, want >= 2", p.encFull)
+	}
 	p.res = residencyOf(o.Sequential, o.HostCache)
+	if o.StreamEncoder {
+		p.res = StreamedEncoder
+	}
 	if !p.inTurn() {
 		if err = p.loadEncoder(); err != nil {
 			return nil, err
@@ -147,9 +165,17 @@ func (p *ZImage) load16(f func() error) error {
 	return f()
 }
 
+// captionLayer is the hidden state Z-Image conditions on: the output of
+// the second-to-last decoder layer (hidden_states[-2], before any final
+// norm). The encoder loads only the layers up to it and no LM head.
+func (p *ZImage) captionLayer() int { return p.encFull - 1 }
+
+// loadEncoder loads the text encoder's first captionLayer decoder layers,
+// streamed in the StreamedEncoder residency.
 func (p *ZImage) loadEncoder() (err error) {
+	o := encoderOptions(p.captionLayer(), p.res, p.encDev)
 	if err = p.load16(func() (err error) {
-		p.TextEncoder, err = models.LoadCausalLMFromHF(p.sub("text_encoder"), p.encDev, dtype.F32)
+		p.TextEncoder, err = models.LoadCausalLMFromHFOpts(p.sub("text_encoder"), p.encDev, dtype.F32, o)
 		return
 	}); err != nil {
 		return fmt.Errorf("z-image text_encoder: %w", err)
@@ -225,7 +251,8 @@ func (p *ZImage) encode(prompt string, maxLen int) (*tensor.Tensor, []int64, err
 	if err != nil {
 		return nil, nil, err
 	}
-	hs, err := p.TextEncoder.HiddenStates(x, []int{len(p.TextEncoder.Blocks) - 1}, 0)
+	p.encodes++
+	hs, err := p.TextEncoder.HiddenStates(x, []int{p.captionLayer()}, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -258,28 +285,10 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 		o.Height = 1024
 	}
 	pt := newPhaseTimer()
-	if p.TextEncoder == nil {
-		if err := p.loadEncoder(); err != nil {
-			return nil, err
-		}
-		pt.mark("load encoder", nil)
-	}
-	cap, ids, err := p.encode(o.Prompt, o.MaxSeqLen)
+	cap, neg, ids, err := p.conditioning(o, pt)
 	if err != nil {
 		return nil, err
 	}
-	pt.mark("encode", cap)
-	var neg *tensor.Tensor
-	if o.Guidance > 0 {
-		if neg, _, err = p.encode(o.NegativePrompt, o.MaxSeqLen); err != nil {
-			return nil, err
-		}
-	}
-	if p.inTurn() {
-		p.TextEncoder = nil
-		releaseMemory()
-	}
-	pt.mark("free encoder", nil)
 	if p.Transformer == nil {
 		if err := p.loadTransformer(); err != nil {
 			return nil, err
@@ -392,11 +401,77 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 	return &ZImageResult{Image: img, Caption: cap, IDs: ids, Sigmas: sigmas}, nil
 }
 
+// conditioning returns the caption (and the negative prompt's under
+// guidance): the last prompt's when the prompts and length are unchanged
+// (no encoder load or run), else encoded, loading the text encoder if
+// needed and freeing it after when the models load in turn.
+func (p *ZImage) conditioning(o ZImageOptions, pt *phaseTimer) (cap, neg *tensor.Tensor, ids []int64, err error) {
+	cfg := o.Guidance > 0
+	key := fmt.Sprintf("%q %q %d", o.Prompt, o.NegativePrompt, o.MaxSeqLen)
+	if c, ok := p.reuse(key, cfg); ok {
+		return c.embeds, c.neg, c.ids, nil
+	}
+	if p.TextEncoder == nil {
+		if err := p.loadEncoder(); err != nil {
+			return nil, nil, nil, err
+		}
+		pt.mark("load encoder", nil)
+	}
+	if cap, ids, err = p.encode(o.Prompt, o.MaxSeqLen); err != nil {
+		return nil, nil, nil, err
+	}
+	pt.mark(encodePhase(p.TextEncoder), cap)
+	if cfg {
+		if neg, _, err = p.encode(o.NegativePrompt, o.MaxSeqLen); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	p.prompt = promptCache{key: key, embeds: cap, neg: neg, ids: ids}
+	p.afterEncode(p.TextEncoder, func() { p.TextEncoder = nil }, pt)
+	return cap, neg, ids, nil
+}
+
 // SetResidency switches how the text encoder and transformer are held
-// (Residency); leaving Resident frees them. On an error (ErrHostMemory)
-// the residency is unchanged.
+// (Residency); leaving Resident frees them, StreamedEncoder frees only the
+// text encoder (it reloads streamed). On an error (ErrHostMemory) the
+// residency is unchanged.
 func (p *ZImage) SetResidency(r Residency) error {
+	if r == StreamedEncoder {
+		p.setStreamed(func() { p.TextEncoder = nil }, p.drop)
+		return nil
+	}
+	if p.res == StreamedEncoder {
+		p.TextEncoder = nil // a streamed encoder; the next one loads as r says
+	}
 	return p.set(r, p.Dev, p.drop, p.sub("text_encoder"), p.sub("transformer"))
+}
+
+// HostCache reports the host memory holding weights between images: the
+// host cache of both models (HostCached), or a streamed encoder's host copy
+// of its layers (StreamedEncoder); 0 without one.
+func (p *ZImage) HostCache() (bytes int64, pinned bool) {
+	if p.res == StreamedEncoder {
+		return streamedHostCache(p.TextEncoder, p.encDev)
+	}
+	return p.residency.HostCache()
+}
+
+// StreamHostErr is why a streamed encoder reads its layers from the mapped
+// files instead of a host copy (nil otherwise).
+func (p *ZImage) StreamHostErr() error { return streamedHostErr(p.res, p.TextEncoder) }
+
+// ZImageFootprint estimates the device memory of LoadZImage(repo, o)
+// without loading any weight (configs and safetensors headers).
+func ZImageFootprint(repo string, o ZImageLoadOptions) (PipelineSizes, error) {
+	dir, err := snapshotExcept(repo, o.Components)
+	if err != nil {
+		return PipelineSizes{}, err
+	}
+	p := &ZImage{dir: dir, opts: o}
+	if p.encFull, err = models.HFNumLayers(p.sub("text_encoder")); err != nil {
+		return PipelineSizes{}, err
+	}
+	return pipelineSizes(p.sub("text_encoder"), p.captionLayer(), p.sub("transformer"), o.Storage16, o.KeepFP8)
 }
 
 func (p *ZImage) drop() { p.TextEncoder, p.Transformer = nil, nil }

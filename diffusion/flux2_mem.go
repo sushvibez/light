@@ -12,11 +12,12 @@ import (
 	"light/safetensors"
 )
 
-// Flux2Sizes are a FLUX.2 pipeline's device memory needs (bytes), from the
-// checkpoint headers and the load options: what light image's interactive
-// session weighs against the free device memory to pick a Residency.
-type Flux2Sizes struct {
-	// Encoder is the text encoder as LoadFlux2 holds it resident: the
+// PipelineSizes are a two-model pipeline's device memory needs (bytes),
+// from the checkpoint headers and the load options (Flux2Footprint,
+// Flux3Footprint, ZImageFootprint): what light image's interactive session
+// weighs against the free device memory to pick a Residency.
+type PipelineSizes struct {
+	// Encoder is the text encoder as the pipeline holds it resident: the
 	// layers up to the deepest one used, the embedding and the norms (no
 	// LM head). EncoderEmbed is its token embedding (in host memory when
 	// streamed) and EncoderLayer its largest decoder layer.
@@ -28,10 +29,13 @@ type Flux2Sizes struct {
 
 // StreamedEncoder is the device memory of a streamed text encoder while it
 // runs: two layers (the running one and the next) plus the norms.
-func (s Flux2Sizes) StreamedEncoder() int64 { return 2 * s.EncoderLayer }
+func (s PipelineSizes) StreamedEncoder() int64 { return 2 * s.EncoderLayer }
 
 // StreamedBytes is what a streamed encoder uploads per prompt.
-func (s Flux2Sizes) StreamedBytes() int64 { return s.Encoder - s.EncoderEmbed }
+func (s PipelineSizes) StreamedBytes() int64 { return s.Encoder - s.EncoderEmbed }
+
+// Flux2Sizes are FLUX.2's PipelineSizes.
+type Flux2Sizes = PipelineSizes
 
 var layerIndex = regexp.MustCompile(`(?:^|\.)layers\.(\d+)\.`)
 
@@ -53,14 +57,22 @@ func Flux2Footprint(repo string, o Flux2LoadOptions) (Flux2Sizes, error) {
 		return Flux2Sizes{}, err
 	}
 	p := &Flux2{dir: dir, opts: o, Mistral: idx.Class == "Flux2Pipeline"}
-	depth := slices.Max(p.defaultLayers())
-	var s Flux2Sizes
+	return pipelineSizes(p.sub("text_encoder"), slices.Max(p.defaultLayers()), p.sub("transformer"), o.Storage16, o.KeepFP8)
+}
+
+// pipelineSizes weighs a text encoder folder held with its first depth
+// decoder layers (no LM head or vision tower) and a transformer folder,
+// at 16-bit storage when s16 (FP8 transformer weights at 8 bits when
+// keepFP8; FP8 encoder linears always stay 8-bit under 16-bit storage).
+func pipelineSizes(encDir string, depth int, trDir string, s16, keepFP8 bool) (PipelineSizes, error) {
+	var s PipelineSizes
 	seen := map[int]int64{}
-	err = eachTensor(p.sub("text_encoder"), func(name, dt string, n int64, rank int) {
-		if strings.Contains(name, "lm_head.") || strings.Contains(name, "vision_tower.") || strings.Contains(name, "multi_modal_projector.") {
+	err := eachTensor(encDir, func(name, dt string, n int64, rank int) {
+		if strings.Contains(name, "lm_head.") || strings.Contains(name, "vision_tower.") || strings.Contains(name, "multi_modal_projector.") ||
+			strings.Contains(name, "visual.") {
 			return
 		}
-		b := deviceBytes(dt, n, rank, o.Storage16, true)
+		b := deviceBytes(dt, n, rank, s16, true)
 		if m := layerIndex.FindStringSubmatch(name); m != nil {
 			i, _ := strconv.Atoi(m[1])
 			if i >= depth {
@@ -73,14 +85,14 @@ func Flux2Footprint(repo string, o Flux2LoadOptions) (Flux2Sizes, error) {
 		s.Encoder += b
 	})
 	if err != nil {
-		return Flux2Sizes{}, err
+		return PipelineSizes{}, err
 	}
 	s.EncoderLayers = len(seen)
 	for _, b := range seen {
 		s.EncoderLayer = max(s.EncoderLayer, b)
 	}
-	err = eachTensor(p.sub("transformer"), func(name, dt string, n int64, rank int) {
-		s.Transformer += deviceBytes(dt, n, rank, o.Storage16, o.KeepFP8)
+	err = eachTensor(trDir, func(name, dt string, n int64, rank int) {
+		s.Transformer += deviceBytes(dt, n, rank, s16, keepFP8)
 	})
 	return s, err
 }

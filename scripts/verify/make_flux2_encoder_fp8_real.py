@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Casts a FLUX.2 pipeline's text encoder (klein: Qwen3-4B / Qwen3-8B; dev:
-Mistral-Small-3) to a weight-only FP8 folder: every 2-D linear weight
-float8_e4m3fn with a per-tensor F32 `<name>.weight_scale` (W ~= codes *
+"""Casts a FLUX.2, Z-Image or FLUX 3 pipeline's text encoder (klein:
+Qwen3-4B / Qwen3-8B; dev: Mistral-Small-3; Z-Image: Qwen3-4B; FLUX 3 Image
+Klein: Qwen3-VL-4B, whose vision tower is kept as stored) to a weight-only
+FP8 folder: every 2-D linear weight of the language model float8_e4m3fn with a per-tensor F32 `<name>.weight_scale` (W ~= codes *
 scale, amax mapped to 448); the embedding, norms and biases as stored; the
 JSON files (config, generation config, tokenizer files if any) copied.
 Shards of <= 4 GB with a model.safetensors.index.json, written as they
@@ -12,6 +13,10 @@ diffusion.Flux2LoadOptions{Storage16: true, Components: {"text_encoder": out}}
 
     python scripts/verify/make_flux2_encoder_fp8_real.py black-forest-labs/FLUX.2-klein-4B \\
         ~/.cache/light/models/checkpoints/flux2-klein-4b-encoder-fp8
+    python scripts/verify/make_flux2_encoder_fp8_real.py Tongyi-MAI/Z-Image-Turbo \\
+        ~/.cache/light/models/checkpoints/zimage-turbo-encoder-fp8
+    python scripts/verify/make_flux2_encoder_fp8_real.py black-forest-labs/flux-3-image-klein \\
+        ~/.cache/light/models/checkpoints/flux3-klein-encoder-fp8
 
 The source is a Hub pipeline repo (its text_encoder/ is downloaded or read
 from the cache), a local pipeline folder or a text_encoder folder. Prints
@@ -36,7 +41,10 @@ def source_dir(src):
 
 
 def is_linear(k, t):
-    return t.dim() == 2 and k.endswith(".weight") and t.is_floating_point() and "embed_tokens" not in k
+    # the vision tower of a VLM encoder (Qwen3-VL: model.visual.*) is not
+    # run for text and keeps its weights as stored
+    return (t.dim() == 2 and k.endswith(".weight") and t.is_floating_point() and "embed_tokens" not in k
+            and "visual." not in k and "vision_tower." not in k and "multi_modal_projector." not in k)
 
 
 def convert(src, out):

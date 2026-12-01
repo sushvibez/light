@@ -18,7 +18,8 @@ type residencyPipe interface {
 }
 
 // encoderStreamer is a pipeline that can keep its transformer resident and
-// stream its text encoder (diffusion.StreamedEncoder: FLUX.2).
+// stream its text encoder (diffusion.StreamedEncoder: FLUX.2, FLUX 3,
+// Z-Image).
 type encoderStreamer interface {
 	StreamHostErr() error
 }
@@ -28,10 +29,10 @@ type memPlan struct {
 	start diffusion.Residency
 	// auto: an out-of-memory error with both models resident (at load or
 	// generating) switches to keeping the transformer resident with the
-	// text encoder streamed (FLUX.2), then to the host-cached swap mode,
-	// or failing that to loading in turn, with one notice line each (a
-	// session without an explicit -keep-loaded / -host-cache /
-	// -stream-encoder). A FLUX.2 session also picks its start from the
+	// text encoder streamed (FLUX.2 / FLUX 3 / Z-Image), then to the
+	// host-cached swap mode, or failing that to loading in turn, with one
+	// notice line each (a session without an explicit -keep-loaded / -host-cache /
+	// -stream-encoder). Those sessions also pick their start from the
 	// free device memory (pickResidency).
 	auto bool
 	// swap: the host-cached mode is worth trying (a CUDA device).
@@ -66,9 +67,9 @@ func loadTwoModel[P residencyPipe](plan memPlan, load func(inTurn bool) (P, erro
 
 // degrade moves a pipeline off mode from after an out-of-memory error:
 // from Resident to the transformer resident with the text encoder streamed
-// (FLUX.2), else (and from that) to the host-cached swap mode when swap and
-// the host memory allow, else to loading in turn; it returns the notice to
-// print.
+// (FLUX.2 / FLUX 3 / Z-Image), else (and from that) to the host-cached swap
+// mode when swap and the host memory allow, else to loading in turn; it
+// returns the notice to print.
 func degrade(p residencyPipe, from diffusion.Residency, swap bool) string {
 	head := "out of memory with the text encoder and transformer both on the device: "
 	if _, ok := p.(encoderStreamer); ok && from == diffusion.Resident {
@@ -175,13 +176,34 @@ var deviceFreeBytes = func(d device.Device) (int64, bool) {
 // decode and the allocator.
 const planMargin = 3 << 30
 
-// pickResidency is a FLUX.2 session's start from the free device memory:
+// pick sets a session's start (plan.auto) from the free device memory and
+// the pipeline's footprint (pickResidency), printing its notice; it keeps
+// the start when either is unknown (no CUDA device, unreadable headers).
+func (plan *memPlan) pick(d device.Device, footprint func() (diffusion.PipelineSizes, error)) {
+	if !plan.auto {
+		return
+	}
+	free, ok := deviceFreeBytes(d)
+	if !ok {
+		return
+	}
+	sz, err := footprint()
+	if err != nil {
+		return
+	}
+	var note string
+	if plan.start, note = pickResidency(free, sz); note != "" {
+		fmt.Fprintln(plan.msg, note)
+	}
+}
+
+// pickResidency is a FLUX.2 / FLUX 3 / Z-Image session's start from the free device memory:
 // both models resident when they fit, else the transformer resident with
 // the text encoder streamed when that fits (each prompt pays one upload
 // of the encoder's layers instead of loading both models), else resident
 // (the out-of-memory fallback takes over). It returns the notice to print
 // ("" for resident).
-func pickResidency(free int64, s diffusion.Flux2Sizes) (diffusion.Residency, string) {
+func pickResidency(free int64, s diffusion.PipelineSizes) (diffusion.Residency, string) {
 	gb := func(b int64) float64 { return float64(b) / (1 << 30) }
 	if s.Encoder+s.Transformer+planMargin <= free {
 		return diffusion.Resident, ""

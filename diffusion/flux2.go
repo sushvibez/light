@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"io"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -47,27 +46,12 @@ type Flux2 struct {
 	opts     Flux2LoadOptions
 	loras    []*models.FluxLoRA // parsed once, applied per transformer load
 	encDepth int                // decoder layers the loaded text encoder has
-	// prompt is the last prompt's text conditioning (Generate reuses it for
-	// the same prompt, length and layers: no encoder load or run).
-	prompt  promptCache
-	encodes int
-	// Notes, when set, receives one-line notices ("reusing prompt
-	// embeddings").
-	Notes io.Writer
+	// promptMemo is the last prompt's text conditioning (Generate reuses it
+	// for the same prompt, length and layers: no encoder load or run);
+	// Notes and Encodes come with it.
+	promptMemo
 	residency
 }
-
-// promptCache is one prompt's text conditioning.
-type promptCache struct {
-	key    string
-	embeds *tensor.Tensor
-	neg    *tensor.Tensor // the empty prompt's (classifier-free guidance), if computed
-	ids    []int64
-}
-
-// Encodes counts text encoder runs (one per prompt encoded; the negative
-// prompt of classifier-free guidance counts as one).
-func (p *Flux2) Encodes() int { return p.encodes }
 
 // Flux2LoadOptions adjust LoadFlux2.
 type Flux2LoadOptions struct {
@@ -225,24 +209,14 @@ func (p *Flux2) SetResidency(r Residency) error {
 // of its layers (StreamedEncoder); 0 without one.
 func (p *Flux2) HostCache() (bytes int64, pinned bool) {
 	if p.res == StreamedEncoder {
-		if p.TextEncoder == nil {
-			return 0, false
-		}
-		n, _ := p.TextEncoder.StreamHostCopy()
-		return n, n > 0 && device.IsCUDA(p.encDev)
+		return streamedHostCache(p.TextEncoder, p.encDev)
 	}
 	return p.residency.HostCache()
 }
 
 // StreamHostErr is why a streamed encoder reads its layers from the mapped
 // files instead of a host copy (nil otherwise).
-func (p *Flux2) StreamHostErr() error {
-	if p.res != StreamedEncoder || p.TextEncoder == nil {
-		return nil
-	}
-	_, err := p.TextEncoder.StreamHostCopy()
-	return err
-}
+func (p *Flux2) StreamHostErr() error { return streamedHostErr(p.res, p.TextEncoder) }
 
 // defaultLayers are the text encoder hidden states FLUX.2 conditions on.
 func (p *Flux2) defaultLayers() []int {
@@ -268,10 +242,7 @@ func (p *Flux2) loadEncoder(depth int) (err error) {
 	if depth == 0 {
 		depth = slices.Max(p.defaultLayers())
 	}
-	o := models.CausalLMOptions{Layers: depth, Stream: p.res == StreamedEncoder}
-	if o.Stream && !p.encDev.SameAs(device.CPU()) {
-		o.HostAlloc = streamHostAlloc(p.encDev)
-	}
+	o := encoderOptions(depth, p.res, p.encDev)
 	if err = p.load16(func() (err error) {
 		p.TextEncoder, err = models.LoadCausalLMFromHFOpts(p.sub("text_encoder"), p.encDev, dtype.F32, o)
 		return
@@ -409,13 +380,9 @@ func (p *Flux2) encode(prompt string, L int, layers []int) (*tensor.Tensor, []in
 // encoder if needed and freeing it after when the models load in turn.
 func (p *Flux2) conditioning(o Flux2Options, cfg bool, pt *phaseTimer) (embeds, neg *tensor.Tensor, ids []int64, err error) {
 	key := fmt.Sprintf("%q %d %v", o.Prompt, o.MaxSeqLen, o.Layers)
-	if c := p.prompt; c.embeds != nil && c.key == key && (!cfg || c.neg != nil) {
-		if p.Notes != nil {
-			fmt.Fprintln(p.Notes, "reusing prompt embeddings")
-		}
+	if c, ok := p.reuse(key, cfg); ok {
 		return c.embeds, c.neg, c.ids, nil
 	}
-	p.prompt = promptCache{} // drop the old conditioning first
 	depth := slices.Max(o.Layers)
 	if p.TextEncoder != nil && depth > p.encDepth {
 		p.TextEncoder = nil // loaded too shallow for these layers
@@ -430,25 +397,14 @@ func (p *Flux2) conditioning(o Flux2Options, cfg bool, pt *phaseTimer) (embeds, 
 	if embeds, ids, err = p.encode(o.Prompt, o.MaxSeqLen, o.Layers); err != nil {
 		return nil, nil, nil, err
 	}
-	phase := "encode"
-	if p.TextEncoder.Streamed() {
-		phase = "encode (streamed)"
-	}
-	pt.mark(phase, embeds)
+	pt.mark(encodePhase(p.TextEncoder), embeds)
 	if cfg {
 		if neg, _, err = p.encode("", o.MaxSeqLen, o.Layers); err != nil {
 			return nil, nil, nil, err
 		}
 	}
 	p.prompt = promptCache{key: key, embeds: embeds, neg: neg, ids: ids}
-	switch {
-	case p.inTurn():
-		p.TextEncoder = nil
-		releaseMemory()
-		pt.mark("free encoder", nil)
-	case p.TextEncoder.Streamed():
-		releaseMemory() // the last streamed layers
-	}
+	p.afterEncode(p.TextEncoder, func() { p.TextEncoder = nil }, pt)
 	return embeds, neg, ids, nil
 }
 
