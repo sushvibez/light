@@ -83,3 +83,79 @@ func TestVideoCommandTiny(t *testing.T) {
 		}
 	}
 }
+
+// light video on the tiny two-expert pipelines (diffusion/testdata/
+// wan22-a14b*-tiny-pipe): text-to-video, and image-to-video from the FP8
+// experts with one block resident and the other streamed; image-to-video
+// without -image is an error.
+func TestVideoCommandA14BTiny(t *testing.T) {
+	dir := t.TempDir()
+	md := "../models/testdata"
+	pipe := func(name string) string {
+		dst := filepath.Join(dir, name)
+		files := map[string]string{
+			"text_encoder/config.json":                md + "/umt5-tiny/config.json",
+			"text_encoder/model.safetensors":          md + "/umt5-tiny/model.safetensors",
+			"vae/config.json":                         md + "/wan-vae-tiny/wan21/config.json",
+			"vae/diffusion_pytorch_model.safetensors": md + "/wan-vae-tiny/wan21/diffusion_pytorch_model.safetensors",
+		}
+		src := filepath.Join("../diffusion/testdata", name)
+		if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(src, p)
+			files[filepath.ToSlash(rel)] = p
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for to, from := range files {
+			b, err := os.ReadFile(from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(dst, to)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dst
+	}
+	// The tiny UMT5 has no tokenizer: the Unigram one of TestVideoCommandTiny.
+	var b strings.Builder
+	b.WriteString(`{"version":"1.0","model":{"type":"Unigram","unk_id":2,"byte_fallback":false,"vocab":[["<pad>",0.0],["</s>",0.0],["<unk>",0.0],["▁",-3.0],["▁a",-1.0],["▁fox",-2.0]`)
+	for _, c := range "abcdefghijklmnopqrstuvwxyz" {
+		fmt.Fprintf(&b, `,["%c",-9.0]`, c)
+	}
+	b.WriteString(`]},"added_tokens":[{"id":0,"content":"<pad>","special":true},{"id":1,"content":"</s>","special":true},{"id":2,"content":"<unk>","special":true}],"normalizer":null,`)
+	b.WriteString(`"pre_tokenizer":{"type":"Metaspace","replacement":"▁","prepend_scheme":"always","split":true},`)
+	b.WriteString(`"post_processor":{"type":"TemplateProcessing","single":[{"Sequence":{"id":"A","type_id":0}},{"SpecialToken":{"id":"</s>","type_id":0}}],"pair":[],"special_tokens":{"</s>":{"id":"</s>","ids":[1],"tokens":["</s>"]}}}}`)
+	tok := filepath.Join(dir, "tokenizer.json")
+	if err := os.WriteFile(tok, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t2v, i2v := pipe("wan22-a14b-tiny-pipe"), pipe("wan22-a14b-i2v-tiny-pipe")
+	img := "../diffusion/testdata/wan22-tiny-image.png"
+	common := []string{"-device", "cpu", "-tokenizer", tok, "-width", "96", "-height", "64", "-frames", "9", "-steps", "4"}
+	out := filepath.Join(dir, "t2v.gif")
+	if err := cmdVideo(append(common, "-o", out, t2v, "a fox")); err != nil {
+		t.Fatal(err)
+	}
+	out2 := filepath.Join(dir, "i2v.gif")
+	if err := cmdVideo(append(common, "-image", img, "-stream", "1", "-transformer", filepath.Join(i2v, "fp8", "transformer"),
+		"-transformer2", filepath.Join(i2v, "fp8", "transformer_2"), "-o", out2, i2v, "a fox")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{out, out2} {
+		if st, err := os.Stat(p); err != nil || st.Size() < 100 {
+			t.Fatalf("%s: %v", p, err)
+		}
+	}
+	if err := cmdVideo(append(common, "-o", filepath.Join(dir, "x.gif"), i2v, "a fox")); err == nil {
+		t.Errorf("an image-to-video pipeline without -image: no error")
+	}
+}

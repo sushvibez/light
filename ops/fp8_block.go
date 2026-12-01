@@ -180,6 +180,49 @@ func MatMulF8PerTensor(x, w *tensor.Tensor, wScale float32, mixed16 bool) (*tens
 	return MatMulF8W(x, w, s, w.Dim(0), w.Dim(1), mixed16)
 }
 
+// MatMulF8PerTensorMixedF32Out is x (M, K) BF16 times the weight-only FP8
+// weight w (N, K) · wScale, transposed, into an F32 (M, N): the weight is
+// widened to BF16 in the shared scratch buffer and multiplied with F32
+// accumulation and output (MatMulMixedF32Out; CUDA), for callers that add
+// the bias and more in a fused kernel after the GEMM.
+func MatMulF8PerTensorMixedF32Out(x, w *tensor.Tensor, wScale float32) (*tensor.Tensor, error) {
+	if x.Rank() != 2 || w.Rank() != 2 || x.Dim(1) != w.Dim(1) || w.DType() != dtype.F8E4M3 || x.DType() != dtype.BF16 {
+		return nil, fmt.Errorf("ops.MatMulF8PerTensorMixedF32Out: x %v %v, w %v %v", x.DType(), x.Shape(), w.DType(), w.Shape())
+	}
+	if wScale == 0 {
+		wScale = 1
+	}
+	s, err := f8ScaleTensor(w.Device(), wScale)
+	if err != nil {
+		return nil, err
+	}
+	N, K := w.Dim(0), w.Dim(1)
+	gemm := func(dq *tensor.Tensor) (*tensor.Tensor, error) {
+		wT, err := dq.Transpose(0, 1)
+		if err != nil {
+			return nil, err
+		}
+		return MatMulMixedF32Out(x, wT)
+	}
+	if k := fusedDequantKernel(w, K, dtype.BF16); k != nil {
+		fp8ScratchMu.Lock()
+		defer fp8ScratchMu.Unlock()
+		dq, err := fp8ScratchView(w, dtype.BF16)
+		if err != nil {
+			return nil, err
+		}
+		if err := dequantizeF8BlockInto(k, w, s, N, K, dq); err != nil {
+			return nil, err
+		}
+		return gemm(dq)
+	}
+	dq, err := DequantizeF8Block(w, s, N, K, dtype.BF16)
+	if err != nil {
+		return nil, err
+	}
+	return gemm(dq)
+}
+
 // f8Scales caches the (1, 1) scale tensors of per-tensor FP8 weights, one
 // per device and value (a checkpoint has few distinct scales; most are 1).
 var (
