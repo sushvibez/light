@@ -102,7 +102,7 @@ func Main(args []string) int {
 	}
 	for _, c := range commands {
 		if c.name == args[0] {
-			if err := c.run(args[1:]); err != nil {
+			if err := c.run(expandHomeArgs(args[1:])); err != nil {
 				fmt.Fprintln(os.Stderr, "light "+c.name+":", err)
 				return 1
 			}
