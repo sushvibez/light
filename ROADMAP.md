@@ -219,9 +219,9 @@ Light already has. Sizes are BF16 safetensors.
        BigVGAN audio, Qwen3-VL layer 50 + keyframe vision; `light video`
        with a muxed soundtrack). Real run blocked: the licence excludes
        EU / UK / KR / US and Colab VMs are in us-central1 / europe-west4.
-       Left: a real run on a host outside those, FP8 blocks + precomputed
-       AdaLN tables (13B params off the GPU) for 16-40 GB, ref2va + the
-       audio encoder.
+       FP8 blocks + streamed blocks + host-precomputed AdaLN rows done
+       2026-12-01 (tiny-verified). Left: a real run on a host outside
+       those (memory / speed numbers), ref2va + the audio encoder.
     8. Indic Parler-TTS (AI4Bharat, Apache-2.0, ~20 Indian languages) behind
        `light tts -repo`, then a voice-chat loop: streamed STT (Whisper /
        Qwen3-ASR) → chat LLM → TTS sentence by sentence; `/v1/audio/speech`

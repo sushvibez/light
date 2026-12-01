@@ -53,7 +53,8 @@ func minimaxDiff(t *testing.T, name string, got, want *tensor.Tensor) float64 {
 // frames, 37 audio latents a channel) from the reference's noise: text to
 // video + audio, and with a first keyframe (its "<Picture 1>" vision block
 // in the conditioner, its VAE latent as the anchor rows), on the CPU and
-// WebGPU. MiniMax-H3's own tokenizer is read from the Hub cache.
+// WebGPU, also with the DiT's AdaLN rows precomputed on the host and its
+// blocks streamed. MiniMax-H3's own tokenizer is read from the Hub cache.
 func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
@@ -77,9 +78,23 @@ func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)
 	}
+	type run struct {
+		dev  device.Device
+		name string
+		o    MiniMaxH3LoadOptions
+	}
+	var runs []run
 	for _, dev := range devs {
-		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, MiniMaxH3LoadOptions{TokenizerJSON: tj})
+		runs = append(runs, run{dev, dev.String(), MiniMaxH3LoadOptions{TokenizerJSON: tj}},
+			// The low-memory DiT: AdaLN rows precomputed on the host for the
+			// schedule, blocks streamed after the first.
+			run{dev, dev.String() + "/host-adaln+stream", MiniMaxH3LoadOptions{TokenizerJSON: tj, HostAdaLN: true,
+				StreamBlocks: true, Resident: 1, Slots: 1}})
+	}
+	for _, rn := range runs {
+		dev := rn.dev
+		t.Run(rn.name, func(t *testing.T) {
+			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, rn.o)
 			if err != nil {
 				t.Fatal(err)
 			}
