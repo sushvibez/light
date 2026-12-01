@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,5 +158,27 @@ func TestVideoCommandA14BTiny(t *testing.T) {
 	}
 	if err := cmdVideo(append(common, "-o", filepath.Join(dir, "x.gif"), i2v, "a fox")); err == nil {
 		t.Errorf("an image-to-video pipeline without -image: no error")
+	}
+}
+
+// The LTX-2 / MiniMax-H3 probes parse a Wan command line with their own
+// flag sets; an unknown flag (-transformer2) must not print their usage.
+func TestVideoProbesQuiet(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	args := []string{"-transformer2", t.TempDir(), "-shift", "12", t.TempDir(), "a fox"}
+	ltx, mm := isLTX2Video(args), isMiniMaxH3Video(args)
+	os.Stderr = old
+	w.Close()
+	out, _ := io.ReadAll(r)
+	if ltx || mm {
+		t.Errorf("probes matched a Wan command line: LTX-2 %v, MiniMax-H3 %v", ltx, mm)
+	}
+	if len(out) > 0 {
+		t.Errorf("probes printed:\n%s", out)
 	}
 }

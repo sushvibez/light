@@ -79,6 +79,7 @@ func isLTX2Video(args []string) bool {
 	}
 	f := newLTX2Flags()
 	f.fs.SetOutput(io.Discard)
+	f.fs.Usage = func() {} // a probe: the usage text writes to os.Stderr itself
 	if err := f.fs.Parse(args); err != nil || f.fs.NArg() < 1 {
 		return false
 	}
