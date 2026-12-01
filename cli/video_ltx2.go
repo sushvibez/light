@@ -25,6 +25,7 @@ import (
 type ltx2Flags struct {
 	fs                                 *flag.FlagSet
 	dev, out, neg, tr, stream, tok     *string
+	encDev                             *string
 	width, height, frames, steps       *int
 	slots, maxSeq, crf                 *int
 	img                                *string
@@ -59,10 +60,11 @@ func newLTX2Flags() *ltx2Flags {
 	f.keep = fs.Bool("keep-loaded", false, "hold the text encoder and DiT together (default: in turn)")
 	f.noAudio = fs.Bool("no-audio", false, "skip the soundtrack (the audio latents are still denoised: the video depends on them)")
 	f.tok = fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
+	f.encDev = fs.String("encoder-device", "auto", "Gemma 3 12B text encoder + connectors device (27 GB at BF16): auto (the GPU when that much is free, else cpu), cpu or gpu")
 	f.separate = fs.Bool("separate-cfg", false, "conditional and unconditional passes in turn (default: one batch of two)")
 	f.maxSeq = fs.Int("max-sequence-length", 1024, "text sequence length (a multiple of the connectors' 128 registers)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n\nText-to-video with sound, Lightricks/LTX-2 (LTX2Pipeline): 768 x 512 x 121 at\n24 fps by default; the 19B DiT at BF16 (FP8 folders kept at 8 bits), blocks\nstreamed when it does not fit.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline): 768 x 512 x 121 at 24 fps by default; the 19B DiT at BF16\n(FP8 folders kept at 8 bits), blocks streamed when it does not fit;\nrootonchair/LTX-2-19b-distilled (or its transformer as -transformer) runs\nthe 8-step distilled schedule.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -126,6 +128,19 @@ func cmdVideoLTX2(args []string) error {
 	t0 := time.Now()
 	lo := diffusion.LTX2LoadOptions{TokenizerJSON: *f.tok, Storage16: true, Sequential: !*f.keep, Transformer: *f.tr,
 		KeepFP8: true, StreamSlots: *f.slots, NoAudio: *f.noAudio, Notes: os.Stderr}
+	switch *f.encDev {
+	case "auto":
+		if device.IsCUDA(d) {
+			if free, _, err := device.CUDAMemInfo(d.Ordinal()); err != nil || free < 27<<30 {
+				lo.EncoderDevice = device.CPU()
+				fmt.Fprintln(os.Stderr, "text encoder on the CPU (less than 27 GiB free on the GPU; -encoder-device gpu overrides)")
+			}
+		}
+	default:
+		if lo.EncoderDevice, err = engine.PickDevice(*f.encDev); err != nil {
+			return err
+		}
+	}
 	if err := planLTX2Stream(repo, d, &lo, *f.stream, *f.width, *f.height, *f.frames, *f.separate, distilled); err != nil {
 		return err
 	}
