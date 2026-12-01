@@ -210,3 +210,20 @@ func (s *flux2Stream) applyLoRAs(lins map[string]*nn.Linear) error {
 	}
 	return nil
 }
+
+// ClearLoRAs removes every adapter ApplyLoRA added (FluxTransformer.ClearLoRAs).
+func (m *Flux2Transformer) ClearLoRAs() {
+	clearLoRAs(m.topLinears())
+	if m.stream != nil {
+		m.stream.loras = nil
+		m.stream.double.Clear()
+		m.stream.single.Clear()
+		return
+	}
+	for i, b := range m.Double {
+		clearLoRAs(b.linears(i))
+	}
+	for i, b := range m.Single {
+		clearLoRAs(b.linears(i))
+	}
+}

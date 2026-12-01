@@ -84,12 +84,17 @@ type WanLN struct {
 	Out          dtype.DType // F32 or BF16
 }
 
+// WanFusedMaxDim is the widest row WanResLN and WanQK take (WAN_SLOTS /
+// WAN_PAIRS in kernels/cuda/src/wan.cu: 5120, Wan2.2 A14B's width).
+const WanFusedMaxDim = 5120
+
 // WanResLN is x' = x + (y + bias)·gate (y set; bias (C) and the per-batch
 // gate chunk g of mod optional, -1: none) or x' = x, then the LayerNorm ln
-// of x' at ln.Out. x, y (B, S, C) F32 (C a multiple of 4, at most 4096).
+// of x' at ln.Out. x, y (B, S, C) F32 (C a multiple of 4, at most
+// WanFusedMaxDim).
 // Returns x' (x itself without y) and the norm.
 func WanResLN(x, y, bias *tensor.Tensor, mod WanMod, g int, ln WanLN) (xo, n *tensor.Tensor, err error) {
-	if x.Rank() != 3 || x.Dim(2)%4 != 0 || x.Dim(2) > 4096 || (y != nil && !y.Shape().Equal(x.Shape())) ||
+	if x.Rank() != 3 || x.Dim(2)%4 != 0 || x.Dim(2) > WanFusedMaxDim || (y != nil && !y.Shape().Equal(x.Shape())) ||
 		(ln.W == nil) != (ln.B == nil) {
 		return nil, nil, fmt.Errorf("WanResLN: x %v, y %v", x.Shape(), shapeOf(y))
 	}
@@ -174,7 +179,7 @@ func shapeOf(t *tensor.Tensor) any {
 // when cos is set, the interleaved RoPE with tables cos / sin (S·dh values:
 // (1, S, 1, dh)) per head of dh. Returns (B, S, C) at out (F32 or BF16).
 func WanQK(y, bias, gamma, cos, sin *tensor.Tensor, dh int, eps float64, out dtype.DType) (*tensor.Tensor, error) {
-	if y.Rank() != 3 || y.Dim(2)%2 != 0 || y.Dim(2) > 4096 || dh <= 0 || y.Dim(2)%dh != 0 || dh%2 != 0 || gamma == nil ||
+	if y.Rank() != 3 || y.Dim(2)%2 != 0 || y.Dim(2) > WanFusedMaxDim || dh <= 0 || y.Dim(2)%dh != 0 || dh%2 != 0 || gamma == nil ||
 		(cos == nil) != (sin == nil) || (cos != nil && (cos.NumElements() != y.Dim(1)*dh || sin.NumElements() != cos.NumElements())) {
 		return nil, fmt.Errorf("WanQK: y %v, head dim %d, tables %v", y.Shape(), dh, shapeOf(cos))
 	}

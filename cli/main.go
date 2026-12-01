@@ -13,6 +13,7 @@
 //	light rm qwen2.5-0.5b
 //	light serve -model qwen2.5-0.5b    OpenAI-compatible API on :8129
 //	light video Wan-AI/Wan2.1-T2V-1.3B-Diffusers "a fox in the snow"
+//	light tts -voice af_heart -o hello.wav "Hello from Light."
 //
 // Models are named by catalog id (`light list`) or any unique part of one.
 //
@@ -50,6 +51,7 @@ func init() {
 		{"image", "<org/repo> [prompt]", "generate or edit an image (FLUX.2 klein, Z-Image, FLUX.1) into a PNG; no prompt: an interactive session", cmdImage, []Positional{{Name: "repo", Kind: "repo", Help: "pipeline repo or folder"}, {Name: "prompt", Kind: "prompt", Optional: true, Help: "without one the command opens an interactive session"}}},
 		{"convert", "<org/repo or folder>", "cast a pipeline's transformer / text encoder to FP8 weights (half the 16-bit size) for `light image -fp8`", cmdConvert, []Positional{{Name: "source", Kind: "repo", Optional: true, Help: "pipeline repo or folder (not needed with -list)"}}},
 		{"video", "<org/repo> <prompt>", "text-to-video (Wan2.1 T2V) into an .mp4 / .avi / .gif", cmdVideo, []Positional{{Name: "repo", Kind: "repo", Help: "WanPipeline repo or folder"}, {Name: "prompt", Kind: "prompt"}}},
+		{"tts", "[flags] [text]", "text-to-speech (Kokoro-82M, English) into a 24 kHz WAV; no text: an interactive session", cmdTTS, []Positional{{Name: "text", Kind: "prompt", Optional: true, Help: "without it (and with a terminal) the command opens an interactive session"}}},
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol, []Positional{{Name: "image", Kind: "image"}}},
 		{"triposplat", "<image>", "one image of an object to a 3D Gaussian splat .ply / .splat (VAST-AI/TripoSplat)", cmdTripoSplat, []Positional{{Name: "image", Kind: "image"}}},
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis, []Positional{{Name: "image", Kind: "image"}}},

@@ -38,7 +38,9 @@ type SDGenerateOpts struct {
 	Height        int     // pixels; multiple of 8
 	NumInference  int     // sampler steps; 50 typical
 	GuidanceScale float32 // CFG scale; 7.5 typical
-	Seed          uint64  // 0 → nondeterministic
+	Seed          uint64  // 0 → nondeterministic, unless SeedZero
+	// SeedZero makes Seed 0 a seed like any other (a deterministic run).
+	SeedZero      bool
 	ScalingFactor float32 // SD 1.x = 0.18215; a loaded pipeline uses its VAE config's
 
 	// InitImage turns the run into image-to-image (diffusers'

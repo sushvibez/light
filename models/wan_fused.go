@@ -2,6 +2,7 @@ package models
 
 import (
 	"os"
+	"slices"
 
 	"light/dtype"
 	"light/nn"
@@ -40,14 +41,23 @@ type wanFused struct {
 // fusedDType reports whether the fused path runs for x and at which GEMM
 // input dtype.
 func (m *WanTransformer) fusedDType(x *tensor.Tensor) (dtype.DType, bool) {
-	if os.Getenv("LIGHT_WAN_UNFUSED") == "1" || !ops.WanFusedOK(x) || m.Cfg.inner() > 4096 || m.Cfg.inner()%4 != 0 {
+	if os.Getenv("LIGHT_WAN_UNFUSED") == "1" || !ops.WanFusedOK(x) || m.Cfg.inner() > ops.WanFusedMaxDim || m.Cfg.inner()%4 != 0 {
 		return 0, false
 	}
 	var dt dtype.DType
 	first := true
-	for _, b := range m.Blocks {
+	blocks := m.Blocks
+	if s := m.stream; s != nil {
+		// Streamed blocks are built alike: the first one stands for them.
+		b, err := s.cache.Get(s.first)
+		if err != nil {
+			return 0, false
+		}
+		blocks = append(slices.Clone(blocks), b)
+	}
+	for _, b := range blocks {
 		for _, l := range []*nn.Linear{b.Attn1.Q, b.Attn1.K, b.Attn1.V, b.Attn1.Out, b.Attn2.Q, b.Attn2.K, b.Attn2.V, b.Attn2.Out, b.FF1, b.FF2} {
-			if l == nil || l.W == nil || l.W4 != nil || l.LoRA != nil || l.B == nil {
+			if l == nil || l.W == nil || l.W4 != nil || l.LoRA != nil || l.B == nil || l.WBlockScale != nil {
 				return 0, false
 			}
 			var d dtype.DType
@@ -56,6 +66,8 @@ func (m *WanTransformer) fusedDType(x *tensor.Tensor) (dtype.DType, bool) {
 				d = dtype.F32
 			case l.W.DType() == dtype.BF16 && l.Mixed16:
 				d = dtype.BF16
+			case l.W.DType() == dtype.F8E4M3 && l.F8WeightOnly && l.Mixed16:
+				d = dtype.BF16 // widened to BF16 per GEMM
 			default:
 				return 0, false
 			}
@@ -111,9 +123,12 @@ func (f *wanFused) gemm(l *nn.Linear, x *tensor.Tensor) *tensor.Tensor {
 			return nil, err
 		}
 		var y *tensor.Tensor
-		if x.DType() == dtype.F32 {
+		switch {
+		case l.F8WeightOnly:
+			y, err = ops.MatMulF8PerTensorMixedF32Out(flat, l.W, l.WScale)
+		case x.DType() == dtype.F32:
 			y, err = ops.MatMul(flat, wT)
-		} else {
+		default:
 			y, err = ops.MatMulMixedF32Out(flat, wT)
 		}
 		if err != nil {
@@ -209,9 +224,10 @@ func (m *WanTransformer) forwardFused(dt dtype.DType, x, tproj, temb, ctx, cos, 
 	if dt != dtype.F32 {
 		ctx = o.do(func() (*tensor.Tensor, error) { return ops.Cast(ctx, dt) })
 	}
-	mods := make([]ops.WanMod, len(m.Blocks))
-	for i, b := range m.Blocks {
-		mods[i] = ops.WanMod{Mod: o.do(func() (*tensor.Tensor, error) { return ops.Add(tproj, b.Table) })}
+	N := m.Cfg.NumLayers
+	mods := make([]ops.WanMod, N)
+	for i := range N {
+		mods[i] = ops.WanMod{Mod: o.do(func() (*tensor.Tensor, error) { return ops.Add(tproj, m.blockTable(i)) })}
 	}
 	te := o.do(func() (*tensor.Tensor, error) { return temb.Reshape(temb.Dim(0), 1, D) }) // B, or B·frames
 	outMod := ops.WanMod{Mod: o.do(func() (*tensor.Tensor, error) { return ops.Add(te, m.OutTable) })}
@@ -223,14 +239,16 @@ func (m *WanTransformer) forwardFused(dt dtype.DType, x, tproj, temb, ctx, cos, 
 	if x, n, err = ops.WanResLN(x, nil, nil, ops.WanMod{}, -1, ops.WanLN{Mod: mods[0], Scale: 1, Shift: 0, Eps: eps, Out: dt}); err != nil {
 		return nil, err
 	}
-	for i, b := range m.Blocks {
+	err = m.eachBlock(func(i int, b *wanDiTBlock) error {
 		next := ops.WanLN{Mod: outMod, Scale: 1, Shift: 0, Eps: eps, Out: dtype.F32}
-		if i+1 < len(m.Blocks) {
+		if i+1 < N {
 			next = ops.WanLN{Mod: mods[i+1], Scale: 1, Shift: 0, Eps: eps, Out: dt}
 		}
-		if x, n = f.block(b, x, n, ctx, mods[i], next); o.err != nil {
-			return nil, o.err
-		}
+		x, n = f.block(b, x, n, ctx, mods[i], next)
+		return o.err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return n, nil
 }

@@ -7,42 +7,52 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"light/device"
 	"light/diffusion"
 	"light/engine"
+	"light/models"
 	"light/tensor"
 	"light/video"
 )
 
 // cmdVideo generates a clip with a Wan pipeline (diffusers' WanPipeline
 // layout): Wan2.1 text-to-video, Wan2.2-TI2V text-to-video or, with
-// -image, image-to-video; and writes it as .mp4 (through ffmpeg), .avi
-// (MJPEG, pure Go) or .gif. Size, frame count and frame rate default to
-// the model's (model_index.json's expand_timesteps marks Wan2.2-TI2V).
+// -image, image-to-video, and the two-expert Wan2.2 A14B (T2V, and I2V
+// with -image); and writes it as .mp4 (through ffmpeg), .avi (MJPEG, pure
+// Go) or .gif. Size, frame count, steps, guidance and frame rate default
+// to the model's (model_index.json's expand_timesteps marks Wan2.2-TI2V,
+// boundary_ratio the A14B experts).
 func cmdVideo(args []string) error {
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")
 	neg := fs.String("negative", "", "negative prompt (classifier-free guidance)")
-	img := fs.String("image", "", "first frame for image-to-video (Wan2.2-TI2V; resized to -width x -height)")
+	img := fs.String("image", "", "first frame for image-to-video (Wan2.2-TI2V, Wan2.2-I2V-A14B; resized to -width x -height)")
 	width := fs.Int("width", 0, "width in pixels, a multiple of 16 (Wan2.2: 32); default 832 (Wan2.1) or 1280 (Wan2.2-TI2V)")
 	height := fs.Int("height", 0, "height in pixels, a multiple of 16 (Wan2.2: 32); default 480 or 704")
 	frames := fs.Int("frames", 0, "frames, 1 + 4k; default 81 (Wan2.1: 5 s at 16 fps) or 121 (Wan2.2-TI2V: 5 s at 24 fps)")
-	steps := fs.Int("steps", 50, "denoising steps")
-	guidance := fs.Float64("guidance", 5, "classifier-free guidance scale (<= 1: none)")
+	steps := fs.Int("steps", 0, "denoising steps (default the model's: 40 for A14B, else 50)")
+	guidance := fs.Float64("guidance", 0, "classifier-free guidance scale (<= 1: none); A14B: the high-noise expert's (default 4 T2V, 3.5 I2V; else 5)")
+	guidance2 := fs.Float64("guidance2", 0, "A14B: the low-noise expert's guidance (default 3 T2V, 3.5 I2V; with -guidance alone: the same)")
+	shift := fs.Float64("shift", 0, "flow shift of the scheduler (default the pipeline's scheduler config; the Wan repo uses 12 for T2V-A14B, 5 for I2V-A14B)")
+	tr1 := fs.String("transformer", "", "folder replacing the pipeline's transformer/ (A14B: the high-noise expert), e.g. an FP8 folder from scripts/verify/make_wan_fp8_real.py")
+	tr2 := fs.String("transformer2", "", "folder replacing the pipeline's transformer_2/ (A14B: the low-noise expert)")
+	stream := fs.String("stream", "auto", "DiT blocks streamed per step: auto (CUDA: only when an expert and the activations do not fit), off, or N = blocks kept resident")
+	slots := fs.Int("stream-slots", 2, "with streaming: blocks in flight (one running, the next uploading)")
 	seed := fs.Uint64("seed", 0, "noise seed")
 	fps := fs.Float64("fps", 0, "frames per second of the file (default the model's: Wan2.1 16, Wan2.2-TI2V 24)")
-	bf16 := fs.Bool("bf16", false, "BF16 weights; on CUDA the DiT computes at BF16 on tensor cores, ~5x faster (L4, 832x480x17: 1.5 s a step vs 7.4 s), half as far from F32 as diffusers' BF16 (default: F32 weights and compute)")
+	bf16 := fs.Bool("bf16", false, "BF16 weights; on CUDA the DiT computes at BF16 on tensor cores, ~5x faster (L4, 832x480x17: 1.5 s a step vs 7.4 s), half as far from F32 as diffusers' BF16 (default: F32 weights and compute; always on for A14B)")
 	vae := fs.String("vae", "auto", "VAE convolution precision: f32, bf16 (F32 accumulation; 2.2x faster on CUDA, clip mean |diff| 8e-4), or auto (bf16 on CUDA, else f32)")
 	encDev := fs.String("encoder-device", "cpu", "UMT5 text encoder device (it is 22 GB at F32, 11 GB with -bf16)")
 	keep := fs.Bool("keep-loaded", false, "hold the text encoder, DiT and VAE together (default: load the encoder and DiT in turn)")
 	tok := fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
 	separate := fs.Bool("separate-cfg", false, "run the conditional and unconditional DiT passes one after the other (default: one batch of two)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers, or\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image).\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers,\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image),\nWan-AI/Wan2.2-T2V-A14B-Diffusers; image-to-video with\nWan-AI/Wan2.2-I2V-A14B-Diffusers -image <file>.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -77,19 +87,34 @@ func cmdVideo(args []string) error {
 		fmt.Fprintf(os.Stderr, "ffmpeg not found: writing %s instead\n", path)
 	}
 	t0 := time.Now()
-	p, err := diffusion.LoadWan(repo, d, diffusion.WanLoadOptions{TokenizerJSON: *tok, Storage16: *bf16, EncoderDevice: ed, Sequential: !*keep, VAEConv16: conv16})
+	lo := diffusion.WanLoadOptions{TokenizerJSON: *tok, Storage16: *bf16, EncoderDevice: ed, Sequential: true, VAEConv16: conv16,
+		Transformer: *tr1, Transformer2: *tr2, KeepFP8: true, StreamSlots: *slots, Notes: os.Stderr}
+	// Load the tokenizer, VAE and scheduler first: the pipeline's kind
+	// (A14B or not) decides the precision and the memory plan.
+	p, err := diffusion.LoadWan(repo, d, lo)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
+	a14b := p.Boundary > 0
+	if a14b && !*bf16 {
+		fmt.Fprintln(os.Stderr, "A14B: BF16 weights (an F32 expert would be 57 GB)")
+		*bf16, lo.Storage16 = true, true
+	}
+	if *keep && !a14b {
+		lo.Sequential = false
+	} else if *keep {
+		fmt.Fprintln(os.Stderr, "A14B: the experts load in turn (-keep-loaded is ignored)")
+	}
 	var first image.Image
 	if *img != "" {
-		if !p.ExpandTimesteps {
-			return fmt.Errorf("-image needs a Wan2.2-TI2V pipeline (such as Wan-AI/Wan2.2-TI2V-5B-Diffusers)")
+		if !p.ExpandTimesteps && !p.ImageConcat {
+			return fmt.Errorf("-image needs an image-to-video pipeline (Wan-AI/Wan2.2-TI2V-5B-Diffusers or Wan-AI/Wan2.2-I2V-A14B-Diffusers)")
 		}
 		if first, err = engine.LoadImage(*img); err != nil {
 			return err
 		}
+	} else if p.ImageConcat {
+		return fmt.Errorf("%s is an image-to-video pipeline: pass -image", repo)
 	}
 	dw, dh := p.DefaultSize()
 	if *width == 0 {
@@ -104,12 +129,25 @@ func cmdVideo(args []string) error {
 	if *fps == 0 {
 		*fps = p.FPS()
 	}
+	if *shift > 0 {
+		p.Scheduler.FlowShift = *shift
+	}
+	if err := planWanStream(p, d, &lo, *stream, *width, *height, *frames, *separate); err != nil {
+		return err
+	}
+	if err := p.SetLoadOptions(lo); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
+	if *steps == 0 {
+		*steps = p.DefaultSteps()
+	}
 	var w video.Writer
 	var tStep, tDecode time.Time
 	n := 0
 	t1 := time.Now()
 	_, err = p.Generate(diffusion.WanOptions{Prompt: prompt, NegativePrompt: *neg, Image: first, Width: *width, Height: *height,
-		Frames: *frames, Steps: *steps, Guidance: float32(*guidance), Seed: *seed, SeparateCFG: *separate,
+		Frames: *frames, Steps: *steps, Guidance: float32(*guidance), Guidance2: float32(*guidance2), Seed: *seed, SeparateCFG: *separate,
 		OnStep: func(i int, _ *tensor.Tensor) {
 			now := time.Now()
 			if i == 0 {
@@ -153,5 +191,75 @@ func cmdVideo(args []string) error {
 	fmt.Fprintf(os.Stderr, "decoded in %.1f s; generated in %.1f s\n", time.Since(tDecode).Seconds(), time.Since(t1).Seconds())
 	abs, _ := filepath.Abs(path)
 	fmt.Fprintln(os.Stderr, "wrote", abs)
+	return nil
+}
+
+// planWanStream sets the block streaming of lo from -stream: off, a
+// resident block count, or auto (on CUDA: the largest expert's blocks that
+// fit next to the activations of one forward, streaming the rest), and
+// prints the plan.
+func planWanStream(p *diffusion.Wan, d device.Device, lo *diffusion.WanLoadOptions, mode string, w, h, frames int, separate bool) error {
+	lo.StreamBlocks, lo.ResidentBlocks = false, 0
+	if mode == "off" {
+		return nil
+	}
+	dir := p.ExpertDir(1)
+	cfg, err := models.ReadWanConfig(dir)
+	if err != nil {
+		return err
+	}
+	size, err := diffusion.WanExpertFootprint(dir, lo.Storage16, lo.KeepFP8)
+	if err != nil {
+		return err
+	}
+	if p.Boundary > 0 {
+		if s2, err := diffusion.WanExpertFootprint(p.ExpertDir(2), lo.Storage16, lo.KeepFP8); err == nil && s2.Total() > size.Total() {
+			size = s2
+		}
+	}
+	gb := func(b int64) float64 { return float64(b) / (1 << 30) }
+	batch := 2
+	if separate {
+		batch = 1
+	}
+	act := diffusion.WanActivationBytes(cfg, w, h, frames, batch)
+	resident := size.Blocks
+	switch mode {
+	case "auto":
+		if !device.IsCUDA(d) {
+			return nil
+		}
+		free, total, err := device.CUDAMemInfo(d.Ordinal())
+		if err != nil {
+			return nil
+		}
+		resident = diffusion.WanResidentBlocks(size, int64(free), act, lo.StreamSlots)
+		fmt.Fprintf(os.Stderr, "memory: %.1f of %.1f GiB free; an expert is %.1f GiB (%d blocks of %.2f GiB), one forward's activations ~%.1f GiB\n",
+			gb(int64(free)), gb(int64(total)), gb(size.Total()), size.Blocks, gb(size.PerBlock), gb(act))
+		if resident == size.Blocks {
+			return nil
+		}
+		if resident == 0 && !separate {
+			fmt.Fprintln(os.Stderr, "memory: tight even streamed; -separate-cfg halves the activations")
+		}
+	default:
+		n, err := strconv.Atoi(mode)
+		if err != nil || n < 0 {
+			return fmt.Errorf("-stream %q: auto, off or a resident block count", mode)
+		}
+		resident = min(n, size.Blocks)
+	}
+	if resident >= size.Blocks {
+		return nil
+	}
+	lo.StreamBlocks, lo.ResidentBlocks = true, resident
+	streamed := size.Blocks - resident
+	per := gb(int64(streamed) * size.PerBlock)
+	passes := 1.0
+	if separate {
+		passes = 2
+	}
+	fmt.Fprintf(os.Stderr, "memory: streaming %d of %d blocks per forward (%d resident): %.1f GiB uploaded per step, ~%.1f s at 5.8 GB/s (PCIe 4.0 x8), overlapped with compute\n",
+		streamed, size.Blocks, resident, per*passes, per*passes*(1<<30)/5.8e9)
 	return nil
 }

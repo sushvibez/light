@@ -31,6 +31,7 @@ func TestDescribe(t *testing.T) {
 		{"image", "seed", "uint", ""},
 		{"image", "device", "string", "device"},
 		{"image", "o", "string", "out"},
+		{"image", "out", "string", "out"},
 		{"video", "vae", "string", "choice"},
 		{"segment", "point", "list", ""},
 		{"run", "temp", "float", ""},
@@ -38,6 +39,12 @@ func TestDescribe(t *testing.T) {
 		if f := flagOf(c.cmd, c.flag); f.Type != c.typ || f.Hint != c.hint {
 			t.Errorf("light %s -%s: type %q hint %q, want %q %q", c.cmd, c.flag, f.Type, f.Hint, c.typ, c.hint)
 		}
+	}
+	if f := flagOf("image", "out"); f.AliasOf != "o" {
+		t.Errorf("light image -out: alias of %q, want o", f.AliasOf)
+	}
+	if f := flagOf("image", "o"); f.AliasOf != "" {
+		t.Errorf("light image -o: alias of %q", f.AliasOf)
 	}
 	if a := by["image"].Args; len(a) != 2 || a[0].Kind != "repo" || a[1].Kind != "prompt" || !a[1].Optional {
 		t.Errorf("light image arguments: %+v", a)

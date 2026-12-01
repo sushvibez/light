@@ -169,3 +169,20 @@ func (c *ExpertCache[V]) Resident() []int {
 	}
 	return out
 }
+
+// Clear drops every loaded expert, after any load in flight finishes: the
+// next Get reads each one again (after what Load builds has changed).
+func (c *ExpertCache[V]) Clear() {
+	c.mu.Lock()
+	var pend []*pendingExpert[V]
+	for _, p := range c.pending {
+		pend = append(pend, p)
+	}
+	c.mu.Unlock()
+	for _, p := range pend {
+		<-p.done
+	}
+	c.mu.Lock()
+	c.res, c.fromPF = map[int]*cachedExpert[V]{}, map[int]bool{}
+	c.mu.Unlock()
+}

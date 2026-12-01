@@ -286,7 +286,7 @@ func TestWanRealStepTimes(t *testing.T) {
 		var v *tensor.Tensor
 		for i := range n {
 			end := stepProfile(i, dev)
-			if v, err = p.guided(x, []float32{float32(p.Scheduler.Timesteps[i])}, cond, uncond, b, 5); err != nil {
+			if v, err = guidedWan(p.Transformer, x, []float32{float32(p.Scheduler.Timesteps[i])}, cond, uncond, b, 5); err != nil {
 				t.Fatal(err)
 			}
 			if err := cudart.DeviceSynchronize(); err != nil {

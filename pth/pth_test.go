@@ -160,3 +160,14 @@ func TestLoadCUDA(t *testing.T) {
 	}
 	checkStateDict(t, m)
 }
+
+func TestBareTensor(t *testing.T) {
+	m, err := Load("testdata/tensor.pth", "", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 1 {
+		t.Fatalf("got %v", keys(m))
+	}
+	expect(t, `""`, m[""], dtype.F32, []int{4, 3}, []float32{0, 1, 2, 0.25, 1.25, 2.25, 0.5, 1.5, 2.5, 0.75, 1.75, 2.75})
+}
