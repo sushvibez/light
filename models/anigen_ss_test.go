@@ -2,6 +2,8 @@ package models
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"light/device"
@@ -87,5 +89,33 @@ func TestAniGenSSTinyMatchesReference(t *testing.T) {
 				t.Errorf("no occupied voxels (%v)", err)
 			}
 		})
+	}
+}
+
+// The release's config.json nests the entries under "models" (with
+// "dataset" and "trainer" beside it); the loaders read both layouts.
+func TestAniGenReleaseConfigLayout(t *testing.T) {
+	src := "testdata/anigen-tiny/ss_dae"
+	raw, err := os.ReadFile(filepath.Join(src, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	wrapped := `{"models": ` + string(raw) + `, "dataset": {"name": "AniGenSparseStructure", "args": {}}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(wrapped), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "ckpts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pt, err := os.ReadFile(filepath.Join(src, "ckpts", "decoder_final.pt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ckpts", "decoder_final.pt"), pt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAniGenSSDecoder(dir, device.CPU()); err != nil {
+		t.Fatal(err)
 	}
 }

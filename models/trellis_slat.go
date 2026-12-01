@@ -184,50 +184,81 @@ func LoadTrellisSLatFlow(base string, dev device.Device) (*TrellisSLatFlow, erro
 	if a.ShareMod {
 		m.AdaLN = l.linear("adaLN_modulation.1")
 	}
-	res := func(p string, in, out int, down, up bool) *trellisSRes {
-		r := &trellisSRes{Norm1: l.norm(p + ".norm1"), Conv1: l.sparseConv(p + ".conv1"), Conv2: l.sparseConv(p + ".conv2"),
-			Emb: l.linear(p + ".emb_layers.1"), Down: down, Up: up, out: out}
-		if in != out {
-			r.Skip = l.linear(p + ".skip_connection")
-		}
-		return r
-	}
-	io := a.IOChannels
-	n := 0
-	for i, ch := range io {
-		next := a.ModelChannels
-		if i+1 < len(io) {
-			next = io[i+1]
-		}
-		for range a.NumIORes - 1 {
-			m.InBlocks = append(m.InBlocks, res(fmt.Sprintf("input_blocks.%d", n), ch, ch, false, false))
-			n++
-		}
-		m.InBlocks = append(m.InBlocks, res(fmt.Sprintf("input_blocks.%d", n), ch, next, true, false))
-		n++
-	}
+	m.InBlocks, m.OutBlocks = l.slatIO("", a.IOChannels, a.NumIORes, a.ModelChannels, a.skip())
 	m.Blocks = l.trellisBlocks("blocks", a.NumBlocks, a.ShareMod, a.QKRMSNorm, a.QKRMSNormCross)
-	n = 0
-	mul := 1
-	if a.skip() {
-		mul = 2
-	}
-	for i := len(io) - 1; i >= 0; i-- {
-		ch, prev := io[i], a.ModelChannels
-		if i+1 < len(io) {
-			prev = io[i+1]
-		}
-		m.OutBlocks = append(m.OutBlocks, res(fmt.Sprintf("out_blocks.%d", n), prev*mul, ch, false, true))
-		n++
-		for range a.NumIORes - 1 {
-			m.OutBlocks = append(m.OutBlocks, res(fmt.Sprintf("out_blocks.%d", n), ch*mul, ch, false, false))
-			n++
-		}
-	}
 	if l.err != nil {
 		return nil, fmt.Errorf("trellis slat flow: %w", l.err)
 	}
 	return m, nil
+}
+
+// slatIO loads SLatFlowModel's SparseResBlock3d stacks input_blocks<sfx>
+// and out_blocks<sfx> for io_block_channels io (num_io_res_blocks n each
+// per stage; the last input block of a stage downsamples, the first output
+// block upsamples, skips double the output blocks' inputs).
+func (l *idolLoader) slatIO(sfx string, io []int, n, model int, skip bool) (in, out []*trellisSRes) {
+	res := func(p string, ci, co int, down, up bool) *trellisSRes {
+		r := &trellisSRes{Norm1: l.norm(p + ".norm1"), Conv1: l.sparseConv(p + ".conv1"), Conv2: l.sparseConv(p + ".conv2"),
+			Emb: l.linear(p + ".emb_layers.1"), Down: down, Up: up, out: co}
+		if ci != co {
+			r.Skip = l.linear(p + ".skip_connection")
+		}
+		return r
+	}
+	k := 0
+	for i, ch := range io {
+		next := model
+		if i+1 < len(io) {
+			next = io[i+1]
+		}
+		for range n - 1 {
+			in = append(in, res(fmt.Sprintf("input_blocks%s.%d", sfx, k), ch, ch, false, false))
+			k++
+		}
+		in = append(in, res(fmt.Sprintf("input_blocks%s.%d", sfx, k), ch, next, true, false))
+		k++
+	}
+	k = 0
+	mul := 1
+	if skip {
+		mul = 2
+	}
+	for i := len(io) - 1; i >= 0; i-- {
+		ch, prev := io[i], model
+		if i+1 < len(io) {
+			prev = io[i+1]
+		}
+		out = append(out, res(fmt.Sprintf("out_blocks%s.%d", sfx, k), prev*mul, ch, false, true))
+		k++
+		for range n - 1 {
+			out = append(out, res(fmt.Sprintf("out_blocks%s.%d", sfx, k), ch*mul, ch, false, false))
+			k++
+		}
+	}
+	return in, out
+}
+
+// slatIn runs the input ResBlocks from the grid g, returning the hidden
+// state, its (downsampled) grid and the skips.
+func slatIn(o *iop, c *idolCommon, g *TrellisGrid, h, temb *tensor.Tensor, blocks []*trellisSRes) (*tensor.Tensor, *TrellisGrid, []*tensor.Tensor) {
+	skips := make([]*tensor.Tensor, 0, len(blocks))
+	for _, b := range blocks {
+		h, g = b.forward(o, c, g, h, temb)
+		skips = append(skips, h)
+	}
+	return h, g, skips
+}
+
+// slatOut runs the output ResBlocks (concatenating the skips in reverse
+// when skip) from the grid g.
+func slatOut(o *iop, c *idolCommon, g *TrellisGrid, h, temb *tensor.Tensor, blocks []*trellisSRes, skips []*tensor.Tensor, skip bool) *tensor.Tensor {
+	for i, b := range blocks {
+		if skip {
+			h = o.cat(1, h, skips[len(skips)-1-i])
+		}
+		h, g = b.forward(o, c, g, h, temb)
+	}
+	return h
 }
 
 // trellisBlocks loads ModulatedTransformerCrossBlocks (dense or sparse:
@@ -279,12 +310,7 @@ func (m *TrellisSLatFlow) Forward(g *TrellisGrid, x *tensor.Tensor, t []float32,
 	if m.AdaLN != nil {
 		temb = o.lin(m.AdaLN, o.un(ops.SiLU, temb))
 	}
-	lv := g
-	skips := make([]*tensor.Tensor, 0, len(m.InBlocks))
-	for _, b := range m.InBlocks {
-		h, lv = b.forward(o, c, lv, h, temb)
-		skips = append(skips, h)
-	}
+	h, lv, skips := slatIn(o, c, g, h, temb, m.InBlocks)
 	if o.err != nil {
 		return nil, o.err
 	}
@@ -293,13 +319,7 @@ func (m *TrellisSLatFlow) Forward(g *TrellisGrid, x *tensor.Tensor, t []float32,
 	for _, b := range m.Blocks {
 		h = b.forward(o, c, h, temb, cond)
 	}
-	h = o.reshape(h, n, a.ModelChannels)
-	for i, b := range m.OutBlocks {
-		if a.skip() {
-			h = o.cat(1, h, skips[len(skips)-1-i])
-		}
-		h, lv = b.forward(o, c, lv, h, temb)
-	}
+	h = slatOut(o, c, lv, o.reshape(h, n, a.ModelChannels), temb, m.OutBlocks, skips, a.skip())
 	out := o.lin(m.Out, c.normN(o, h, 1e-5))
 	return out, o.err
 }
