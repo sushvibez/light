@@ -164,7 +164,8 @@ elif which == "fill":
     # FLUX.1 Fill [dev] (gated; HF_TOKEN): inpaint a drawn scene (written
     # beside out.json, so Light reads the same pixels) inside a rectangle.
     # On an 80 GB card the whole BF16 pipeline sits on the GPU (step times
-    # comparable with Light's); FILL_OFFLOAD=1 uses model CPU offload.
+    # comparable with Light's); FILL_OFFLOAD=1 uses model CPU offload, FILL_OFFLOAD=group
+    # block-level group offload of the transformer (a 24 GB card).
     import os
     from PIL import Image, ImageDraw
     from diffusers import FluxFillPipeline
@@ -184,7 +185,15 @@ elif which == "fill":
     m.retrieve_latents = lambda enc, generator=None, sample_mode="sample": enc.latent_dist.mode()
     m.randn_tensor = patched_randn
     pipe = FluxFillPipeline.from_pretrained(repo, torch_dtype=torch.bfloat16)
-    if os.environ.get("FILL_OFFLOAD"):
+    if os.environ.get("FILL_OFFLOAD") == "group":
+        # A 24 GB card (an L4): the 23.8 GB transformer streams its blocks
+        # on a CUDA stream, the rest sits on the GPU.
+        pipe.transformer.enable_group_offload(onload_device=torch.device("cuda"), offload_device=torch.device("cpu"),
+                                              offload_type="block_level", num_blocks_per_group=1, use_stream=True,
+                                              low_cpu_mem_usage=True)
+        for c in (pipe.text_encoder, pipe.text_encoder_2, pipe.vae):
+            c.to("cuda")
+    elif os.environ.get("FILL_OFFLOAD"):
         pipe.enable_model_cpu_offload()
     else:
         pipe.to("cuda")

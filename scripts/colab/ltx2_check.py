@@ -21,6 +21,10 @@ off) in two phases so that host memory holds one large model at a time
      denormalised video and audio latents, the video in [0, 1] and the
      waveform.
 
+On a GPU under 48 GB (an L4; LTX2_OFFLOAD=0/1 overrides) the text encoder
+(leaf level) and the DiT (block level) run with diffusers' group offload on
+a CUDA stream instead of moving to the GPU whole.
+
 <out_dir>/ltx2.ref.safetensors holds the tensors, ltx2.ref.json the settings
 and timings. Then, with Light on the same machine:
 
@@ -57,6 +61,20 @@ local = snapshot_download(REPO, local_dir=os.path.join(out, "pipe"), allow_patte
 print(f"download {time.time() - t0:.0f} s", flush=True)
 timings = {}
 sync = torch.cuda.synchronize if dev == "cuda" else (lambda: None)
+OFFLOAD = dev == "cuda" and os.environ.get(
+    "LTX2_OFFLOAD", "1" if torch.cuda.get_device_properties(0).total_memory < 48e9 else "0") == "1"
+
+
+def place(m, level):
+    if not OFFLOAD:
+        m.to(dev)
+        return
+    from diffusers.hooks import apply_group_offloading
+    apply_group_offloading(m, onload_device=torch.device(dev), offload_device=torch.device("cpu"), offload_type=level,
+                           num_blocks_per_group=1 if level == "block_level" else None, use_stream=True,
+                           low_cpu_mem_usage=True)
+
+
 f32 = lambda t: t.detach().float().cpu().contiguous()
 ref = {}
 
@@ -68,7 +86,7 @@ ids = tok(PROMPT.strip(), add_special_tokens=True).input_ids
 neg = tok(NEG.strip(), add_special_tokens=True).input_ids
 print("ids", len(ids), ids[:8], "neg", len(neg), flush=True)
 with torch.no_grad():
-    pipe.text_encoder.to(dev)
+    place(pipe.text_encoder, "leaf_level")
     t0 = time.time()
     pe, pm, ne, nm = pipe.encode_prompt(PROMPT, NEG, do_classifier_free_guidance=True, max_sequence_length=L,
                                         device=dev)
@@ -98,7 +116,7 @@ with torch.no_grad():
     anoise = torch.randn((1, 8, alen, 16), generator=g)
     ref["noise"], ref["audio_noise"] = noise, anoise
 
-    pipe.transformer.to(dev)
+    place(pipe.transformer, "block_level")
     tr = pipe.transformer
     vtok = LTX2Pipeline._pack_latents(noise).to(dev, torch.bfloat16)
     atok = LTX2Pipeline._pack_audio_latents(anoise).to(dev, torch.bfloat16)
@@ -155,7 +173,7 @@ with torch.no_grad():
 save_file({k: v.contiguous() for k, v in ref.items()}, os.path.join(out, "ltx2.ref.safetensors"))
 json.dump({"repo": REPO, "prompt": PROMPT, "negative": NEG, "ids": ids, "neg_ids": neg, "width": W, "height": H,
            "frames": NF, "fps": FPS, "steps": STEPS, "seed": SEED, "L": L, "audio_frames": alen, "device": dev,
-           "timings": timings, "torch": torch.__version__,
+           "timings": timings, "offload": OFFLOAD, "torch": torch.__version__,
            "gpu": torch.cuda.get_device_name() if dev == "cuda" else "cpu"},
           open(os.path.join(out, "ltx2.ref.json"), "w"), indent=1)
 print(json.dumps(timings), flush=True)
