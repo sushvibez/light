@@ -31,11 +31,12 @@ type minimaxH3Flags struct {
 	tr                          *string
 	resident, slots             *int
 	hostAdaLN                   *bool
+	refs                        *stringList
 }
 
 func newMiniMaxH3Flags() *minimaxH3Flags {
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
-	f := &minimaxH3Flags{fs: fs,
+	f := &minimaxH3Flags{fs: fs, refs: &stringList{},
 		dev:       fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)"),
 		encDev:    fs.String("encoder-device", "", "Qwen3-VL-32B conditioner device (default: -device)"),
 		out:       fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov with the stereo soundtrack (ffmpeg on PATH); .avi or .gif get a .wav beside them"),
@@ -54,8 +55,9 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
 		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
 	}
+	fs.Var(f.refs, "ref", "ref2va reference, in the order the model reads them (repeatable): an image (subject / style / scene; up to 9) or a .wav (voice / music; up to 3, with at least one image); runs transformer_ref")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3's base model (t2va / fl2va; the ref2va partition and the hosted\nContext-IR / Regenerate-2K stages are not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -131,18 +133,49 @@ func cmdVideoMiniMaxH3(args []string) error {
 			return err
 		}
 	}
+	var refs []diffusion.MiniMaxH3Reference
+	for _, path := range *f.refs {
+		if strings.EqualFold(filepath.Ext(path), ".wav") {
+			ch, rate, err := audio.ReadWAVChannels(path)
+			if err != nil {
+				return fmt.Errorf("-ref %s: %w", path, err)
+			}
+			if len(ch) > 2 {
+				ch = ch[:2]
+			}
+			if rate != diffusion.MiniMaxH3SampleRate {
+				for i := range ch {
+					if ch[i], err = audio.Resample(ch[i], rate, diffusion.MiniMaxH3SampleRate); err != nil {
+						return err
+					}
+				}
+				fmt.Fprintf(os.Stderr, "-ref %s: resampled %d -> %d Hz (Light's resampler, not torchaudio's)\n", path, rate, diffusion.MiniMaxH3SampleRate)
+			}
+			refs = append(refs, diffusion.MiniMaxH3Reference{Audio: ch, SampleRate: diffusion.MiniMaxH3SampleRate})
+			continue
+		}
+		img, err := engine.LoadImage(path)
+		if err != nil {
+			return fmt.Errorf("-ref %s: %w", path, err)
+		}
+		refs = append(refs, diffusion.MiniMaxH3Reference{Image: img})
+	}
+	if len(refs) > 0 && (first != nil || last != nil) {
+		return errors.New("-ref (ref2va) does not mix with -image / -last-image (fl2va)")
+	}
 	fmt.Fprintln(os.Stderr, "MiniMax H3 Community License: not licensed for use in the EU, UK, South Korea or the US.")
 	t0 := time.Now()
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, KeepFP8: true,
-		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN})
+		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
+		Ref: len(refs) > 0})
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "loaded in %s\n", time.Since(t0).Round(time.Millisecond))
 	t1 := time.Now()
 	r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: prompt, Image: first, LastImage: last, Width: *f.width,
-		Height: *f.height, Frames: frames, Steps: *f.steps, Seed: *f.seed,
+		Height: *f.height, Frames: frames, Steps: *f.steps, Seed: *f.seed, References: refs,
 		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
 	if err != nil {
 		return err

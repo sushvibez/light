@@ -151,3 +151,123 @@ func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// ref2va on the tiny pipeline (scripts/verify/ref_minimax_h3_ref2va.py;
+// its transformer standing in for transformer_ref): an image reference
+// (40 x 24 → 64 x 32 at a short edge of 32) and an audio reference (2 x
+// 3000 samples through the audio VAE encoder), the "<Picture 1>" /
+// "<Audio 1>" presentation, the reference layout and its rotary clock,
+// the audio reference rows held at t = 1 through 3 steps, on the CPU and
+// WebGPU.
+func TestMiniMaxH3Ref2VATinyMatchesDiffusers(t *testing.T) {
+	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
+	if err != nil {
+		t.Skipf("MiniMax-H3 tokenizer: %v", err)
+	}
+	ref, _, err := safetensors.LoadFiles([]string{"testdata/minimax-h3-ref2va.ref.safetensors"}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open("testdata/minimax-h3-ref-image.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _, err := image.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wave := minimaxF32(t, ref["ref2va_wave"])
+	n := len(wave) / 2
+	prompt := "The fox from the picture sings along to the melody, snow falling."
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, MiniMaxH3LoadOptions{TokenizerJSON: tj, Ref: true,
+				Transformer: "testdata/minimax-h3-tiny-pipe/transformer"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := p.Generate(MiniMaxH3Options{Prompt: prompt, Width: 64, Height: 32, Frames: 22, Steps: 4,
+				References: []MiniMaxH3Reference{{Image: img}, {Audio: [][]float32{wave[:n], wave[n:]}}}, RefShortEdge: 32,
+				CondNoise: []*tensor.Tensor{ref["ref2va_cond_noise"]}, PostNoise: []*tensor.Tensor{ref["ref2va_post_noise"]},
+				VideoNoise: ref["ref2va_noise_v"], AudioNoise: ref["ref2va_noise_a"]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(r.IDs, tensor.MustSlice[int64](ref["ref2va_ids"])) {
+				t.Fatalf("ids differ (%d vs %d tokens)", len(r.IDs), ref["ref2va_ids"].NumElements())
+			}
+			wantTags := tensor.MustSlice[int64](ref["ref2va_tags"])
+			for i, g := range r.Tags {
+				if int64(g) != wantTags[i] {
+					t.Fatalf("tag %d is %d, want %d", i, g, wantTags[i])
+				}
+			}
+			for _, c := range []struct {
+				what      string
+				got, want *tensor.Tensor
+				tol       float64
+			}{
+				{"embeds", r.Embeds, ref["ref2va_embeds"], 5e-3}, // the processor's upscale (see the fl2va note)
+				{"video latents", r.Latents, ref["ref2va_latents"], 1e-4},
+				{"audio latents", r.AudioLatents, ref["ref2va_audio_latents"], 1e-4},
+				{"video", r.Video, ref["ref2va_video"], 1e-4},
+				{"audio", r.Audio, ref["ref2va_audio"], 1e-4},
+			} {
+				if md := minimaxDiff(t, c.what, c.got, c.want); md > c.tol {
+					t.Errorf("%s differs by %.3g", c.what, md)
+				}
+			}
+		})
+	}
+}
+
+// The ref2va layout against build_ref2va_packed_sequence's (positions,
+// video and audio row order) for the tiny request.
+func TestMiniMaxH3Ref2VALayout(t *testing.T) {
+	ref, _, err := safetensors.LoadFiles([]string{"testdata/minimax-h3-ref2va.ref.safetensors"}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags64 := tensor.MustSlice[int64](ref["ref2va_tags"])
+	tags := make([]int, len(tags64))
+	for i, v := range tags64 {
+		tags[i] = int(v)
+	}
+	// 22 frames: 7 latent frames of 2 x 4; 37 audio latents a channel; the
+	// image reference 2 x 4 latents; the audio reference 4 latents a channel.
+	l, ncv, nca, err := MiniMaxH3PackRef2VA(tags, []h3RefBlock{{Kind: "image", F: 1, H: 2, W: 4}, {Kind: "audio", AudioRows: 8}},
+		7, 2, 4, 37, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ncv != 2 || nca != 8 {
+		t.Errorf("reference rows %d / %d, want 2 / 8", ncv, nca)
+	}
+	vi, ai := tensor.MustSlice[int64](ref["ref2va_vidx"]), tensor.MustSlice[int64](ref["ref2va_aidx"])
+	for i, v := range vi {
+		if int64(l.VideoIdx[i]) != v {
+			t.Fatalf("video index %d is %d, want %d", i, l.VideoIdx[i], v)
+		}
+	}
+	for i, v := range ai {
+		if int64(l.AudioIdx[i]) != v {
+			t.Fatalf("audio index %d is %d, want %d", i, l.AudioIdx[i], v)
+		}
+	}
+	pos := tensor.MustSlice[float64](ref["ref2va_pos"])
+	if len(pos) != 3*l.S() {
+		t.Fatalf("%d rows, want %d", l.S(), len(pos)/3)
+	}
+	for i := range l.S() {
+		for k := range 3 {
+			if l.Pos[i][k] != pos[3*i+k] {
+				t.Fatalf("position %d.%d is %v, want %v", i, k, l.Pos[i][k], pos[3*i+k])
+			}
+		}
+	}
+}
