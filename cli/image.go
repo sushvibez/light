@@ -157,6 +157,9 @@ func cmdImage(args []string) error {
 	if err != nil {
 		// Modular pipelines (FLUX 3) have modular_model_index.json instead.
 		if _, merr := hub.Download(repo, "main", "modular_model_index.json"); merr != nil {
+			if hint := notAPipelineHint(repo); hint != "" {
+				return errors.New(hint)
+			}
 			return err
 		}
 		mi.Class = "Flux3ModularPipeline"
