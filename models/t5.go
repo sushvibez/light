@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"light/autograd"
 	"light/device"
@@ -292,6 +293,37 @@ func LoadT5EncoderFromHF(repo string, dev device.Device, dt dtype.DType) (*T5Enc
 	hf, err := loadCheckpointTensors(repo)
 	if err != nil {
 		return nil, err
+	}
+	return LoadT5EncoderTensors(cfg, hf, "", dev, dt)
+}
+
+// LoadT5EncoderTensors builds a T5 encoder from checkpoint tensors whose
+// names start with prefix (Parler-TTS keeps its description encoder under
+// "text_encoder."); copied entries are removed from hf.
+func LoadT5EncoderTensors(cfg T5Config, hf map[string]*tensor.Tensor, prefix string, dev device.Device, dt dtype.DType) (*T5Encoder, error) {
+	if cfg.FeedForwardProj == "" {
+		cfg.FeedForwardProj = "relu"
+	}
+	if cfg.FeedForwardProj != "relu" && cfg.FeedForwardProj != "gated-gelu" {
+		return nil, fmt.Errorf("T5: feed_forward_proj %q not supported (relu, gated-gelu)", cfg.FeedForwardProj)
+	}
+	if prefix != "" {
+		sub := map[string]*tensor.Tensor{}
+		for k, v := range hf {
+			if name, ok := strings.CutPrefix(k, prefix); ok {
+				sub[name] = v
+			}
+		}
+		defer func() {
+			for k := range hf {
+				if name, ok := strings.CutPrefix(k, prefix); ok {
+					if _, left := sub[name]; !left {
+						delete(hf, k)
+					}
+				}
+			}
+		}()
+		hf = sub
 	}
 	m, err := NewT5Encoder(cfg, dt, dev)
 	if err != nil {
