@@ -1,0 +1,27 @@
+{
+  "denoiser": {
+    "name": "AniGenSparseStructureFlowModel",
+    "args": {
+      "resolution": 4,
+      "in_channels": 8,
+      "in_channels_skl": 4,
+      "model_channels": 32,
+      "model_channels_skl": 16,
+      "cond_channels": 24,
+      "out_channels": 8,
+      "out_channels_skl": 4,
+      "num_blocks": 2,
+      "num_heads": 2,
+      "mlp_ratio": 4,
+      "patch_size": 1,
+      "pe_mode": "ape",
+      "qk_rms_norm": true,
+      "use_fp16": false,
+      "use_pretrain_branch": true,
+      "freeze_pretrain_branch": true,
+      "adapter_ss_to_skl": false,
+      "adapter_skl_to_ss": false,
+      "skl_cross_from_ss": true
+    }
+  }
+}

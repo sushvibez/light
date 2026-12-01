@@ -91,6 +91,7 @@ type trellisBlock struct {
 	Self, Cross *idolMHA
 	Norm2       idolNorm
 	FFN         idolFFN
+	CtxNorm     *idolNorm // AniGen's context_norm (affine) on the cross-attention context; nil: none
 }
 
 func (b *trellisBlock) forward(o *iop, c *idolCommon, x, temb, ctx *tensor.Tensor) *tensor.Tensor {
@@ -104,6 +105,9 @@ func (b *trellisBlock) forward(o *iop, c *idolCommon, x, temb, ctx *tensor.Tenso
 	m := idolChunks(o, mod, 6) // shift, scale, gate (msa), shift, scale, gate (mlp)
 	h := idolModulate(o, c.norm(o, idolNorm{}, x), m[0], m[1])
 	x = o.add(x, o.mul(b.Self.forward(o, c, h, nil), m[2]))
+	if b.CtxNorm != nil {
+		ctx = c.norm(o, *b.CtxNorm, ctx)
+	}
 	x = o.add(x, b.Cross.forward(o, c, c.norm(o, b.Norm2, x), ctx))
 	h = idolModulate(o, c.norm(o, idolNorm{}, x), m[3], m[4])
 	return o.add(x, o.mul(b.FFN.forward(o, h), m[5]))
@@ -395,8 +399,18 @@ func LoadTrellisSSDecoder(base string, dev device.Device) (*TrellisSSDecoder, er
 		return nil, err
 	}
 	l.dev = dev
+	m := l.trellisSSDecoder(a, "")
+	if l.err != nil {
+		return nil, fmt.Errorf("trellis decoder: %w", l.err)
+	}
+	return m, nil
+}
+
+// trellisSSDecoder builds a SparseStructureDecoder from l's tensors; sfx
+// follows each top-level module name (AniGen's skeleton branch: "_skl").
+func (l *idolLoader) trellisSSDecoder(a TrellisDecoderArgs, sfx string) *TrellisSSDecoder {
 	m := &TrellisSSDecoder{Args: a}
-	m.Input = l.conv3d("input_layer", false)
+	m.Input = l.conv3d("input_layer"+sfx, false)
 	norm := func(name string) idolNorm {
 		return idolNorm{W: l.param(name + ".weight"), B: l.param(name + ".bias"), Eps: 1e-5}
 	}
@@ -409,25 +423,22 @@ func LoadTrellisSSDecoder(base string, dev device.Device) (*TrellisSSDecoder, er
 		return r
 	}
 	for i := range a.NumResBlocksMiddle {
-		m.Middle = append(m.Middle, res(fmt.Sprintf("middle_block.%d", i)))
+		m.Middle = append(m.Middle, res(fmt.Sprintf("middle_block%s.%d", sfx, i)))
 	}
 	n := 0
 	for i := range a.Channels {
 		for range a.NumResBlocks {
-			m.Blocks = append(m.Blocks, trellisDecBlock{Res: res(fmt.Sprintf("blocks.%d", n))})
+			m.Blocks = append(m.Blocks, trellisDecBlock{Res: res(fmt.Sprintf("blocks%s.%d", sfx, n))})
 			n++
 		}
 		if i < len(a.Channels)-1 {
-			m.Blocks = append(m.Blocks, trellisDecBlock{Up: l.conv3d(fmt.Sprintf("blocks.%d.conv", n), true)})
+			m.Blocks = append(m.Blocks, trellisDecBlock{Up: l.conv3d(fmt.Sprintf("blocks%s.%d.conv", sfx, n), true)})
 			n++
 		}
 	}
-	m.OutNorm = norm("out_layer.0")
-	m.OutConv = l.conv3d("out_layer.2", false)
-	if l.err != nil {
-		return nil, fmt.Errorf("trellis decoder: %w", l.err)
-	}
-	return m, nil
+	m.OutNorm = norm("out_layer" + sfx + ".0")
+	m.OutConv = l.conv3d("out_layer"+sfx+".2", false)
+	return m
 }
 
 // conv3d loads a cubic, stride-1 Conv3d (Cout, Cin, k, k, k) as a
