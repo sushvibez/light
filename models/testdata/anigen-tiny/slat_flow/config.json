@@ -1,0 +1,103 @@
+{
+  "models": {
+    "denoiser": {
+      "name": "AniGenElasticSLatFlowModel",
+      "args": {
+        "resolution": 8,
+        "in_channels": 8,
+        "in_channels_vert_skin": 8,
+        "in_channels_skl": 4,
+        "out_channels": 8,
+        "out_channels_vert_skin": 8,
+        "out_channels_skl": 4,
+        "model_channels": 32,
+        "model_channels_vert_skin": 16,
+        "model_channels_skl": 16,
+        "cond_channels": 24,
+        "num_blocks": 2,
+        "num_heads": 2,
+        "num_heads_vert_skin": 2,
+        "num_heads_skl": 1,
+        "mlp_ratio": 4,
+        "patch_size": 2,
+        "num_io_res_blocks": 2,
+        "num_io_res_blocks_vert_skin": 2,
+        "num_io_res_blocks_skl": 2,
+        "io_block_channels": [
+          8
+        ],
+        "io_block_channels_vert_skin": [
+          8
+        ],
+        "io_block_channels_skl": [
+          8
+        ],
+        "pe_mode": "ape",
+        "qk_rms_norm": true,
+        "use_joint_num_cond": true,
+        "use_fp16": false,
+        "use_pretrain_branch": true,
+        "freeze_pretrain_branch": true
+      }
+    }
+  },
+  "dataset": {
+    "name": "AniGenImageConditionedSLat",
+    "args": {
+      "normalization": {
+        "mean": [
+          -2.1687545776367188,
+          -0.004347046371549368,
+          -0.13352349400520325,
+          -0.08418072760105133,
+          -0.5271206498146057,
+          0.7238689064979553,
+          -1.1414450407028198,
+          1.2039363384246826,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "std": [
+          2.377650737762451,
+          2.386378288269043,
+          2.124418020248413,
+          2.1748552322387695,
+          2.663944721221924,
+          2.371192216873169,
+          2.6217446327209473,
+          2.684523105621338,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "mean_skl": [
+          0.1,
+          0,
+          0,
+          -0.2
+        ],
+        "std_skl": [
+          1,
+          1.5,
+          1,
+          0.5
+        ]
+      }
+    }
+  },
+  "trainer": {
+    "name": "AniGenImageConditionedSparseFlowMatchingCFGTrainer",
+    "args": {}
+  }
+}
