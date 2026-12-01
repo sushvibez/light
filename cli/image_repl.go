@@ -141,6 +141,8 @@ type imageSession struct {
 	// an out-of-memory error and returns the notice ("" when there is none
 	// left); the image is then retried.
 	fallback func() string
+	// rewriter expands prompts with a chat model (/rewrite); nil: none.
+	rewriter *promptRewriter
 }
 
 // sessionLoRA is an active LoRA: the spec as typed and the resolved file
@@ -185,6 +187,9 @@ join with spaces). Commands:
 		b.WriteString("  /lora FILE[:S]  add a LoRA (a file or org/repo[/file]) at strength S (default 1;\n")
 		b.WriteString("               the same file again changes its strength); /lora alone lists them\n")
 		b.WriteString("  /nolora [NAME]  remove a LoRA (by name or number), or all of them\n")
+	}
+	if s.rewriter != nil {
+		b.WriteString("  /rewrite MODEL  expand prompts with a chat model first (/rewrite on|off; off by default)\n")
 	}
 	b.WriteString(`  /o NAME.png  the next image's path (later ones are NAME_001.png, …)
   /show        the current settings
@@ -334,6 +339,12 @@ func (s *imageSession) command(line string) bool {
 		return true
 	case "/help", "/?":
 		fmt.Fprintln(s.msg, s.help())
+	case "/rewrite":
+		if s.rewriter == nil {
+			bad("/rewrite needs light image's session")
+		} else if err := s.rewriter.command(arg); err != nil {
+			fmt.Fprintln(s.msg, "error:", err)
+		}
 	case "/show":
 		fmt.Fprintln(s.msg, s.show())
 	case "/seed":
