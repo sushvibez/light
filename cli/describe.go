@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 )
@@ -35,6 +36,9 @@ type FlagInfo struct {
 	// to read), "out" (a file to write), "choice" (one of Choices).
 	Hint    string   `json:"hint,omitempty"`
 	Choices []string `json:"choices,omitempty"`
+	// AliasOf names the flag this one is another spelling of (light
+	// image -out for -o): a form shows one of them.
+	AliasOf string `json:"alias_of,omitempty"`
 }
 
 // CommandInfo describes one `light` command.
@@ -58,7 +62,18 @@ var (
 // flag set and stops the command before it does anything.
 func parseFlags(fs *flag.FlagSet, args []string) error {
 	if describing != nil {
-		fs.VisitAll(func(f *flag.Flag) { *describing = append(*describing, flagInfo(fs.Name(), f)) })
+		seen := map[any]string{} // a flag's value: the first name it was seen under
+		fs.VisitAll(func(f *flag.Flag) {
+			fi := flagInfo(fs.Name(), f)
+			if k := valueKey(f.Value); k != nil {
+				if first, ok := seen[k]; ok {
+					fi.AliasOf = first
+				} else {
+					seen[k] = f.Name
+				}
+			}
+			*describing = append(*describing, fi)
+		})
 		return errDescribed
 	}
 	return fs.Parse(args)
@@ -69,8 +84,17 @@ var (
 	imageFlags = map[string]bool{"image": true, "mask": true, "control": true}
 	fileFlags  = map[string]bool{"transformer": true, "text-encoder": true, "tokenizer": true, "weights": true, "backbone": true,
 		"tatitok": true, "clip": true, "clip-tokenizer": true}
-	outFlags = map[string]bool{"o": true, "mesh": true, "cpuprofile": true}
+	outFlags = map[string]bool{"o": true, "out": true, "mesh": true, "cpuprofile": true}
 )
+
+// valueKey is what two names of one flag share: the variable behind the
+// value (flag's own Value types are pointers to it); nil when not a pointer.
+func valueKey(v flag.Value) any {
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer {
+		return rv.Pointer()
+	}
+	return nil
+}
 
 func flagInfo(cmd string, f *flag.Flag) FlagInfo {
 	fi := FlagInfo{Name: f.Name, Default: f.DefValue, Help: f.Usage}
