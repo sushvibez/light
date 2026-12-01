@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"light/convert"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -110,5 +112,42 @@ func TestGenerateImageFluxTinyLoras(t *testing.T) {
 		if _, err := GenerateImage(ImageOptions{Repo: z, Prompt: "x", Device: "cpu", Loras: []LoraSpec{{Path: lora}}}); err == nil || !strings.Contains(err.Error(), "FLUX.1 and FLUX.2") {
 			t.Errorf("LoRA on Z-Image: %v", err)
 		}
+	}
+}
+
+// ImageOptions.FP8 on the tiny FLUX.1 pipeline: with a converted
+// transformer in the converted folders it is the one loaded (the picture
+// moves by FP8's rounding); with none there the 16-bit weights run.
+func TestGenerateImageFluxTinyFP8(t *testing.T) {
+	repo := "../diffusion/testdata/flux-tiny-pipe"
+	if _, err := os.Stat(repo + "/model_index.json"); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
+	run := func(fp8 bool) []uint8 {
+		res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red bicycle", Width: 64, Height: 64, Steps: 2, Seed: 1, Device: "cpu", FP8: fp8})
+		if err != nil {
+			t.Skipf("tiny flux pipe does not run here: %v", err)
+		}
+		return res.Image.Pix
+	}
+	base := run(false)
+	if !slices.Equal(run(true), base) {
+		t.Error("FP8 with nothing converted changed the image")
+	}
+	if _, err := convert.FP8(convert.Options{Source: repo, Out: dir + "/flux-tiny-transformer-fp8"}); err != nil {
+		t.Fatal(err)
+	}
+	got := run(true)
+	if slices.Equal(got, base) {
+		t.Error("FP8 with a converted transformer left the image unchanged: it was not loaded")
+	}
+	var diff float64
+	for i := range got {
+		diff += math.Abs(float64(got[i]) - float64(base[i]))
+	}
+	if mean := diff / float64(len(got)) / 255; mean > 0.1 {
+		t.Errorf("FP8 image is %.3f from the 16-bit one (mean, of 1)", mean)
 	}
 }

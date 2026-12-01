@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"light/convert"
 	"light/device"
 	"light/diffusion"
 	"light/dtype"
@@ -43,6 +44,7 @@ func cmdImage(args []string) error {
 	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image: load the transformer from this folder (config.json + safetensors; FLUX.1 also a single file) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
 	textEncoder := fs.String("text-encoder", "", "FLUX.2 / FLUX 3 / Z-Image: load the text encoder from this folder (config.json + safetensors) instead of the repo's, whose text encoder weights are then not downloaded. An FP8 folder (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
 	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory; the interactive mode keeps them loaded unless -keep-loaded=false)")
+	useFP8 := fs.Bool("fp8", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image: use this pipeline's converted FP8 transformer and (FLUX.2 / FLUX 3 / Z-Image) text encoder when `light convert` or an earlier conversion left them in the converted folders (`light convert -list`): half the 16-bit size on the card and on disk; -transformer / -text-encoder still win")
 	hostCache := fs.Bool("host-cache", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder's and transformer's weights in host memory (pinned on CUDA) and move each to the device for its phase: the peak of loading in turn, but each swap is one fast upload (needs host memory for both; an interactive session switches to it by itself when both models do not fit the device)")
 	streamEnc := fs.Bool("stream-encoder", false, "FLUX.2 / FLUX 3 / Z-Image: keep the transformer loaded and run the text encoder layer by layer, each layer uploaded right before it runs (from pinned host memory when it fits, else the mapped files): the device holds the transformer plus about two encoder layers. An interactive session picks this by itself when both models do not fit the device")
 	textLayers := fs.String("text-layers", "", "FLUX.2 / FLUX 3: the text encoder hidden-state layers to condition on, comma-separated (default 9,18,27 for FLUX.2 klein, 10,20,30 for dev, 4,8,...,32 for FLUX 3); only the layers up to the deepest are loaded (Z-Image always reads the second-to-last layer and loads the layers up to it)")
@@ -146,6 +148,39 @@ func cmdImage(args []string) error {
 		}
 		if err := json.Unmarshal(raw, &mi); err != nil {
 			return err
+		}
+	}
+	// -fp8: fill the component overrides from the converted folders.
+	if *useFP8 {
+		if *f32 {
+			return errors.New("-fp8 with -f32: FP8 weights are an alternative to F32 storage, pick one")
+		}
+		found := convert.Find(nil)
+		pick := func(component string, dst *string) {
+			if *dst != "" {
+				return
+			}
+			f, how, ok := convert.Match(repo, component, found)
+			if !ok {
+				fmt.Fprintf(os.Stderr, "-fp8: no converted %s for %s (light convert -component %s %s makes one)\n",
+					strings.ReplaceAll(component, "_", " "), repo, strings.ReplaceAll(component, "_", "-"), repo)
+				return
+			}
+			fmt.Fprintf(os.Stderr, "-fp8: %s from %s (matched by %s)\n", strings.ReplaceAll(component, "_", " "), f.Path, how)
+			*dst = f.Path
+			if comp == nil {
+				comp = map[string]string{}
+			}
+			comp[component] = f.Path
+		}
+		switch mi.Class {
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline":
+			pick(convert.Transformer, transformer)
+			pick(convert.TextEncoder, textEncoder)
+		case "FluxPipeline", "FluxFillPipeline":
+			pick(convert.Transformer, transformer)
+		default:
+			return fmt.Errorf("-fp8: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image only)", mi.Class)
 		}
 	}
 	// The -image files: FLUX.2 / FLUX 3 reference images, the others' init
