@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -59,7 +59,7 @@ func cmdImage(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {

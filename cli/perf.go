@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -279,7 +279,7 @@ func cmdBench(args []string) error {
 	devs := fs.String("devices", "", "comma-separated devices to measure: cpu, webgpu, gpu (default: every one this host has)")
 	tokens := fs.Int("tokens", 32, "tokens to generate (greedy)")
 	dtype := fs.String("dtype", "", "f32 or bf16 for safetensors weights (default: per device)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -303,7 +303,7 @@ func cmdBench(args []string) error {
 func cmdPerf(args []string) error {
 	fs := flag.NewFlagSet("perf", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print every host's table as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if *asJSON {

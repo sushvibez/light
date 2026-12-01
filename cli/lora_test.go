@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -42,7 +42,7 @@ func TestParseLoRAs(t *testing.T) {
 // -lora.
 func TestImageCommandTinyLoRA(t *testing.T) {
 	dir := t.TempDir()
-	dd := "../../diffusion/testdata/"
+	dd := "../diffusion/testdata/"
 	run := func(name string, extra ...string) []byte {
 		t.Helper()
 		out := filepath.Join(dir, name+".png")
