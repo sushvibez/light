@@ -1,0 +1,371 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"light/audio"
+	"light/engine"
+	"light/g2p"
+	"light/models"
+)
+
+// ttsReq is one utterance's settings.
+type ttsReq struct {
+	text     string
+	phonemes bool // text is already Kokoro phonemes
+	voice    string
+	speed    float64
+}
+
+// ttsSpeak synthesizes one utterance; it returns 24 kHz samples.
+type ttsSpeak func(r ttsReq) ([]float32, error)
+
+// ttsStdin is what the interactive mode reads (tests script it).
+var ttsStdin io.Reader = os.Stdin
+
+// cmdTTS speaks text with Kokoro-82M into a WAV file, or opens an
+// interactive session.
+func cmdTTS(args []string) error {
+	fs := flag.NewFlagSet("tts", flag.ContinueOnError)
+	dev := fs.String("device", "cpu", "cpu, webgpu or gpu (Kokoro is small: the CPU runs faster than real time)")
+	repo := fs.String("repo", models.KokoroRepo, "Kokoro weights: a Hub repo or a folder with config.json, the .pth checkpoint and voices/")
+	voice := fs.String("voice", "af_heart", "voice: a name from -voices (a = American, b = British English; f / m = female / male), a .pt voice pack, or several averaged (af_bella,af_sky)")
+	speed := fs.Float64("speed", 1, "speaking rate (above 1 is faster)")
+	out := fs.String("o", "speech.wav", "output WAV (16-bit PCM, 24 kHz); the interactive mode numbers its files speech_001.wav, …")
+	phon := fs.Bool("phonemes", false, "the text is a phoneme string in Kokoro's alphabet, spoken as is (no G2P)")
+	voices := fs.Bool("voices", false, "list the repo's voices and exit")
+	verbose := fs.Bool("v", false, "print the phonemes of each chunk")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; its dictionaries are fetched\nonce into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nflags:")
+		fs.PrintDefaults()
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if *voices {
+		names, err := models.KokoroVoices(*repo)
+		if err != nil {
+			return err
+		}
+		fmt.Println(strings.Join(names, "\n"))
+		return nil
+	}
+	for _, a := range fs.Args() {
+		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && name != "" && fs.Lookup(name) != nil {
+			return fmt.Errorf("flag %s after the text: flags go first (light tts [flags] text)", a)
+		}
+	}
+	text := strings.Join(fs.Args(), " ")
+	if text == "-" {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	}
+	if strings.TrimSpace(text) == "" && ttsStdin == os.Stdin {
+		// Piped input is the text; a terminal opens the session.
+		if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				return err
+			}
+			if text = string(b); strings.TrimSpace(text) == "" {
+				return fmt.Errorf("no text on stdin")
+			}
+		}
+	}
+	interactive := strings.TrimSpace(text) == ""
+	if *speed <= 0 {
+		return fmt.Errorf("-speed must be positive")
+	}
+	d, err := engine.PickDevice(*dev)
+	if err != nil {
+		return err
+	}
+	t0 := time.Now()
+	m, err := models.LoadKokoroFromHF(*repo, d)
+	if err != nil {
+		return err
+	}
+	var g *g2p.G2P
+	needG2P := func() (*g2p.G2P, error) {
+		if g == nil {
+			if g, err = g2p.NewEnglish(); err != nil {
+				return nil, err
+			}
+		}
+		return g, nil
+	}
+	if !*phon || interactive {
+		if _, err := needG2P(); err != nil {
+			return err
+		}
+	}
+	packs := map[string][]float32{}
+	speak := func(r ttsReq) ([]float32, error) {
+		pack, ok := packs[r.voice]
+		if !ok {
+			if pack, err = models.LoadKokoroVoice(*repo, r.voice); err != nil {
+				return nil, err
+			}
+			packs[r.voice] = pack
+		}
+		var chunks []g2p.Chunk
+		if r.phonemes {
+			chunks = phonemeChunks(r.text)
+		} else {
+			g, err := needG2P()
+			if err != nil {
+				return nil, err
+			}
+			chunks = g.Chunks(r.text)
+		}
+		if len(chunks) == 0 {
+			return nil, fmt.Errorf("nothing to say")
+		}
+		var samples []float32
+		for _, c := range chunks {
+			if *verbose {
+				fmt.Fprintf(os.Stderr, "%s\n", c.Phonemes)
+			}
+			o, err := m.Synthesize(c.Phonemes, pack, r.speed)
+			if err != nil {
+				return nil, err
+			}
+			samples = append(samples, o.Audio...)
+		}
+		return samples, nil
+	}
+	fmt.Fprintf(os.Stderr, "loaded Kokoro (%s) in %.1f s\n", devName(d), time.Since(t0).Seconds())
+	if lang := strings.TrimSpace(*voice); len(lang) > 0 && lang[0] != 'a' && lang[0] != 'b' && !strings.HasSuffix(lang, ".pt") {
+		fmt.Fprintf(os.Stderr, "note: %s is not an English voice; the G2P is English\n", lang)
+	}
+	req := ttsReq{phonemes: *phon, voice: *voice, speed: *speed}
+	if interactive {
+		s := &ttsSession{speak: speak, req: req, base: *out, msg: os.Stderr}
+		return s.run(ttsStdin, ttsStdin == os.Stdin)
+	}
+	req.text = text
+	t1 := time.Now()
+	samples, err := speak(req)
+	if err != nil {
+		return err
+	}
+	if err := writeWAV(*out, samples); err != nil {
+		return err
+	}
+	sec := float64(len(samples)) / models.KokoroSampleRate
+	el := time.Since(t1).Seconds()
+	fmt.Fprintf(os.Stderr, "wrote %s: %.2f s of audio in %.2f s (%.2fx real time)\n", *out, sec, el, sec/max(el, 1e-9))
+	return nil
+}
+
+func writeWAV(path string, samples []float32) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := audio.WriteWAV16(f, samples, models.KokoroSampleRate); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// phonemeChunks splits a raw phoneme string at spaces into pieces of at
+// most g2p.MaxPhonemes characters.
+func phonemeChunks(ps string) []g2p.Chunk {
+	var out []g2p.Chunk
+	var cur []rune
+	flush := func() {
+		if s := strings.TrimSpace(string(cur)); s != "" {
+			out = append(out, g2p.Chunk{Text: s, Phonemes: s})
+		}
+		cur = cur[:0]
+	}
+	for _, w := range strings.Fields(ps) {
+		r := []rune(w)
+		if len(cur)+1+len(r) > g2p.MaxPhonemes {
+			flush()
+		}
+		for len(r) > g2p.MaxPhonemes {
+			cur = append(cur, r[:g2p.MaxPhonemes]...)
+			flush()
+			r = r[g2p.MaxPhonemes:]
+		}
+		if len(cur) > 0 {
+			cur = append(cur, ' ')
+		}
+		cur = append(cur, r...)
+	}
+	flush()
+	return out
+}
+
+// ttsSession is light tts's interactive mode: the model stays loaded and
+// each line is text to speak or a command.
+type ttsSession struct {
+	speak ttsSpeak
+	req   ttsReq
+	base  string // -o or /o: outputs are <stem>_001.wav, …
+	exact bool   // /o: write the next file to base itself if free
+	n     int
+	msg   io.Writer
+	busy  atomic.Bool
+}
+
+const ttsHelp = `Type text to speak it into a WAV file. Commands:
+  /voice NAME  the voice (light tts -voices lists them; a,b averages two)
+  /speed X     speaking rate (1 is normal, above 1 faster)
+  /phonemes    toggle: lines are Kokoro phonemes, spoken as is
+  /o NAME.wav  the next file's path (later ones are NAME_001.wav, …)
+  /help        this list
+  /q           quit (also /quit, /exit, Ctrl-D, Ctrl-C at the prompt)`
+
+func (s *ttsSession) output() string {
+	if s.exact {
+		s.exact = false
+		if _, err := os.Stat(s.base); errors.Is(err, os.ErrNotExist) {
+			return s.base
+		}
+	}
+	ext := filepath.Ext(s.base)
+	stem := strings.TrimSuffix(s.base, ext)
+	if ext == "" {
+		ext = ".wav"
+	}
+	for {
+		s.n++
+		p := fmt.Sprintf("%s_%03d%s", stem, s.n, ext)
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			return p
+		}
+	}
+}
+
+func (s *ttsSession) run(in io.Reader, signals bool) error {
+	if signals {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt)
+		defer signal.Stop(sig)
+		go func() {
+			for range sig {
+				if s.busy.Load() {
+					fmt.Fprintln(s.msg, "\ninterrupted")
+					os.Exit(130)
+				}
+				fmt.Fprintln(s.msg)
+				os.Exit(0)
+			}
+		}()
+	}
+	fmt.Fprintf(s.msg, "voice %s, speed %g; type text, /help for commands, /q to quit\n", s.req.voice, s.req.speed)
+	r := bufio.NewReader(in)
+	for {
+		fmt.Fprint(s.msg, "tts> ")
+		line, err := r.ReadString('\n')
+		if err != nil && (err != io.EOF || line == "") {
+			fmt.Fprintln(s.msg)
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		text := strings.TrimSpace(line)
+		switch {
+		case text == "":
+		case strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//"):
+			if s.command(text) {
+				return nil
+			}
+		default:
+			s.say(text)
+		}
+	}
+}
+
+func (s *ttsSession) command(line string) bool {
+	f := strings.Fields(line)
+	name, arg := f[0], strings.TrimSpace(strings.TrimPrefix(line, f[0]))
+	bad := func(usage string) { fmt.Fprintf(s.msg, "usage: %s\n", usage) }
+	switch name {
+	case "/q", "/quit", "/exit":
+		return true
+	case "/help", "/?":
+		fmt.Fprintln(s.msg, ttsHelp)
+	case "/voice":
+		if arg == "" {
+			fmt.Fprintf(s.msg, "voice %s\n", s.req.voice)
+			break
+		}
+		s.req.voice = arg
+		fmt.Fprintf(s.msg, "voice %s\n", arg)
+	case "/speed":
+		v, err := strconv.ParseFloat(arg, 64)
+		if err != nil || v <= 0 {
+			bad("/speed X (X > 0)")
+			break
+		}
+		s.req.speed = v
+		fmt.Fprintf(s.msg, "speed %g\n", v)
+	case "/phonemes":
+		s.req.phonemes = !s.req.phonemes
+		if s.req.phonemes {
+			fmt.Fprintln(s.msg, "lines are phonemes")
+		} else {
+			fmt.Fprintln(s.msg, "lines are text")
+		}
+	case "/o":
+		if arg == "" {
+			bad("/o NAME.wav")
+			break
+		}
+		s.base, s.exact, s.n = arg, true, 0
+	default:
+		fmt.Fprintf(s.msg, "unknown command %s (/help lists them)\n", name)
+	}
+	return false
+}
+
+// say speaks one line; errors are reported, not returned, so the session
+// survives them.
+func (s *ttsSession) say(text string) {
+	r := s.req
+	r.text = strings.TrimPrefix(text, "/") // "//..." speaks a line starting with "/"
+	s.busy.Store(true)
+	defer s.busy.Store(false)
+	err := func() (err error) {
+		defer func() {
+			if v := recover(); v != nil {
+				err = fmt.Errorf("%v", v)
+			}
+		}()
+		t1 := time.Now()
+		samples, err := s.speak(r)
+		if err != nil {
+			return err
+		}
+		out := s.output()
+		if err := writeWAV(out, samples); err != nil {
+			return err
+		}
+		abs, _ := filepath.Abs(out)
+		fmt.Fprintf(s.msg, "%.2f s of audio in %.2f s: %s\n", float64(len(samples))/models.KokoroSampleRate, time.Since(t1).Seconds(), abs)
+		return nil
+	}()
+	if err != nil {
+		fmt.Fprintln(s.msg, "error:", err)
+	}
+}
