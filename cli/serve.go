@@ -7,12 +7,15 @@ import (
 	"net/http"
 
 	"light/engine"
+	"light/hub"
 )
 
 // cmdServe exposes the engine through an OpenAI-compatible HTTP API
 // (/v1/chat/completions, /v1/audio/transcriptions, /v1/audio/speech,
 // /v1/embeddings, /v1/audio/conversations; models load on request or
-// with -model / -tts).
+// with -model / -tts). Requests may load only the -model / -tts models
+// and models already fully cached; -allow-download lifts that (otherwise
+// the process runs with the Hub in offline mode once started).
 //
 //	light serve -model qwen2.5-0.5b
 //	curl localhost:8129/v1/chat/completions -d '{"messages":[{"role":"user","content":"hi"}],"stream":true}'
@@ -22,15 +25,18 @@ func cmdServe(args []string) error {
 	model := fs.String("model", "", "model to load at start (see `light list`)")
 	ttsRepo := fs.String("tts", "", "text-to-speech model for /v1/audio/speech: hexgrad/Kokoro-82M or a Parler-TTS repo (ai4bharat/indic-parler-tts)")
 	ttsDev := fs.String("tts-device", "cpu", "device for the -tts model")
+	allowDL := fs.Bool("allow-download", false, "let requests load models that are not cached yet (Hub downloads chosen by clients)")
 	var mf modelFlags
 	mf.register(fs)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return errors.New("usage: light serve [-addr host:port] [-model <model>] [-tts <repo>] [-device gpu|cpu] [-dtype f32|bf16]")
+		return errors.New("usage: light serve [-addr host:port] [-model <model>] [-tts <repo>] [-allow-download] [-device gpu|cpu] [-dtype f32|bf16]")
 	}
 	rt := engine.NewRuntime()
+	lim := engine.DefaultLimits
+	lim.AllowDownload = *allowDL
 	if *model != "" {
 		entries, err := catalog()
 		if err != nil {
@@ -41,6 +47,7 @@ func cmdServe(args []string) error {
 			return err
 		}
 		spec := mf.spec(e)
+		lim.Allow = append(lim.Allow, spec.ID)
 		switch e.Kind {
 		case "stt":
 			_, err = rt.LoadSTT(spec)
@@ -62,7 +69,14 @@ func cmdServe(args []string) error {
 			return err
 		}
 		log.Printf("loaded %s", t.Describe())
+		lim.Allow = append(lim.Allow, *ttsRepo)
+	}
+	if !*allowDL {
+		// The startup models are in the cache now; from here on nothing a
+		// client sends can reach the network.
+		hub.SetOffline(true)
+		log.Printf("downloads disabled: requests may use the startup models and fully cached ones (-allow-download to change)")
 	}
 	log.Printf("listening on http://%s/v1", *addr)
-	return http.ListenAndServe(*addr, engine.OpenAIHandler(rt))
+	return http.ListenAndServe(*addr, engine.OpenAIHandlerLimits(rt, lim))
 }

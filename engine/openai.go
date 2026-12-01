@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"light/audio"
+	"light/hub"
 	"light/models"
 )
 
@@ -30,6 +31,11 @@ type Limits struct {
 	EmbedTokens     int     // padded tokens (inputs × longest input) per embeddings request
 	MaxTokens       int     // max_tokens of a chat completion
 	SpeechChars     int     // input characters of /v1/audio/speech
+	// AllowDownload lets a request load a model that is not fully cached
+	// (a Hub download the client chose). Off by default: requests may load
+	// only the ids / repos in Allow, local files and fully cached repos.
+	AllowDownload bool
+	Allow         []string
 }
 
 // DefaultLimits are the OpenAIHandler limits.
@@ -127,9 +133,9 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 		}
 		// The lease pins the selected model (no other request can replace
 		// it or generate on it) until the response is written.
-		lease, err := acquireModel(r.Context(), rt, req.Model)
+		lease, err := acquireModel(r.Context(), rt, lim, req.Model)
 		if err != nil {
-			httpErr(w, 503, err.Error())
+			loadErr(w, err)
 			return
 		}
 		defer lease.Release()
@@ -188,9 +194,9 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 		if !ok {
 			return
 		}
-		tr, err := ensureSTT(rt, r.FormValue("model"))
+		tr, err := ensureSTT(rt, lim, r.FormValue("model"))
 		if err != nil {
-			httpErr(w, 503, err.Error())
+			loadErr(w, err)
 			return
 		}
 		res, err := tr.Transcribe(samples, rate, models.TranscribeOpts{Language: r.FormValue("language"), Prompt: r.FormValue("prompt")})
@@ -233,9 +239,9 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 			httpErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("%d inputs exceeds the limit of %d per request", len(texts), lim.EmbedInputs))
 			return
 		}
-		e, err := ensureEmbedder(rt, req.Model)
+		e, err := ensureEmbedder(rt, lim, req.Model)
 		if err != nil {
-			httpErr(w, 503, err.Error())
+			loadErr(w, err)
 			return
 		}
 		vecs, tokens, err := e.EmbedLimit(texts, lim.EmbedTokens)
@@ -289,9 +295,9 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 			}
 			opts.Seed = v
 		}
-		sp, err := ensureSpeech(rt, r.FormValue("model"))
+		sp, err := ensureSpeech(rt, lim, r.FormValue("model"))
 		if err != nil {
-			httpErr(w, 503, err.Error())
+			loadErr(w, err)
 			return
 		}
 		res, err := sp.Converse(samples, rate, opts)
@@ -352,9 +358,9 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 			httpErr(w, 400, fmt.Sprintf("response_format %q is not supported (wav, pcm)", format))
 			return
 		}
-		tts, err := ensureTTS(rt, req.Model)
+		tts, err := ensureTTS(rt, lim, req.Model)
 		if err != nil {
-			httpErr(w, 503, err.Error())
+			loadErr(w, err)
 			return
 		}
 		tr := TTSRequest{Text: req.Input, Voice: req.Voice, Seed: req.Seed}
@@ -490,7 +496,7 @@ type chatRequest struct {
 // model is the requested one and stays loaded until Release. A load runs
 // under ctx (the request's), so a client that disconnects stops waiting
 // and, if no other request waits on the same load, cancels it.
-func acquireModel(ctx context.Context, rt *Runtime, id string) (*Lease, error) {
+func acquireModel(ctx context.Context, rt *Runtime, lim Limits, id string) (*Lease, error) {
 	anyModel := id == "" || strings.EqualFold(id, "default")
 	l, err := rt.Acquire(func(m *Model) bool { return anyModel || id == m.Spec.ID })
 	if !errors.Is(err, ErrNoModel) {
@@ -502,6 +508,9 @@ func acquireModel(ctx context.Context, rt *Runtime, id string) (*Lease, error) {
 	entries, _ := Catalog()
 	for _, e := range entries {
 		if e.Spec.ID == id {
+			if err := lim.mayLoad(e.Spec); err != nil {
+				return nil, err
+			}
 			return rt.LoadAndAcquireContext(ctx, e.Spec)
 		}
 	}
@@ -513,15 +522,22 @@ func acquireModel(ctx context.Context, rt *Runtime, id string) (*Lease, error) {
 
 // ensureEmbedder returns the loaded embedder, loading the requested (or the
 // first cached) embedding catalog entry when needed.
-func ensureEmbedder(rt *Runtime, id string) (*Embedder, error) {
+func ensureEmbedder(rt *Runtime, lim Limits, id string) (*Embedder, error) {
 	if e := rt.Embedder(); e != nil && (id == "" || e.Spec.ID == id) {
 		return e, nil
 	}
 	entries, _ := Catalog()
+	var refused error
 	for _, e := range entries {
 		if e.Kind == "embedding" && (id == "" || e.Spec.ID == id) {
+			if refused = lim.mayLoad(e.Spec); refused != nil {
+				continue
+			}
 			return rt.LoadEmbedder(e.Spec)
 		}
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	if id == "" {
 		return nil, errors.New("no embedding model in the catalog")
@@ -531,15 +547,22 @@ func ensureEmbedder(rt *Runtime, id string) (*Embedder, error) {
 
 // ensureSTT returns the loaded transcriber, loading the requested (or the
 // first cached) Whisper catalog entry when needed.
-func ensureSTT(rt *Runtime, id string) (*Transcriber, error) {
+func ensureSTT(rt *Runtime, lim Limits, id string) (*Transcriber, error) {
 	if t := rt.STT(); t != nil && (id == "" || id == t.Spec.ID) {
 		return t, nil
 	}
 	entries, _ := Catalog()
+	var refused error
 	for _, e := range entries {
 		if e.Kind == "stt" && (id == "" || e.Spec.ID == id) {
+			if refused = lim.mayLoad(e.Spec); refused != nil {
+				continue
+			}
 			return rt.LoadSTT(e.Spec)
 		}
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	if id != "" {
 		return nil, fmt.Errorf("speech model %q not in catalog", id)
@@ -550,7 +573,7 @@ func ensureSTT(rt *Runtime, id string) (*Transcriber, error) {
 // ensureTTS returns the loaded text-to-speech model when id is empty, one
 // of OpenAI's model names or the loaded model's id; otherwise it loads id
 // (a Hub repo or a folder) on the CPU.
-func ensureTTS(rt *Runtime, id string) (*TTS, error) {
+func ensureTTS(rt *Runtime, lim Limits, id string) (*TTS, error) {
 	t := rt.TTS()
 	switch id {
 	case "", "tts-1", "tts-1-hd", "gpt-4o-mini-tts":
@@ -565,20 +588,31 @@ func ensureTTS(rt *Runtime, id string) (*TTS, error) {
 	if !strings.Contains(id, "/") && !strings.Contains(id, "\\") {
 		return nil, fmt.Errorf("text-to-speech model %q: give a Hub repo (org/name) or a folder", id)
 	}
-	return rt.LoadTTS(Spec{ID: id, Repo: id})
+	spec := Spec{ID: id, Repo: id}
+	if err := lim.mayLoad(spec); err != nil {
+		return nil, err
+	}
+	return rt.LoadTTS(spec)
 }
 
 // ensureSpeech returns the loaded Moshi stack, loading the requested (or
 // the first cached) speech catalog entry when needed.
-func ensureSpeech(rt *Runtime, id string) (*Speech, error) {
+func ensureSpeech(rt *Runtime, lim Limits, id string) (*Speech, error) {
 	if s := rt.Speech(); s != nil && (id == "" || id == s.Spec.ID) {
 		return s, nil
 	}
 	entries, _ := Catalog()
+	var refused error
 	for _, e := range entries {
 		if e.Kind == "speech" && (id == "" || e.Spec.ID == id) {
+			if refused = lim.mayLoad(e.Spec); refused != nil {
+				continue
+			}
 			return rt.LoadSpeech(e.Spec)
 		}
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	if id != "" {
 		return nil, fmt.Errorf("speech model %q not in catalog", id)
@@ -596,6 +630,16 @@ func finish(st Stats) string {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// loadErr writes a model-selection error: 403 when the model may not be
+// downloaded, 503 otherwise.
+func loadErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrNotAllowed) || errors.Is(err, hub.ErrOffline) {
+		httpErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	httpErr(w, 503, err.Error())
 }
 
 func httpErr(w http.ResponseWriter, code int, msg string) {
