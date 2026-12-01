@@ -95,6 +95,10 @@ func flagInfo(cmd string, f *flag.Flag) FlagInfo {
 		fi.Hint = "devices"
 	case cmd == "video" && f.Name == "vae":
 		fi.Hint, fi.Choices = "choice", []string{"auto", "bf16", "f32"}
+	case cmd == "convert" && f.Name == "component":
+		fi.Hint, fi.Choices = "choice", []string{"transformer", "text-encoder", "all"}
+	case cmd == "convert" && f.Name == "scale":
+		fi.Hint, fi.Choices = "choice", []string{"auto", "on", "off"}
 	case cmd == "idol" && f.Name == "mode":
 		fi.Hint, fi.Choices = "choice", []string{"synthetic", "real"}
 	case imageFlags[f.Name] && fi.Type != "bool":
