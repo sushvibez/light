@@ -42,7 +42,8 @@ type imageReq struct {
 type imageCaps struct {
 	refs bool // reference images (FLUX.2, FLUX 3)
 	init bool // an init image at a strength (image-to-image; FLUX.2 with /strength)
-	// setLoras swaps the transformer's LoRAs in place (FLUX.1 / FLUX.2;
+	// setLoras swaps the transformer's LoRAs in place (FLUX.1 / FLUX.2 /
+	// FLUX 3 / Z-Image / Qwen-Image 2.1;
 	// nil: the pipeline takes none).
 	setLoras func([]diffusion.FluxLoRA) error
 }
@@ -470,7 +471,7 @@ func (s *imageSession) setStrength(arg string) {
 // addLoRA is /lora (a list) and /lora SPEC[:S].
 func (s *imageSession) addLoRA(arg string) {
 	if s.caps.setLoras == nil {
-		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1 and FLUX.2 only)")
+		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1)")
 		return
 	}
 	if arg == "" {
@@ -506,7 +507,7 @@ func (s *imageSession) addLoRA(arg string) {
 // removeLoRA is /nolora [NAME | N].
 func (s *imageSession) removeLoRA(arg string) {
 	if s.caps.setLoras == nil {
-		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1 and FLUX.2 only)")
+		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1)")
 		return
 	}
 	if len(s.loras) == 0 {

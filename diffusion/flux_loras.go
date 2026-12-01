@@ -90,3 +90,63 @@ func swapLoras(tr loraTransformer, old []FluxLoRA, oldAds []*models.FluxLoRA, ls
 	}
 	return ads, nil
 }
+
+// applyLoadedLoras applies ls to a freshly loaded transformer, parsing
+// each file once (ads caches the parsed adapters by position).
+func applyLoadedLoras(tr loraTransformer, ls []FluxLoRA, ads *[]*models.FluxLoRA, load func(string) (*models.FluxLoRA, error)) error {
+	for i, l := range ls {
+		if len(*ads) <= i {
+			ad, err := load(l.Path)
+			if err != nil {
+				return fmt.Errorf("lora %s: %w", filepath.Base(l.Path), err)
+			}
+			*ads = append(*ads, ad)
+		}
+		if err := tr.ApplyLoRA((*ads)[i], l.Scale); err != nil {
+			return fmt.Errorf("lora %s: %w", filepath.Base(l.Path), err)
+		}
+	}
+	return nil
+}
+
+// SetLoras is Flux.SetLoras for Z-Image.
+func (p *ZImage) SetLoras(ls []FluxLoRA) error {
+	var tr loraTransformer
+	if p.Transformer != nil {
+		tr = p.Transformer
+	}
+	ads, err := swapLoras(tr, p.opts.Loras, p.loras, ls, models.LoadZImageLoRA)
+	if err != nil {
+		return err
+	}
+	p.opts.Loras, p.loras = append([]FluxLoRA(nil), ls...), ads
+	return nil
+}
+
+// SetLoras is Flux.SetLoras for FLUX 3.
+func (p *Flux3) SetLoras(ls []FluxLoRA) error {
+	var tr loraTransformer
+	if p.Transformer != nil {
+		tr = p.Transformer
+	}
+	ads, err := swapLoras(tr, p.opts.Loras, p.loras, ls, models.LoadFlux3LoRA)
+	if err != nil {
+		return err
+	}
+	p.opts.Loras, p.loras = append([]FluxLoRA(nil), ls...), ads
+	return nil
+}
+
+// SetLoras is Flux.SetLoras for Qwen-Image 2.1.
+func (p *QwenImage21) SetLoras(ls []FluxLoRA) error {
+	var tr loraTransformer
+	if p.Transformer != nil {
+		tr = p.Transformer
+	}
+	ads, err := swapLoras(tr, p.opts.Loras, p.loras, ls, models.LoadQwenImage21LoRA)
+	if err != nil {
+		return err
+	}
+	p.opts.Loras, p.loras = append([]FluxLoRA(nil), ls...), ads
+	return nil
+}

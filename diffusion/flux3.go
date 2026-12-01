@@ -37,7 +37,8 @@ type Flux3 struct {
 	inC      int
 	dir      string
 	opts     Flux3LoadOptions
-	encDepth int // decoder layers the loaded text encoder has
+	loras    []*models.FluxLoRA // parsed once, applied per transformer load
+	encDepth int                // decoder layers the loaded text encoder has
 	// promptMemo is the last prompt's stacked text states: Generate reuses
 	// them for the same prompt, length and layers, with no encoder load or
 	// run; Notes and Encodes come with it.
@@ -47,6 +48,10 @@ type Flux3 struct {
 
 // Flux3LoadOptions adjust LoadFlux3.
 type Flux3LoadOptions struct {
+	// Loras are adapters applied to the transformer as side paths, in
+	// order (models.LoadFlux3LoRA reads the layouts on the Hub); a session
+	// swaps them with SetLoras.
+	Loras         []FluxLoRA
 	TokenizerJSON string        // overrides <repo>/text_encoder/tokenizer.json
 	Storage16     bool          // BF16 weight storage for the text encoder and transformer
 	EncoderDevice device.Device // the text encoder's device (nil: dev)
@@ -205,7 +210,7 @@ func (p *Flux3) loadTransformer() error {
 			models.Flux3TransformerLoadOptions{KeepFP8: p.opts.KeepFP8}); err != nil {
 			return fmt.Errorf("flux3 transformer: %w", err)
 		}
-		return nil
+		return applyLoadedLoras(p.Transformer, p.opts.Loras, &p.loras, models.LoadFlux3LoRA)
 	})
 }
 
