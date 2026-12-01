@@ -22,10 +22,12 @@ import (
 
 // ttsReq is one utterance's settings.
 type ttsReq struct {
-	text     string
-	phonemes bool // text is already Kokoro phonemes
-	voice    string
-	speed    float64
+	text        string
+	phonemes    bool // text is already Kokoro phonemes
+	voice       string
+	speed       float64
+	description string // Parler-TTS
+	seed        uint64 // Parler-TTS
 }
 
 // ttsSpeak synthesizes one utterance; it returns 24 kHz samples.
@@ -34,8 +36,9 @@ type ttsSpeak func(r ttsReq) ([]float32, error)
 // ttsStdin is what the interactive mode reads (tests script it).
 var ttsStdin io.Reader = os.Stdin
 
-// cmdTTS speaks text with Kokoro-82M into a WAV file, or opens an
-// interactive session.
+// cmdTTS speaks text with Kokoro-82M or a Parler-TTS checkpoint (chosen
+// by the repo's config.json) into a WAV file, or opens an interactive
+// session.
 func cmdTTS(args []string) error {
 	fs := flag.NewFlagSet("tts", flag.ContinueOnError)
 	dev := fs.String("device", "cpu", "cpu, webgpu or gpu (Kokoro is small: the CPU runs faster than real time)")
@@ -45,13 +48,33 @@ func cmdTTS(args []string) error {
 	out := fs.String("o", "speech.wav", "output WAV (16-bit PCM, 24 kHz); the interactive mode numbers its files speech_001.wav, …")
 	phon := fs.Bool("phonemes", false, "the text is a phoneme string in Kokoro's alphabet, spoken as is (no G2P)")
 	voices := fs.Bool("voices", false, "list the repo's voices and exit")
-	verbose := fs.Bool("v", false, "print the phonemes of each chunk")
+	verbose := fs.Bool("v", false, "print the phonemes (Kokoro) or sentences (Parler-TTS) of each chunk")
+	desc := fs.String("description", "", "Parler-TTS: the voice, in words (default: \""+engine.DefaultParlerDescription+"\"); Indic Parler-TTS also knows named speakers, e.g. \"Divya's voice is ...\"")
+	seed := fs.Uint64("seed", 0, "Parler-TTS: sampling seed (the same seed and text give the same audio)")
+	greedy := fs.Bool("greedy", false, "Parler-TTS: argmax decoding instead of sampling (for checks; tends to repeat)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; its dictionaries are fetched\nonce into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; its dictionaries are fetched\nonce into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if models.IsParlerRepo(*repo) {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		switch {
+		case *voices:
+			return fmt.Errorf("Parler-TTS has no voice list: describe the voice with -description (or -voice NAME for a named speaker)")
+		case *phon:
+			return fmt.Errorf("-phonemes is Kokoro's: Parler-TTS reads the text as written")
+		case set["speed"] && *speed != 1:
+			return fmt.Errorf("Parler-TTS has no -speed: describe the pace in -description (\"... speaks slowly ...\")")
+		}
+		v := ""
+		if set["voice"] {
+			v = *voice
+		}
+		return cmdTTSParler(fs, *repo, *dev, *out, ttsReq{voice: v, description: *desc, seed: *seed}, *greedy, *verbose)
 	}
 	if *voices {
 		names, err := models.KokoroVoices(*repo)
@@ -61,32 +84,10 @@ func cmdTTS(args []string) error {
 		fmt.Println(strings.Join(names, "\n"))
 		return nil
 	}
-	for _, a := range fs.Args() {
-		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && name != "" && fs.Lookup(name) != nil {
-			return fmt.Errorf("flag %s after the text: flags go first (light tts [flags] text)", a)
-		}
+	text, interactive, err := ttsText(fs)
+	if err != nil {
+		return err
 	}
-	text := strings.Join(fs.Args(), " ")
-	if text == "-" {
-		b, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			return err
-		}
-		text = string(b)
-	}
-	if strings.TrimSpace(text) == "" && ttsStdin == os.Stdin {
-		// Piped input is the text; a terminal opens the session.
-		if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
-			b, err := io.ReadAll(os.Stdin)
-			if err != nil {
-				return err
-			}
-			if text = string(b); strings.TrimSpace(text) == "" {
-				return fmt.Errorf("no text on stdin")
-			}
-		}
-	}
-	interactive := strings.TrimSpace(text) == ""
 	if *speed <= 0 {
 		return fmt.Errorf("-speed must be positive")
 	}
@@ -173,11 +174,15 @@ func cmdTTS(args []string) error {
 }
 
 func writeWAV(path string, samples []float32) error {
+	return writeWAVAt(path, samples, models.KokoroSampleRate)
+}
+
+func writeWAVAt(path string, samples []float32, rate int) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	if err := audio.WriteWAV16(f, samples, models.KokoroSampleRate); err != nil {
+	if err := audio.WriteWAV16(f, samples, rate); err != nil {
 		f.Close()
 		return err
 	}
@@ -217,14 +222,24 @@ func phonemeChunks(ps string) []g2p.Chunk {
 // ttsSession is light tts's interactive mode: the model stays loaded and
 // each line is text to speak or a command.
 type ttsSession struct {
-	speak ttsSpeak
-	req   ttsReq
-	base  string // -o or /o: outputs are <stem>_001.wav, …
-	exact bool   // /o: write the next file to base itself if free
-	n     int
-	msg   io.Writer
-	busy  atomic.Bool
+	speak  ttsSpeak
+	req    ttsReq
+	parler bool   // Parler-TTS: /description and /seed; no /speed or /phonemes
+	rate   int    // output rate (0: Kokoro's 24 kHz)
+	base   string // -o or /o: outputs are <stem>_001.wav, …
+	exact  bool   // /o: write the next file to base itself if free
+	n      int
+	msg    io.Writer
+	busy   atomic.Bool
 }
+
+const ttsParlerHelp = `Type text to speak it into a WAV file. Commands:
+  /description TEXT  the voice, in words (/description alone shows it)
+  /voice NAME        a named speaker (short for a description)
+  /seed N            sampling seed
+  /o NAME.wav        the next file's path (later ones are NAME_001.wav, …)
+  /help              this list
+  /q                 quit (also /quit, /exit, Ctrl-D, Ctrl-C at the prompt)`
 
 const ttsHelp = `Type text to speak it into a WAV file. Commands:
   /voice NAME  the voice (light tts -voices lists them; a,b averages two)
@@ -271,7 +286,11 @@ func (s *ttsSession) run(in io.Reader, signals bool) error {
 			}
 		}()
 	}
-	fmt.Fprintf(s.msg, "voice %s, speed %g; type text, /help for commands, /q to quit\n", s.req.voice, s.req.speed)
+	if s.parler {
+		fmt.Fprintf(s.msg, "voice: %s\ntype text, /help for commands, /q to quit\n", engine.ParlerDescription(engine.TTSRequest{Voice: s.req.voice, Description: s.req.description}))
+	} else {
+		fmt.Fprintf(s.msg, "voice %s, speed %g; type text, /help for commands, /q to quit\n", s.req.voice, s.req.speed)
+	}
 	r := bufio.NewReader(in)
 	for {
 		fmt.Fprint(s.msg, "tts> ")
@@ -304,8 +323,34 @@ func (s *ttsSession) command(line string) bool {
 	case "/q", "/quit", "/exit":
 		return true
 	case "/help", "/?":
-		fmt.Fprintln(s.msg, ttsHelp)
+		if s.parler {
+			fmt.Fprintln(s.msg, ttsParlerHelp)
+		} else {
+			fmt.Fprintln(s.msg, ttsHelp)
+		}
+	case "/description":
+		if !s.parler {
+			fmt.Fprintln(s.msg, "/description is for Parler-TTS; Kokoro picks a voice with /voice")
+			break
+		}
+		if arg != "" {
+			s.req.description = arg
+		}
+		fmt.Fprintf(s.msg, "voice: %s\n", engine.ParlerDescription(engine.TTSRequest{Voice: s.req.voice, Description: s.req.description}))
+	case "/seed":
+		v, err := strconv.ParseUint(arg, 10, 64)
+		if !s.parler || err != nil {
+			bad("/seed N (Parler-TTS)")
+			break
+		}
+		s.req.seed = v
+		fmt.Fprintf(s.msg, "seed %d\n", v)
 	case "/voice":
+		if s.parler && arg != "" {
+			s.req.voice, s.req.description = arg, ""
+			fmt.Fprintf(s.msg, "voice: %s\n", engine.ParlerDescription(engine.TTSRequest{Voice: arg}))
+			break
+		}
 		if arg == "" {
 			fmt.Fprintf(s.msg, "voice %s\n", s.req.voice)
 			break
@@ -313,6 +358,10 @@ func (s *ttsSession) command(line string) bool {
 		s.req.voice = arg
 		fmt.Fprintf(s.msg, "voice %s\n", arg)
 	case "/speed":
+		if s.parler {
+			fmt.Fprintln(s.msg, "Parler-TTS has no speed: describe the pace with /description")
+			break
+		}
 		v, err := strconv.ParseFloat(arg, 64)
 		if err != nil || v <= 0 {
 			bad("/speed X (X > 0)")
@@ -321,6 +370,10 @@ func (s *ttsSession) command(line string) bool {
 		s.req.speed = v
 		fmt.Fprintf(s.msg, "speed %g\n", v)
 	case "/phonemes":
+		if s.parler {
+			fmt.Fprintln(s.msg, "/phonemes is Kokoro's: Parler-TTS reads the text as written")
+			break
+		}
 		s.req.phonemes = !s.req.phonemes
 		if s.req.phonemes {
 			fmt.Fprintln(s.msg, "lines are phonemes")
@@ -357,15 +410,91 @@ func (s *ttsSession) say(text string) {
 		if err != nil {
 			return err
 		}
+		rate := s.rate
+		if rate == 0 {
+			rate = models.KokoroSampleRate
+		}
 		out := s.output()
-		if err := writeWAV(out, samples); err != nil {
+		if err := writeWAVAt(out, samples, rate); err != nil {
 			return err
 		}
 		abs, _ := filepath.Abs(out)
-		fmt.Fprintf(s.msg, "%.2f s of audio in %.2f s: %s\n", float64(len(samples))/models.KokoroSampleRate, time.Since(t1).Seconds(), abs)
+		fmt.Fprintf(s.msg, "%.2f s of audio in %.2f s: %s\n", float64(len(samples))/float64(rate), time.Since(t1).Seconds(), abs)
 		return nil
 	}()
 	if err != nil {
 		fmt.Fprintln(s.msg, "error:", err)
 	}
+}
+
+// cmdTTSParler is light tts for a Parler-TTS checkpoint (text from the
+// arguments, stdin or the interactive session, as for Kokoro).
+func cmdTTSParler(fs *flag.FlagSet, repo, dev, out string, req ttsReq, greedy, verbose bool) error {
+	text, interactive, err := ttsText(fs)
+	if err != nil {
+		return err
+	}
+	t0 := time.Now()
+	t, err := engine.LoadTTS(engine.Spec{Repo: repo, Device: dev})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", t.Describe(), time.Since(t0).Seconds())
+	speak := func(r ttsReq) ([]float32, error) {
+		tr := engine.TTSRequest{Text: r.text, Voice: r.voice, Description: r.description, Seed: r.seed, Greedy: greedy}
+		tr.Chunk = func(i int, s string, a []float32) {
+			if verbose {
+				fmt.Fprintf(os.Stderr, "[%d] %.2f s: %s\n", i+1, float64(len(a))/float64(t.Rate), s)
+			}
+		}
+		return t.Speak(tr)
+	}
+	if interactive {
+		s := &ttsSession{speak: speak, req: req, base: out, msg: os.Stderr, parler: true, rate: t.Rate}
+		return s.run(ttsStdin, ttsStdin == os.Stdin)
+	}
+	req.text = text
+	t1 := time.Now()
+	samples, err := speak(req)
+	if err != nil {
+		return err
+	}
+	if err := writeWAVAt(out, samples, t.Rate); err != nil {
+		return err
+	}
+	sec := float64(len(samples)) / float64(t.Rate)
+	el := time.Since(t1).Seconds()
+	fmt.Fprintf(os.Stderr, "wrote %s: %.2f s of audio in %.2f s (%.2fx real time)\n", out, sec, el, sec/max(el, 1e-9))
+	return nil
+}
+
+// ttsText is the text to speak: the arguments, stdin for "-" or piped
+// input; empty (interactive) when there is none and stdin is a terminal.
+func ttsText(fs *flag.FlagSet) (string, bool, error) {
+	for _, a := range fs.Args() {
+		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && name != "" && fs.Lookup(name) != nil {
+			return "", false, fmt.Errorf("flag %s after the text: flags go first (light tts [flags] text)", a)
+		}
+	}
+	text := strings.Join(fs.Args(), " ")
+	if text == "-" {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return "", false, err
+		}
+		text = string(b)
+	}
+	if strings.TrimSpace(text) == "" && ttsStdin == os.Stdin {
+		// Piped input is the text; a terminal opens the session.
+		if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
+			b, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				return "", false, err
+			}
+			if text = string(b); strings.TrimSpace(text) == "" {
+				return "", false, fmt.Errorf("no text on stdin")
+			}
+		}
+	}
+	return text, strings.TrimSpace(text) == "", nil
 }

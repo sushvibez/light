@@ -29,6 +29,7 @@ type Limits struct {
 	EmbedInputs     int     // strings per embeddings request
 	EmbedTokens     int     // padded tokens (inputs × longest input) per embeddings request
 	MaxTokens       int     // max_tokens of a chat completion
+	SpeechChars     int     // input characters of /v1/audio/speech
 }
 
 // DefaultLimits are the OpenAIHandler limits.
@@ -41,6 +42,7 @@ var DefaultLimits = Limits{
 	EmbedInputs:     256,
 	EmbedTokens:     64 << 10,
 	MaxTokens:       1 << 17,
+	SpeechChars:     4096,
 }
 
 func (l Limits) withDefaults() Limits {
@@ -68,6 +70,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxTokens <= 0 {
 		l.MaxTokens = d.MaxTokens
+	}
+	if l.SpeechChars <= 0 {
+		l.SpeechChars = d.SpeechChars
 	}
 	return l
 }
@@ -310,6 +315,87 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 			AudioWAV string `json:"audio_wav_base64"`
 		}{res, base64.StdEncoding.EncodeToString(wav.Bytes())})
 	})
+	// OpenAI speech API: {"model", "input", "voice", "instructions",
+	// "response_format": "wav" (default) or "pcm" (16-bit little-endian
+	// mono at the model's rate, in X-Light-Sample-Rate), "speed"} → audio.
+	// model is the loaded TTS model, "tts-1" / "tts-1-hd" /
+	// "gpt-4o-mini-tts" (the loaded one), or a Hub repo / folder to load
+	// (Kokoro-82M, Parler-TTS). For Parler-TTS, instructions is the voice
+	// description and voice maps to one (ParlerDescription); speed is
+	// Kokoro's only. Extra fields: "seed" (Parler sampling).
+	mux.HandleFunc("POST /v1/audio/speech", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model          string   `json:"model"`
+			Input          string   `json:"input"`
+			Voice          string   `json:"voice"`
+			Instructions   string   `json:"instructions"`
+			ResponseFormat string   `json:"response_format"`
+			Speed          *float64 `json:"speed"`
+			Seed           uint64   `json:"seed"`
+		}
+		if !decodeJSON(w, r, lim.JSONBytes, &req) {
+			return
+		}
+		if strings.TrimSpace(req.Input) == "" {
+			httpErr(w, 400, "input is empty")
+			return
+		}
+		if n := len([]rune(req.Input)); n > lim.SpeechChars {
+			httpErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("input has %d characters; the limit is %d", n, lim.SpeechChars))
+			return
+		}
+		format := req.ResponseFormat
+		if format == "" {
+			format = "wav"
+		}
+		if format != "wav" && format != "pcm" {
+			httpErr(w, 400, fmt.Sprintf("response_format %q is not supported (wav, pcm)", format))
+			return
+		}
+		tts, err := ensureTTS(rt, req.Model)
+		if err != nil {
+			httpErr(w, 503, err.Error())
+			return
+		}
+		tr := TTSRequest{Text: req.Input, Voice: req.Voice, Seed: req.Seed}
+		if req.Speed != nil {
+			if *req.Speed < 0.25 || *req.Speed > 4 {
+				httpErr(w, 400, "speed must be in [0.25, 4]")
+				return
+			}
+			if tts.Kind == "parler" && *req.Speed != 1 {
+				httpErr(w, 400, "Parler-TTS has no speed setting: describe the pace in instructions")
+				return
+			}
+			tr.Speed = *req.Speed
+		}
+		if tts.Kind == "parler" {
+			tr.Description = req.Instructions
+		}
+		samples, err := tts.Speak(tr)
+		if err != nil {
+			httpErr(w, 500, err.Error())
+			return
+		}
+		w.Header().Set("X-Light-Sample-Rate", strconv.Itoa(tts.Rate))
+		if format == "pcm" {
+			pcm := make([]byte, 2*len(samples))
+			for i, v := range samples {
+				q := int16(math.Round(float64(max(-1, min(1, v))) * 32767))
+				pcm[2*i], pcm[2*i+1] = byte(q), byte(uint16(q)>>8)
+			}
+			w.Header().Set("Content-Type", "audio/pcm")
+			_, _ = w.Write(pcm)
+			return
+		}
+		var wav bytes.Buffer
+		if err := audio.WriteWAV16(&wav, samples, tts.Rate); err != nil {
+			httpErr(w, 500, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write(wav.Bytes())
+	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, rt.Status())
 	})
@@ -459,6 +545,27 @@ func ensureSTT(rt *Runtime, id string) (*Transcriber, error) {
 		return nil, fmt.Errorf("speech model %q not in catalog", id)
 	}
 	return nil, errors.New("no Whisper checkpoint in the HF cache")
+}
+
+// ensureTTS returns the loaded text-to-speech model when id is empty, one
+// of OpenAI's model names or the loaded model's id; otherwise it loads id
+// (a Hub repo or a folder) on the CPU.
+func ensureTTS(rt *Runtime, id string) (*TTS, error) {
+	t := rt.TTS()
+	switch id {
+	case "", "tts-1", "tts-1-hd", "gpt-4o-mini-tts":
+		if t == nil {
+			return nil, errors.New("no text-to-speech model loaded: start light serve -tts <repo> or name a repo in model")
+		}
+		return t, nil
+	}
+	if t != nil && (id == t.Spec.ID || id == t.Spec.Repo) {
+		return t, nil
+	}
+	if !strings.Contains(id, "/") && !strings.Contains(id, "\\") {
+		return nil, fmt.Errorf("text-to-speech model %q: give a Hub repo (org/name) or a folder", id)
+	}
+	return rt.LoadTTS(Spec{ID: id, Repo: id})
 }
 
 // ensureSpeech returns the loaded Moshi stack, loading the requested (or

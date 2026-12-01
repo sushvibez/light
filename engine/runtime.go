@@ -25,6 +25,7 @@ type Runtime struct {
 	stt     *Transcriber
 	emb     *Embedder
 	speech  *Speech
+	tts     *TTS
 	loading bool
 	pending *pendingLoad // the chat-model load in progress, if any
 	lease   *Lease       // the request holding the chat model, if any
@@ -61,6 +62,7 @@ type Status struct {
 	STT      *Spec   `json:"stt,omitempty"`      // loaded speech-to-text model
 	Embedder *Spec   `json:"embedder,omitempty"` // loaded text-embedding model
 	Speech   *Spec   `json:"speech,omitempty"`   // loaded speech-to-speech model (Moshi)
+	TTS      *Spec   `json:"tts,omitempty"`      // loaded text-to-speech model
 }
 
 func NewRuntime() *Runtime { return &Runtime{} }
@@ -412,6 +414,30 @@ func (r *Runtime) UnloadEmbedder() {
 	runtime.GC()
 }
 
+// LoadTTS loads (or replaces) the text-to-speech model (Kokoro-82M or
+// Parler-TTS: small enough to sit beside the chat model).
+func (r *Runtime) LoadTTS(spec Spec) (*TTS, error) {
+	r.mu.Lock()
+	r.tts = nil
+	r.mu.Unlock()
+	runtime.GC()
+	t, err := LoadTTS(spec)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.tts = t
+	r.mu.Unlock()
+	return t, nil
+}
+
+// TTS returns the loaded text-to-speech model or nil.
+func (r *Runtime) TTS() *TTS {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.tts
+}
+
 // LoadSpeech loads (or replaces) the Moshi speech-to-speech stack. Its 8.2
 // GB of weights need the whole card, so the chat model is released first
 // (and Load releases Moshi in turn).
@@ -460,11 +486,15 @@ func (r *Runtime) UnloadSpeech() {
 // Status snapshots load state and memory use.
 func (r *Runtime) Status() Status {
 	r.mu.Lock()
-	m, loading, stt, emb, speech := r.model, r.loading, r.stt, r.emb, r.speech
+	m, loading, stt, emb, speech, tts := r.model, r.loading, r.stt, r.emb, r.speech, r.tts
 	busy := r.busyLocked()
 	r.mu.Unlock()
 	var st Status
 	st.Loading = loading
+	if tts != nil {
+		sp := tts.Spec
+		st.TTS = &sp
+	}
 	if speech != nil {
 		sp := speech.Spec
 		st.Speech = &sp
