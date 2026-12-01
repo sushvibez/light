@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"math"
 	"os"
 	"slices"
@@ -157,5 +158,76 @@ func TestSD3PipelineTinyMatchesDiffusers(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// StableDiffusion3Img2ImgPipeline on the tiny SD3 pipe
+// (scripts/verify/ref_sd3_img2img.py: VAE mode latents, injected noise,
+// a 32 x 24 init image): 4 steps at strength 0.6 with guidance 4.5, and
+// strength 1 without guidance (2 steps). CPU and WebGPU.
+func TestSD3Img2ImgTinyMatchesDiffusers(t *testing.T) {
+	raw, err := os.ReadFile("testdata/sd3-tiny-img2img.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Prompt        string
+		Height, Width int
+		MaxSeqLen     int       `json:"max_seq_len"`
+		Noise         []float32 `json:"noise"`
+		NoiseShape    []int     `json:"noise_shape"`
+		Runs          []struct {
+			Steps              int
+			Strength, Guidance float32
+			Image              []float32
+		}
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open("testdata/sd3-init.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	init, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadSD3("testdata/sd3-tiny-pipe", dev, SD3LoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			noise, err := tensor.New(ref.Noise, ref.NoiseShape, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, run := range ref.Runs {
+				res, err := p.Generate(SD3Options{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: run.Steps,
+					Guidance: run.Guidance, MaxSeqLen: ref.MaxSeqLen, Latents: noise,
+					Img2Img: Img2Img{Image: init, Strength: run.Strength}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := tensor.MustSlice[float32](res.Image)
+				if len(got) != len(run.Image) {
+					t.Fatalf("%d values, want %d", len(got), len(run.Image))
+				}
+				md := 0.0
+				for i := range got {
+					md = math.Max(md, math.Abs(float64(got[i]-run.Image[i])))
+				}
+				t.Logf("strength %g, guidance %g: max diff %.3g", run.Strength, run.Guidance, md)
+				if md > 1e-4 {
+					t.Errorf("strength %g image differs by %.3g", run.Strength, md)
+				}
+			}
+		})
 	}
 }

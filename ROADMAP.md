@@ -217,7 +217,7 @@ Light already has. Sizes are BF16 safetensors.
        (scripts/colab/ltx2_check.py + TestLTX2RealMatchesDiffusers), an example,
        CUDA profiling, the latent upsampler (two-stage), LTX-2.3 / 2.5. SD3.5
        tiny-verified 2026-12-01 (Large / Turbo / Medium MMDiT-X, SLG, `light
-       image`); left: real-weight check (gated repos), img2img.
+       image`), img2img 2026-12-01; left: real-weight check (gated repos).
     6. Wan2.2 A14B (two-expert T2V / I2V, FP8 + streamed blocks for 16 GB).
     7. MiniMax-H3: t2va / fl2va tiny-verified 2026-12-01 (DiT, ViT video VAE,
        BigVGAN audio, Qwen3-VL layer 50 + keyframe vision; `light video`

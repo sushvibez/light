@@ -297,6 +297,29 @@ func TestImageSessionTinySD(t *testing.T) {
 	}
 }
 
+// SD3: a session's /image last + /strength is the one-shot -image
+// -strength run (StableDiffusion3Img2ImgPipeline), and /help lists the
+// init-image commands.
+func TestImageSessionTinySD3(t *testing.T) {
+	dir := t.TempDir()
+	pipe := "../diffusion/testdata/sd3-tiny-pipe"
+	flags := []string{"-device", "cpu", "-steps", "3", "-width", "32", "-height", "24", "-seed", "2"}
+	out := filepath.Join(dir, "s.png")
+	stem := strings.TrimSuffix(out, ".png")
+	msg := runImageSession(t, tinyPrompt+"\n/image last\n/strength 0.6\n"+tinyPrompt+"\n/help\n",
+		append(append([]string{}, flags...), "-o", out, pipe)...)
+	want := oneShot(t, filepath.Join(dir, "i2i.png"), append(append([]string{}, flags...), "-image", stem+"_001.png", "-strength", "0.6", pipe, tinyPrompt)...)
+	if !bytes.Equal(readFile(t, stem+"_002.png"), want) {
+		t.Error("SD3 /image last + /strength differs from the one-shot run")
+	}
+	if bytes.Equal(readFile(t, stem+"_001.png"), want) {
+		t.Error("the image-to-image run equals the text-to-image one")
+	}
+	if !strings.Contains(msg, "/image last  use the last image as the init image") {
+		t.Errorf("/help lacks the init-image commands:\n%s", msg)
+	}
+}
+
 // readPrompt: single lines are unchanged; \ continues; """ blocks join
 // their lines; a command is never continued; the input's end closes an
 // open block.
