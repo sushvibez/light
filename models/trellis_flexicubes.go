@@ -52,16 +52,47 @@ func sigmoid32(x float32) float32 { return float32(1 / (1 + math.Exp(-float64(x)
 // coords (each in [0, res)³): the mesh in [-0.5, 0.5]³, z up, with the six
 // interpolated colour channels per vertex (RGB first) when colored.
 func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bool) (*mesh.Mesh, error) {
-	W := trellisMeshChannels(color)
+	var attrs []flexiAttr
+	if color {
+		attrs = []flexiAttr{{Off: 53, Width: 6, Post: true}}
+	}
+	v, f, c, err := flexiMesh(coords, feats, trellisMeshChannels(color), res, attrs)
+	if err != nil {
+		return nil, err
+	}
+	m := &mesh.Mesh{Vertices: v, Faces: f}
+	if color && len(v) > 0 {
+		m.Colors, m.ColorChannels = c, 6
+	}
+	return m, nil
+}
+
+// flexiAttr is a group of per-corner attributes FlexiCubes interpolates
+// to the dual vertices like the positions: Width values per corner at
+// feature columns Off + Width·k (corner k), through a sigmoid per cube
+// corner before the corner means (Pre: AniGen's no_sigmoid path, unset
+// corners 0) or after (Post: TRELLIS, unset corners sigmoid(0)).
+type flexiAttr struct {
+	Off, Width int
+	Pre, Post  bool
+}
+
+// flexiMesh is SparseFeatures2Mesh's FlexiCubes run on the cube features
+// feats (N × W: 8 SDF, 8 × 3 deform, 21 weights, then whatever attrs
+// read): the vertices (V × 3), faces (F × 3) and the attrs per vertex (V ×
+// Σ Width, in attrs' order).
+func flexiMesh(coords [][3]int32, feats []float32, W, res int, attrs []flexiAttr) ([]float32, []int32, []float32, error) {
 	N := len(coords)
 	if len(feats) != N*W {
-		return nil, fmt.Errorf("trellis mesh: %d values for %d cubes × %d", len(feats), N, W)
+		return nil, nil, nil, fmt.Errorf("trellis mesh: %d values for %d cubes × %d", len(feats), N, W)
 	}
-	const offDeform, offWeights, offColor = 8, 32, 53
-	A := 4 // per-corner attributes: sdf, deform (3), colour (6)
-	if color {
-		A = 10
+	const offDeform, offWeights = 8, 32
+	X := 0 // interpolated attribute channels
+	for _, a := range attrs {
+		X += a.Width
 	}
+	A := 4 + X // per-corner values: sdf, deform (3), the attrs
+	color := X > 0
 	rv := res + 1
 	vlin := func(x, y, z int) int32 { return int32((x*rv+y)*rv + z) }
 	clin := func(x, y, z int) int32 { return int32((x*res+y)*res + z) }
@@ -81,10 +112,10 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 	for i, c := range coords {
 		x, y, z := int(c[0]), int(c[1]), int(c[2])
 		if min(x, y, z) < 0 || max(x, y, z) >= res {
-			return nil, fmt.Errorf("trellis mesh: cube %v outside [0, %d)³", c, res)
+			return nil, nil, nil, fmt.Errorf("trellis mesh: cube %v outside [0, %d)³", c, res)
 		}
 		if cslot[clin(x, y, z)] >= 0 {
-			return nil, fmt.Errorf("trellis mesh: cube %v twice", c)
+			return nil, nil, nil, fmt.Errorf("trellis mesh: cube %v twice", c)
 		}
 		cslot[clin(x, y, z)] = int32(i)
 		row := feats[i*W : (i+1)*W]
@@ -102,10 +133,16 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 			for j := range 3 {
 				a[1+j] += row[offDeform+3*k+j]
 			}
-			if color {
-				for j := range 6 {
-					a[4+j] += row[offColor+6*k+j]
+			base := 4
+			for _, at := range attrs {
+				for j := range at.Width {
+					v := row[at.Off+at.Width*k+j]
+					if at.Pre {
+						v = sigmoid32(v)
+					}
+					a[base+j] += v
 				}
+				base += at.Width
 			}
 			vcnt[s]++
 		}
@@ -136,17 +173,22 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 		}
 		return out
 	}
-	col := func(v int32) [6]float32 {
-		var out [6]float32
+	col := func(v int32, out []float32) {
 		s := vslot[v]
-		for k := range 6 {
-			var c float32
-			if s >= 0 {
-				c = vsum[int(s)*A+4+k]
+		k := 0
+		for _, at := range attrs {
+			for range at.Width {
+				var c float32
+				if s >= 0 {
+					c = vsum[int(s)*A+4+k]
+				}
+				if at.Post {
+					c = sigmoid32(c)
+				}
+				out[k] = c
+				k++
 			}
-			out[k] = sigmoid32(c)
 		}
-		return out
 	}
 
 	// _identify_surf_cubes over the sparse cubes' neighbourhoods, in dense order.
@@ -172,7 +214,7 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 	}
 	seen = nil
 	if len(surf) == 0 {
-		return &mesh.Mesh{}, nil
+		return nil, nil, nil, nil
 	}
 	sort.Slice(surf, func(a, b int) bool { return surf[a] < surf[b] })
 	S := len(surf)
@@ -281,8 +323,10 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 	verts := make([]float32, 0, 3*nVD)
 	var colors []float32
 	if color {
-		colors = make([]float32, 0, 6*nVD)
+		colors = make([]float32, 0, X*nVD)
 	}
+	sc := make([]float32, X)
+	ca, cb := make([]float32, X), make([]float32, X)
 	vdGamma := make([]float32, 0, nVD)
 	vdOf := make([]int32, 12*S) // vd_idx_map
 	for num := 1; num <= 4; num++ {
@@ -294,7 +338,7 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 			for _, grp := range groups {
 				vd := int32(len(vdGamma))
 				var sx [3]float32
-				var sc [6]float32
+				clear(sc)
 				var bs float32
 				for _, ch := range grp {
 					e := int(ch - '0')
@@ -318,8 +362,9 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 						sx[k] += (pa[k]*w1 + pb[k]*(-w0)) / den * b
 					}
 					if color {
-						ca, cb := col(va), col(vb)
-						for k := range 6 {
+						col(va, ca)
+						col(vb, cb)
+						for k := range X {
 							sc[k] += (ca[k]*w1 + cb[k]*(-w0)) / den * b
 						}
 					}
@@ -330,7 +375,7 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 					verts = append(verts, sx[k]/bs)
 				}
 				if color {
-					for k := range 6 {
+					for k := range X {
 						colors = append(colors, sc[k]/bs)
 					}
 				}
@@ -365,9 +410,5 @@ func TrellisFeaturesToMesh(coords [][3]int32, feats []float32, res int, color bo
 			faces = append(faces, q[0], q[1], q[3], q[3], q[1], q[2])
 		}
 	}
-	m := &mesh.Mesh{Vertices: verts, Faces: faces}
-	if color {
-		m.Colors, m.ColorChannels = colors, 6
-	}
-	return m, nil
+	return verts, faces, colors, nil
 }

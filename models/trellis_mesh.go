@@ -45,6 +45,7 @@ type trellisSubdivide struct {
 	Norm1, Norm2 idolNorm // GroupNorm affine
 	Conv1, Conv2 *trellisSparseConv
 	Skip         *nn.Linear // nil: identity
+	Groups       int        // GroupNorm groups; 0: 32
 }
 
 const trellisGroups = 32 // SparseSubdivideBlock3d's num_groups
@@ -58,26 +59,30 @@ func (b *trellisSubdivide) forward(o *iop, g *TrellisGrid, x *tensor.Tensor) (*t
 		o.err = err
 		return nil, nil
 	}
-	h := o.gather(o.un(ops.SiLU, trellisGroupNorm(o, x, b.Norm1)), g.subParent)
+	G := b.Groups
+	if G == 0 {
+		G = trellisGroups
+	}
+	h := o.gather(o.un(ops.SiLU, trellisGroupNorm(o, x, b.Norm1, G)), g.subParent)
 	skip := x
 	if b.Skip != nil {
 		skip = o.lin(b.Skip, x) // per row, so before the copy to the children
 	}
 	skip = o.gather(skip, g.subParent)
 	h = b.Conv1.forward(o, s, h)
-	h = b.Conv2.forward(o, s, o.un(ops.SiLU, trellisGroupNorm(o, h, b.Norm2)))
+	h = b.Conv2.forward(o, s, o.un(ops.SiLU, trellisGroupNorm(o, h, b.Norm2, G)))
 	return o.add(h, skip), s
 }
 
-// trellisGroupNorm is SparseGroupNorm32(32, C) on the rows x (N, C) of one
-// object: GroupNorm over the object's voxels as one (1, C, N) sample.
-func trellisGroupNorm(o *iop, x *tensor.Tensor, n idolNorm) *tensor.Tensor {
+// trellisGroupNorm is SparseGroupNorm32(groups, C) on the rows x (N, C) of
+// one object: GroupNorm over the object's voxels as one (1, C, N) sample.
+func trellisGroupNorm(o *iop, x *tensor.Tensor, n idolNorm, groups int) *tensor.Tensor {
 	if o.err != nil {
 		return nil
 	}
 	N, C := x.Dim(0), x.Dim(1)
 	t := o.reshape(o.perm(x, 1, 0), 1, C, N, 1)
-	y := o.do(func() (*tensor.Tensor, error) { return ops.GroupNorm(t, n.W, n.B, trellisGroups, 1e-5) })
+	y := o.do(func() (*tensor.Tensor, error) { return ops.GroupNorm(t, n.W, n.B, groups, 1e-5) })
 	return o.reshape(o.perm(o.reshape(y, C, N), 1, 0), N, C)
 }
 

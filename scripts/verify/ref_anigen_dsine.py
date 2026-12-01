@@ -2,7 +2,7 @@
 """Tiny DSINE reference (hugoycj/DSINE-hub, the torch.hub repo AniGen's
 load_dsine uses; CPU, F32) for models/dsine_test.go.
 
-    python -I scripts/verify/ref_anigen_dsine.py <DSINE-hub checkout> <models/testdata>
+    python -I scripts/verify/ref_anigen_dsine.py <DSINE-hub checkout> <models/testdata> [<AniGen checkout>]
 
 DSINE (Bae & Davison, CVPR 2024): a tf_efficientnet_b5_ap encoder (geffnet,
 TF "same" padding, BN eps 1e-3), a U-Net decoder (weight-standardised convs
@@ -20,6 +20,11 @@ and BN running statistic is random. Writes anigen-dsine/dsine.pt
 70x90 input image (in [0, 1]), the Predictor.infer_tensor output (padded to
 96x96, FOV-60 intrinsics, cropped back) and AniGen's estimate_normal of it
 (x flipped, mapped to [0, 1]).
+
+With an AniGen checkout it also runs AniGen's preprocess_image (rembg
+stubbed: the input has alpha) with this tiny DSINE on
+trellis-tiny/object.png (96x72 RGBA) and writes the 518x518 RGB and normal
+images to anigen-preprocess-rgb.png / anigen-preprocess-normal.png.
 """
 import os, sys
 
@@ -126,3 +131,19 @@ an = (an + 1) / 2
 print("normal", tuple(n.shape), "|n| mean", n.norm(dim=1).mean().item(), "z>0", (n[:, 2] > 0).float().mean().item())
 save_file({"image": img.contiguous(), "normal": n.contiguous(), "anigen_normal": an.contiguous()},
           os.path.join(td, "anigen-dsine.safetensors"))
+
+if len(sys.argv) > 3:
+    import types
+    from PIL import Image
+    sys.modules["rembg"] = types.ModuleType("rembg")
+    for name, sub in [("anigen", ""), ("anigen.utils", "utils")]:
+        mod = types.ModuleType(name)
+        mod.__path__ = [os.path.join(sys.argv[3], "anigen", sub)]
+        sys.modules[name] = mod
+    from anigen.utils.image_utils import preprocess_image
+    obj = Image.open(os.path.join(td, "trellis-tiny", "object.png"))
+    with torch.no_grad():
+        rgb, nrm = preprocess_image(obj, pred, "cpu")
+    rgb.save(os.path.join(td, "anigen-preprocess-rgb.png"))
+    nrm.save(os.path.join(td, "anigen-preprocess-normal.png"))
+    print("preprocess", rgb.size, nrm.size)
