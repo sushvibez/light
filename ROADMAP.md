@@ -207,7 +207,10 @@ Light already has. Sizes are BF16 safetensors.
     4. Kokoro-82M TTS: done 2026-12-01 (real weights = kokoro 0.9.4, misaki
        G2P port, `light tts`). Left: a CUDA run, WebGPU speed (RTF 2.3
        here vs CPU 0.3-0.6), British English (gb dictionaries), streaming.
-    5. SD3.5, LTX-2 (Colab).
+    5. SD3.5, LTX-2 (Colab). LTX-2 partly done 2026-12-01: t2v / i2v + audio
+       tiny-verified, `light video`, FP8 converter. Left: the real-weight check
+       (scripts/colab/ltx2_check.py + TestLTX2RealMatchesDiffusers), an example,
+       CUDA profiling, the latent upsampler (two-stage), LTX-2.3 / 2.5. SD3.5 open.
     6. Wan2.2 A14B (two-expert T2V / I2V, FP8 + streamed blocks for 16 GB).
     7. MiniMax-H3: t2va / fl2va tiny-verified 2026-12-01 (DiT, ViT video VAE,
        BigVGAN audio, Qwen3-VL layer 50 + keyframe vision; `light video`
