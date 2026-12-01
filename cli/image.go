@@ -62,6 +62,9 @@ func cmdImage(args []string) error {
 	ipScale := fs.Float64("ip-scale", 0.6, "IP-Adapter strength (diffusers' set_ip_adapter_scale; FLUX.1 default 1)")
 	ipAdapter := fs.String("ip-adapter", "", "IP-Adapter weights: a .safetensors file or org/repo/path/file.safetensors (default h94/IP-Adapter's ip-adapter_sd15 / ip-adapter_sdxl, FLUX.1: XLabs-AI/flux-ip-adapter-v2/ip_adapter.safetensors; plain adapters only, not Plus / FaceID)")
 	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files; openai/clip-vit-large-patch14 for XLabs' FLUX.1 files)")
+	rewrite := fs.String("rewrite", "", "expand each prompt with this chat model first (a `light list` name, Hub repo or folder; e.g. Qwen/Qwen3-1.7B), with the pipeline's official rewriter instruction (FLUX.2 upsampling, Qwen-Image polishing, Z-Image's enhancer; a generic one elsewhere), greedily; the rewrite is printed. Sessions: /rewrite on|off|MODEL")
+	rewriteDev := fs.String("rewrite-device", "", "the -rewrite chat model's device (default: as light run: CUDA when present, else cpu)")
+	rewriteKeep := fs.Bool("rewrite-keep", false, "keep the -rewrite chat model loaded between prompts (default: loaded for each rewrite and freed before the text encoder runs)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
@@ -669,11 +672,18 @@ func cmdImage(args []string) error {
 		return fmt.Errorf("%s: pipeline %q not supported (Flux2KleinPipeline, Flux2Pipeline, ZImagePipeline, FluxPipeline, FluxFillPipeline, StableDiffusion(XL)Pipeline and their inpaint / ControlNet variants, QwenImage21Pipeline, StableDiffusion3Pipeline, FLUX 3 modular)", repo, mi.Class)
 	}
 	imageLoads++
+	rw := &promptRewriter{class: mi.Class, device: *rewriteDev, keep: *rewriteKeep, msg: msg}
+	if *rewrite != "" {
+		if err := rw.setModel(*rewrite); err != nil {
+			return fmt.Errorf("-rewrite: %w", err)
+		}
+	}
+	gen = withRewrite(gen, rw)
 	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
 	req := imageReq{prompt: prompt, width: *width, height: *height, steps: *steps, guidance: *guidance, seed: *seed,
 		images: imgs, strength: initStrength, initMode: strengthSet && caps.refs}
 	if interactive {
-		s := &imageSession{gen: gen, req: req, base: *out, usesGuidance: usesGuidance, caps: caps, randomSeed: !seedSet, msg: msg}
+		s := &imageSession{gen: gen, req: req, base: *out, usesGuidance: usesGuidance, caps: caps, randomSeed: !seedSet, msg: msg, rewriter: rw}
 		s.imageSrc = append([]string(nil), refs...)
 		for i, l := range loras {
 			s.loras = append(s.loras, sessionLoRA{src: loraSpecs[i], lora: l})
