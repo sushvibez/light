@@ -256,13 +256,44 @@ func (l *kokoroLoader) conv(p string, stride, pad, dil int) (*kConv, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &kConv{k: d[2], stride: stride, pad: pad, dil: dil}
-	if c.w, err = l.up(w, d[0], d[1], 1, d[2]); err != nil {
+	var b []float32
+	if l.has(p + "bias") {
+		if b, _, err = l.host(p + "bias"); err != nil {
+			return nil, err
+		}
+	}
+	return l.newConv(w, b, d[0], d[1], d[2], stride, pad, dil)
+}
+
+// newConv uploads a (cout, cin, k) convolution; on WebGPU also its im2col
+// matrix (cout, k·cin).
+func (l *kokoroLoader) newConv(w, b []float32, cout, cin, k, stride, pad, dil int) (*kConv, error) {
+	c := &kConv{k: k, stride: stride, pad: pad, dil: dil}
+	var err error
+	if c.w, err = l.up(w, cout, cin, 1, k); err != nil {
 		return nil, err
 	}
-	if l.has(p + "bias") {
-		if c.b, err = l.tensor(p + "bias"); err != nil {
+	if b != nil {
+		if c.b, err = l.up(b, cout); err != nil {
 			return nil, err
+		}
+	}
+	if l.dev.Kind() == device.KindWebGPU && stride == 1 {
+		wc := make([]float32, len(w))
+		for co := range cout {
+			for ci := range cin {
+				for j := range k {
+					wc[co*k*cin+j*cin+ci] = w[(co*cin+ci)*k+j]
+				}
+			}
+		}
+		if c.wcol, err = l.up(wc, cout, k*cin); err != nil {
+			return nil, err
+		}
+		if b != nil {
+			if c.bcol, err = l.up(b, cout, 1); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return c, nil
@@ -293,9 +324,6 @@ func (l *kokoroLoader) convT(p string, stride, pad, outPad int) (*kConvT, error)
 		}
 	}
 	c := &kConvT{cout: cout, s: s, T: T, k: k, pad: pad, outPad: outPad}
-	if c.w, err = l.up(w2, s*cout, cin, 1, T); err != nil {
-		return nil, err
-	}
 	b := make([]float32, s*cout)
 	if l.has(p + "bias") {
 		bv, _, err := l.host(p + "bias")
@@ -306,7 +334,7 @@ func (l *kokoroLoader) convT(p string, stride, pad, outPad int) (*kConvT, error)
 			copy(b[r*cout:], bv)
 		}
 	}
-	if c.b, err = l.up(b, s*cout); err != nil {
+	if c.conv, err = l.newConv(w2, b, s*cout, cin, T, 1, 0, 1); err != nil {
 		return nil, err
 	}
 	return c, nil

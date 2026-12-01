@@ -228,8 +228,12 @@ func transposeC(x *tensor.Tensor) (*tensor.Tensor, error) {
 // (1, C, 1, L) view. Dilated convolutions ("same" padding) split the
 // sequence into its dilation residues, which become the batch of an
 // undilated convolution.
+//
+// On WebGPU, whose Conv2d is a direct loop, stride-1 convolutions run as
+// im2col (k shifted views concatenated) and one matmul per column tile.
 type kConv struct {
 	w, b                *tensor.Tensor // (Cout, Cin, 1, k), (Cout) or nil
+	wcol, bcol          *tensor.Tensor // WebGPU: (Cout, k·Cin), (Cout, 1) or nil
 	k, stride, pad, dil int
 }
 
@@ -237,6 +241,9 @@ func (c *kConv) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	x, err := contig(x)
 	if err != nil {
 		return nil, err
+	}
+	if c.wcol != nil && c.stride == 1 {
+		return c.im2col(x)
 	}
 	cin, L := x.Dim(1), x.Dim(2)
 	cout := c.w.Dim(0)
@@ -299,11 +306,66 @@ func (c *kConv) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	return y.Contiguous()
 }
 
+// im2colBudget bounds one column tile (k·Cin × columns floats).
+const im2colBudget = 1 << 24
+
+func (c *kConv) im2col(x *tensor.Tensor) (*tensor.Tensor, error) {
+	cin, L := x.Dim(1), x.Dim(2)
+	d := max(c.dil, 1)
+	lout := L + 2*c.pad - d*(c.k-1)
+	xp := x
+	var err error
+	if c.pad > 0 {
+		if xp, err = ops.Pad(x, 2, c.pad, c.pad); err != nil {
+			return nil, err
+		}
+	}
+	tile := max(256, im2colBudget/(c.k*cin))
+	var outs []*tensor.Tensor
+	for t0 := 0; t0 < lout; t0 += tile {
+		tn := min(tile, lout-t0)
+		parts := make([]*tensor.Tensor, c.k)
+		for j := range c.k {
+			if parts[j], err = xp.Narrow(2, t0+j*d, tn); err != nil {
+				return nil, err
+			}
+		}
+		cols := parts[0]
+		if c.k > 1 {
+			if cols, err = ops.Concat(parts, 1); err != nil {
+				return nil, err
+			}
+		} else if cols, err = cols.Contiguous(); err != nil {
+			return nil, err
+		}
+		if cols, err = cols.Reshape(c.k*cin, tn); err != nil {
+			return nil, err
+		}
+		y, err := ops.MatMul(c.wcol, cols)
+		if err != nil {
+			return nil, err
+		}
+		if c.bcol != nil {
+			if y, err = ops.Add(y, c.bcol); err != nil {
+				return nil, err
+			}
+		}
+		outs = append(outs, y)
+	}
+	y := outs[0]
+	if len(outs) > 1 {
+		if y, err = ops.Concat(outs, 1); err != nil {
+			return nil, err
+		}
+	}
+	return y.Reshape(1, y.Dim(0), lout)
+}
+
 // kConvT is a ConvTranspose1d in polyphase form: the s output phases are
 // s·Cout channels of one ordinary convolution over the input (each phase
 // uses every s-th kernel tap), interleaved and cropped by the padding.
 type kConvT struct {
-	w, b           *tensor.Tensor // (s·Cout, Cin, 1, T), (s·Cout)
+	conv           *kConv // the phases: (s·Cout, Cin, 1, T), no padding
 	cout, s, T     int
 	k, pad, outPad int
 }
@@ -313,15 +375,12 @@ func (c *kConvT) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	cin, L := x.Dim(1), x.Dim(2)
+	L := x.Dim(2)
 	xp, err := ops.Pad(x, 2, c.T-1, c.T-1)
 	if err != nil {
 		return nil, err
 	}
-	if xp, err = xp.Reshape(1, cin, 1, L+2*c.T-2); err != nil {
-		return nil, err
-	}
-	y, err := ops.Conv2d(xp, c.w, c.b, [2]int{1, 1}, [2]int{0, 0})
+	y, err := c.conv.forward(xp)
 	if err != nil {
 		return nil, err
 	}
