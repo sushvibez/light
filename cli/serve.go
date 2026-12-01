@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"errors"
@@ -21,7 +21,7 @@ func cmdServe(args []string) error {
 	model := fs.String("model", "", "model to load at start (see `light list`)")
 	var mf modelFlags
 	mf.register(fs)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {

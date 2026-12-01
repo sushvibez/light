@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"flag"
@@ -34,7 +34,7 @@ func cmdIdol(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light idol [flags] <image>\n\nOne image of an object to a 3D Gaussian splat (.ply). An image with a transparent background is used as is; any other (a photo, a render on a plain background) has its background removed by BiRefNet (the repo's birefnet.safetensors) first.\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {

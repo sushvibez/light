@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"fmt"
@@ -29,7 +29,7 @@ func TestVideoCommandTiny(t *testing.T) {
 	if err := os.WriteFile(tok, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pipe, err := filepath.Abs("../../diffusion/testdata/wan-tiny-pipe")
+	pipe, err := filepath.Abs("../diffusion/testdata/wan-tiny-pipe")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +37,10 @@ func TestVideoCommandTiny(t *testing.T) {
 	// tiny DiT, UMT5 and Wan2.2 VAE): image-to-video at the model's
 	// defaults overridden to 96 x 64 x 9.
 	ti2v := filepath.Join(dir, "ti2v")
-	md := "../../models/testdata"
+	md := "../models/testdata"
 	for dst, src := range map[string]string{
-		"model_index.json":                                "../../diffusion/testdata/wan22-tiny-pipe/model_index.json",
-		"scheduler/scheduler_config.json":                 "../../diffusion/testdata/wan22-tiny-pipe/scheduler/scheduler_config.json",
+		"model_index.json":                                "../diffusion/testdata/wan22-tiny-pipe/model_index.json",
+		"scheduler/scheduler_config.json":                 "../diffusion/testdata/wan22-tiny-pipe/scheduler/scheduler_config.json",
 		"text_encoder/config.json":                        md + "/umt5-tiny/config.json",
 		"text_encoder/model.safetensors":                  md + "/umt5-tiny/model.safetensors",
 		"transformer/config.json":                         md + "/wan-tiny/transformer/config.json",
@@ -61,14 +61,14 @@ func TestVideoCommandTiny(t *testing.T) {
 		}
 	}
 	out := filepath.Join(dir, "i2v.gif")
-	if err := cmdVideo([]string{"-device", "cpu", "-tokenizer", tok, "-image", "../../diffusion/testdata/wan22-tiny-image.png",
+	if err := cmdVideo([]string{"-device", "cpu", "-tokenizer", tok, "-image", "../diffusion/testdata/wan22-tiny-image.png",
 		"-width", "96", "-height", "64", "-frames", "9", "-steps", "2", "-o", out, ti2v, "a fox in the snow"}); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := os.Stat(out); err != nil || st.Size() < 100 {
 		t.Fatalf("i2v.gif: %v", err)
 	}
-	if err := cmdVideo([]string{"-device", "cpu", "-tokenizer", tok, "-image", "../../diffusion/testdata/wan22-tiny-image.png",
+	if err := cmdVideo([]string{"-device", "cpu", "-tokenizer", tok, "-image", "../diffusion/testdata/wan22-tiny-image.png",
 		"-frames", "9", "-steps", "1", "-o", filepath.Join(dir, "x.gif"), pipe, "a fox"}); err == nil {
 		t.Errorf("-image with a Wan2.1 pipeline: no error")
 	}

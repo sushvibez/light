@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -262,7 +262,7 @@ func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 	}
 	dir := t.TempDir()
 	pipe := filepath.Join(dir, "pipe")
-	copyTree(t, "../../diffusion/testdata/flux2-tiny-pipe", pipe)
+	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
 	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))
 	layers := []int{1, 2, 3}
 	sz, err := diffusion.Flux2Footprint(pipe, diffusion.Flux2LoadOptions{Storage16: true, KeepFP8: true, Layers: layers})
@@ -330,11 +330,11 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 		footprint func(string) (diffusion.PipelineSizes, error)
 		layers    int
 	}{
-		{"zimage", "../../diffusion/testdata/zimage-tiny-pipe", zerr, zt, "tokenizer", []string{"-width", "64", "-height", "64", "-guidance", "2"},
+		{"zimage", "../diffusion/testdata/zimage-tiny-pipe", zerr, zt, "tokenizer", []string{"-width", "64", "-height", "64", "-guidance", "2"},
 			func(p string) (diffusion.PipelineSizes, error) {
 				return diffusion.ZImageFootprint(p, diffusion.ZImageLoadOptions{Storage16: true, KeepFP8: true})
 			}, 2},
-		{"flux3", "../../diffusion/testdata/flux3-tiny-pipe", ferr, ft, "text_encoder", []string{"-width", "48", "-height", "64", "-text-layers", "0,1,2"},
+		{"flux3", "../diffusion/testdata/flux3-tiny-pipe", ferr, ft, "text_encoder", []string{"-width", "48", "-height", "64", "-text-layers", "0,1,2"},
 			func(p string) (diffusion.PipelineSizes, error) {
 				return diffusion.Flux3Footprint(p, diffusion.Flux3LoadOptions{Storage16: true, KeepFP8: true, Layers: []int{0, 1, 2}})
 			}, 2},

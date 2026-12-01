@@ -45,6 +45,9 @@ type ImageOptions struct {
 	// loading (done of total bytes), so a first run can show the download
 	// instead of a silent "load".
 	OnDownload func(file string, done, total int64)
+	// Loras are adapters for the transformer (FLUX.1, FLUX.2), applied in
+	// order after any the Pipeline spec names; files on disk, Scale 0 = 1.
+	Loras []LoraSpec
 	// Pipeline, when set, composes the pipeline from separately chosen
 	// parts (PipelineSpec); Repo then only fills its empty slots. FLUX.1
 	// for now.
@@ -116,6 +119,18 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		return diffusion.Img2Img{}, fmt.Errorf("%s: one reference image (the init image) at most", o.Repo)
 	}
+	// LoRAs from the spec and from the options, checked before any load.
+	loraSpec := PipelineSpec{Loras: o.Loras}
+	if o.Pipeline != nil {
+		loraSpec.Loras = append(append([]LoraSpec{}, o.Pipeline.Loras...), o.Loras...)
+	}
+	loras, err := fluxLoras(&loraSpec)
+	if err != nil {
+		return nil, err
+	}
+	if len(loras) > 0 && class != "FluxPipeline" && class != "Flux2KleinPipeline" && class != "Flux2Pipeline" {
+		return nil, fmt.Errorf("%s: LoRAs apply to FLUX.1 and FLUX.2 transformers, not %s", o.Repo, class)
+	}
 	if o.OnDownload != nil {
 		if _, err := diffusion.SnapshotWithProgress(o.Repo, o.OnDownload); err != nil {
 			return nil, err
@@ -127,7 +142,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 	var loadS float64
 	switch class {
 	case "Flux2KleinPipeline", "Flux2Pipeline":
-		lo := diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true}
+		lo := diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true, Loras: loras}
 		repo := o.Repo
 		if o.Pipeline != nil {
 			if lo.Components, err = flux2Components(o); err != nil {
@@ -188,13 +203,10 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		// FLUX.1's 12B transformer streams its blocks on CUDA (it does not
 		// fit a 16 GB card resident); the tiny / small ones load whole.
-		lo := diffusion.FluxLoadOptions{Storage16: s16, Sequential: true}
+		lo := diffusion.FluxLoadOptions{Storage16: s16, Sequential: true, Loras: loras}
 		repo := o.Repo
 		if o.Pipeline != nil {
 			if lo.Components, err = fluxComponents(o); err != nil {
-				return nil, err
-			}
-			if lo.Loras, err = fluxLoras(o.Pipeline); err != nil {
 				return nil, err
 			}
 			if o.Pipeline.stageTarget("text_encode") == "local/cpu" {
