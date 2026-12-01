@@ -209,8 +209,8 @@ Light already has. Sizes are BF16 safetensors.
        `light triposplat`). Left: a CPU / WebGPU timing on real weights.
        AniGen (MIT; cuBVH, the non-commercial part, is training-only):
        stage 1 (dual SS flow + sampler + two-branch SS decoder) tiny-verified
-       2026-12-01, DSINE normals 2026-12-01; left: the
-       elastic SLat flow (sparse, shape / skin / skeleton branches), the SLat
+       2026-12-01, DSINE normals, elastic SLat flow 2026-12-01; left:
+       the SLat
        mesh + skin + skeleton decoders, rig post-processing / GLB, a real
        run (23 GB of .pt). Pixal3D (MIT card; main branch on TRELLIS.2: 1.3B
        DiTs + O-Voxel decoders needing FlexGEMM / CuMesh-style sparse ops,
