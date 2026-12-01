@@ -49,7 +49,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		seed:      fs.Uint64("seed", 0, "noise seed"),
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
 		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time)"),
-		tr:        fs.String("transformer", "", "folder replacing the pipeline's transformer/ (e.g. a weight-only FP8 copy, kept at 8 bits)"),
+		tr:        fs.String("transformer", "", "folder replacing the pipeline's transformer/ (e.g. an FP8 folder from scripts/verify/make_minimax_h3_fp8_real.py, kept at 8 bits)"),
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: no streaming)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
 		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
