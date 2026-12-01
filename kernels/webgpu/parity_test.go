@@ -204,6 +204,8 @@ func TestUnaryParity(t *testing.T) {
 		"neg": ops.Neg, "exp": ops.Exp, "relu": ops.Relu, "sigmoid": ops.Sigmoid,
 		"tanh": ops.Tanh, "silu": ops.SiLU, "gelu": ops.Gelu, "gelu_erf": ops.GeluErf, "abs": ops.Abs,
 		"sin": ops.Sin, "cos": ops.Cos, "floor": ops.Floor, "ceil": ops.Ceil, "round": ops.Round,
+		"sqr":        ops.Sqr,
+		"leaky_relu": func(x *tensor.Tensor) (*tensor.Tensor, error) { return ops.LeakyReLU(x, 0.2) },
 	} {
 		t.Run(name, func(t *testing.T) { parity1(t, name, a, fn, 1e-4) })
 	}
