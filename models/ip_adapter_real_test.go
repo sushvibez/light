@@ -19,7 +19,7 @@ import (
 
 // TestIPAdapterSDXLRealMatchesDiffusers runs SDXL base with h94's
 // ip-adapter_sdxl (scripts/colab/ip_adapter_check.py's noise, image prompt
-// and paths; LIGHT_IP_ADAPTER_REF=<its out_dir>) at F32 on CUDA, with the
+// and paths; LIGHT_IP_ADAPTER_REF=<its out_dir>) at F32 (or BF16) on CUDA, with the
 // adapter at the reference's scale and without it (scale 0), and compares
 // the images with diffusers' F32 ones: mean / max |Δ| of the [0, 1] pixels
 // and the median step time on each side. Writes light_{ip,no_ip}.png.
@@ -60,9 +60,15 @@ func TestIPAdapterSDXLRealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// LIGHT_IP_ADAPTER_DTYPE=bf16: BF16 UNet / VAE weights and activations
+	// (F32 SDXL beside the F32 ViT-bigG encoder does not fit a 24 GB card).
+	wdt, tol := dtype.F32, 0.02
+	if os.Getenv("LIGHT_IP_ADAPTER_DTYPE") == "bf16" {
+		wdt, tol = dtype.BF16, 0.04
+	}
 	releaseModelMemory(t)
 	t0 := time.Now()
-	sd, err := LoadSDXLFromHF(meta.Base, dtype.F32, dev)
+	sd, err := LoadSDXLFromHF(meta.Base, wdt, dev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +85,7 @@ func TestIPAdapterSDXLRealMatchesDiffusers(t *testing.T) {
 	}{{"ip", meta.Scale, ipImg}, {"no_ip", 0, nil}} {
 		o := DefaultSDXLGenerateOpts(meta.Prompt)
 		o.Width, o.Height, o.NumInference, o.GuidanceScale = S, S, meta.Steps, meta.Guidance
+		o.SeparateCFG = true // half the activations; the same numbers
 		if o.Noise, err = ref["noise"].To(dev); err != nil {
 			t.Fatal(err)
 		}
@@ -104,9 +111,9 @@ func TestIPAdapterSDXLRealMatchesDiffusers(t *testing.T) {
 		}
 		mean := sum / float64(3*S*S)
 		slices.Sort(steps)
-		t.Logf("%s: mean |Δ| %.4g, max %.4g; step %.3f s (diffusers with offload %.3f s), total %.1f s", c.name, mean, mx,
+		t.Logf("%s (%v): mean |Δ| %.4g, max %.4g; step %.3f s (diffusers with offload %.3f s), total %.1f s", c.name, wdt, mean, mx,
 			steps[len(steps)/2], meta.IP.StepS, total)
-		if mean > 0.02 {
+		if mean > tol {
 			t.Errorf("%s: mean pixel difference %.4g", c.name, mean)
 		}
 		savePNGHWC(t, filepath.Join(dir, "light_"+c.name+".png"), img)

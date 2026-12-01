@@ -29,8 +29,8 @@ which, out_json = sys.argv[1], sys.argv[2]
 size = int(sys.argv[3]) if len(sys.argv) > 3 else 512
 steps = int(sys.argv[4]) if len(sys.argv) > 4 else 4
 prompt = "a watercolour painting of a red lighthouse on a rocky shore at dawn, soft light"
-# klein only: REF_PROMPT overrides the prompt, REF_IMAGE is a reference image
-# to edit, REF_LORA a LoRA file loaded with load_lora_weights (unfused) at
+# REF_PROMPT overrides the prompt; klein only: REF_IMAGE is a reference image
+# to edit; klein and zimage: REF_LORA a LoRA file loaded with load_lora_weights (unfused) at
 # REF_LORA_SCALE (default 1).
 import os
 prompt = os.environ.get("REF_PROMPT") or prompt
@@ -49,6 +49,10 @@ if which == "zimage":
     repo, guidance = "Tongyi-MAI/Z-Image-Turbo", 0.0
     pipe = ZImagePipeline.from_pretrained(repo, torch_dtype=torch.bfloat16)
     m.randn_tensor = patched_randn
+    if os.environ.get("REF_LORA"):  # as klein's: unfused, at REF_LORA_SCALE
+        pipe.load_lora_weights(os.environ["REF_LORA"], adapter_name="lora")
+        pipe.set_adapters(["lora"], [float(os.environ.get("REF_LORA_SCALE", "1"))])
+        print("LoRA", os.environ["REF_LORA"], "at", os.environ.get("REF_LORA_SCALE", "1"))
     pipe.enable_model_cpu_offload()
     times = []
     def on_step(p, i, t, kw):
