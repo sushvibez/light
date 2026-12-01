@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"light/convert"
 	"light/device"
 	"light/diffusion"
 	"light/dtype"
@@ -48,6 +49,10 @@ type ImageOptions struct {
 	// Loras are adapters for the transformer (FLUX.1, FLUX.2), applied in
 	// order after any the Pipeline spec names; files on disk, Scale 0 = 1.
 	Loras []LoraSpec
+	// FP8 loads the pipeline's converted FP8 transformer and text encoder
+	// (FLUX.1: transformer only) when convert.Find has them, as `light
+	// image -fp8`; components a Pipeline spec names stay as named.
+	FP8 bool
 	// Pipeline, when set, composes the pipeline from separately chosen
 	// parts (PipelineSpec); Repo then only fills its empty slots. FLUX.1
 	// for now.
@@ -131,6 +136,25 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 	if len(loras) > 0 && class != "FluxPipeline" && class != "Flux2KleinPipeline" && class != "Flux2Pipeline" {
 		return nil, fmt.Errorf("%s: LoRAs apply to FLUX.1 and FLUX.2 transformers, not %s", o.Repo, class)
 	}
+	// withFP8 adds the converted components a pipeline has to comp.
+	withFP8 := func(comp map[string]string, components ...string) map[string]string {
+		if !o.FP8 || o.F32 {
+			return comp
+		}
+		found := convert.Find(nil)
+		for _, c := range components {
+			if comp[c] != "" {
+				continue
+			}
+			if f, _, ok := convert.Match(o.Repo, c, found); ok {
+				if comp == nil {
+					comp = map[string]string{}
+				}
+				comp[c] = f.Path
+			}
+		}
+		return comp
+	}
 	if o.OnDownload != nil {
 		if _, err := diffusion.SnapshotWithProgress(o.Repo, o.OnDownload); err != nil {
 			return nil, err
@@ -155,6 +179,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 				repo = lo.Components["transformer"]
 			}
 		}
+		lo.Components = withFP8(lo.Components, convert.Transformer, convert.TextEncoder)
 		tdir := lo.Components["transformer"]
 		if tdir == "" {
 			tdir = filepath.Join(snapshotDir(repo), "transformer")
@@ -179,7 +204,8 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		p, err := diffusion.LoadZImage(o.Repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true})
+		p, err := diffusion.LoadZImage(o.Repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
+			KeepFP8: s16, Components: withFP8(nil, convert.Transformer, convert.TextEncoder)})
 		if err != nil {
 			return nil, err
 		}
@@ -216,6 +242,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 				repo = lo.Components["transformer"] // a folder: Snapshot returns it as is
 			}
 		}
+		lo.Components = withFP8(lo.Components, convert.Transformer)
 		tdir := lo.Components["transformer"]
 		if tdir == "" {
 			tdir = filepath.Join(snapshotDir(repo), "transformer")
@@ -242,7 +269,8 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		img = diffusion.Image{Pixels: res.Image}
 	case "Flux3ModularPipeline":
-		p, err := diffusion.LoadFlux3(o.Repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true})
+		p, err := diffusion.LoadFlux3(o.Repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
+			KeepFP8: s16, Components: withFP8(nil, convert.Transformer, convert.TextEncoder)})
 		if err != nil {
 			return nil, err
 		}
