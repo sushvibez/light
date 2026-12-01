@@ -7,8 +7,14 @@ import (
 	"slices"
 	"testing"
 
+	"path/filepath"
+	"strings"
+
 	"light/device"
+	"light/dtype"
 	"light/models"
+	"light/ops"
+	"light/safetensors"
 	"light/tensor"
 )
 
@@ -186,5 +192,103 @@ func TestLTX2PipelineTinyMatchesDiffusers(t *testing.T) {
 			}
 			check(t, "waveform", res.Audio, ref.Wav, 1e-4)
 		})
+	}
+}
+
+// The tiny pipeline with its DiT blocks streamed (one resident, one slot)
+// matches the resident run; a weight-only FP8 copy of the transformer
+// (block weights F8E4M3 with per-tensor scales, as
+// scripts/verify/make_ltx2_fp8_real.py writes) kept at 8 bits matches the
+// same copy widened at load, and stays near the BF16 / F32 reference.
+func TestLTX2TinyStreamedAndFP8(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ltx2-tiny-pipe.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref ltx2Ref
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	dev := device.CPU()
+	F, h, w := (ref.Frames-1)/4+1, ref.Height/8, ref.Width/8
+	gen := func(o LTX2LoadOptions) *LTX2Result {
+		t.Helper()
+		p, err := LoadLTX2("testdata/ltx2-tiny-pipe", dev, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lat, _ := tensor.New(ref.Noise, []int{1, 8, F, h, w}, dev)
+		alat, _ := tensor.New(ref.AudioNoise, []int{1, 4, ref.AudioFrames, 4}, dev)
+		res, err := p.Generate(LTX2Options{PromptIDs: ref.IDs, NegativeIDs: ref.Neg, Width: ref.Width,
+			Height: ref.Height, Frames: ref.Frames, FPS: ref.FPS, Steps: ref.Steps, MaxSequenceLength: ref.L,
+			Latents: lat, AudioLatents: alat, SkipVideoDecode: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := gen(LTX2LoadOptions{StreamBlocks: true, ResidentBlocks: 1, StreamSlots: 1})
+	if md := ltx2MaxDiff(t, res.Latents, ref.Latents); md > 1e-4 {
+		t.Errorf("streamed latents differ by %.3g", md)
+	} else {
+		t.Logf("streamed: latents max diff %.3g", md)
+	}
+	// FP8 copy of the transformer.
+	dir := t.TempDir()
+	src, _, err := safetensors.LoadFiles([]string{"testdata/ltx2-tiny-pipe/transformer/diffusion_pytorch_model.safetensors"}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]*tensor.Tensor{}
+	for k, v := range src {
+		if strings.HasPrefix(k, "transformer_blocks.") && strings.HasSuffix(k, ".weight") && v.Rank() == 2 {
+			f, err := host(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			amax := float32(1e-12)
+			for _, x := range f {
+				amax = max(amax, float32(math.Abs(float64(x))))
+			}
+			s := amax / 448
+			for i := range f {
+				f[i] /= s
+			}
+			q, _ := tensor.New(f, v.Shape().Dims(), device.CPU())
+			if q, err = ops.Cast(q, dtype.F8E4M3); err != nil {
+				t.Fatal(err)
+			}
+			out[k] = q
+			out[strings.TrimSuffix(k, ".weight")+".weight_scale"], _ = tensor.New([]float32{s}, []int{1}, device.CPU())
+			continue
+		}
+		c, err := v.Contiguous()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[k] = c
+	}
+	fh, err := os.Create(filepath.Join(dir, "diffusion_pytorch_model.safetensors"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := safetensors.Write(fh, out, nil); err != nil {
+		t.Fatal(err)
+	}
+	fh.Close()
+	cfg, _ := os.ReadFile("testdata/ltx2-tiny-pipe/transformer/config.json")
+	os.WriteFile(filepath.Join(dir, "config.json"), cfg, 0o644)
+	kept := gen(LTX2LoadOptions{Transformer: dir, KeepFP8: true})
+	widened := gen(LTX2LoadOptions{Transformer: dir})
+	g, _ := host(widened.Latents)
+	if md := ltx2MaxDiff(t, kept.Latents, g); md > 1e-4 {
+		t.Errorf("FP8 kept vs widened: latents differ by %.3g", md)
+	} else {
+		t.Logf("FP8 kept vs widened: latents max diff %.3g", md)
+	}
+	md := ltx2MaxDiff(t, kept.Latents, ref.Latents)
+	t.Logf("FP8 vs F32 reference: latents max diff %.3g", md)
+	if md > 0.5 {
+		t.Errorf("FP8 latents far from the reference (%.3g)", md)
 	}
 }
