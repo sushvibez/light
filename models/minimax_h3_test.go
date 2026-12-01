@@ -241,3 +241,27 @@ func TestMiniMaxH3AudioVAETinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// The tiny audio VAE encoder (DAC encoder, causal-attention pre_block,
+// mean head) against diffusers: two channels of 2000 samples, padded to
+// 2400 (3 latents each).
+func TestMiniMaxH3AudioEncoderTinyMatchesDiffusers(t *testing.T) {
+	ref := h3Ref(t)
+	for _, dev := range h3Devices() {
+		t.Run(dev.String(), func(t *testing.T) {
+			e, err := LoadMiniMaxH3AudioEncoder(h3TinyDir+"/audio_vae", dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := e.EncodeMean(ref["avae_enc_in"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if md := h3MaxDiff(t, "audio latents", m, ref["avae_enc_mean"]); md > 2e-5 {
+				t.Errorf("audio latents differ by %.3g", md)
+			} else {
+				t.Logf("audio latents: max diff %.3g", md)
+			}
+		})
+	}
+}
