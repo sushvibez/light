@@ -160,7 +160,8 @@ Light already has. Sizes are BF16 safetensors.
    Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
    audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
    video DiT (66 GB BF16; Comfy-Org repacks 16–21 GB), Qwen3-VL-32B
-   encoder (15.7 GB NVFP4), video + audio VAEs; Colab A100 / H100 only.
+   encoder (15.7 GB NVFP4), video + audio VAEs. t2va / fl2va tiny-verified
+   2026-12-01 (see 21.7).
 13. **Qwen-Image-2.1 / Turbo**: text-to-image done (tiny-verified; 7B DiT +
    Qwen3-VL-8B text, 14 + 17.5 GB BF16: Colab). Next: a real run, editing
    (condition images in the text stream, VAE encoder, Qwen3-VL vision), the
@@ -208,7 +209,13 @@ Light already has. Sizes are BF16 safetensors.
        here vs CPU 0.3-0.6), British English (gb dictionaries), streaming.
     5. SD3.5, LTX-2 (Colab).
     6. Wan2.2 A14B (two-expert T2V / I2V, FP8 + streamed blocks for 16 GB).
-    7. MiniMax-H3.
+    7. MiniMax-H3: t2va / fl2va tiny-verified 2026-12-01 (DiT, ViT video VAE,
+       BigVGAN audio, Qwen3-VL layer 50 + keyframe vision; `light video`
+       with a muxed soundtrack). Real run blocked: the licence excludes
+       EU / UK / KR / US and Colab VMs are in us-central1 / europe-west4.
+       Left: a real run on a host outside those, FP8 blocks + precomputed
+       AdaLN tables (13B params off the GPU) for 16-40 GB, ref2va + the
+       audio encoder.
     8. Indic Parler-TTS (AI4Bharat, Apache-2.0, ~20 Indian languages) behind
        `light tts -repo`, then a voice-chat loop: streamed STT (Whisper /
        Qwen3-ASR) → chat LLM → TTS sentence by sentence; `/v1/audio/speech`
