@@ -169,3 +169,78 @@ func promptClass(repo string) string {
 	}
 	return ""
 }
+
+// PipelineDefaults is what a pipeline's Generate uses for options left at
+// zero, and the size rule it enforces.
+type PipelineDefaults struct {
+	Class  string `json:"class"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Steps  int    `json:"steps"`
+	// Guidance is the default scale; GuidanceUsed is false for checkpoints
+	// that take none (step-distilled ones, FLUX 3, Qwen-Image 2.1).
+	Guidance     float32 `json:"guidance"`
+	GuidanceUsed bool    `json:"guidance_used"`
+	// Multiple is what width and height must be multiples of.
+	Multiple int `json:"multiple"`
+	// Note says what a zero or a special value means, when not obvious.
+	Note string `json:"note,omitempty"`
+}
+
+// DefaultsOf reads the defaults of the pipeline in repo from its config
+// files alone (class "" = from the model index), matching what each
+// pipeline's Generate fills in.
+func DefaultsOf(repo, class string) (PipelineDefaults, error) {
+	if class == "" {
+		class = promptClass(repo)
+	}
+	readJSON := func(rel string, v any) bool {
+		p, err := repoFile(repo, rel)
+		if err != nil {
+			return false
+		}
+		b, err := os.ReadFile(p)
+		return err == nil && json.Unmarshal(b, v) == nil
+	}
+	d := PipelineDefaults{Class: class, Width: 1024, Height: 1024, Multiple: 16}
+	switch class {
+	case "FluxPipeline", "FluxFillPipeline", "FluxKontextPipeline", "FluxControlPipeline":
+		var c struct {
+			GuidanceEmbeds bool `json:"guidance_embeds"`
+			In             int  `json:"in_channels"`
+			Out            int  `json:"out_channels"`
+		}
+		readJSON("transformer/config.json", &c)
+		switch {
+		case !c.GuidanceEmbeds:
+			d.Steps, d.Note = 4, "Step-distilled (schnell): 4 steps, no guidance."
+		case c.Out != 0 && c.In > c.Out: // Fill
+			d.Steps, d.Guidance, d.GuidanceUsed = 50, 30, true
+		default:
+			d.Steps, d.Guidance, d.GuidanceUsed = 28, 3.5, true
+		}
+	case "Flux2KleinPipeline", "Flux2Pipeline":
+		var idx struct {
+			Distilled bool `json:"is_distilled"`
+		}
+		readJSON("model_index.json", &idx)
+		if idx.Distilled {
+			d.Steps, d.Note = 4, "Step-distilled: 4 steps, no guidance."
+		} else {
+			d.Steps, d.Guidance, d.GuidanceUsed = 50, 4, true
+		}
+	case "ZImagePipeline":
+		d.Steps, d.GuidanceUsed, d.Note = 8, true, "Guidance 0 turns classifier-free guidance off, as Turbo expects."
+	case "Flux3ModularPipeline":
+		d.Steps = 16
+	case "QwenImage21Pipeline":
+		d.Steps, d.Multiple = 40, 32
+	case "StableDiffusionPipeline":
+		d.Width, d.Height, d.Steps, d.Guidance, d.GuidanceUsed, d.Multiple = 512, 512, 50, 7.5, true, 8
+	case "StableDiffusionXLPipeline":
+		d.Steps, d.Guidance, d.GuidanceUsed, d.Multiple = 30, 5, true, 8
+	default:
+		return PipelineDefaults{}, fmt.Errorf("%s: no defaults known for pipeline %q", repo, class)
+	}
+	return d, nil
+}
