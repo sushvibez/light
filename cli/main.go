@@ -83,6 +83,7 @@ func Main(args []string) int {
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(25)
 	}
+	installDownloadProgress()
 	if len(args) == 0 {
 		if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
 			if err := cmdShell(); err != nil {
