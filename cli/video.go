@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"errors"
@@ -45,7 +45,7 @@ func cmdVideo(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers, or\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image).\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 {

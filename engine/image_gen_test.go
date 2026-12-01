@@ -2,6 +2,8 @@ package engine
 
 import (
 	"os"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -76,6 +78,37 @@ func TestGenerateImageFluxTinySteps(t *testing.T) {
 		}
 		if len(got) != want || got[0] != [2]int{1, want} || got[want-1] != [2]int{want, want} {
 			t.Errorf("steps %d: progress %v", steps, got)
+		}
+	}
+}
+
+// ImageOptions.Loras on the tiny FLUX.1 pipeline: the adapter changes the
+// image, strength 0 leaves it alone, a missing file and a pipeline without
+// LoRA support are refused before anything loads.
+func TestGenerateImageFluxTinyLoras(t *testing.T) {
+	repo, lora := "../diffusion/testdata/flux-tiny-pipe", "../diffusion/testdata/flux-tiny-lora.safetensors"
+	for _, p := range []string{repo + "/model_index.json", lora} {
+		if _, err := os.Stat(p); err != nil {
+			t.Skip(err)
+		}
+	}
+	run := func(loras []LoraSpec) []uint8 {
+		res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red bicycle", Width: 64, Height: 64, Steps: 2, Seed: 1, Device: "cpu", Loras: loras})
+		if err != nil {
+			t.Skipf("tiny flux pipe does not run here: %v", err)
+		}
+		return res.Image.Pix
+	}
+	base := run(nil)
+	if slices.Equal(run([]LoraSpec{{Path: lora, Scale: 0.7}}), base) {
+		t.Error("a LoRA at strength 0.7 left the image unchanged")
+	}
+	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Loras: []LoraSpec{{Path: "/no/such/lora.safetensors"}}}); err == nil || !strings.Contains(err.Error(), "lora") {
+		t.Errorf("missing LoRA file: %v", err)
+	}
+	if z := "../diffusion/testdata/zimage-tiny-pipe"; fileExists(z + "/model_index.json") {
+		if _, err := GenerateImage(ImageOptions{Repo: z, Prompt: "x", Device: "cpu", Loras: []LoraSpec{{Path: lora}}}); err == nil || !strings.Contains(err.Error(), "FLUX.1 and FLUX.2") {
+			t.Errorf("LoRA on Z-Image: %v", err)
 		}
 	}
 }

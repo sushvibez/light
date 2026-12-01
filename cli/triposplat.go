@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"flag"
@@ -32,7 +32,7 @@ func cmdTripoSplat(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light triposplat [flags] <image>\n\nOne image of an object to a 3D Gaussian splat (.ply as TripoSplat's save_ply, y up). An image with a transparent background is used as is; any other (a photo, a render on a plain background) has its background removed by BiRefNet (the repo's background_removal/birefnet.safetensors) first.\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {

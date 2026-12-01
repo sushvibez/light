@@ -1,6 +1,6 @@
 //go:build nowebgpu
 
-package main
+package cli
 
 func webgpuMemMB() float64 { return 0 }
 
