@@ -141,8 +141,14 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	if _, err := convert.FP8(convert.Options{Source: repo, Out: dir + "/flux-tiny-transformer-fp8"}); err != nil {
 		t.Fatal(err)
 	}
+	if last.Steps != 2 {
+		t.Errorf("resolved steps %d, want 2", last.Steps)
+	}
 	if last.Device != "cpu" || last.Memory != "swapped" || len(last.Weights) == 0 || last.Weights[0].Path != "" || last.Weights[0].Format != "16-bit" {
 		t.Errorf("run details without a conversion: %+v", *last)
+	}
+	if res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red bicycle", Width: 64, Height: 64, Seed: 1, Device: "cpu"}); err != nil || res.Steps != 4 {
+		t.Errorf("Steps 0 on the tiny schnell-like pipe resolved to %v (err %v), want 4", res, err)
 	}
 	got := run(true)
 	// the CPU widens FP8 at load, so the format held is still 16-bit; the

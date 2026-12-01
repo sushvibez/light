@@ -77,6 +77,9 @@ type ImageResult struct {
 	Weights []ComponentWeights
 	// Loras are the adapters that were applied, with their strengths.
 	Loras []LoraSpec
+	// Steps is the schedule's step count as it ran: the request's, or the
+	// pipeline's default when that was 0 (0 if the pipeline reports no steps).
+	Steps int
 }
 
 // ComponentWeights is one component of a run: Format is "fp8", "16-bit"
@@ -123,6 +126,14 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 	}
 	var class string
+	// the step count as the pipeline resolves it, from its step reports
+	ranSteps, onStep := 0, o.OnStep
+	o.OnStep = func(step, total int) {
+		ranSteps = total
+		if onStep != nil {
+			onStep(step, total)
+		}
+	}
 
 	if o.Pipeline != nil {
 		if err := o.Pipeline.Validate(); err != nil {
@@ -438,6 +449,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	info.Steps = ranSteps
 	info.Image, info.LoadS, info.GenS = rgba, loadS, t1.Sub(t0).Seconds()-loadS
 	return &info, nil
 }
