@@ -1,0 +1,73 @@
+{
+  "_class_name": "AutoencoderKLMiniMaxH3Audio",
+  "_diffusers_version": "0.42.1",
+  "decoder_dim": 128,
+  "decoder_kernel_sizes": [
+    9,
+    9,
+    4,
+    4,
+    4,
+    4,
+    4
+  ],
+  "decoder_rates": [
+    5,
+    5,
+    2,
+    2,
+    2,
+    2,
+    2
+  ],
+  "encoder_dim": 4,
+  "encoder_rates": [
+    2,
+    4,
+    4,
+    5,
+    5
+  ],
+  "latent_channels": 6,
+  "latent_dim": 24,
+  "latents_mean": [
+    -0.04262402653694153,
+    0.12080885469913483,
+    0.15439145267009735,
+    0.02613639645278454,
+    0.057917725294828415,
+    0.09463687986135483
+  ],
+  "latents_std": [
+    1.1760786771774292,
+    1.0349795818328857,
+    1.0473817586898804,
+    1.1310834884643555,
+    1.166725754737854,
+    1.143444299697876
+  ],
+  "num_attention_heads": 2,
+  "resblock_dilation_sizes": [
+    [
+      1,
+      3,
+      5
+    ],
+    [
+      1,
+      3,
+      5
+    ],
+    [
+      1,
+      3,
+      5
+    ]
+  ],
+  "resblock_kernel_sizes": [
+    3,
+    7,
+    11
+  ],
+  "sampling_rate": 32000
+}

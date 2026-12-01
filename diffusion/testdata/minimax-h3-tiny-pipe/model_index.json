@@ -1,0 +1,6 @@
+{
+ "_class_name": "MiniMaxH3ModularPipeline",
+ "_diffusers_version": "0.42.1",
+ "light_text_encoder_layer": 2,
+ "note": "tiny random MiniMax-H3 for light's tests (scripts/verify/ref_minimax_h3.py); the tokenizer, processor and text_encoder preprocessor config are MiniMaxAI/MiniMax-H3's"
+}
