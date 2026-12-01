@@ -57,6 +57,10 @@ func cmdImage(args []string) error {
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
 	negative := fs.String("negative", "", "SD3 / SD3.5: negative prompt for classifier-free guidance")
 	skipLayers := fs.String("skip-layers", "", "SD3.5: skip-layer guidance over these transformer blocks, comma-separated (SD3.5 Medium's recipe: 7,8,9; scale 2.8 over steps 1-20%)")
+	ipImage := fs.String("ip-image", "", "SD 1.5 / SDXL: IP-Adapter image prompt (the generated image takes after it)")
+	ipScale := fs.Float64("ip-scale", 0.6, "IP-Adapter strength (diffusers' set_ip_adapter_scale)")
+	ipAdapter := fs.String("ip-adapter", "", "IP-Adapter weights: a .safetensors file or org/repo/path/file.safetensors (default h94/IP-Adapter's ip-adapter_sd15 / ip-adapter_sdxl; plain adapters only, not Plus / FaceID)")
+	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
@@ -236,6 +240,9 @@ func cmdImage(args []string) error {
 		if len(loras) > 0 {
 			return fmt.Errorf("-lora: not supported for %s yet (FLUX.1 and FLUX.2 only: FLUX 3 / Z-Image LoRAs use other module layouts)", mi.Class)
 		}
+	}
+	if *ipImage != "" && (!strings.HasPrefix(mi.Class, "StableDiffusion") || mi.Class == "StableDiffusion3Pipeline") {
+		return fmt.Errorf("-ip-image: SD 1.5 / SDXL only for now (not %s)", mi.Class)
 	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline":
@@ -566,6 +573,15 @@ func cmdImage(args []string) error {
 			base.Controls = append(base.Controls, models.SDControl{Net: net, Image: im, Scale: float32(*controlScale)})
 		}
 		base.Mask = maskImg
+		if *ipImage != "" {
+			if base.IPImage, err = engine.LoadImage(*ipImage); err != nil {
+				return err
+			}
+			if base.IPAdapter, err = loadIPAdapter(xl, *ipAdapter, *ipEncoder, d); err != nil {
+				return loadErr(err, interactive)
+			}
+			base.IPScale = float32(*ipScale)
+		}
 		caps.init = true
 		gen = func(r imageReq, _ stepFunc) (diffusion.Image, error) {
 			o := base

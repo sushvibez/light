@@ -47,7 +47,8 @@ func copyTree(t *testing.T, src, dst string) {
 // light image end to end on the tiny pipelines (CPU, a few steps): SD 1.5
 // inpainting and ControlNet, SDXL text-to-image and image-to-image, FLUX.1
 // 16-bit sequential, FLUX.1 Fill, a FLUX.1 ControlNet and SD3.5 (with a
-// negative prompt and skip-layer guidance; without T5). Checks that each
+// negative prompt and skip-layer guidance; without T5), SDXL with an
+// IP-Adapter image prompt. Checks that each
 // run writes a PNG of the expected size.
 func TestImageCommandTiny(t *testing.T) {
 	dir := t.TempDir()
@@ -73,6 +74,8 @@ func TestImageCommandTiny(t *testing.T) {
 		{"flux-fill", []string{"-image", dd + "flux2-ref.png", "-mask", dd + "flux-fill-mask.png", fill}, 80, 64},
 		{"flux-controlnet", []string{"-width", "80", "-height", "64", "-control", dd + "flux-cn-control.png",
 			"-controlnet", dd + "flux-cn-tiny/controlnet", cn}, 80, 64},
+		{"sdxl-ip-adapter", []string{"-width", "48", "-height", "32", "-ip-image", md + "sd-edit-init.png", "-ip-scale", "0.6",
+			"-ip-adapter", md + "ip-adapter-tiny/sdxl.safetensors", md + "sdxl-tiny-pipe"}, 48, 32},
 		{"sd3.5", []string{"-width", "32", "-height", "24", "-negative", "blurry", "-skip-layers", "1", dd + "sd3-tiny-pipe"}, 32, 24},
 		{"sd3-no-t5", []string{"-width", "32", "-height", "24", "-no-t5", dd + "sd3-tiny-pipe"}, 32, 24},
 	} {

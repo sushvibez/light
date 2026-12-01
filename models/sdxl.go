@@ -236,6 +236,11 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 	if err != nil {
 		return nil, err
 	}
+	detach, err := ipConds(opts, s.UNet, &conds, unetDT)
+	if err != nil {
+		return nil, err
+	}
+	defer detach()
 
 	phase("diffuse")
 	loop := e.loop
