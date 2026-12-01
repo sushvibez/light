@@ -220,7 +220,7 @@ func LoadFluxOpts(repo string, dev device.Device, o FluxLoadOptions) (*Flux, err
 type FluxOptions struct {
 	Prompt        string
 	Width, Height int     // pixels (rounded down to a multiple of 2·vaeScale)
-	Steps         int     // default 4 (schnell); 28–50 for dev
+	Steps         int     // default 4 (schnell), 28 (dev), 50 (Fill)
 	Guidance      float32 // distilled guidance (models with guidance_embeds); default 3.5 (Fill: 30)
 	MaxSeqLen     int     // T5 tokens, default 512 (schnell uses 256)
 	Seed          uint64  // initial noise (Light's generator, not torch's)
@@ -315,8 +315,19 @@ func (p *Flux) scalar(v float32) (*tensor.Tensor, error) {
 	return tensor.New([]float32{v}, []int{1}, p.Dev)
 }
 
-// DefaultSteps is the step count Generate uses for Steps 0.
-func (p *Flux) DefaultSteps() int { return 4 }
+// DefaultSteps is the step count Generate uses for Steps 0: 4 for the
+// timestep-distilled schnell; for the guidance-distilled checkpoints
+// (guidance_embeds: dev and its derivatives) diffusers' defaults, 28, and
+// 50 for Fill. At 4 steps dev returns a blur.
+func (p *Flux) DefaultSteps() int {
+	if !p.cfg.GuidanceEmbeds {
+		return 4
+	}
+	if p.cfg.OutChannels != 0 && p.cfg.InChannels > p.cfg.OutChannels {
+		return 50
+	}
+	return 28
+}
 
 // Generate runs the pipeline.
 func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
