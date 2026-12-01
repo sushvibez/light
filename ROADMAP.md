@@ -75,8 +75,14 @@ GPTQ / AWQ) is complete as of 2026-11-08 except for the items below.
   (quantized path), Whisper beyond tiny.
 - LLaDA-8B / Dream-7B (done, F32): a 16-bit or quantized path to fit 16 GB.
 - **TTS**: Kokoro-82M done 2026-12-01 (English; other languages need their
-  G2P: misaki's ja / zh or an espeak-free phonemizer). Next: Parler-TTS
-  (Candle has it); EnCodec / SNAC codecs first, since both emit codec tokens.
+  G2P: misaki's ja / zh or an espeak-free phonemizer). Next: Indic
+  Parler-TTS (queued, 21.8); EnCodec / SNAC codecs, since both emit codec
+  tokens. Indic candidates after it: IndicF5 (AI4Bharat, voice cloning, flow
+  matching), Kokoro Hindi voices (needs a Hindi G2P), Veena (Hindi/English,
+  Llama + SNAC), MMS-TTS (per-language VITS, CC-BY-NC). Check licences first.
+- **Speech-to-speech in one model**: Qwen2.5-Omni / Qwen3-Omni (thinker +
+  talker; check Hindi in/out), GLM-4-Voice, Step-Audio (zh/en). Moshi done
+  (English).
 - Encoders: nomic-bert / modernbert (next on the encoder path), RoBERTa (BERT
   with byte-level BPE + position offset), T5 / Flan-T5 (relative position
   bias), Nemotron-3.5-Embed-1B (after a Ministral-3 backbone).
@@ -201,6 +207,12 @@ Light already has. Sizes are BF16 safetensors.
        G2P port, `light tts`). Left: a CUDA run, WebGPU speed (RTF 2.3
        here vs CPU 0.3-0.6), British English (gb dictionaries), streaming.
     5. SD3.5, LTX-2 (Colab).
+    6. Wan2.2 A14B (two-expert T2V / I2V, FP8 + streamed blocks for 16 GB).
+    7. MiniMax-H3.
+    8. Indic Parler-TTS (AI4Bharat, Apache-2.0, ~20 Indian languages) behind
+       `light tts -repo`, then a voice-chat loop: streamed STT (Whisper /
+       Qwen3-ASR) → chat LLM → TTS sentence by sentence; `/v1/audio/speech`
+       and a `light voice` session.
 
 ## 4. Backends
 
