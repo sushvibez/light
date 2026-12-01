@@ -74,7 +74,7 @@ GPTQ / AWQ) is complete as of 2026-11-08 except for the items below.
 - Bigger sizes on bigger GPUs: Gemma 3 12B / 27B, Gemma 4 E4B / 12B / 31B
   (quantized path), Whisper beyond tiny.
 - LLaDA-8B / Dream-7B (done, F32): a 16-bit or quantized path to fit 16 GB.
-- **TTS**: Kokoro-82M done 2026-12-01 (English; other languages need their
+- **TTS**: Kokoro-82M done 2026-12-01 (American and British English; other languages need their
   G2P: misaki's ja / zh or an espeak-free phonemizer). Indic Parler-TTS
   done 2026-12-01 (21.8). Next: EnCodec / SNAC codecs, since both emit codec
   tokens. Indic candidates: IndicF5 (AI4Bharat, voice cloning, flow

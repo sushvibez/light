@@ -43,7 +43,7 @@ type TTS struct {
 	LoadTime time.Duration
 
 	Kokoro *models.Kokoro
-	g2p    *g2p.G2P
+	g2p    [2]*g2p.G2P // American, British (loaded for the first b* voice)
 	packs  map[string][]float32
 
 	Parler    *models.Parler
@@ -86,7 +86,7 @@ func LoadTTS(spec Spec) (*TTS, error) {
 		if err := loadWeights(false, 0, func() (err error) { t.Kokoro, err = models.LoadKokoroFromHF(spec.Repo, dev); return }); err != nil {
 			return nil, err
 		}
-		if t.g2p, err = g2p.NewEnglish(); err != nil {
+		if t.g2p[0], err = g2p.NewEnglish(); err != nil {
 			return nil, err
 		}
 		t.Rate = models.KokoroSampleRate
@@ -191,7 +191,18 @@ func (t *TTS) Speak(r TTSRequest) ([]float32, error) {
 			}
 			t.packs[name] = pack
 		}
-		chunks := t.g2p.Chunks(r.Text)
+		gb, _ := g2p.IsBritish("", name) // b* voices speak British English
+		k := 0
+		if gb {
+			k = 1
+		}
+		if t.g2p[k] == nil {
+			var err error
+			if t.g2p[k], err = g2p.NewDialect(gb); err != nil {
+				return nil, err
+			}
+		}
+		chunks := t.g2p[k].Chunks(r.Text)
 		if len(chunks) == 0 {
 			return nil, errors.New("tts: nothing to say")
 		}

@@ -44,6 +44,7 @@ func cmdTTS(args []string) error {
 	dev := fs.String("device", "cpu", "cpu, webgpu or gpu (Kokoro is small: the CPU runs faster than real time)")
 	repo := fs.String("repo", models.KokoroRepo, "Kokoro weights: a Hub repo or a folder with config.json, the .pth checkpoint and voices/")
 	voice := fs.String("voice", "af_heart", "voice: a name from -voices (a = American, b = British English; f / m = female / male), a .pt voice pack, or several averaged (af_bella,af_sky)")
+	lang := fs.String("lang", "auto", "Kokoro: en-us or en-gb (misaki's British dictionaries and rules); auto picks en-gb for the b* voices (bf_emma, bm_george, ...)")
 	speed := fs.Float64("speed", 1, "speaking rate (above 1 is faster)")
 	out := fs.String("o", "speech.wav", "output WAV (16-bit PCM, 24 kHz); the interactive mode numbers its files speech_001.wav, …")
 	phon := fs.Bool("phonemes", false, "the text is a phoneme string in Kokoro's alphabet, spoken as is (no G2P)")
@@ -53,7 +54,7 @@ func cmdTTS(args []string) error {
 	seed := fs.Uint64("seed", 0, "Parler-TTS: sampling seed (the same seed and text give the same audio)")
 	greedy := fs.Bool("greedy", false, "Parler-TTS: argmax decoding instead of sampling (for checks; tends to repeat)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; its dictionaries are fetched\nonce into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -100,17 +101,28 @@ func cmdTTS(args []string) error {
 	if err != nil {
 		return err
 	}
-	var g *g2p.G2P
-	needG2P := func() (*g2p.G2P, error) {
-		if g == nil {
-			if g, err = g2p.NewEnglish(); err != nil {
+	if _, err := g2p.IsBritish(*lang, *voice); err != nil {
+		return err
+	}
+	var gs [2]*g2p.G2P // American, British
+	needG2P := func(voice string) (*g2p.G2P, error) {
+		gb, err := g2p.IsBritish(*lang, voice)
+		if err != nil {
+			return nil, err
+		}
+		k := 0
+		if gb {
+			k = 1
+		}
+		if gs[k] == nil {
+			if gs[k], err = g2p.NewDialect(gb); err != nil {
 				return nil, err
 			}
 		}
-		return g, nil
+		return gs[k], nil
 	}
 	if !*phon || interactive {
-		if _, err := needG2P(); err != nil {
+		if _, err := needG2P(*voice); err != nil {
 			return err
 		}
 	}
@@ -127,7 +139,7 @@ func cmdTTS(args []string) error {
 		if r.phonemes {
 			chunks = phonemeChunks(r.text)
 		} else {
-			g, err := needG2P()
+			g, err := needG2P(r.voice)
 			if err != nil {
 				return nil, err
 			}

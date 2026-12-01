@@ -7,9 +7,11 @@ Writes <out_dir>/ref.json (phonemes, durations, F0 / energy curves) and
 audio.npy, har.npy (the generator's source spectrogram), with the source's
 Gaussian noise replaced by the hash sequence Go reproduces. With --g2p it
 writes <out_dir>/g2p.json instead: misaki's phonemes for the sentences in
-g2p/testdata/sentences.txt (copied to g2p/testdata/misaki.json).
+g2p/testdata/sentences.txt (copied to g2p/testdata/misaki.json); with --g2p
+--gb British English's (lang_code "b": misaki's gb dictionaries and rules)
+into g2p_gb.json (g2p/testdata/misaki_gb.json).
 
-    python scripts/verify/ref_kokoro_real.py <out_dir> ["text"] [--g2p]
+    python scripts/verify/ref_kokoro_real.py <out_dir> ["text"] [--g2p [--gb]]
 """
 import json, os, sys, types
 
@@ -37,7 +39,8 @@ from kokoro import KModel, KPipeline  # noqa: E402
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 out_dir = args[0]
 text = args[1] if len(args) > 1 else "Hello! This is Light, a small engine written in pure Go, speaking to you."
-pipe = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M", model=False)
+gb = "--gb" in sys.argv
+pipe = KPipeline(lang_code="b" if gb else "a", repo_id="hexgrad/Kokoro-82M", model=False)
 
 if "--g2p" in sys.argv:
     here = os.path.dirname(os.path.abspath(__file__))
@@ -48,7 +51,8 @@ if "--g2p" in sys.argv:
         if line:
             ps = [r.phonemes for r in pipe(line)]
             out.append({"text": line, "phonemes": ps})
-    json.dump(out, open(os.path.join(out_dir, "g2p.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    name = "g2p_gb.json" if gb else "g2p.json"
+    json.dump(out, open(os.path.join(out_dir, name), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print("wrote", len(out), "sentences")
     sys.exit(0)
 
