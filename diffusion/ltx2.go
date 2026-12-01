@@ -42,6 +42,7 @@ type LTX2 struct {
 	VAE         *models.LTX2VAE
 	AudioVAE    *models.LTX2AudioVAE
 	Vocoder     *models.LTX2Vocoder
+	Upsampler   *models.LTX2LatentUpsampler // loaded by Upsample
 	Scheduler   *FlowMatchEuler
 	Dev         device.Device
 
@@ -52,12 +53,13 @@ type LTX2 struct {
 	encDev   device.Device
 	audioDev device.Device
 	dir      string
+	repo     string
 	opts     LTX2LoadOptions
 	prompt   ltx2Prompt
 }
 
 type ltx2Prompt struct {
-	key                string
+	key, posKey        string
 	video, audio       *tensor.Tensor // (1, L, D) connector states
 	negVideo, negAudio *tensor.Tensor
 	ids                []int64
@@ -67,6 +69,11 @@ type ltx2Prompt struct {
 // LTX2DistilledSigmas is the distilled checkpoint's 8-step schedule
 // (diffusers' DISTILLED_SIGMA_VALUES).
 var LTX2DistilledSigmas = []float32{1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875}
+
+// LTX2Stage2Sigmas is the two-stage pipeline's refinement schedule
+// (diffusers' STAGE_2_DISTILLED_SIGMA_VALUES, the distilled schedule's
+// tail), run unshifted after the 2x latent upsampler.
+var LTX2Stage2Sigmas = []float32{0.909375, 0.725, 0.421875}
 
 // LTX2LoadOptions adjust LoadLTX2.
 type LTX2LoadOptions struct {
@@ -92,7 +99,11 @@ type LTX2LoadOptions struct {
 	// NoAudio skips the vocoder (no waveform; the audio latents are still
 	// denoised, as the video depends on them).
 	NoAudio bool
-	Notes   io.Writer
+	// Upsampler is the latent upsampler's folder for Upsample /
+	// GenerateTwoStage ("": the pipeline's latent_upsampler/, fetched
+	// from the Hub repo on first use).
+	Upsampler string
+	Notes     io.Writer
 }
 
 // ltx2Snapshot fetches what LoadLTX2 reads from a Hub repo: the component
@@ -169,7 +180,7 @@ func LoadLTX2(repo string, dev device.Device, o LTX2LoadOptions) (*LTX2, error) 
 	if idx.Class != "LTX2Pipeline" && idx.Class != "LTX2ImageToVideoPipeline" {
 		return nil, fmt.Errorf("ltx2: %s is a %s, not an LTX2Pipeline", repo, idx.Class)
 	}
-	p := &LTX2{Dev: dev, encDev: dev, dir: dir, opts: o, Notes: o.Notes}
+	p := &LTX2{Dev: dev, encDev: dev, dir: dir, repo: repo, opts: o, Notes: o.Notes}
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
 	}
@@ -286,8 +297,21 @@ type LTX2Options struct {
 	Seed                    uint64
 	// Latents / AudioLatents are the initial noise as diffusers draws it
 	// (randn of (1, C, F, H, W), then of (1, C, L, M)), not normalised.
+	// With InitLatents they are the noise mixed in at NoiseScale.
 	Latents, AudioLatents *tensor.Tensor
-	SeparateCFG           bool // conditional and unconditional passes in turn (not one batch of two)
+	// InitLatents / InitAudioLatents start from de-normalised latents (an
+	// LTX2Result's, or Upsample's) instead of noise: normalised, then
+	// NoiseScale·noise + (1 − NoiseScale)·latents (diffusers' latents=,
+	// audio_latents=, noise_scale=). The size and the audio length follow
+	// them. With Image as well, the first latent frame is held clean (the
+	// image is not re-encoded: LTX2ImageToVideoPipeline's two-stage path).
+	InitLatents, InitAudioLatents *tensor.Tensor
+	NoiseScale                    float32
+	// NoShift runs the sigmas as given (a scheduler without dynamic
+	// shifting or terminal stretch, as the two-stage recipe's refinement
+	// and the distilled checkpoint's scheduler).
+	NoShift     bool
+	SeparateCFG bool // conditional and unconditional passes in turn (not one batch of two)
 	// OnStep sees the packed video (1, F·H·W, C) and audio (1, L, C·M)
 	// latents (host copies) after each step.
 	OnStep func(step int, video, audio *tensor.Tensor)
@@ -301,6 +325,8 @@ type LTX2Options struct {
 	// DecodeAudio also makes the waveform (audio VAE + vocoder);
 	// SkipVideoDecode leaves Video nil (latents only).
 	DecodeAudio, SkipVideoDecode bool
+
+	keepTransformer bool // GenerateTwoStage's first pass: no Sequential release
 }
 
 // LTX2Result is a generated clip and its soundtrack.
@@ -552,6 +578,13 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	}
 	o.guidance()
 	ss, ts := p.VAE.SpatialScale(), p.VAE.TemporalScale()
+	if o.InitLatents != nil {
+		if o.InitLatents.Rank() != 5 || o.InitLatents.Dim(0) != 1 || o.InitLatents.Dim(1) != p.cfg.InChannels {
+			return nil, fmt.Errorf("ltx2: init latents %v, want (1, %d, F, H, W)", o.InitLatents.Shape(), p.cfg.InChannels)
+		}
+		o.Frames = (o.InitLatents.Dim(2)-1)*ts + 1
+		o.Height, o.Width = o.InitLatents.Dim(3)*ss, o.InitLatents.Dim(4)*ss
+	}
 	if o.Width%ss != 0 || o.Height%ss != 0 {
 		return nil, fmt.Errorf("ltx2: width and height must be multiples of %d", ss)
 	}
@@ -575,9 +608,12 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			return nil, err
 		}
 	}
-	key := fmt.Sprint(ids, "|", neg, "|", L)
+	key, posKey := fmt.Sprint(ids, "|", neg, "|", L), fmt.Sprint(ids, "|", L)
 	pr := &p.prompt
-	if pr.key != key || pr.video == nil || (cfg && pr.negVideo == nil) {
+	// Without guidance only the prompt's own states are needed: a cached
+	// encoding of the same prompt serves whatever its negative was.
+	reuse := pr.video != nil && pr.posKey == posKey && (!cfg || (pr.key == key && pr.negVideo != nil))
+	if !reuse {
 		if p.TextEncoder == nil {
 			if err := p.loadEncoder(); err != nil {
 				return nil, err
@@ -595,7 +631,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			}
 			pr.encodes++
 		}
-		pr.key, pr.ids = key, ids
+		pr.key, pr.posKey, pr.ids = key, posKey, ids
 		pt.mark("encode", pr.video)
 	} else if p.Notes != nil {
 		fmt.Fprintln(p.Notes, "reusing prompt embeddings")
@@ -613,6 +649,9 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	C, F, h, w := p.cfg.InChannels, (o.Frames-1)/ts+1, o.Height/ss, o.Width/ss
 	A := int(math.RoundToEven(float64(o.Frames) / o.FPS * p.AudioVAE.LatentsPerSecond()))
 	Ca, M := p.AudioVAE.Cfg.LatentChannels, p.AudioVAE.LatentMelBins()
+	if o.InitAudioLatents != nil {
+		A = o.InitAudioLatents.Dim(2)
+	}
 	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
 	var x, ax []float32
 	if o.Latents != nil {
@@ -648,17 +687,39 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		}
 	}
 	S, Fa := F*h*w, Ca*M
+	var cond []float32
+	if o.InitLatents != nil {
+		var initV, initA []float32
+		if initV, err = p.initVideo(o.InitLatents); err != nil {
+			return nil, err
+		}
+		if o.Image != nil { // the first latent frame stays clean
+			cond = append([]float32(nil), initV[:h*w*C]...)
+		}
+		ltx2Noised(x, initV, o.NoiseScale)
+		copy(x, cond)
+		if o.InitAudioLatents != nil {
+			if initA, err = p.initAudio(o.InitAudioLatents, Ca, A, M); err != nil {
+				return nil, err
+			}
+			ltx2Noised(ax, initA, o.NoiseScale)
+		}
+	}
 	// Image-to-video: the image's normalised latent replaces the first
 	// latent frame's tokens (diffusers' init * mask + noise * (1 − mask)).
-	var cond []float32
-	if o.Image != nil {
+	if o.Image != nil && o.InitLatents == nil {
 		if cond, err = p.imageLatent(o.Image, o.Width, o.Height, o.ImageCRF); err != nil {
 			return nil, err
 		}
 		copy(x, cond)
 		pt.mark("encode image", nil)
 	}
-	sig := ltx2Shifted(p.Scheduler, base, ltx2Mu(p.Scheduler, S))
+	var sig []float32
+	if o.NoShift {
+		sig = append(append(make([]float32, 0, len(base)+1), base...), 0)
+	} else {
+		sig = ltx2Shifted(p.Scheduler, base, ltx2Mu(p.Scheduler, S))
+	}
 	upload := func(v []float32, shape ...int) (*tensor.Tensor, error) { return tensor.New(v, shape, p.Dev) }
 	cat := func(a, b *tensor.Tensor) (*tensor.Tensor, error) { return ops.Concat([]*tensor.Tensor{a, b}, 0) }
 	var both, abth *tensor.Tensor
@@ -756,7 +817,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			o.OnStep(i, vt, at)
 		}
 	}
-	if p.opts.Sequential {
+	if p.opts.Sequential && !o.keepTransformer {
 		p.Transformer = nil
 		releaseMemory()
 	}
@@ -974,4 +1035,199 @@ func ltx2RecompressH264(img image.Image, crf int) (image.Image, error) {
 		im.Pix[4*i], im.Pix[4*i+1], im.Pix[4*i+2], im.Pix[4*i+3] = out[3*i], out[3*i+1], out[3*i+2], 255
 	}
 	return im, nil
+}
+
+// ltx2Noised is _create_noised_state in place: x = s·x + (1 − s)·init,
+// x holding the noise.
+func ltx2Noised(x, init []float32, s float32) {
+	k := 1 - s
+	for i := range x {
+		x[i] = s*x[i] + k*init[i]
+	}
+}
+
+// initVideo is de-normalised (1, C, F, H, W) latents normalised and packed.
+func (p *LTX2) initVideo(z *tensor.Tensor) ([]float32, error) {
+	z, err := ops.Cast(z, dtype.F32)
+	if err != nil {
+		return nil, err
+	}
+	if z, err = z.To(p.Dev); err != nil {
+		return nil, err
+	}
+	if z, err = p.VAE.NormalizeLatents(z); err != nil {
+		return nil, err
+	}
+	return packVideo(z)
+}
+
+// initAudio is de-normalised (1, C, L, M) audio latents packed and
+// normalised.
+func (p *LTX2) initAudio(z *tensor.Tensor, C, L, M int) ([]float32, error) {
+	if z.Rank() != 4 || z.Dim(0) != 1 || z.Dim(1) != C || z.Dim(2) != L || z.Dim(3) != M {
+		return nil, fmt.Errorf("ltx2: init audio latents %v, want (1, %d, L, %d)", z.Shape(), C, M)
+	}
+	v, err := packAudio(z)
+	if err != nil {
+		return nil, err
+	}
+	n := C * M
+	if len(p.AudioVAE.Mean) != n || len(p.AudioVAE.Std) != n {
+		return nil, fmt.Errorf("ltx2 audio: %d features, statistics for %d", n, len(p.AudioVAE.Std))
+	}
+	for i := range v {
+		f := i % n
+		v[i] = (v[i] - p.AudioVAE.Mean[f]) / p.AudioVAE.Std[f]
+	}
+	return v, nil
+}
+
+// LTX2UpsampleOptions adjust Upsample (LTX2LatentUpsamplePipeline's
+// adain_factor and tone_map_compression_ratio; 0 leaves either out).
+type LTX2UpsampleOptions struct {
+	AdaIN, ToneMap float32
+}
+
+// loadUpsampler loads the latent upsampler once (LTX2LoadOptions.Upsampler,
+// else <pipeline>/latent_upsampler, fetched from the Hub repo if needed).
+func (p *LTX2) loadUpsampler() error {
+	if p.Upsampler != nil {
+		return nil
+	}
+	dir := p.opts.Upsampler
+	if dir == "" {
+		dir = filepath.Join(p.dir, "latent_upsampler")
+		if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
+			if st, serr := os.Stat(p.repo); serr == nil && st.IsDir() {
+				return fmt.Errorf("ltx2: %s has no latent_upsampler/ (LTX2LoadOptions.Upsampler)", p.repo)
+			}
+			files, err := hub.ListFiles(p.repo, "main")
+			if err != nil {
+				return err
+			}
+			for _, f := range files {
+				if !strings.HasPrefix(f.Name, "latent_upsampler/") {
+					continue
+				}
+				c, err := hub.Download(p.repo, "main", f.Name)
+				if err != nil {
+					return fmt.Errorf("ltx2: %s/%s: %w", p.repo, f.Name, err)
+				}
+				dir = filepath.Dir(c)
+			}
+		}
+	}
+	u, err := models.LoadLTX2LatentUpsampler(dir, p.Dev)
+	if err != nil {
+		return fmt.Errorf("ltx2 latent_upsampler: %w", err)
+	}
+	p.Upsampler = u
+	return nil
+}
+
+// Upsample is LTX2LatentUpsamplePipeline with output_type="latent" on
+// de-normalised video latents (1, C, F, H, W) (an LTX2Result's Latents):
+// the latent upsampler, then the optional AdaIN toward the input's
+// statistics and tone mapping. The result is de-normalised as well.
+func (p *LTX2) Upsample(z *tensor.Tensor, o LTX2UpsampleOptions) (*tensor.Tensor, error) {
+	if err := p.loadUpsampler(); err != nil {
+		return nil, err
+	}
+	up, err := p.Upsampler.Forward(z)
+	if err != nil {
+		return nil, err
+	}
+	if o.AdaIN == 0 && o.ToneMap == 0 {
+		return up, nil
+	}
+	v, err := host(up)
+	if err != nil {
+		return nil, err
+	}
+	if o.AdaIN != 0 {
+		ref, err := host(z)
+		if err != nil {
+			return nil, err
+		}
+		v = models.LTX2AdaIN(v, ref, up.Dim(0), up.Dim(1), o.AdaIN)
+	}
+	if o.ToneMap != 0 {
+		v = models.LTX2ToneMap(v, o.ToneMap)
+	}
+	return tensor.New(v, up.Shape().Dims(), p.Dev)
+}
+
+// LTX2TwoStage adjusts GenerateTwoStage.
+type LTX2TwoStage struct {
+	Upsample LTX2UpsampleOptions
+	// Sigmas is the refinement schedule (default LTX2Stage2Sigmas, run
+	// unshifted, the first sigma also the noise scale).
+	Sigmas []float32
+	// Guide keeps the first pass's guidance scales in the refinement
+	// (default: none, as Lightricks' two-stage pipelines refine with the
+	// distilled model / LoRA).
+	Guide bool
+	// Noise / AudioNoise are the refinement's noise ((1, C, F, H, W) at
+	// full size, (1, C, L, M)); nil draws it from the seed.
+	Noise, AudioNoise *tensor.Tensor
+	// OnStage sees each stage start (1: the half-size pass, 2: the
+	// refinement).
+	OnStage func(stage int)
+}
+
+// GenerateTwoStage is LTX-2's two-stage recipe: o at half the width and
+// height (multiples of 64), the 2x latent upsampler on its latents, then a
+// short refinement at full size from the upsampled video and the first
+// pass's audio latents re-noised to the schedule's first sigma (diffusers'
+// LTX2Pipeline → LTX2LatentUpsamplePipeline → LTX2Pipeline(latents=...,
+// noise_scale=..., sigmas=STAGE_2_DISTILLED_SIGMA_VALUES) with the
+// scheduler's shifting off). With Image, both passes hold the first frame.
+// o.Latents / AudioLatents, when set, are the first pass's noise.
+func (p *LTX2) GenerateTwoStage(o LTX2Options, t LTX2TwoStage) (*LTX2Result, error) {
+	if o.Width == 0 {
+		o.Width = 768
+	}
+	if o.Height == 0 {
+		o.Height = 512
+	}
+	ss := p.VAE.SpatialScale()
+	if o.Width%(2*ss) != 0 || o.Height%(2*ss) != 0 {
+		return nil, fmt.Errorf("ltx2: two-stage width and height must be multiples of %d", 2*ss)
+	}
+	if o.InitLatents != nil {
+		return nil, fmt.Errorf("ltx2: GenerateTwoStage starts from noise (InitLatents is set)")
+	}
+	sigmas := t.Sigmas
+	if sigmas == nil {
+		sigmas = LTX2Stage2Sigmas
+	}
+	o1 := o
+	o1.Width, o1.Height = o.Width/2, o.Height/2
+	o1.SkipVideoDecode, o1.DecodeAudio, o1.keepTransformer = true, false, true
+	if t.OnStage != nil {
+		t.OnStage(1)
+	}
+	r1, err := p.Generate(o1)
+	if err != nil {
+		return nil, err
+	}
+	up, err := p.Upsample(r1.Latents, t.Upsample)
+	if err != nil {
+		return nil, err
+	}
+	if p.opts.Sequential { // the upsampler is only needed once
+		p.Upsampler = nil
+	}
+	o2 := o
+	o2.Latents, o2.AudioLatents = t.Noise, t.AudioNoise
+	o2.InitLatents, o2.InitAudioLatents = up, r1.AudioLatents
+	o2.Sigmas, o2.Steps, o2.NoShift, o2.NoiseScale = sigmas, 0, true, sigmas[0]
+	o2.Seed = o.Seed + 1
+	if !t.Guide {
+		o2.Guidance, o2.AudioGuidance, o2.Modality, o2.AudioModality, o2.Rescale, o2.AudioRescale = 1, 1, 1, 1, 0, 0
+	}
+	if t.OnStage != nil {
+		t.OnStage(2)
+	}
+	return p.Generate(o2)
 }
