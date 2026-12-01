@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"light/device"
 	"light/dtype"
@@ -15,23 +16,25 @@ import (
 // LoadCLIPTextFromDir loads a transformers CLIPTextModel from a directory
 // with config.json and its safetensors (a diffusers pipeline's
 // text_encoder/ folder) at F32. hidden_act quick_gelu (OpenAI CLIP-L) or
-// gelu (exact; OpenCLIP, the HF ports).
+// gelu (exact; OpenCLIP, the HF ports). A CLIPTextModelWithProjection
+// (SD3's encoders) also loads text_projection.
 func LoadCLIPTextFromDir(dir string, dev device.Device) (*CLIPText, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return nil, err
 	}
 	var c struct {
-		VocabSize     int     `json:"vocab_size"`
-		MaxPosition   int     `json:"max_position_embeddings"`
-		HiddenSize    int     `json:"hidden_size"`
-		Intermediate  int     `json:"intermediate_size"`
-		NumLayers     int     `json:"num_hidden_layers"`
-		NumHeads      int     `json:"num_attention_heads"`
-		ProjectionDim int     `json:"projection_dim"`
-		Eps           float64 `json:"layer_norm_eps"`
-		Act           string  `json:"hidden_act"`
-		EOS           int64   `json:"eos_token_id"`
+		VocabSize     int      `json:"vocab_size"`
+		MaxPosition   int      `json:"max_position_embeddings"`
+		HiddenSize    int      `json:"hidden_size"`
+		Intermediate  int      `json:"intermediate_size"`
+		NumLayers     int      `json:"num_hidden_layers"`
+		NumHeads      int      `json:"num_attention_heads"`
+		ProjectionDim int      `json:"projection_dim"`
+		Eps           float64  `json:"layer_norm_eps"`
+		Act           string   `json:"hidden_act"`
+		EOS           int64    `json:"eos_token_id"`
+		Arch          []string `json:"architectures"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("clip config: %w", err)
@@ -41,7 +44,8 @@ func LoadCLIPTextFromDir(dir string, dev device.Device) (*CLIPText, error) {
 	}
 	cfg := CLIPTextConfig{VocabSize: c.VocabSize, MaxPosition: c.MaxPosition, HiddenSize: c.HiddenSize,
 		NumLayers: c.NumLayers, NumHeads: c.NumHeads, ProjectionDim: c.ProjectionDim, IntermediateSize: c.Intermediate,
-		LayerNormEps: c.Eps, UseQuickGELU: c.Act == "quick_gelu", WeightDType: dtype.F32}
+		LayerNormEps: c.Eps, UseQuickGELU: c.Act == "quick_gelu", WeightDType: dtype.F32,
+		WithProjection: slices.Contains(c.Arch, "CLIPTextModelWithProjection")}
 	te, err := NewCLIPText(cfg, true, dev)
 	if err != nil {
 		return nil, err

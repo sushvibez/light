@@ -124,3 +124,34 @@ func (s *FlowMatchEuler) Sigmas(n, imageSeqLen int) []float32 {
 	s.stretch(out, n)
 	return out
 }
+
+// SigmasDefault is the schedule set_timesteps builds when the pipeline
+// passes no sigmas (StableDiffusion3Pipeline): n points evenly spaced in t
+// from the training schedule's largest to its smallest shifted sigma, then
+// shifted (static shift) once more, in F32, followed by the terminal 0.
+func (s *FlowMatchEuler) SigmasDefault(n int) []float32 {
+	N := s.NumTrainTimesteps
+	shift32 := func(v float32) float32 { // the training table, in F32 as torch builds it
+		if s.UseDynamicShifting {
+			return v
+		}
+		sh := float32(s.Shift)
+		return sh * v / (1 + (sh-1)*v)
+	}
+	sigMax := float64(shift32(float32(N) / float32(N)))
+	sigMin := float64(shift32(float32(1) / float32(N)))
+	out := make([]float32, n+1)
+	for i := range n {
+		t := sigMax * float64(N)
+		if n > 1 {
+			t += (sigMin*float64(N) - t) * float64(i) / float64(n-1)
+		}
+		sg := t / float64(N)
+		if !s.UseDynamicShifting {
+			sg = s.Shift * sg / (1 + (s.Shift-1)*sg)
+		}
+		out[i] = float32(sg)
+	}
+	s.stretch(out, n)
+	return out
+}
