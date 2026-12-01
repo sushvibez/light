@@ -34,7 +34,8 @@ type ZImage struct {
 	inC      int           // the transformer's in_channels
 	dir      string
 	opts     ZImageLoadOptions
-	encFull  int // the text encoder checkpoint's decoder layers
+	loras    []*models.FluxLoRA // parsed once, applied per transformer load
+	encFull  int                // the text encoder checkpoint's decoder layers
 	// promptMemo is the last prompt's caption (and the negative prompt's
 	// under guidance): Generate reuses it for the same prompts and length,
 	// with no encoder load or run; Notes and Encodes come with it.
@@ -44,6 +45,10 @@ type ZImage struct {
 
 // ZImageLoadOptions adjust LoadZImage.
 type ZImageLoadOptions struct {
+	// Loras are adapters applied to the transformer as side paths, in
+	// order (models.LoadZImageLoRA reads the layouts on the Hub); a session
+	// swaps them with SetLoras.
+	Loras         []FluxLoRA
 	TokenizerJSON string // overrides <repo>/tokenizer/tokenizer.json
 	Storage16     bool   // BF16 weight storage for the text encoder and transformer
 	// EncoderDevice runs the text encoder elsewhere (nil: dev). It runs
@@ -191,9 +196,11 @@ func (p *ZImage) loadTransformer() (err error) {
 		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
 	}
 	if err = load(func() (err error) {
-		p.Transformer, err = models.LoadZImageTransformerOpts(p.sub("transformer"), p.Dev,
-			models.ZImageTransformerLoadOptions{KeepFP8: p.opts.KeepFP8})
-		return
+		if p.Transformer, err = models.LoadZImageTransformerOpts(p.sub("transformer"), p.Dev,
+			models.ZImageTransformerLoadOptions{KeepFP8: p.opts.KeepFP8}); err != nil {
+			return err
+		}
+		return applyLoadedLoras(p.Transformer, p.opts.Loras, &p.loras, models.LoadZImageLoRA)
 	}); err != nil {
 		return fmt.Errorf("z-image transformer: %w", err)
 	}

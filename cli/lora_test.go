@@ -89,10 +89,33 @@ func TestImageCommandTinyLoRA(t *testing.T) {
 	if err := flux2(lora1); err == nil || !strings.Contains(err.Error(), "not in the model") {
 		t.Errorf("FLUX.2 with a FLUX.1 LoRA: %v", err)
 	}
+	// Z-Image takes its own LoRAs (a FLUX.1 one is refused by module name).
 	zi := filepath.Join(dir, "zimage")
 	copyTree(t, dd+"zimage-tiny-pipe", zi)
-	err = cmdImage([]string{"-device", "cpu", "-lora", lora1, zi, "x"})
-	if err == nil || !strings.Contains(err.Error(), "not supported") {
-		t.Errorf("Z-Image with -lora: %v", err)
+	os.MkdirAll(filepath.Join(zi, "tokenizer"), 0o755)
+	if err := os.WriteFile(filepath.Join(zi, "tokenizer", "tokenizer.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	zimage := func(name string, extra ...string) ([]byte, error) {
+		out := filepath.Join(dir, name+".png")
+		args := append([]string{"-device", "cpu", "-steps", "1", "-width", "64", "-height", "64", "-seed", "3", "-o", out}, extra...)
+		if err := cmdImage(append(args, zi, "x")); err != nil {
+			return nil, err
+		}
+		return os.ReadFile(out)
+	}
+	if _, err := zimage("zf1", "-lora", lora1); err == nil || !strings.Contains(err.Error(), "not a Z-Image transformer linear") {
+		t.Errorf("Z-Image with a FLUX.1 LoRA: %v", err)
+	}
+	zb, err := zimage("zbase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zl, err := zimage("zlora", "-lora", dd+"image-lora/zimage.kohya.safetensors:0.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(zb, zl) {
+		t.Error("Z-Image -lora left the image unchanged")
 	}
 }

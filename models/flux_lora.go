@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,7 +37,10 @@ import (
 type FluxLoRA struct {
 	Modules map[string]*fluxLoRAModule
 	Skipped []string // keys of other parts, for the record
-	applied map[string]bool
+	// Redundant are modules dropped because the file also has the same
+	// linear under the model's own name (sorted).
+	Redundant []string
+	applied   map[string]bool
 }
 
 type fluxLoRAModule struct {
@@ -51,7 +55,7 @@ type loraArch struct {
 	kohya func(string) string
 	// targets maps a module name to the diffusers linears it adapts and,
 	// for fused ones, the output rows per target: -1 equal thirds, -2
-	// (D, D, D, 4D); -3 is one target whose B halves swap.
+	// (D, D, D, 4D), -4 equal halves; -3 is one target whose B halves swap.
 	targets func(string) ([]string, []int)
 }
 
@@ -155,6 +159,10 @@ func parseLoRA(ts map[string]*tensor.Tensor, meta map[string]string, arch loraAr
 			return nil, fmt.Errorf("lora: %s: DoRA adapters are not supported", key)
 		case strings.Contains(key, ".lora_B.bias") || strings.Contains(key, ".lora_up.bias"):
 			return nil, fmt.Errorf("lora: %s: LoRA biases are not supported", key)
+		case strings.HasSuffix(key, ".diff") || strings.HasSuffix(key, ".diff_b") || strings.HasSuffix(key, ".set_weight") ||
+			strings.HasPrefix(key, "delta."):
+			// full-weight differences / replacements (distillation extracts)
+			return nil, fmt.Errorf("lora: %s: weight-difference keys are not supported (LoRA only)", key)
 		}
 		mod, part, kohya, ok := splitLoRAKeyRaw(key)
 		if !ok {
@@ -190,7 +198,36 @@ func parseLoRA(ts map[string]*tensor.Tensor, meta map[string]string, arch loraAr
 		}
 		return nil, fmt.Errorf("lora: no %s transformer LoRA weights%s", arch.name, ex)
 	}
-	for mod, r := range byMod {
+	// A module under the model's own (diffusers) name wins over another
+	// name for the same linear, and a one-to-one alias over a fused one
+	// (files that carry both, e.g. a fused qkv next to to_q / to_k / to_v,
+	// as diffusers resolves them): those go first, the others skip the
+	// targets already set.
+	mods := make([]string, 0, len(byMod))
+	for mod := range byMod {
+		mods = append(mods, mod)
+	}
+	canonical := func(mod string) bool {
+		t, s := arch.targets(mod)
+		return len(t) == 1 && t[0] == mod && s == nil
+	}
+	rank := func(mod string) int {
+		if canonical(mod) {
+			return 0
+		}
+		if t, _ := arch.targets(mod); len(t) == 1 {
+			return 1
+		}
+		return 2
+	}
+	sort.Slice(mods, func(i, j int) bool {
+		if ri, rj := rank(mods[i]), rank(mods[j]); ri != rj {
+			return ri < rj
+		}
+		return mods[i] < mods[j]
+	})
+	for _, mod := range mods {
+		r := byMod[mod]
 		if r.a == nil || r.b == nil {
 			return nil, fmt.Errorf("lora: module %s has A %v and B %v", mod, r.a != nil, r.b != nil)
 		}
@@ -205,6 +242,10 @@ func parseLoRA(ts map[string]*tensor.Tensor, meta map[string]string, arch loraAr
 		targets, splits := arch.targets(mod)
 		if targets == nil {
 			return nil, fmt.Errorf("lora: module %s is not a %s transformer linear", mod, arch.name)
+		}
+		if !canonical(mod) && slices.ContainsFunc(targets, func(t string) bool { return ad.Modules[t] != nil }) {
+			ad.Redundant = append(ad.Redundant, mod) // the same linear under its own name
+			continue
 		}
 		if len(targets) == 1 {
 			b := r.b
@@ -225,6 +266,8 @@ func parseLoRA(ts map[string]*tensor.Tensor, meta map[string]string, arch loraAr
 		case splits[0] == -2 && out%7 == 0:
 			D := out / 7
 			splits = []int{D, D, D, 4 * D}
+		case splits[0] == -4 && out%2 == 0:
+			splits = []int{out / 2, out / 2}
 		default:
 			return nil, fmt.Errorf("lora: module %s: B has %d rows, not a fused projection", mod, out)
 		}
@@ -533,6 +576,11 @@ func (ad *FluxLoRA) unused(m *FluxTransformer) error {
 
 // missing reports adapter modules have does not accept.
 func (ad *FluxLoRA) missing(have func(string) bool, nd, ns int) error {
+	return ad.missingIn(have, fmt.Sprintf("%d double, %d single blocks", nd, ns))
+}
+
+// missingIn is missing with the model described by desc.
+func (ad *FluxLoRA) missingIn(have func(string) bool, desc string) error {
 	var missing []string
 	for name := range ad.Modules {
 		if !have(name) {
@@ -546,7 +594,7 @@ func (ad *FluxLoRA) missing(have func(string) bool, nd, ns int) error {
 	if len(missing) > 4 {
 		missing = append(missing[:4], fmt.Sprintf("… %d more", len(missing)-4))
 	}
-	return fmt.Errorf("lora: %d modules not in the model (%d double, %d single blocks): %s", len(missing), nd, ns, strings.Join(missing, ", "))
+	return fmt.Errorf("lora: %d modules not in the model (%s): %s", len(missing), desc, strings.Join(missing, ", "))
 }
 
 // ClearLoRAs removes every adapter ApplyLoRA added. A streamed model drops

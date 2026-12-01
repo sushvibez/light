@@ -35,11 +35,16 @@ type QwenImage21 struct {
 	encDev device.Device
 	dir    string
 	opts   QwenImage21LoadOptions
+	loras  []*models.FluxLoRA // parsed once, applied per transformer load
 	residency
 }
 
 // QwenImage21LoadOptions adjust LoadQwenImage21.
 type QwenImage21LoadOptions struct {
+	// Loras are adapters applied to the transformer as side paths, in
+	// order (models.LoadQwenImage21LoRA reads the layouts on the Hub); a session
+	// swaps them with SetLoras.
+	Loras         []FluxLoRA
 	TokenizerJSON string        // overrides <repo>/processor/tokenizer.json
 	Storage16     bool          // BF16 weight storage for the text encoder and transformer
 	EncoderDevice device.Device // the text encoder's device (nil: dev)
@@ -136,7 +141,7 @@ func (p *QwenImage21) loadTransformer() error {
 		if p.Transformer, err = models.LoadQwenImage21Transformer(filepath.Join(p.dir, "transformer"), p.Dev); err != nil {
 			return fmt.Errorf("qwen-image 2.1 transformer: %w", err)
 		}
-		return nil
+		return applyLoadedLoras(p.Transformer, p.opts.Loras, &p.loras, models.LoadQwenImage21LoRA)
 	})
 }
 

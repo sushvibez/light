@@ -64,7 +64,7 @@ func cmdImage(args []string) error {
 	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files; openai/clip-vit-large-patch14 for XLabs' FLUX.1 files)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
-	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
+	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's. A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
@@ -237,10 +237,10 @@ func cmdImage(args []string) error {
 		return err
 	}
 	switch mi.Class {
-	case "Flux2KleinPipeline", "Flux2Pipeline", "FluxPipeline", "FluxFillPipeline":
+	case "Flux2KleinPipeline", "Flux2Pipeline", "FluxPipeline", "FluxFillPipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline":
 	default:
 		if len(loras) > 0 {
-			return fmt.Errorf("-lora: not supported for %s yet (FLUX.1 and FLUX.2 only: FLUX 3 / Z-Image LoRAs use other module layouts)", mi.Class)
+			return fmt.Errorf("-lora: not supported for %s (FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1 only)", mi.Class)
 		}
 	}
 	if *ipImage != "" && (!strings.HasPrefix(mi.Class, "StableDiffusion") || mi.Class == "StableDiffusion3Pipeline") && mi.Class != "FluxPipeline" {
@@ -358,7 +358,7 @@ func cmdImage(args []string) error {
 		if err := oneImage(); err != nil {
 			return err
 		}
-		o := diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, KeepFP8: fp8, Components: comp}
+		o := diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, KeepFP8: fp8, Components: comp, Loras: loras}
 		if ed.SameAs(d) {
 			plan.pick(d, func() (diffusion.PipelineSizes, error) { return diffusion.ZImageFootprint(repo, o) })
 		}
@@ -374,7 +374,7 @@ func cmdImage(args []string) error {
 			p.Notes = msg // "reusing prompt embeddings"
 		}
 		pipe = p
-		caps.init = true
+		caps = imageCaps{init: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.ZImageOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
 				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: r.img2img()})
@@ -460,7 +460,7 @@ func cmdImage(args []string) error {
 		}
 	case "Flux3ModularPipeline":
 		usesGuidance = false
-		o := diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Mixed16: *mixed && s16, KeepFP8: fp8, Components: comp, Layers: layers}
+		o := diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Mixed16: *mixed && s16, KeepFP8: fp8, Components: comp, Layers: layers, Loras: loras}
 		if ed.SameAs(d) {
 			plan.pick(d, func() (diffusion.PipelineSizes, error) { return diffusion.Flux3Footprint(repo, o) })
 		}
@@ -476,7 +476,7 @@ func cmdImage(args []string) error {
 			p.Notes = msg // "reusing prompt embeddings"
 		}
 		pipe = p
-		caps.refs = true
+		caps = imageCaps{refs: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.Flux3Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Images: r.images})
 			if err != nil {
@@ -534,13 +534,13 @@ func cmdImage(args []string) error {
 			return err
 		}
 		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.QwenImage21, error) {
-			return diffusion.LoadQwenImage21(repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: inTurn, Mixed16: *mixed && s16})
+			return diffusion.LoadQwenImage21(repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: inTurn, Mixed16: *mixed && s16, Loras: loras})
 		})
 		if err != nil {
 			return loadErr(err, interactive)
 		}
 		pipe = p
-		caps.init = true
+		caps = imageCaps{init: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.QwenImage21Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Img2Img: r.img2img()})
 			if err != nil {

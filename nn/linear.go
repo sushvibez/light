@@ -435,7 +435,12 @@ func (l *Linear) ForwardMixed16(xr *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	out := append([]int(nil), dims...)
 	out[len(out)-1] = l.outFeatures
-	return y.Reshape(out...)
+	if y, err = y.Reshape(out...); err != nil || l.LoRA == nil {
+		return y, err
+	}
+	// The adapter sees the rounded input the base product used (as a
+	// 16-bit diffusers run feeds both the same BF16 activations).
+	return l.LoRA.add(xr, y)
 }
 
 // Parameters returns [W] or [W, B].
