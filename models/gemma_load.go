@@ -33,11 +33,20 @@ type gemmaHFConfig struct {
 	LayerTypes           []string       `json:"layer_types"`
 	FinalLogitSoftcap    *float64       `json:"final_logit_softcapping"`
 	AttnLogitSoftcap     *float64       `json:"attn_logit_softcapping"`
-	RopeScaling          *struct {
-		Type    string  `json:"rope_type"`
-		TypeOld string  `json:"type"`
-		Factor  float64 `json:"factor"`
-	} `json:"rope_scaling"`
+	RopeScaling          *gemmaRopeHF   `json:"rope_scaling"`
+	// RopeParameters is transformers >= 5's per-layer-type RoPE config
+	// (full_attention / sliding_attention), replacing rope_theta,
+	// rope_local_base_freq and rope_scaling.
+	RopeParameters map[string]struct {
+		gemmaRopeHF
+		Theta float64 `json:"rope_theta"`
+	} `json:"rope_parameters"`
+}
+
+type gemmaRopeHF struct {
+	Type    string  `json:"rope_type"`
+	TypeOld string  `json:"type"`
+	Factor  float64 `json:"factor"`
 }
 
 func fetchGemma3Config(repo string) (Gemma3Config, error) {
@@ -61,6 +70,16 @@ func fetchGemma3Config(repo string) (Gemma3Config, error) {
 	}
 	if hf.ModelType != "gemma3_text" && hf.ModelType != "gemma2" {
 		return Gemma3Config{}, fmt.Errorf("fetchGemma3Config: model_type %q not supported (gemma3, gemma3_text, gemma2)", hf.ModelType)
+	}
+	if full, ok := hf.RopeParameters["full_attention"]; ok {
+		hf.RopeTheta = full.Theta
+		if full.Type != "" && full.Type != "default" {
+			r := full.gemmaRopeHF
+			hf.RopeScaling = &r
+		}
+	}
+	if local, ok := hf.RopeParameters["sliding_attention"]; ok {
+		hf.RopeLocalBaseFreq = local.Theta
 	}
 	ropeScale := 1.0
 	if rs := hf.RopeScaling; rs != nil && rs.Factor != 0 && rs.Factor != 1 {
