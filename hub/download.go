@@ -89,6 +89,7 @@ func downloadAt(ctx context.Context, repo, revision, filename string, progress P
 	if repo == "" || filename == "" {
 		return "", "", fmt.Errorf("hub.Download: repo and filename are required")
 	}
+	progress = progressFor(progress, repo, filename)
 	if revision == "" {
 		revision = "main"
 	}
