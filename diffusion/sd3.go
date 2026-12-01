@@ -189,6 +189,10 @@ func (p *SD3) offload() bool {
 	return true
 }
 
+// SizeUnit is what the image width and height must be multiples of (the
+// VAE scale times the patch size).
+func (p *SD3) SizeUnit() int { return p.vaeScale * p.cfg.PatchSize }
+
 // DefaultSteps is the step count for Steps 0: 28 (SD3.5 Large's card), 4
 // for Large Turbo.
 func (p *SD3) DefaultSteps() int {
@@ -215,8 +219,15 @@ type SD3Options struct {
 	Guidance               float32 // classifier-free guidance scale; 0: DefaultGuidance, ≤ 1: none
 	MaxSeqLen              int     // T5 tokens, default 256
 	Seed                   uint64
-	// Latents, when set, is the initial (1, 16, h, w) noise.
+	// Latents, when set, is the initial (1, 16, h, w) noise (with Img2Img
+	// the noise mixed into the image's latents).
 	Latents *tensor.Tensor
+	// Img2Img, when its Image is set, is StableDiffusion3Img2ImgPipeline:
+	// the image VAE-encoded (mode), noised to the schedule's strength point
+	// (scale_noise), and only the remaining steps run. The image is resized
+	// to Width x Height when its size differs. Not with SkipLayers (the
+	// img2img pipeline has no skip-layer guidance).
+	Img2Img Img2Img
 	// SkipLayers turns on skip-layer guidance (SD3.5 Medium: [7, 8, 9]):
 	// between SLGStart and SLGStop of the steps (defaults 0.01, 0.2) the
 	// prediction moves by SLGScale (default 2.8) · (text − text with these
@@ -364,6 +375,10 @@ func (p *SD3) Generate(o SD3Options) (*SD3Result, error) {
 		o.SLGStart, o.SLGStop = 0.01, 0.2
 	}
 	cfgOn := o.Guidance > 1
+	i2i := o.Img2Img.Image != nil
+	if i2i && len(o.SkipLayers) > 0 {
+		return nil, fmt.Errorf("sd3: skip-layer guidance is not part of image-to-image (StableDiffusion3Img2ImgPipeline)")
+	}
 	if len(o.SkipLayers) > 0 && !cfgOn {
 		return nil, fmt.Errorf("sd3: skip-layer guidance needs classifier-free guidance (> 1)")
 	}
@@ -426,12 +441,26 @@ func (p *SD3) Generate(o SD3Options) (*SD3Result, error) {
 	}
 	sigmas := p.Scheduler.SigmasDefault(o.Steps)
 	r.Sigmas = sigmas
+	first := 0
+	if i2i {
+		first = startStep(o.Steps, o.Img2Img.Strength)
+		if first >= o.Steps {
+			return nil, fmt.Errorf("sd3: strength %g leaves no steps", o.Img2Img.Strength)
+		}
+		z, err := imageLatents(p.VAE, o.Img2Img.Image, o.Width, o.Height, p.Dev)
+		if err != nil {
+			return nil, fmt.Errorf("sd3 init image: %w", err)
+		}
+		if x, err = noised(z, x, sigmas[first]); err != nil {
+			return nil, err
+		}
+	}
 	scalar := func(v float32) (*tensor.Tensor, error) { return tensor.New([]float32{v}, []int{1}, p.Dev) }
 	gs, err := scalar(o.Guidance)
 	if err != nil {
 		return nil, err
 	}
-	for i := range o.Steps {
+	for i := first; i < o.Steps; i++ {
 		t := sigmas[i] * float32(p.Scheduler.NumTrainTimesteps)
 		in := x
 		ts := []float32{t}

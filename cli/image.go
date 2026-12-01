@@ -485,8 +485,8 @@ func cmdImage(args []string) error {
 			return diffusion.Image{Pixels: res.Image}, nil
 		}
 	case "StableDiffusion3Pipeline":
-		if len(imgs) > 0 {
-			return fmt.Errorf("%s: -image is not supported for SD3 yet (text-to-image only)", repo)
+		if err := oneImage(); err != nil {
+			return err
 		}
 		var skip []int
 		if *skipLayers != "" {
@@ -498,6 +498,9 @@ func cmdImage(args []string) error {
 				skip = append(skip, n)
 			}
 		}
+		if len(skip) > 0 && len(imgs) > 0 {
+			return errors.New("-skip-layers: not with -image (StableDiffusion3Img2ImgPipeline has no skip-layer guidance)")
+		}
 		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.SD3, error) {
 			return diffusion.LoadSD3(repo, d, diffusion.SD3LoadOptions{Storage16: s16, Sequential: inTurn, NoT5: *noT5})
 		})
@@ -506,9 +509,20 @@ func cmdImage(args []string) error {
 		}
 		pipe = p
 		neg := *negative
+		caps.init = true
 		gen = func(r imageReq, _ stepFunc) (diffusion.Image, error) {
+			i2i := r.img2img()
+			sl := skip
+			if i2i.Image != nil {
+				if r.width == 0 && r.height == 0 {
+					// StableDiffusion3Img2ImgPipeline defaults to 1024²; the image's size is the useful default.
+					u, b := p.SizeUnit(), i2i.Image.Bounds()
+					r.width, r.height = b.Dx()/u*u, b.Dy()/u*u
+				}
+				sl = nil // the img2img pipeline has no skip-layer guidance
+			}
 			res, err := p.Generate(diffusion.SD3Options{Prompt: r.prompt, NegativePrompt: neg, Width: r.width, Height: r.height,
-				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, SkipLayers: skip})
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, SkipLayers: sl, Img2Img: i2i})
 			if err != nil {
 				return diffusion.Image{}, err
 			}
