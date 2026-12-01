@@ -125,6 +125,14 @@ func Inspect(dir string) (Found, bool) {
 	return f, true
 }
 
+// InspectPath is Inspect for a folder or a single .safetensors file.
+func InspectPath(p string) (Found, bool) {
+	if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		return inspectFile(p)
+	}
+	return Inspect(p)
+}
+
 // inspectFile describes a single .safetensors file of FP8 weights: a
 // transformer, matched by the source its metadata names.
 func inspectFile(p string) (Found, bool) {
