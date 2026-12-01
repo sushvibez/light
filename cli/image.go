@@ -55,12 +55,13 @@ func cmdImage(args []string) error {
 	fs.Var(&controls, "control", "SD 1.5 / SDXL / FLUX.1 ControlNet: conditioning image (an edge / depth / pose map, preprocessed); repeatable, one per -controlnet")
 	fs.Var(&controlNets, "controlnet", "SD 1.5 / SDXL: ControlNetModel repo (e.g. lllyasviel/sd-controlnet-canny); FLUX.1: FluxControlNetModel (InstantX/FLUX.1-dev-Controlnet-Canny); repeatable")
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
-	negative := fs.String("negative", "", "SD3 / SD3.5: negative prompt for classifier-free guidance")
+	negative := fs.String("negative", "", "SD3 / SD3.5: negative prompt for classifier-free guidance; FLUX.1: for -true-cfg")
+	trueCFG := fs.Float64("true-cfg", 0, "FLUX.1: true classifier-free guidance scale (above 1: a second transformer pass per step on -negative, which may be empty; twice the cost). XLabs' IP-Adapter recipe: 4")
 	skipLayers := fs.String("skip-layers", "", "SD3.5: skip-layer guidance over these transformer blocks, comma-separated (SD3.5 Medium's recipe: 7,8,9; scale 2.8 over steps 1-20%)")
-	ipImage := fs.String("ip-image", "", "SD 1.5 / SDXL: IP-Adapter image prompt (the generated image takes after it)")
-	ipScale := fs.Float64("ip-scale", 0.6, "IP-Adapter strength (diffusers' set_ip_adapter_scale)")
-	ipAdapter := fs.String("ip-adapter", "", "IP-Adapter weights: a .safetensors file or org/repo/path/file.safetensors (default h94/IP-Adapter's ip-adapter_sd15 / ip-adapter_sdxl; plain adapters only, not Plus / FaceID)")
-	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files)")
+	ipImage := fs.String("ip-image", "", "SD 1.5 / SDXL / FLUX.1: IP-Adapter image prompt (the generated image takes after it)")
+	ipScale := fs.Float64("ip-scale", 0.6, "IP-Adapter strength (diffusers' set_ip_adapter_scale; FLUX.1 default 1)")
+	ipAdapter := fs.String("ip-adapter", "", "IP-Adapter weights: a .safetensors file or org/repo/path/file.safetensors (default h94/IP-Adapter's ip-adapter_sd15 / ip-adapter_sdxl, FLUX.1: XLabs-AI/flux-ip-adapter-v2/ip_adapter.safetensors; plain adapters only, not Plus / FaceID)")
+	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files; openai/clip-vit-large-patch14 for XLabs' FLUX.1 files)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
@@ -88,11 +89,12 @@ func cmdImage(args []string) error {
 		prompt = strings.Join(fs.Args()[1:], " ")
 	}
 	interactive := fs.NArg() == 1
-	strengthSet, keepSet, seedSet := false, false, false
+	strengthSet, keepSet, seedSet, ipScaleSet := false, false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		strengthSet = strengthSet || f.Name == "strength"
 		keepSet = keepSet || f.Name == "keep-loaded"
 		seedSet = seedSet || f.Name == "seed"
+		ipScaleSet = ipScaleSet || f.Name == "ip-scale"
 	})
 	// One-shot runs load the text encoder and transformer in turn (peak
 	// memory: the larger); a session keeps both resident so only the first
@@ -241,8 +243,11 @@ func cmdImage(args []string) error {
 			return fmt.Errorf("-lora: not supported for %s yet (FLUX.1 and FLUX.2 only: FLUX 3 / Z-Image LoRAs use other module layouts)", mi.Class)
 		}
 	}
-	if *ipImage != "" && (!strings.HasPrefix(mi.Class, "StableDiffusion") || mi.Class == "StableDiffusion3Pipeline") {
-		return fmt.Errorf("-ip-image: SD 1.5 / SDXL only for now (not %s)", mi.Class)
+	if *ipImage != "" && (!strings.HasPrefix(mi.Class, "StableDiffusion") || mi.Class == "StableDiffusion3Pipeline") && mi.Class != "FluxPipeline" {
+		return fmt.Errorf("-ip-image: SD 1.5 / SDXL / FLUX.1 only for now (not %s)", mi.Class)
+	}
+	if *trueCFG > 1 && mi.Class != "FluxPipeline" {
+		return fmt.Errorf("-true-cfg: FLUX.1 (FluxPipeline) only (not %s)", mi.Class)
 	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline":
@@ -420,6 +425,21 @@ func cmdImage(args []string) error {
 			}
 			fctl = append(fctl, diffusion.FluxControl{Net: net, Image: im, Scale: float32(*controlScale)})
 		}
+		var ipA *models.IPAdapter
+		var ipImg image.Image
+		ipSc := float32(1) // diffusers' scale after FluxPipeline.load_ip_adapter
+		if ipScaleSet {
+			ipSc = float32(*ipScale)
+		}
+		if *ipImage != "" {
+			if ipImg, err = engine.LoadImage(*ipImage); err != nil {
+				return err
+			}
+			if ipA, err = loadIPAdapter(ipFlux, *ipAdapter, *ipEncoder, d); err != nil {
+				return loadErr(err, interactive)
+			}
+		}
+		tcfg, neg := float32(*trueCFG), *negative
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			i2i := r.img2img()
 			if maskImg != nil && i2i.Image == nil {
@@ -431,7 +451,8 @@ func cmdImage(args []string) error {
 				r.width, r.height = b.Dx()/16*16, b.Dy()/16*16
 			}
 			res, err := p.Generate(diffusion.FluxOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
-				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i, Mask: maskImg, Controls: fctl})
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i, Mask: maskImg, Controls: fctl,
+				TrueCFG: tcfg, NegativePrompt: neg, IPAdapter: ipA, IPImage: ipImg, IPScale: ipSc})
 			if err != nil {
 				return diffusion.Image{}, err
 			}
@@ -577,7 +598,11 @@ func cmdImage(args []string) error {
 			if base.IPImage, err = engine.LoadImage(*ipImage); err != nil {
 				return err
 			}
-			if base.IPAdapter, err = loadIPAdapter(xl, *ipAdapter, *ipEncoder, d); err != nil {
+			fam := ipSD15
+			if xl {
+				fam = ipSDXL
+			}
+			if base.IPAdapter, err = loadIPAdapter(fam, *ipAdapter, *ipEncoder, d); err != nil {
 				return loadErr(err, interactive)
 			}
 			base.IPScale = float32(*ipScale)

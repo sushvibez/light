@@ -242,6 +242,19 @@ type FluxOptions struct {
 	// (FluxControlNetPipeline; several are summed, as
 	// FluxMultiControlNetModel).
 	Controls []FluxControl
+	// TrueCFG above 1 runs FluxPipeline's true classifier-free guidance: a
+	// second transformer pass per step on NegativePrompt (which may be
+	// empty), v = neg + TrueCFG · (pos − neg); twice the transformer cost.
+	TrueCFG        float32
+	NegativePrompt string
+	// IPAdapter, with IPImage, is a FLUX.1 IP-Adapter (XLabs-AI/flux-ip-
+	// adapter, models.LoadIPAdapter) at IPScale (0 means 1): the image's
+	// CLIP tokens join every double block (FluxPipeline.load_ip_adapter).
+	// Under TrueCFG the negative pass gets a black image's tokens, as
+	// diffusers does without a negative_ip_adapter_image.
+	IPAdapter *models.IPAdapter
+	IPImage   image.Image
+	IPScale   float32
 	// OnStep, when set, sees the packed latents after each step and the
 	// velocity the transformer predicted (for comparisons against a
 	// reference run).
@@ -344,40 +357,19 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 			return nil, err
 		}
 	}
-	cids := p.CLIPTok.Encode(o.Prompt, p.CLIP.Cfg.MaxPosition)
-	c64 := make([]int64, len(cids))
-	for i, v := range cids {
-		c64[i] = int64(v)
+	trueCFG := o.TrueCFG > 1
+	if trueCFG && (len(o.Controls) > 0 || o.Mask != nil) {
+		return nil, fmt.Errorf("flux: true CFG (-true-cfg) is for FluxPipeline / FluxImg2ImgPipeline runs, not with ControlNets or Fill")
 	}
-	ct, err := tensor.New(c64, []int{1, len(c64)}, p.encDev)
+	pooled, embeds, err := p.encodePrompt(o.Prompt, o.MaxSeqLen)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := p.CLIP.Forward(ct)
-	if err != nil {
-		return nil, err
-	}
-	pooled, err := models.PooledCLIP(ch, [][]int32{cids})
-	if err != nil {
-		return nil, err
-	}
-	if pooled, err = pooled.To(p.Dev); err != nil {
-		return nil, err
-	}
-	tids, err := p.t5IDs(o.Prompt, o.MaxSeqLen)
-	if err != nil {
-		return nil, err
-	}
-	tt, err := tensor.New(tids, []int{1, len(tids)}, p.encDev)
-	if err != nil {
-		return nil, err
-	}
-	embeds, err := p.T5.Forward(tt)
-	if err != nil {
-		return nil, err
-	}
-	if embeds, err = embeds.To(p.Dev); err != nil {
-		return nil, err
+	var negPooled, negEmbeds *tensor.Tensor
+	if trueCFG {
+		if negPooled, negEmbeds, err = p.encodePrompt(o.NegativePrompt, o.MaxSeqLen); err != nil {
+			return nil, err
+		}
 	}
 	if p.inTurn() {
 		p.CLIP, p.T5 = nil, nil
@@ -386,6 +378,30 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	if p.Transformer == nil {
 		if err := p.loadTransformer(); err != nil {
 			return nil, err
+		}
+	}
+	// IP-Adapter: the image's tokens (and a black image's for the negative
+	// pass), the adapter attached for this call.
+	var ipPos, ipNeg *tensor.Tensor
+	if o.IPAdapter != nil {
+		if o.IPImage == nil {
+			return nil, fmt.Errorf("flux: an IP-Adapter needs an image prompt")
+		}
+		sc := o.IPScale
+		if sc == 0 {
+			sc = 1
+		}
+		if err := p.Transformer.SetIPAdapter(o.IPAdapter, sc); err != nil {
+			return nil, err
+		}
+		defer p.Transformer.SetIPAdapter(nil, 0)
+		if ipPos, err = ipTokens(o.IPAdapter, o.IPImage, p.Dev); err != nil {
+			return nil, err
+		}
+		if trueCFG {
+			if ipNeg, err = ipTokens(o.IPAdapter, image.NewGray(image.Rect(0, 0, o.Width, o.Height)), p.Dev); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -519,10 +535,27 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 		v, err := p.Transformer.Forward(models.FluxInputs{
 			Image: in, Text: embeds, Pooled: pooled,
 			Timestep: []float32{t / 1000}, Guidance: guidance,
-			ImgIDs: imgIDs, TxtIDs: txtIDs, ControlDouble: cd, ControlSingle: cs,
+			ImgIDs: imgIDs, TxtIDs: txtIDs, ControlDouble: cd, ControlSingle: cs, IPTokens: ipPos,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("flux step %d: %w", i, err)
+		}
+		if trueCFG {
+			neg, err := p.Transformer.Forward(models.FluxInputs{
+				Image: in, Text: negEmbeds, Pooled: negPooled,
+				Timestep: []float32{t / 1000}, Guidance: guidance,
+				ImgIDs: imgIDs, TxtIDs: txtIDs, IPTokens: ipNeg,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("flux step %d (negative): %w", i, err)
+			}
+			d, err := ops.Sub(v, neg)
+			if err != nil {
+				return nil, err
+			}
+			if v, err = axpy(neg, o.TrueCFG, d); err != nil {
+				return nil, err
+			}
 		}
 		dt, err := p.scalar(sigmas[i+1] - sigmas[i])
 		if err != nil {
@@ -600,6 +633,52 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 		return nil, err
 	}
 	return &FluxResult{Image: img, PromptEmbeds: embeds, Pooled: pooled, Sigmas: sigmas}, nil
+}
+
+// encodePrompt is FluxPipeline.encode_prompt: CLIP pooled (1, D) and T5
+// states (1, maxLen, D) on p.Dev.
+func (p *Flux) encodePrompt(prompt string, maxLen int) (pooled, embeds *tensor.Tensor, err error) {
+	cids := p.CLIPTok.Encode(prompt, p.CLIP.Cfg.MaxPosition)
+	c64 := make([]int64, len(cids))
+	for i, v := range cids {
+		c64[i] = int64(v)
+	}
+	ct, err := tensor.New(c64, []int{1, len(c64)}, p.encDev)
+	if err != nil {
+		return nil, nil, err
+	}
+	ch, err := p.CLIP.Forward(ct)
+	if err != nil {
+		return nil, nil, err
+	}
+	if pooled, err = models.PooledCLIP(ch, [][]int32{cids}); err != nil {
+		return nil, nil, err
+	}
+	if pooled, err = pooled.To(p.Dev); err != nil {
+		return nil, nil, err
+	}
+	tids, err := p.t5IDs(prompt, maxLen)
+	if err != nil {
+		return nil, nil, err
+	}
+	tt, err := tensor.New(tids, []int{1, len(tids)}, p.encDev)
+	if err != nil {
+		return nil, nil, err
+	}
+	if embeds, err = p.T5.Forward(tt); err != nil {
+		return nil, nil, err
+	}
+	embeds, err = embeds.To(p.Dev)
+	return pooled, embeds, err
+}
+
+// ipTokens is an IP-Adapter's tokens for img on dev.
+func ipTokens(a *models.IPAdapter, img image.Image, dev device.Device) (*tensor.Tensor, error) {
+	t, err := a.EncodeTokens(img)
+	if err != nil {
+		return nil, fmt.Errorf("ip-adapter image: %w", err)
+	}
+	return t.To(dev)
 }
 
 // fillCondition is FluxFillPipeline's extra transformer input: the masked
