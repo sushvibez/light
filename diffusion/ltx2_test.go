@@ -2,6 +2,8 @@ package diffusion
 
 import (
 	"encoding/json"
+	"image"
+	_ "image/png"
 	"math"
 	"os"
 	"slices"
@@ -40,6 +42,11 @@ type ltx2Ref struct {
 	AudioLatentsShape               []int     `json:"audio_latents_shape"`
 	VAEDecodeShape                  []int     `json:"vae_decode_shape"`
 	StatesShape                     []int     `json:"states_shape"`
+	ImageLatent                     []float32 `json:"image_latent"`
+	I2VLatents                      []float32 `json:"i2v_latents"`
+	I2VAudioLatents                 []float32 `json:"i2v_audio_latents"`
+	I2VVideo                        []float32 `json:"i2v_video"`
+	I2VWav                          []float32 `json:"i2v_wav"`
 }
 
 func ltx2Devices(t *testing.T) []device.Device {
@@ -191,6 +198,42 @@ func TestLTX2PipelineTinyMatchesDiffusers(t *testing.T) {
 				t.Fatalf("waveform %v, want %v", res.Audio.Shape(), ref.WavShape)
 			}
 			check(t, "waveform", res.Audio, ref.Wav, 1e-4)
+			// Image-to-video (LTX2ImageToVideoPipeline, image_crf=0).
+			fimg, err := os.Open("testdata/ltx2-tiny-image.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, _, err := image.Decode(fimg)
+			fimg.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			il, err := p.imageLatent(img, ref.Width, ref.Height, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ilt, _ := tensor.New(il, []int{len(il)}, device.CPU())
+			// diffusers' latent is (1, C, 1, h, w); Light's is packed (h·w, C).
+			want := make([]float32, len(il))
+			C := 8
+			for c := range C {
+				for i := range h * w {
+					want[i*C+c] = ref.ImageLatent[c*h*w+i]
+				}
+			}
+			check(t, "image latent", ilt, want, 1e-4)
+			lat, _ = tensor.New(ref.Noise, []int{1, 8, F, h, w}, dev)
+			alat, _ = tensor.New(ref.AudioNoise, []int{1, 4, ref.AudioFrames, 4}, dev)
+			ir, err := p.Generate(LTX2Options{PromptIDs: ref.IDs, NegativeIDs: ref.Neg, Width: ref.Width,
+				Height: ref.Height, Frames: ref.Frames, FPS: ref.FPS, Steps: ref.Steps, MaxSequenceLength: ref.L,
+				Latents: lat, AudioLatents: alat, DecodeAudio: true, Image: img})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, "i2v latents", ir.Latents, ref.I2VLatents, 1e-4)
+			check(t, "i2v audio latents", ir.AudioLatents, ref.I2VAudioLatents, 1e-4)
+			check(t, "i2v video", ir.Video, ref.I2VVideo, 1e-4)
+			check(t, "i2v waveform", ir.Audio, ref.I2VWav, 1e-4)
 		})
 	}
 }

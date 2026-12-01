@@ -291,7 +291,13 @@ type LTX2Options struct {
 	// OnStep sees the packed video (1, F·H·W, C) and audio (1, L, C·M)
 	// latents (host copies) after each step.
 	OnStep func(step int, video, audio *tensor.Tensor)
-	Image  image.Image // reserved: image-to-video is not wired yet
+	// Image runs image-to-video (LTX2ImageToVideoPipeline): resized to
+	// Width x Height (Pillow bilinear, as LTX-2's processor), its VAE latent is the first latent
+	// frame, kept clean (timestep 0) through the steps. ImageCRF > 0 first
+	// re-compresses it as one H.264 frame at that CRF through ffmpeg, as
+	// diffusers does with PyAV (image_crf; LTX-2 trains with 33).
+	Image    image.Image
+	ImageCRF int
 	// DecodeAudio also makes the waveform (audio VAE + vocoder);
 	// SkipVideoDecode leaves Video nil (latents only).
 	DecodeAudio, SkipVideoDecode bool
@@ -515,9 +521,6 @@ func packAudio(t *tensor.Tensor) ([]float32, error) {
 // Generate runs text-to-video (with audio latents, and the waveform when
 // DecodeAudio).
 func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
-	if o.Image != nil {
-		return nil, fmt.Errorf("ltx2: image-to-video is not wired yet")
-	}
 	if o.Width == 0 {
 		o.Width = 768
 	}
@@ -645,6 +648,16 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		}
 	}
 	S, Fa := F*h*w, Ca*M
+	// Image-to-video: the image's normalised latent replaces the first
+	// latent frame's tokens (diffusers' init * mask + noise * (1 − mask)).
+	var cond []float32
+	if o.Image != nil {
+		if cond, err = p.imageLatent(o.Image, o.Width, o.Height, o.ImageCRF); err != nil {
+			return nil, err
+		}
+		copy(x, cond)
+		pt.mark("encode image", nil)
+	}
 	sig := ltx2Shifted(p.Scheduler, base, ltx2Mu(p.Scheduler, S))
 	upload := func(v []float32, shape ...int) (*tensor.Tensor, error) { return tensor.New(v, shape, p.Dev) }
 	cat := func(a, b *tensor.Tensor) (*tensor.Tensor, error) { return ops.Concat([]*tensor.Tensor{a, b}, 0) }
@@ -678,6 +691,15 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			}
 			in := in
 			in.Video, in.Audio, in.Text, in.AText, in.Isolate = vt, at, text, atext, isolate
+			if cond != nil { // per latent frame: the conditioning frame at 0
+				ts := make([]float32, B*F)
+				for b := range B {
+					for f := 1; f < F; f++ {
+						ts[b*F+f] = t
+					}
+				}
+				in.Timesteps, in.AudioTimesteps = ts, []float32{t}
+			}
 			vo, ao, err := tr.Forward(in)
 			if err != nil {
 				return nil, nil, err
@@ -725,6 +747,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		for j := range ax {
 			ax[j] = ax[j] + float32(dt*ag[j])
 		}
+		copy(x, cond) // the scheduler steps frames 1.. only
 		endProfile()
 		pt.mark(fmt.Sprintf("step %d", i), nil)
 		if o.OnStep != nil {
@@ -873,4 +896,82 @@ func SaveLTX2(path string, res *LTX2Result, fps float64) ([]string, error) {
 		os.Remove(vpath)
 	}
 	return files, nil
+}
+
+// imageLatent is the image-to-video conditioning frame, packed (h·w·C
+// values): the image (optionally H.264 re-compressed at crf), resized to
+// w x h with Pillow's bilinear, in [-1, 1], through the VAE encoder's mean,
+// normalised.
+func (p *LTX2) imageLatent(img image.Image, w, h, crf int) ([]float32, error) {
+	var err error
+	if crf > 0 {
+		if img, err = ltx2RecompressH264(img, crf); err != nil {
+			return nil, err
+		}
+	}
+	rgb, iw, ih := models.ImageRGB(img)
+	if iw != w || ih != h {
+		rgb = models.ResizeRGBBilinear(rgb, iw, ih, w, h)
+	}
+	px := make([]float32, 3*h*w)
+	for c := range 3 {
+		for i := range h * w {
+			px[c*h*w+i] = float32(rgb[i*3+c])/255*2 - 1
+		}
+	}
+	x, err := tensor.New(px, []int{1, 3, 1, h, w}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	z, err := p.VAE.EncodeMean(x)
+	if err != nil {
+		return nil, err
+	}
+	if z, err = p.VAE.NormalizeLatents(z); err != nil {
+		return nil, err
+	}
+	return packVideo(z)
+}
+
+// ltx2RecompressH264 encodes img as one H.264 frame (libx264, preset
+// veryfast, yuv420p, the given CRF; cropped to even dimensions) and decodes
+// it back, through ffmpeg: apply_image_conditioning_crf (PyAV there; the
+// RGB / YUV conversions may differ by a level).
+func ltx2RecompressH264(img image.Image, crf int) (image.Image, error) {
+	if !video.HaveFFmpeg() {
+		return nil, fmt.Errorf("ltx2: the image's H.264 re-compression (CRF %d) needs ffmpeg on PATH (or pass CRF 0)", crf)
+	}
+	rgb, w, h := models.ImageRGB(img)
+	w2, h2 := w/2*2, h/2*2
+	raw := make([]byte, 0, 3*w2*h2)
+	for y := range h2 {
+		raw = append(raw, rgb[3*y*w:3*(y*w+w2)]...)
+	}
+	tmp, err := os.MkdirTemp("", "ltx2crf")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	mp4 := filepath.Join(tmp, "frame.mp4")
+	enc := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+		"-s", fmt.Sprintf("%dx%d", w2, h2), "-r", "1", "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
+		"-crf", fmt.Sprint(crf), "-pix_fmt", "yuv420p", mp4)
+	enc.Stdin = strings.NewReader(string(raw))
+	if out, err := enc.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("ltx2: ffmpeg encode: %v: %s", err, out)
+	}
+	dec := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-i", mp4, "-frames:v", "1", "-f", "rawvideo",
+		"-pix_fmt", "rgb24", "-")
+	out, err := dec.Output()
+	if err != nil {
+		return nil, fmt.Errorf("ltx2: ffmpeg decode: %w", err)
+	}
+	if len(out) != 3*w2*h2 {
+		return nil, fmt.Errorf("ltx2: ffmpeg decoded %d bytes, want %d", len(out), 3*w2*h2)
+	}
+	im := image.NewRGBA(image.Rect(0, 0, w2, h2))
+	for i := range w2 * h2 {
+		im.Pix[4*i], im.Pix[4*i+1], im.Pix[4*i+2], im.Pix[4*i+3] = out[3*i], out[3*i+1], out[3*i+2], 255
+	}
+	return im, nil
 }

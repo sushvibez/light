@@ -26,7 +26,8 @@ type ltx2Flags struct {
 	fs                                 *flag.FlagSet
 	dev, out, neg, tr, stream, tok     *string
 	width, height, frames, steps       *int
-	slots, maxSeq                      *int
+	slots, maxSeq, crf                 *int
+	img                                *string
 	fps, guidance, audioGuidance       *float64
 	modality, rescale                  *float64
 	seed                               *uint64
@@ -39,6 +40,8 @@ func newLTX2Flags() *ltx2Flags {
 	f.dev = fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	f.out = fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH: the soundtrack is muxed in; else an .avi), .avi or .gif; the soundtrack is also written as <name>.wav")
 	f.neg = fs.String("negative", "", "negative prompt (classifier-free guidance)")
+	f.img = fs.String("image", "", "first frame for image-to-video (resized to -width x -height)")
+	f.crf = fs.Int("image-crf", -1, "re-compress -image as one H.264 frame at this CRF first, as LTX-2 trained (ffmpeg; -1: 33 when ffmpeg is on PATH, else none; 0: none)")
 	f.width = fs.Int("width", 768, "width in pixels, a multiple of 32")
 	f.height = fs.Int("height", 512, "height in pixels, a multiple of 32")
 	f.frames = fs.Int("frames", 121, "frames, 1 + 8k (121: 5 s at 24 fps)")
@@ -163,6 +166,20 @@ func cmdVideoLTX2(args []string) error {
 			fmt.Fprintf(os.Stderr, "step %d/%d  %.1f s\n", i+1, nsteps, now.Sub(tStep).Seconds())
 		}
 		tStep = now
+	}
+	if *f.img != "" {
+		if o.Image, err = engine.LoadImage(*f.img); err != nil {
+			return err
+		}
+		o.ImageCRF = *f.crf
+		if o.ImageCRF < 0 {
+			o.ImageCRF = 0
+			if video.HaveFFmpeg() {
+				o.ImageCRF = 33
+			} else {
+				fmt.Fprintln(os.Stderr, "ffmpeg not found: the image is not H.264 re-compressed (-image-crf)")
+			}
+		}
 	}
 	res, err := p.Generate(o)
 	if err != nil {
