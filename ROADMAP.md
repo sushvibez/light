@@ -79,7 +79,11 @@ GPTQ / AWQ) is complete as of 2026-11-08 except for the items below.
   done 2026-12-01 (21.8). Next: EnCodec / SNAC codecs, since both emit codec
   tokens. Indic candidates: IndicF5 (AI4Bharat, voice cloning, flow
   matching), Kokoro Hindi voices (needs a Hindi G2P), Veena (Hindi/English,
-  Llama + SNAC), MMS-TTS (per-language VITS, CC-BY-NC). Check licences first.
+  Llama + SNAC), MMS-TTS (per-language VITS, CC-BY-NC),
+  `bodhan-ai/indic-speak` (Aug 2026, recommended on the Indic Parler card:
+  Llama-3.2-3B emitting audio tokens + a Vocos vocoder, 22 Indic languages +
+  English with code-mixing; Indic Open Model License, gated; reuses our
+  Llama path, needs the token contract and Vocos). Check licences first.
 - **Speech-to-speech in one model**: Qwen2.5-Omni / Qwen3-Omni (thinker +
   talker; check Hindi in/out), GLM-4-Voice, Step-Audio (zh/en). Moshi done
   (English).
