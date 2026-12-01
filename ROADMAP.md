@@ -207,8 +207,14 @@ Light already has. Sizes are BF16 safetensors.
     3. TripoSplat: done 2026-11-30 (Idol's networks on VAST-AI/TripoSplat's
        files; real weights = upstream on the L4, 26 s per object;
        `light triposplat`). Left: a CPU / WebGPU timing on real weights.
-       Next: AniGen (rigged 3D assets; its BVH part is non-commercial) and
-       Pixal3D (SIGGRAPH 2026).
+       AniGen (MIT; cuBVH, the non-commercial part, is training-only):
+       stage 1 (dual SS flow + sampler + two-branch SS decoder) tiny-verified
+       2026-12-01; left: DSINE normal estimator (SS conditioning), the
+       elastic SLat flow (sparse, shape / skin / skeleton branches), the SLat
+       mesh + skin + skeleton decoders, rig post-processing / GLB, a real
+       run (23 GB of .pt). Pixal3D (MIT card; main branch on TRELLIS.2: 1.3B
+       DiTs + O-Voxel decoders needing FlexGEMM / CuMesh-style sparse ops,
+       paper branch on Direct3D-S2): after TRELLIS.2 itself.
     4. Kokoro-82M TTS: done 2026-12-01 (real weights = kokoro 0.9.4, misaki
        G2P port, `light tts`). Left: a CUDA run, WebGPU speed (RTF 2.3
        here vs CPU 0.3-0.6), British English (gb dictionaries), streaming.
