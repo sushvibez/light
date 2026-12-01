@@ -78,12 +78,32 @@ func anigenCheckpoint(dir, kind, name, ckpt string, args any) (map[string]*tenso
 	if err != nil {
 		return nil, err
 	}
-	var cfg map[string]struct {
+	type entry struct {
 		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
 	}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	// The release nests the entries under "models" (next to "dataset" and
+	// "trainer"); the tiny fixtures keep them at the top level.
+	var wrapped struct {
+		Models map[string]entry `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err != nil {
 		return nil, fmt.Errorf("%s/config.json: %w", dir, err)
+	}
+	cfg := wrapped.Models
+	if cfg == nil {
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &top); err != nil {
+			return nil, fmt.Errorf("%s/config.json: %w", dir, err)
+		}
+		cfg = map[string]entry{}
+		if r, ok := top[kind]; ok {
+			var e entry
+			if err := json.Unmarshal(r, &e); err != nil {
+				return nil, fmt.Errorf("%s/config.json: %w", dir, err)
+			}
+			cfg[kind] = e
+		}
 	}
 	e, ok := cfg[kind]
 	if !ok || e.Name != name {
