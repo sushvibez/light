@@ -55,6 +55,9 @@ func (o CausalLMOptions) enabled() bool { return o.Layers > 0 || o.Stream }
 // is never read) and mistral3 / ministral3 checkpoints (other families: an
 // error unless o is the zero value).
 func LoadCausalLMFromHFOpts(repo string, dev device.Device, weightDT dtype.DType, o CausalLMOptions) (*Llama, error) {
+	if IsGGUF(repo) { // a quantized encoder file (WriteEncoderGGUF, or a llama.cpp GGUF)
+		return loadLlamaGGUFOpts(repo, dev, o, true)
+	}
 	if !o.enabled() {
 		return LoadCausalLMFromHF(repo, dev, weightDT)
 	}
@@ -382,6 +385,9 @@ func (m *Llama) FullLayers() int { return m.fullLayers() }
 // HFNumLayers reads the decoder layer count of a Llama-family checkpoint's
 // config.json (a VLM's text_config) without loading weights.
 func HFNumLayers(repo string) (int, error) {
+	if IsGGUF(repo) {
+		return ggufBlockCount(repo)
+	}
 	cfg, err := fetchLlamaConfig(repo)
 	if err != nil {
 		return 0, err

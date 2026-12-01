@@ -5,10 +5,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"light/convert"
+	"light/dtype"
+	"light/hub"
+	"light/models"
 )
 
 // cmdConvert casts a pipeline's transformer and / or text encoder to
@@ -25,6 +29,7 @@ func cmdConvert(args []string) error {
 	scale := fs.String("scale", "auto", "per-tensor scales (the largest weight maps to FP8's 448): on, off (a plain cast) or auto (plain for FLUX.1 / FLUX.2 transformers, as their community FP8 files are; scaled otherwise)")
 	rev := fs.String("revision", "main", "Hub branch, tag or commit")
 	force := fs.Bool("force", false, "replace the weights of an earlier conversion in the output folder")
+	ggufQ := fs.String("gguf", "", "text-encoder only: write a quantized GGUF encoder instead of FP8: q8_0, q5_0, q4_0 (or f32); -o names the file (default <library>/converted/<org>--<name>-text-encoder-<q>.gguf); `light image -text-encoder <file>` loads it")
 	list := fs.Bool("list", false, "list the converted weights in the converted folders ($LIGHT_CONVERTED_DIRS, else the library's converted/ and checkpoints/ and ~/ck) and stop")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light convert [flags] <org/repo or folder>\n       light convert -list\n\nCasts a diffusers pipeline's transformer and / or text encoder to weight-only\nFP8 (float8_e4m3fn linear weights, the rest as stored): half the 16-bit size.\nOnly the component's files are downloaded. `light image -fp8 <repo> ...` uses\nthe result.\n\nflags:")
@@ -54,6 +59,12 @@ func cmdConvert(args []string) error {
 	}
 	if *out != "" && len(comps) > 1 {
 		return errors.New("-o names one folder: convert one -component at a time")
+	}
+	if *ggufQ != "" {
+		if len(comps) != 1 || comps[0] != convert.TextEncoder {
+			return errors.New("-gguf converts the text encoder: pass -component text-encoder")
+		}
+		return convertEncoderGGUF(src, *rev, *ggufQ, *out)
 	}
 	for _, c := range comps {
 		o := convert.Options{Source: src, Revision: *rev, Component: c, Out: *out, Scale: *scale, Force: *force}
@@ -115,5 +126,60 @@ func listConverted() error {
 		}
 		fmt.Printf("%-13s %8s  fp8 %-6s  %s\n              from %s\n", strings.ReplaceAll(f.Component, "_", " "), gb(f.Bytes), kind, f.Path, src)
 	}
+	return nil
+}
+
+// convertEncoderGGUF writes a pipeline's text encoder as a quantized GGUF
+// (models.WriteEncoderGGUF).
+func convertEncoderGGUF(src, rev, q, out string) error {
+	dt, ok := map[string]dtype.DType{"q8_0": dtype.Q8_0, "q5_0": dtype.Q5_0, "q4_0": dtype.Q4_0, "f32": dtype.F32}[strings.ToLower(q)]
+	if !ok {
+		return fmt.Errorf("-gguf %q: q8_0, q5_0, q4_0 or f32", q)
+	}
+	if out == "" {
+		out = strings.TrimSuffix(convert.DefaultOut(src, convert.TextEncoder), "-fp8") + "-" + strings.ToLower(q) + ".gguf"
+	}
+	dir := src
+	if st, err := os.Stat(src); err != nil || !st.IsDir() {
+		files, err := hub.ListFiles(src, rev)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if !strings.HasPrefix(f.Name, "text_encoder/") || strings.HasSuffix(f.Name, ".bin") {
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "downloading %s\n", f.Name)
+			p, err := hub.Download(src, rev, f.Name)
+			if err != nil {
+				return err
+			}
+			dir = filepath.Dir(p)
+		}
+	} else {
+		dir = filepath.Join(src, "text_encoder")
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	t0 := time.Now()
+	err = models.WriteEncoderGGUF(dir, f, dt, func(done, total int) {
+		fmt.Fprintf(os.Stderr, "\rquantizing %d / %d tensors", done, total)
+	})
+	fmt.Fprintln(os.Stderr)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(out)
+		return err
+	}
+	st, _ := os.Stat(out)
+	fmt.Printf("text encoder of %s -> %s (%s, %s) in %s\n", src, out, strings.ToUpper(q), gb(st.Size()), time.Since(t0).Round(100*time.Millisecond))
+	fmt.Printf("use: light image -text-encoder %s %s \"<prompt>\"\n", out, src)
 	return nil
 }
