@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"flag"
@@ -39,7 +39,7 @@ func cmdTrellis(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light trellis [flags] <image>\n\nOne image of an object to a 3D Gaussian splat (.ply, the 3DGS layout TRELLIS's save_ply writes, y up) and, with -mesh, a vertex-coloured triangle mesh. An image with a transparent background is cropped by its alpha; any other has its background removed by BiRefNet first (-matte; TRELLIS uses rembg's u2net there, so the cut-out can differ).\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {

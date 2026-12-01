@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -50,7 +50,7 @@ func copyTree(t *testing.T, src, dst string) {
 // run writes a PNG of the expected size.
 func TestImageCommandTiny(t *testing.T) {
 	dir := t.TempDir()
-	md, dd := "../../models/testdata/", "../../diffusion/testdata/"
+	md, dd := "../models/testdata/", "../diffusion/testdata/"
 	// FLUX.1 Fill / ControlNet pipelines: the tiny parts over tiny-flux-pipe.
 	fill := filepath.Join(dir, "fill")
 	copyTree(t, dd+"flux-fill-tiny-pipe", fill)
@@ -100,7 +100,7 @@ func TestImageCommandTiny(t *testing.T) {
 // transformer replaces the repo's and the run writes a PNG of the size asked.
 func TestImageCommandTinyFP8Transformer(t *testing.T) {
 	dir := t.TempDir()
-	dd := "../../diffusion/testdata/"
+	dd := "../diffusion/testdata/"
 	f3tok, err := hub.Download("Qwen/Qwen3-VL-4B-Instruct", "main", "tokenizer.json")
 	if err != nil {
 		t.Skip(err)
@@ -175,7 +175,7 @@ func TestImageCommandTinyFP8Transformer(t *testing.T) {
 // same settings.
 func TestImageCommandTinyInteractive(t *testing.T) {
 	dir := t.TempDir()
-	pipe := "../../diffusion/testdata/flux-tiny-pipe"
+	pipe := "../diffusion/testdata/flux-tiny-pipe"
 	out := filepath.Join(dir, "image.png")
 	taken := filepath.Join(dir, "image_001.png")
 	if err := os.WriteFile(taken, []byte("keep"), 0o644); err != nil {

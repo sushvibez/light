@@ -1,6 +1,6 @@
 //go:build !nowebgpu
 
-package main
+package cli
 
 import "light/internal/wgpudev"
 

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -26,7 +26,7 @@ func cmdJeveration(args []string) error {
 	f32 := fs.Bool("f32", false, "F32 weight storage instead of 16-bit (BF16 backbone, F16 decoder / CLIP)")
 	convert := fs.Bool("convert", false, "only write the converted snapshot (aligned 16-bit safetensors, ~4.8 GB under ~/.cache/light/jeveration or $LIGHT_JEVERATION_CACHE; otherwise written on first use) and print its folder")
 	noConvert := fs.Bool("no-convert", false, "read the released checkpoints instead of the converted snapshot")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if *convert {

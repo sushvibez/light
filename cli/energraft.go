@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -28,7 +28,7 @@ func cmdEnergraft(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light energraft [flags] <prompt>\n\nA base (not chat) energy-based LM: it continues the prompt text.\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {

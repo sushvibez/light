@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"flag"
@@ -64,7 +64,7 @@ func cmdClassify(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light classify -labels cat,dog,car [flags] <model> <image>\n\nZero-shot image classification with a CLIP (e.g. openai/clip-vit-base-patch32) or SigLIP\n(google/siglip-base-patch16-224) model: a Hub repo or a folder. Prints each label's\nprobability (CLIP: softmax over the labels; SigLIP: an independent sigmoid) and logit.\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 2 || *labels == "" {
@@ -117,7 +117,7 @@ func cmdDepth(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light depth [flags] <image>\n\nRelative depth (brighter is nearer) with Depth-Anything V2 (transformers layout) into a grayscale PNG\nat the image's size.\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -222,7 +222,7 @@ func cmdSegment(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light segment -point x,y [-neg x,y] [-box x1,y1,x2,y2] [flags] <image>\n\nPromptable segmentation with SAM (transformers SamModel, e.g. facebook/sam-vit-base): writes the\nmask as a black-and-white PNG and an overlay on the image.\n\nflags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || (len(pos)+len(neg) == 0 && *box == "") {

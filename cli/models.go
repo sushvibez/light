@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -91,7 +91,7 @@ func gb(n int64) string {
 func cmdList(args []string) error {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the catalog as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	entries, err := catalog()
@@ -125,7 +125,7 @@ func repoDir(repo string) (string, error) {
 
 func cmdInfo(args []string) error {
 	fs := flag.NewFlagSet("info", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -223,7 +223,7 @@ func ggufInfo(p string) error {
 func cmdRm(args []string) error {
 	fs := flag.NewFlagSet("rm", flag.ContinueOnError)
 	yes := fs.Bool("y", false, "do not ask for confirmation")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
@@ -340,7 +340,7 @@ func planPull(repo string, files []hub.RepoFile) pullPlan {
 func cmdPull(args []string) error {
 	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
 	rev := fs.String("revision", "main", "branch, tag or commit")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 || strings.Count(fs.Arg(0), "/") != 1 {
