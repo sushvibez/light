@@ -170,7 +170,7 @@ func TestImageCommandTinyFP8Transformer(t *testing.T) {
 // light image without a prompt: an interactive session on the tiny FLUX.1
 // pipeline driven by a scripted stdin. The pipeline loads once; outputs are
 // numbered past an existing file (never overwriting it) or named by /o;
-// seeds count up from -seed unless /seed sets them, and /size and /guidance
+// -seed stays fixed until /seed sets another, and /size and /guidance
 // apply to the next images: each image matches the one-shot run with the
 // same settings.
 func TestImageCommandTinyInteractive(t *testing.T) {
@@ -198,7 +198,7 @@ func TestImageCommandTinyInteractive(t *testing.T) {
 	defer func(r io.Reader) { imageStdin = r }(imageStdin)
 	imageStdin = strings.NewReader(script)
 	loads := imageLoads
-	if err := cmdImage([]string{"-device", "cpu", "-steps", "2", "-width", "32", "-height", "32", "-guidance", "2", "-o", out, pipe}); err != nil {
+	if err := cmdImage([]string{"-device", "cpu", "-steps", "2", "-seed", "0", "-width", "32", "-height", "32", "-guidance", "2", "-o", out, pipe}); err != nil {
 		t.Fatal(err)
 	}
 	if n := imageLoads - loads; n != 1 {
@@ -216,7 +216,7 @@ func TestImageCommandTinyInteractive(t *testing.T) {
 	}{
 		{filepath.Join(dir, "image_002.png"), "0", "32", "32", "2"},
 		{filepath.Join(dir, "image_003.png"), "7", "48", "32", "3.5"},
-		{custom, "8", "48", "32", "3.5"},
+		{custom, "7", "48", "32", "3.5"},
 	} {
 		ref := filepath.Join(dir, "ref.png")
 		if err := cmdImage([]string{"-device", "cpu", "-steps", "2", "-seed", c.seed, "-width", c.w, "-height", c.h,
@@ -267,7 +267,10 @@ func TestImageSessionErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := msg.String()
-	for _, want := range []string{"seed 5", "error: cudart: cudaMalloc: out of memory", "FP8 -transformer", "error: boom", "seed 7", "x_001.png"} {
+	if n := strings.Count(out, "seed 5\n"); n != 3 {
+		t.Errorf("%d images with the fixed seed 5, want 3:\n%s", n, out)
+	}
+	for _, want := range []string{"error: cudart: cudaMalloc: out of memory", "FP8 -transformer", "error: boom", "x_001.png"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("session output lacks %q:\n%s", want, out)
 		}
