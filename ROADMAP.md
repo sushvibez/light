@@ -224,7 +224,7 @@ Light already has. Sizes are BF16 safetensors.
        with a muxed soundtrack). Real run blocked: the licence excludes
        EU / UK / KR / US and Colab VMs are in us-central1 / europe-west4.
        FP8 blocks + streamed blocks + host-precomputed AdaLN rows done
-       2026-12-01 (tiny-verified). Left: a real run on a host outside
+       2026-12-01 (tiny-verified); FP8 converter (make_minimax_h3_fp8_real.py) 2026-12-01. Left: a real run on a host outside
        those (memory / speed numbers), ref2va + the audio encoder.
     8. Indic Parler-TTS (AI4Bharat, Apache-2.0, ~20 Indian languages) behind
        `light tts -repo`, then a voice-chat loop: streamed STT (Whisper /

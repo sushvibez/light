@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"strings"
 
 	"light/device"
 	"light/dtype"
@@ -84,7 +85,8 @@ func (b h3Builders) rms(name string, n int, eps float64) *nn.RMSNorm {
 }
 
 // splitFF splits ff.net.0.proj (2·ffn, D) into its hidden and gate halves
-// (once: a streamed block finds the halves already there).
+// (once: a streamed block finds the halves already there), each with the
+// fused weight's FP8 scale when it has one.
 func (b h3Builders) splitFF(p string) {
 	if *b.err != nil {
 		return
@@ -108,8 +110,17 @@ func (b h3Builders) splitFF(p string) {
 			return
 		}
 		b.hf[p+n] = h
+		// A weight-only FP8 checkpoint's per-tensor scale holds for both
+		// halves.
+		for _, sk := range []string{".weight_scale", ".scale_weight"} {
+			if sc, ok := b.hf[p+".net.0.proj"+sk]; ok {
+				b.hf[p+strings.TrimSuffix(n, ".weight")+sk] = sc
+			}
+		}
 	}
 	delete(b.hf, p+".net.0.proj.weight")
+	delete(b.hf, p+".net.0.proj.weight_scale")
+	delete(b.hf, p+".net.0.proj.scale_weight")
 }
 
 // block builds block p, with its AdaLN projection when adaln.
