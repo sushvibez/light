@@ -198,6 +198,36 @@ func TestPickResidency(t *testing.T) {
 	}
 }
 
+// pickResidency on a 16 GB card (about 15.3 GB free) for Z-Image-Turbo
+// and FLUX 3 Image Klein (sizes from the Hub configs: Qwen3-4B / Qwen3-VL-4B
+// encoders trimmed to 35 / 32 of 36 layers, 0.094 GB per FP8 layer, 0.188
+// per BF16 layer, 0.724 GB BF16 embedding): FP8 transformer + FP8 encoder
+// stay resident; a BF16 transformer (or a BF16 encoder) streams.
+func TestPickResidencyZImageFlux3(t *testing.T) {
+	const gb = 1 << 30
+	b := func(g float64) int64 { return int64(g * gb) }
+	enc := func(layers int, layer float64) diffusion.PipelineSizes {
+		return diffusion.PipelineSizes{Encoder: b(float64(layers)*layer + 0.724), EncoderEmbed: b(0.724), EncoderLayer: b(layer), EncoderLayers: layers}
+	}
+	with := func(s diffusion.PipelineSizes, tr float64) diffusion.PipelineSizes { s.Transformer = b(tr); return s }
+	for _, c := range []struct {
+		name string
+		s    diffusion.PipelineSizes
+		want diffusion.Residency
+	}{
+		{"z-image fp8 + fp8", with(enc(35, 0.094), 5.8), diffusion.Resident},
+		{"z-image fp8 + bf16 encoder", with(enc(35, 0.188), 5.8), diffusion.StreamedEncoder},
+		{"z-image bf16 + fp8", with(enc(35, 0.094), 11.46), diffusion.StreamedEncoder},
+		{"flux3 fp8 + fp8", with(enc(32, 0.094), 5.2), diffusion.Resident},
+		{"flux3 bf16 + fp8", with(enc(32, 0.094), 10.33), diffusion.StreamedEncoder},
+		{"flux3 bf16 + bf16", with(enc(32, 0.188), 10.33), diffusion.StreamedEncoder},
+	} {
+		if r, _ := pickResidency(b(15.3), c.s); r != c.want {
+			t.Errorf("%s: %v, want %v", c.name, r, c.want)
+		}
+	}
+}
+
 // captureStderr runs f with os.Stderr going to a buffer.
 func captureStderr(t *testing.T, f func() error) (string, error) {
 	t.Helper()
@@ -280,5 +310,98 @@ func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// light image's session on the tiny Z-Image and FLUX 3 pipelines with a
+// device memory limit injected between "the transformer + two encoder
+// layers" and "both models": it picks the transformer resident with the
+// text encoder streamed (notice and banner), its images equal the one-shot
+// runs (loading in turn), and the second image (same prompt, next seed)
+// reuses the prompt embeddings.
+func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
+	zt, zerr := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
+	ft, ferr := hub.Download("Qwen/Qwen3-VL-4B-Instruct", "main", "tokenizer.json")
+	for _, c := range []struct {
+		name, src string
+		tokErr    error
+		tok, dst  string // tokenizer.json and its place in the pipeline
+		args      []string
+		footprint func(string) (diffusion.PipelineSizes, error)
+		layers    int
+	}{
+		{"zimage", "../../diffusion/testdata/zimage-tiny-pipe", zerr, zt, "tokenizer", []string{"-width", "64", "-height", "64", "-guidance", "2"},
+			func(p string) (diffusion.PipelineSizes, error) {
+				return diffusion.ZImageFootprint(p, diffusion.ZImageLoadOptions{Storage16: true, KeepFP8: true})
+			}, 2},
+		{"flux3", "../../diffusion/testdata/flux3-tiny-pipe", ferr, ft, "text_encoder", []string{"-width", "48", "-height", "64", "-text-layers", "0,1,2"},
+			func(p string) (diffusion.PipelineSizes, error) {
+				return diffusion.Flux3Footprint(p, diffusion.Flux3LoadOptions{Storage16: true, KeepFP8: true, Layers: []int{0, 1, 2}})
+			}, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.tokErr != nil {
+				t.Skip(c.tokErr)
+			}
+			dir := t.TempDir()
+			pipe := filepath.Join(dir, "pipe")
+			copyTree(t, c.src, pipe)
+			raw, err := os.ReadFile(c.tok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(pipe, c.dst), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(pipe, c.dst, "tokenizer.json"), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sz, err := c.footprint(pipe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sz.EncoderLayers != c.layers || sz.EncoderLayer == 0 || sz.Transformer == 0 {
+				t.Fatalf("footprint %+v", sz)
+			}
+			defer func(f func(device.Device) (int64, bool)) { deviceFreeBytes = f }(deviceFreeBytes)
+			deviceFreeBytes = func(device.Device) (int64, bool) { return sz.Transformer + sz.StreamedEncoder() + planMargin, true }
+
+			args := append([]string{"-device", "cpu", "-steps", "2"}, c.args...)
+			defer func(r io.Reader) { imageStdin = r }(imageStdin)
+			imageStdin = strings.NewReader("a red cube on a blue table\na red cube on a blue table\n/q\n")
+			out := filepath.Join(dir, "s.png")
+			log, err := captureStderr(t, func() error { return cmdImage(append(args, "-o", out, pipe)) })
+			if err != nil {
+				t.Fatalf("%v\n%s", err, log)
+			}
+			for _, want := range []string{fmt.Sprintf("keeping the transformer loaded and streaming the encoder's %d layers", c.layers),
+				"keeping the transformer loaded; the text encoder runs layer by layer"} {
+				if !strings.Contains(log, want) {
+					t.Errorf("no %q in:\n%s", want, log)
+				}
+			}
+			if n := strings.Count(log, "reusing prompt embeddings"); n != 1 {
+				t.Errorf("%d reuse notices, want 1:\n%s", n, log)
+			}
+			for i, seed := range []string{"0", "1"} {
+				ref := filepath.Join(dir, "ref.png")
+				if _, err := captureStderr(t, func() error {
+					return cmdImage(append(args, "-seed", seed, "-o", ref, pipe, "a red cube on a blue table"))
+				}); err != nil {
+					t.Fatal(err)
+				}
+				got, want := readPNG(t, filepath.Join(dir, fmt.Sprintf("s_%03d.png", i+1))), readPNG(t, ref)
+				if got.Bounds() != want.Bounds() {
+					t.Fatalf("image %d: %v vs %v", i+1, got.Bounds(), want.Bounds())
+				}
+				for y := got.Bounds().Min.Y; y < got.Bounds().Max.Y; y++ {
+					for x := got.Bounds().Min.X; x < got.Bounds().Max.X; x++ {
+						if got.At(x, y) != want.At(x, y) {
+							t.Fatalf("session image %d differs from the one-shot run with seed %s at (%d, %d)", i+1, seed, x, y)
+						}
+					}
+				}
+			}
+		})
 	}
 }

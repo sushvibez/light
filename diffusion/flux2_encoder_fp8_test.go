@@ -19,7 +19,7 @@ import (
 
 // makeFP8Encoder writes src (a text_encoder folder) to a new folder as
 // scripts/verify/make_flux2_encoder_fp8_real.py does: every 2-D linear
-// weight (not the embedding) as float8_e4m3fn codes of w / s with a
+// weight (not the embedding or a vision tower's) as float8_e4m3fn codes of w / s with a
 // per-tensor F32 <name>.weight_scale s = amax / 448, the rest as stored,
 // the JSON files copied.
 func makeFP8Encoder(t *testing.T, src string) string {
@@ -31,7 +31,7 @@ func makeFP8Encoder(t *testing.T, src string) string {
 	}
 	out := map[string]*tensor.Tensor{}
 	for k, w := range hf {
-		if w.Rank() != 2 || !strings.HasSuffix(k, ".weight") || strings.Contains(k, "embed_tokens") {
+		if w.Rank() != 2 || !strings.HasSuffix(k, ".weight") || strings.Contains(k, "embed_tokens") || strings.Contains(k, "visual.") {
 			if out[k], err = w.Contiguous(); err != nil {
 				t.Fatal(err)
 			}

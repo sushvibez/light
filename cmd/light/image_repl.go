@@ -42,7 +42,7 @@ var (
 
 // oomHint is printed with an out-of-memory error in the interactive mode.
 const oomHint = "out of memory with the text encoder and transformer both loaded: try an FP8 -transformer folder (half the transformer's memory) and an FP8 -text-encoder folder (half the encoder's), " +
-	"-stream-encoder (FLUX.2: the transformer loaded, the encoder run layer by layer), -encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
+	"-stream-encoder (FLUX.2 / FLUX 3 / Z-Image: the transformer loaded, the encoder run layer by layer), -encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
 	"or -keep-loaded=false (load them in turn for each prompt, as a one-shot run does)"
 
 func isOOM(err error) bool {

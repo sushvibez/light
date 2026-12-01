@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"light/device"
 	"light/dtype"
@@ -36,6 +37,11 @@ type Flux3 struct {
 	inC      int
 	dir      string
 	opts     Flux3LoadOptions
+	encDepth int // decoder layers the loaded text encoder has
+	// promptMemo is the last prompt's stacked text states: Generate reuses
+	// them for the same prompt, length and layers, with no encoder load or
+	// run; Notes and Encodes come with it.
+	promptMemo
 	residency
 }
 
@@ -62,6 +68,26 @@ type Flux3LoadOptions struct {
 	// Components overrides a component folder ("transformer", "vae",
 	// "text_encoder"); the repo's weights for it are not downloaded.
 	Components map[string]string
+	// Layers are the Qwen3-VL hidden states the images will use (default
+	// Flux3Options.Layers': 4, 8, ..., 32). The encoder loads only the
+	// decoder layers up to the deepest (32 of Klein's 36) and no LM head or
+	// vision tower; a Generate asking for a deeper layer reloads it.
+	Layers []int
+	// StreamEncoder starts in the StreamedEncoder residency: the
+	// transformer resident, the text encoder run layer by layer from host
+	// memory (or the mapped files).
+	StreamEncoder bool
+}
+
+// flux3DefaultLayers are the Qwen3-VL hidden states FLUX 3 stacks.
+var flux3DefaultLayers = []int{4, 8, 12, 16, 20, 24, 28, 32}
+
+// defaultLayers are the text encoder hidden states Generate stacks by default.
+func (p *Flux3) defaultLayers() []int {
+	if len(p.opts.Layers) > 0 {
+		return p.opts.Layers
+	}
+	return flux3DefaultLayers
 }
 
 // sub is the folder of component s (Components or the repo's).
@@ -127,8 +153,11 @@ func LoadFlux3(repo string, dev device.Device, o Flux3LoadOptions) (*Flux3, erro
 	}
 	p.vaeScale = 1 << (len(vc.BlockOut) - 1)
 	p.res = residencyOf(o.Sequential, o.HostCache)
+	if o.StreamEncoder {
+		p.res = StreamedEncoder
+	}
 	if !p.inTurn() {
-		if err := p.loadEncoder(); err != nil {
+		if err := p.loadEncoder(0); err != nil {
 			return nil, err
 		}
 		if err := p.loadTransformer(); err != nil {
@@ -148,13 +177,22 @@ func (p *Flux3) load16(f func() error) error {
 	return f()
 }
 
-func (p *Flux3) loadEncoder() error {
-	return p.load16(func() (err error) {
-		if p.TextEncoder, err = models.LoadCausalLMFromHF(p.sub("text_encoder"), p.encDev, dtype.F32); err != nil {
-			return fmt.Errorf("flux3 text_encoder: %w", err)
-		}
-		return nil
-	})
+// loadEncoder loads the text encoder's first depth decoder layers (0: up
+// to the deepest default layer; clamped to the checkpoint's), streamed in
+// the StreamedEncoder residency.
+func (p *Flux3) loadEncoder(depth int) error {
+	if depth == 0 {
+		depth = slices.Max(p.defaultLayers())
+	}
+	o := encoderOptions(depth, p.res, p.encDev)
+	if err := p.load16(func() (err error) {
+		p.TextEncoder, err = models.LoadCausalLMFromHFOpts(p.sub("text_encoder"), p.encDev, dtype.F32, o)
+		return
+	}); err != nil {
+		return fmt.Errorf("flux3 text_encoder: %w", err)
+	}
+	p.encDepth = depth
+	return nil
 }
 
 func (p *Flux3) loadTransformer() error {
@@ -233,6 +271,7 @@ func (p *Flux3) encode(prompt string, maxLen int, layers []int) (*tensor.Tensor,
 	if err != nil {
 		return nil, nil, err
 	}
+	p.encodes++
 	hs, err := p.TextEncoder.HiddenStatesPadPos(x, layers, len(raw), 1)
 	if err != nil {
 		return nil, nil, err
@@ -275,7 +314,7 @@ func (p *Flux3) Generate(o Flux3Options) (*Flux3Result, error) {
 		o.MaxSeqLen = 8192
 	}
 	if o.Layers == nil {
-		o.Layers = []int{4, 8, 12, 16, 20, 24, 28, 32}
+		o.Layers = p.defaultLayers()
 	}
 	refs, refIDs, rw, rh, box, err := p.encodeReferences(o.Images)
 	if err != nil {
@@ -300,18 +339,10 @@ func (p *Flux3) Generate(o Flux3Options) (*Flux3Result, error) {
 	if o.Width%unit != 0 || o.Height%unit != 0 {
 		return nil, fmt.Errorf("flux3: width and height must be multiples of %d", unit)
 	}
-	if p.TextEncoder == nil {
-		if err := p.loadEncoder(); err != nil {
-			return nil, err
-		}
-	}
-	embeds, ids, err := p.encode(o.Prompt, o.MaxSeqLen, o.Layers)
+	pt := newPhaseTimer()
+	embeds, ids, err := p.conditioning(o, pt)
 	if err != nil {
 		return nil, err
-	}
-	if p.inTurn() {
-		p.TextEncoder = nil
-		releaseMemory()
 	}
 	if p.Transformer == nil {
 		if err := p.loadTransformer(); err != nil {
@@ -612,11 +643,73 @@ func (p *Flux3) encodeReferences(imgs []image.Image) (*tensor.Tensor, []float32,
 	return all, ids, refs[0].w, refs[0].h, box, nil
 }
 
+// conditioning returns the prompt's stacked text states: the last prompt's
+// when the prompt, length and layers are unchanged (no encoder load or
+// run), else encoded, loading the text encoder (deep enough for the
+// layers) if needed and freeing it after when the models load in turn.
+func (p *Flux3) conditioning(o Flux3Options, pt *phaseTimer) (embeds *tensor.Tensor, ids []int64, err error) {
+	key := fmt.Sprintf("%q %d %v", o.Prompt, o.MaxSeqLen, o.Layers)
+	if c, ok := p.reuse(key, false); ok {
+		return c.embeds, c.ids, nil
+	}
+	depth := slices.Max(o.Layers)
+	if p.TextEncoder != nil && depth > p.encDepth {
+		p.TextEncoder = nil // loaded too shallow for these layers
+		releaseMemory()
+	}
+	if p.TextEncoder == nil {
+		if err := p.loadEncoder(max(depth, slices.Max(p.defaultLayers()))); err != nil {
+			return nil, nil, err
+		}
+		pt.mark("load encoder", nil)
+	}
+	if embeds, ids, err = p.encode(o.Prompt, o.MaxSeqLen, o.Layers); err != nil {
+		return nil, nil, err
+	}
+	pt.mark(encodePhase(p.TextEncoder), embeds)
+	p.prompt = promptCache{key: key, embeds: embeds, ids: ids}
+	p.afterEncode(p.TextEncoder, func() { p.TextEncoder = nil }, pt)
+	return embeds, ids, nil
+}
+
 // SetResidency switches how the text encoder and transformer are held
-// (Residency); leaving Resident frees them. On an error (ErrHostMemory)
-// the residency is unchanged.
+// (Residency); leaving Resident frees them, StreamedEncoder frees only the
+// text encoder (it reloads streamed). On an error (ErrHostMemory) the
+// residency is unchanged.
 func (p *Flux3) SetResidency(r Residency) error {
+	if r == StreamedEncoder {
+		p.setStreamed(func() { p.TextEncoder = nil }, p.drop)
+		return nil
+	}
+	if p.res == StreamedEncoder {
+		p.TextEncoder = nil // a streamed encoder; the next one loads as r says
+	}
 	return p.set(r, p.Dev, p.drop, p.sub("text_encoder"), p.sub("transformer"))
+}
+
+// HostCache reports the host memory holding weights between images: the
+// host cache of both models (HostCached), or a streamed encoder's host copy
+// of its layers (StreamedEncoder); 0 without one.
+func (p *Flux3) HostCache() (bytes int64, pinned bool) {
+	if p.res == StreamedEncoder {
+		return streamedHostCache(p.TextEncoder, p.encDev)
+	}
+	return p.residency.HostCache()
+}
+
+// StreamHostErr is why a streamed encoder reads its layers from the mapped
+// files instead of a host copy (nil otherwise).
+func (p *Flux3) StreamHostErr() error { return streamedHostErr(p.res, p.TextEncoder) }
+
+// Flux3Footprint estimates the device memory of LoadFlux3(repo, o)
+// without loading any weight (configs and safetensors headers).
+func Flux3Footprint(repo string, o Flux3LoadOptions) (PipelineSizes, error) {
+	dir, err := snapshotExcept(repo, o.Components)
+	if err != nil {
+		return PipelineSizes{}, err
+	}
+	p := &Flux3{dir: dir, opts: o}
+	return pipelineSizes(p.sub("text_encoder"), slices.Max(p.defaultLayers()), p.sub("transformer"), o.Storage16, o.KeepFP8)
 }
 
 func (p *Flux3) drop() { p.TextEncoder, p.Transformer = nil, nil }
