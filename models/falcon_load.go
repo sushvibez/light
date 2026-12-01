@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 
 	"light/device"
@@ -94,7 +95,7 @@ func fetchFalconConfig(repo string) (FalconConfig, error) {
 func loadCheckpointTensors(repo string) (map[string]*tensor.Tensor, error) {
 	if st, err := os.Stat(repo); err == nil && st.IsDir() {
 		if sts, _ := filepath.Glob(filepath.Join(repo, "*.safetensors")); len(sts) > 0 {
-			t, _, err := safetensors.LoadFiles(sts, device.CPU())
+			t, _, err := safetensors.LoadFiles(dropVariantFiles(sts), device.CPU())
 			return t, err
 		}
 		return pth.Load(filepath.Join(repo, "pytorch_model.bin"), "", device.CPU())
@@ -108,6 +109,28 @@ func loadCheckpointTensors(repo string) (map[string]*tensor.Tensor, error) {
 		return nil, fmt.Errorf("falcon: no safetensors and no pytorch_model.bin: %w", err)
 	}
 	return pth.Load(p, "", device.CPU())
+}
+
+// variantFile matches diffusers' variant checkpoints beside the plain ones
+// (model.fp16.safetensors, diffusion_pytorch_model.fp16-00001-of-00002.safetensors).
+var variantFile = regexp.MustCompile(`\.(fp16|bf16|fp32|ema|non_ema)(-\d+-of-\d+)?\.safetensors$`)
+
+// dropVariantFiles keeps a folder's plain checkpoint files when it also
+// holds variants of them (a full diffusers snapshot of
+// stabilityai/stable-diffusion-3.5-medium has text_encoder/model.safetensors
+// and model.fp16.safetensors: loading both duplicates every tensor). A
+// folder with only variant files keeps them.
+func dropVariantFiles(paths []string) []string {
+	var plain []string
+	for _, p := range paths {
+		if !variantFile.MatchString(filepath.Base(p)) {
+			plain = append(plain, p)
+		}
+	}
+	if len(plain) == 0 {
+		return paths
+	}
+	return plain
 }
 
 // LoadFalconFromHF loads a FalconForCausalLM checkpoint (falcon-rw-1b,
