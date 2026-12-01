@@ -28,6 +28,9 @@ type minimaxH3Flags struct {
 	steps                       *int
 	seed                        *uint64
 	bf16, streamEnc             *bool
+	tr                          *string
+	resident, slots             *int
+	hostAdaLN                   *bool
 }
 
 func newMiniMaxH3Flags() *minimaxH3Flags {
@@ -46,6 +49,10 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		seed:      fs.Uint64("seed", 0, "noise seed"),
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
 		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time)"),
+		tr:        fs.String("transformer", "", "folder replacing the pipeline's transformer/ (e.g. a weight-only FP8 copy, kept at 8 bits)"),
+		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: no streaming)"),
+		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
+		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
 	}
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3's base model (t2va / fl2va; the ref2va partition and the hosted\nContext-IR / Regenerate-2K stages are not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
@@ -126,7 +133,8 @@ func cmdVideoMiniMaxH3(args []string) error {
 	fmt.Fprintln(os.Stderr, "MiniMax H3 Community License: not licensed for use in the EU, UK, South Korea or the US.")
 	t0 := time.Now()
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
-		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok})
+		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, KeepFP8: true,
+		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN})
 	if err != nil {
 		return err
 	}

@@ -73,6 +73,15 @@ type MiniMaxH3LoadOptions struct {
 	StreamEncoder bool
 	// TokenizerJSON overrides <repo>/tokenizer/tokenizer.json.
 	TokenizerJSON string
+	// Transformer replaces the pipeline's transformer/ folder (e.g. a
+	// weight-only FP8 copy; its weights are then not downloaded).
+	Transformer string
+	// DiT placement for smaller devices (models.MiniMaxH3TransformerLoadOptions):
+	// FP8 weights kept at 8 bits, blocks streamed (StreamBlocks, the first
+	// Resident kept, Slots in flight), the AdaLN projections left on the
+	// host with their rows precomputed per schedule (HostAdaLN).
+	KeepFP8, StreamBlocks, HostAdaLN bool
+	Resident, Slots                  int
 }
 
 // LoadMiniMaxH3 loads a MiniMax-H3 pipeline in the diffusers layout
@@ -80,7 +89,11 @@ type MiniMaxH3LoadOptions struct {
 // text_encoder (its first TextLayer layers), transformer, vae, audio_vae
 // and the two schedulers. The Hub download skips transformer_ref (ref2va).
 func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*MiniMaxH3, error) {
-	dir, err := snapshotExcept(repo, map[string]string{"transformer_ref": "ref2va is not supported"})
+	skip := map[string]string{"transformer_ref": "ref2va is not supported"}
+	if o.Transformer != "" {
+		skip["transformer"] = o.Transformer
+	}
+	dir, err := snapshotExcept(repo, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +145,12 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 		if err != nil {
 			return fmt.Errorf("minimax-h3 text_encoder: %w", err)
 		}
-		if p.Transformer, err = models.LoadMiniMaxH3Transformer(sub("transformer"), dev); err != nil {
+		tdir := sub("transformer")
+		if o.Transformer != "" {
+			tdir = o.Transformer
+		}
+		if p.Transformer, err = models.LoadMiniMaxH3TransformerOpts(tdir, dev, models.MiniMaxH3TransformerLoadOptions{
+			KeepFP8: o.KeepFP8, Stream: o.StreamBlocks, Resident: o.Resident, Slots: o.Slots, HostAdaLN: o.HostAdaLN}); err != nil {
 			return fmt.Errorf("minimax-h3 transformer: %w", err)
 		}
 		if p.VAE, err = models.LoadMiniMaxH3VAE(sub("vae"), dev); err != nil {
@@ -849,9 +867,25 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	if len(sig) != len(asig) {
 		return nil, fmt.Errorf("minimax-h3: %d video and %d audio sigmas", len(sig), len(asig))
 	}
+	stepTimes := func(i int) (tv, ta, tc float32) {
+		tv, ta = 1-sig[i], 1-asig[i]
+		return tv, ta, float32(math.Max(float64(tv), minimaxH3NoiseAug))
+	}
+	if p.Transformer.HostAdaLN() {
+		// The AdaLN rows of the whole schedule, once, on the host.
+		var sets [][]float32
+		tmp := *l
+		for i := 0; i+1 < len(sig); i++ {
+			tv, ta, tc := stepTimes(i)
+			MiniMaxH3RowTimesteps(&tmp, ncond, tv, ta, tc)
+			sets = append(sets, tmp.Timesteps)
+		}
+		if err := p.Transformer.PrecomputeAdaLN(sets); err != nil {
+			return nil, err
+		}
+	}
 	for i := 0; i+1 < len(sig); i++ {
-		tv, ta := 1-sig[i], 1-asig[i]
-		tc := float32(math.Max(float64(tv), minimaxH3NoiseAug))
+		tv, ta, tc := stepTimes(i)
 		MiniMaxH3RowTimesteps(l, ncond, tv, ta, tc)
 		xv := gen
 		if cond != nil {

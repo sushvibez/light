@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"light/device"
-	"light/dtype"
 	"light/nn"
 	"light/ops"
 	"light/tensor"
@@ -90,6 +89,8 @@ type MiniMaxH3Transformer struct {
 	ropeKey               *MiniMaxH3Layout
 	ropeDev               device.Device
 	ropeCos, ropeSin      *tensor.Tensor
+	stream                *h3Stream    // nil: every block is in Blocks
+	hostAda               *h3HostAdaLN // nil: each block has its AdaLN linear
 }
 
 // MiniMaxH3Layout describes one packed sequence of S rows (diffusers'
@@ -144,120 +145,6 @@ func ReadMiniMaxH3Config(dir string) (MiniMaxH3Config, error) {
 		return cfg, fmt.Errorf("minimax-h3: rope_freq_dim %d rotates more than head_dim %d", cfg.RopeFreqDim, cfg.HeadDim)
 	}
 	return cfg, nil
-}
-
-// LoadMiniMaxH3Transformer loads a diffusers MiniMaxH3Transformer3DModel
-// folder on dev. The checkpoint's F32 modules (patch projections, timestep
-// MLP, output heads) stay F32; under nn.WithWeightStorage16 the rest keep
-// 16-bit storage (BF16 compute on CUDA under the Mixed scope).
-func LoadMiniMaxH3Transformer(dir string, dev device.Device) (*MiniMaxH3Transformer, error) {
-	cfg, err := ReadMiniMaxH3Config(dir)
-	if err != nil {
-		return nil, err
-	}
-	hf, err := loadCheckpointTensors(dir)
-	if err != nil {
-		return nil, err
-	}
-	m := &MiniMaxH3Transformer{Cfg: cfg}
-	D, inner := cfg.Hidden, cfg.NumHeads*cfg.HeadDim
-	wdt, mixed := nn.WeightStorage(D)
-	m.mixed = mixed && wdt != dtype.F32
-	var lerr error
-	lin := func(name string, in, out int, bias, f32 bool) *nn.Linear {
-		if lerr != nil {
-			return nil
-		}
-		l, err := nn.NewLinearPlaceholder(in, out, bias, dev)
-		if err != nil {
-			lerr = err
-			return nil
-		}
-		w, mx := wdt, mixed
-		if f32 {
-			w, mx = dtype.F32, false
-		}
-		if err := wanLinear(l, hf, name, dev, w, mx, false, true); err != nil {
-			lerr = fmt.Errorf("minimax-h3 %s: %w", name, err)
-		}
-		return l
-	}
-	rms := func(name string, n int, eps float64) *nn.RMSNorm {
-		if lerr != nil {
-			return nil
-		}
-		r, err := nn.NewRMSNormWithDType(n, eps, dtype.F32, dev)
-		if err == nil {
-			err = copyExactCastKeep(r.Weight, hf, name)
-		}
-		if err != nil {
-			lerr = fmt.Errorf("minimax-h3 %s: %w", name, err)
-		}
-		return r
-	}
-	// split ff.net.0.proj (2·ffn, D) into its hidden and gate halves.
-	splitFF := func(p string) {
-		if lerr != nil {
-			return
-		}
-		w, ok := hf[p+".net.0.proj.weight"]
-		if !ok {
-			lerr = fmt.Errorf("minimax-h3: missing %s.net.0.proj.weight", p)
-			return
-		}
-		F := w.Dim(0) / 2
-		for i, n := range []string{".up.weight", ".gate.weight"} {
-			h, err := w.Narrow(0, i*F, F)
-			if err == nil {
-				h, err = h.Contiguous()
-			}
-			if err != nil {
-				lerr = err
-				return
-			}
-			hf[p+n] = h
-		}
-		delete(hf, p+".net.0.proj.weight")
-	}
-	block := func(p string, adaln bool) *h3Block {
-		splitFF(p + ".ff")
-		b := &h3Block{
-			Norm1: rms(p+".norm1.weight", D, cfg.NormEps),
-			Norm2: rms(p+".norm2.weight", D, cfg.NormEps),
-			Attn: h3Attn{
-				Q: lin(p+".attn.to_q", D, inner, false, false), K: lin(p+".attn.to_k", D, inner, false, false),
-				V: lin(p+".attn.to_v", D, inner, false, false), Out: lin(p+".attn.to_out.0", inner, D, false, false),
-				NormQ: rms(p+".attn.norm_q.weight", cfg.HeadDim, cfg.QKNormEps),
-				NormK: rms(p+".attn.norm_k.weight", cfg.HeadDim, cfg.QKNormEps),
-			},
-			FF: h3FF{Up: lin(p+".ff.up", D, cfg.FFNDim, false, false), Gate: lin(p+".ff.gate", D, cfg.FFNDim, false, false),
-				Down: lin(p+".ff.net.2", cfg.FFNDim, D, false, false)},
-		}
-		if adaln {
-			b.AdaLN = lin(p+".adaln_proj.linear", cfg.TimeDim, 6*minimaxH3Mods*D, true, false)
-		}
-		return b
-	}
-	m.ProjIn = lin("proj_in", cfg.PatchDim(), D, true, true)
-	m.AudioProjIn = lin("audio_proj_in", cfg.AudioChannels, D, true, true)
-	m.ContextEmbedder = lin("context_embedder", cfg.TextDim, D, true, false)
-	m.Time1 = lin("time_embedder.linear_1", cfg.FreqDim, cfg.TimeHidden, true, true)
-	m.Time2 = lin("time_embedder.linear_2", cfg.TimeHidden, cfg.TimeDim, true, true)
-	for i := range cfg.NumRefiner {
-		m.Refiner = append(m.Refiner, block(fmt.Sprintf("token_refiner.refiner_blocks.%d", i), false))
-	}
-	m.RefinerNorm = rms("token_refiner.final_norm.weight", D, cfg.FinalNormEps)
-	for i := range cfg.NumLayers {
-		m.Blocks = append(m.Blocks, block(fmt.Sprintf("transformer_blocks.%d", i), true))
-	}
-	m.NormOut = rms("norm_out.norm.weight", D, cfg.FinalNormEps)
-	m.NormOutLin = lin("norm_out.linear", cfg.TimeDim, 2*D, true, false)
-	m.ProjOut = lin("proj_out", D, cfg.PatchDim(), true, true)
-	m.AudioProjOut = lin("audio_proj_out", D, cfg.AudioChannels, true, true)
-	if lerr != nil {
-		return nil, lerr
-	}
-	return m, nil
 }
 
 // ropeTables returns the (1, S, 1, 6F) cos / sin of a layout:
@@ -530,9 +417,9 @@ func (m *MiniMaxH3Transformer) refine(x *tensor.Tensor) (*tensor.Tensor, error) 
 	return m.RefinerNorm.Forward(x)
 }
 
-func (m *MiniMaxH3Transformer) block(b *h3Block, x, stemb, cos, sin *tensor.Tensor, runs []h3Run) (*tensor.Tensor, error) {
+func (m *MiniMaxH3Transformer) block(i int, b *h3Block, x, stemb, cos, sin *tensor.Tensor, runs []h3Run, l *MiniMaxH3Layout) (*tensor.Tensor, error) {
 	D := m.Cfg.Hidden
-	proj, err := b.AdaLN.Forward(stemb)
+	proj, err := m.adaProj(i, b, stemb, l)
 	if err != nil {
 		return nil, err
 	}
@@ -688,10 +575,14 @@ func (m *MiniMaxH3Transformer) Forward(video, audio, text *tensor.Tensor, l *Min
 		return nil, nil, err
 	}
 	runs := h3Runs(func(i int) int { return l.TimestepIdx[i]*minimaxH3Mods + l.Tags[i] }, S)
-	for i, b := range m.Blocks {
-		if x, err = m.block(b, x, stemb, cos, sin, runs); err != nil {
-			return nil, nil, fmt.Errorf("minimax-h3 block %d: %w", i, err)
+	if err = m.eachBlock(func(i int, b *h3Block) error {
+		var err error
+		if x, err = m.block(i, b, x, stemb, cos, sin, runs, l); err != nil {
+			return fmt.Errorf("minimax-h3 block %d: %w", i, err)
 		}
+		return nil
+	}); err != nil {
+		return nil, nil, err
 	}
 	proj, err := m.NormOutLin.Forward(stemb)
 	if err != nil {
