@@ -176,10 +176,21 @@ Light already has. Sizes are BF16 safetensors.
     proves the video path.
 16. **PixelGen** (queued): an SDXL fine-tune; works once SDXL lands
     (desktop).
-17. **LocateAnything-3B** (nvidia, open weights, NVIDIA License:
-    non-commercial / research only): grounding VLM (detection, referring,
-    pointing, layout OCR) on a Qwen2 LM; needs its vision tower and Parallel
-    Box Decoding (block-wise multi-token box prediction). BF16, ~8 GB.
+17. **LocateAnything-3B** (nvidia, NVIDIA License: non-commercial research
+    only; not gated; researched 2026-12-01, not started): MoonViT-SO-400M
+    (27 x 1152, NaViT-packed, 2D RoPE + bicubic-interpolated learnable
+    pos-emb, 2x2 patch merge; images bicubic-resized to <= 25 600 patches)
+    -> LayerNorm + 2-layer GELU MLP -> Qwen2.5-3B (36 layers, tied
+    embeddings, vocab 152 681 with 1001 coordinate tokens). Parallel Box
+    Decoding: each step appends [last token, 5 mask tokens] at shifted
+    positions, attends bidirectionally inside that 6-token block, decodes
+    a box block by top-k weighted coordinate averages (decode_bbox_avg),
+    classifies it (box / point / empty / ref / end: handle_pattern), keeps
+    only committed tokens in the KV cache; hybrid mode falls back to AR
+    until the next box end. Light has Qwen2 and AR decoding; needed:
+    MoonViT, the processor, the block mask in the LM forward, the PBD loop.
+    7.5 GB BF16 (fits the laptop on CPU); reference code is the repo's
+    custom modeling_*.py (transformers trust_remote_code).
 18. **Time-series foundation models** (later, asked 2026-11-23), e.g.
     Google **TimesFM**: a decoder-only patch transformer; needs a
     forecasting API (context window in, horizon and quantiles out) rather
