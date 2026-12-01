@@ -32,6 +32,7 @@ type IPAdapter struct {
 	Tokens       int
 	CtxDim       int
 	kv           [][2]*tensor.Tensor // per cross-attention (attn_processors order): to_k_ip, to_v_ip (host)
+	kvBias       [][2]*tensor.Tensor // their biases (FLUX.1 adapters; SD's have none)
 	cast         map[dtype.DType][][2]*nn.Linear
 	dev          device.Device
 }
@@ -42,10 +43,11 @@ type IPAdapter struct {
 // SDXL files, sdxl_models/image_encoder for ip-adapter_sdxl). IP-Adapter
 // Plus / FaceID files (a Resampler or extra projections) are refused.
 func LoadIPAdapter(file, encoderDir string, dev device.Device) (*IPAdapter, error) {
-	hf, _, err := safetensors.LoadFiles([]string{file}, device.CPU())
+	raw, _, err := safetensors.LoadFiles([]string{file}, device.CPU())
 	if err != nil {
 		return nil, fmt.Errorf("ip-adapter: %w", err)
 	}
+	hf := ipAdapterKeys(raw)
 	for k := range hf {
 		if strings.HasPrefix(k, "image_proj.") && !strings.HasPrefix(k, "image_proj.proj.") && !strings.HasPrefix(k, "image_proj.norm.") {
 			return nil, fmt.Errorf("ip-adapter: %s: only the plain ImageProjection adapters are supported (not Plus / FaceID)", k)
@@ -106,6 +108,16 @@ func LoadIPAdapter(file, encoderDir string, dev device.Device) (*IPAdapter, erro
 			return nil, fmt.Errorf("ip-adapter: ip_adapter.%d has no to_v_ip", n)
 		}
 		a.kv = append(a.kv, [2]*tensor.Tensor{k, v})
+		kb, vb := hf[fmt.Sprintf("ip_adapter.%d.to_k_ip.bias", n)], hf[fmt.Sprintf("ip_adapter.%d.to_v_ip.bias", n)]
+		if (kb == nil) != (vb == nil) {
+			return nil, fmt.Errorf("ip-adapter: ip_adapter.%d: a bias on to_k_ip or to_v_ip only", n)
+		}
+		if kb != nil {
+			a.kvBias = append(a.kvBias, [2]*tensor.Tensor{kb, vb})
+		}
+	}
+	if len(a.kvBias) != 0 && len(a.kvBias) != len(a.kv) {
+		return nil, fmt.Errorf("ip-adapter: biases on %d of %d to_k_ip / to_v_ip pairs", len(a.kvBias), len(a.kv))
 	}
 	if a.Encoder, err = LoadImageText(encoderDir, dev); err != nil {
 		return nil, fmt.Errorf("ip-adapter image encoder: %w", err)
@@ -120,14 +132,41 @@ func LoadIPAdapter(file, encoderDir string, dev device.Device) (*IPAdapter, erro
 	}
 	if _, err := os.Stat(filepath.Join(encoderDir, "preprocessor_config.json")); err != nil {
 		var c struct {
-			ImageSize int `json:"image_size"`
+			ImageSize    int `json:"image_size"`
+			VisionConfig struct {
+				ImageSize int `json:"image_size"`
+			} `json:"vision_config"` // a whole CLIPModel (openai/clip-vit-large-patch14 for XLabs' FLUX.1 adapters)
 		}
-		if raw, err := os.ReadFile(filepath.Join(encoderDir, "config.json")); err == nil && json.Unmarshal(raw, &c) == nil && c.ImageSize > 0 {
+		if raw, err := os.ReadFile(filepath.Join(encoderDir, "config.json")); err == nil && json.Unmarshal(raw, &c) == nil && c.ImageSize == 0 {
+			c.ImageSize = c.VisionConfig.ImageSize
+		}
+		if c.ImageSize > 0 {
 			a.Proc.Size = map[string]int{"shortest_edge": c.ImageSize}
 			a.Proc.CropSize = map[string]int{"height": c.ImageSize, "width": c.ImageSize}
 		}
 	}
 	return a, nil
+}
+
+// ipAdapterKeys renames XLabs' FLUX.1 IP-Adapter keys
+// (ip_adapter_proj_model.*, double_blocks.<n>.processor.
+// ip_adapter_double_stream_k_proj / _v_proj) to the diffusers layout
+// (image_proj.*, ip_adapter.<n>.to_k_ip / to_v_ip), as
+// FluxIPAdapterMixin.load_ip_adapter does; other keys stay.
+func ipAdapterKeys(hf map[string]*tensor.Tensor) map[string]*tensor.Tensor {
+	out := make(map[string]*tensor.Tensor, len(hf))
+	for k, v := range hf {
+		if rest, ok := strings.CutPrefix(k, "ip_adapter_proj_model."); ok {
+			k = "image_proj." + rest
+		} else if rest, ok := strings.CutPrefix(k, "double_blocks."); ok {
+			rest = strings.Replace(rest, "processor.", "", 1)
+			rest = strings.Replace(rest, "ip_adapter_double_stream_k_proj", "to_k_ip", 1)
+			rest = strings.Replace(rest, "ip_adapter_double_stream_v_proj", "to_v_ip", 1)
+			k = "ip_adapter." + rest
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // CrossAttentions is the number of UNet cross-attentions the adapter has
@@ -146,19 +185,36 @@ func (a *IPAdapter) project(emb *tensor.Tensor) (*tensor.Tensor, error) {
 	return ops.LayerNorm(t, a.NormW, a.NormB, 1e-5)
 }
 
-// ImageTokens encodes img into the adapter's context tokens (1, Tokens,
-// CtxDim) and the classifier-free-guidance negative: the tokens of an
-// all-zero image embedding, as diffusers' prepare_ip_adapter_image_embeds.
-func (a *IPAdapter) ImageTokens(img image.Image) (pos, neg *tensor.Tensor, err error) {
+// embed is the CLIP image embedding (1, clip) of img after the adapter's
+// CLIPImageProcessor.
+func (a *IPAdapter) embed(img image.Image) (*tensor.Tensor, error) {
 	px, err := PreprocessImage(img, a.Proc)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	pt, err := tensor.New(px.Pixels, []int{1, 3, px.H, px.W}, a.dev)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	emb, err := a.Encoder.ImageEmbeds(pt)
+	return a.Encoder.ImageEmbeds(pt)
+}
+
+// EncodeTokens encodes img into the adapter's context tokens (1, Tokens, CtxDim).
+func (a *IPAdapter) EncodeTokens(img image.Image) (*tensor.Tensor, error) {
+	emb, err := a.embed(img)
+	if err != nil {
+		return nil, err
+	}
+	return a.project(emb)
+}
+
+// ImageTokens encodes img into the adapter's context tokens (1, Tokens,
+// CtxDim) and the classifier-free-guidance negative: the tokens of an
+// all-zero image embedding, as diffusers' prepare_ip_adapter_image_embeds
+// for the UNets. (FluxPipeline's negative is a black image's tokens
+// instead: EncodeTokens of one.)
+func (a *IPAdapter) ImageTokens(img image.Image) (pos, neg *tensor.Tensor, err error) {
+	emb, err := a.embed(img)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -181,12 +237,22 @@ func (a *IPAdapter) linears(dt dtype.DType, dev device.Device) ([][2]*nn.Linear,
 	out := make([][2]*nn.Linear, len(a.kv))
 	for i, kv := range a.kv {
 		for j, w := range kv {
-			l, err := nn.NewLinearEmpty(w.Dim(1), w.Dim(0), false, dt, dev)
+			l, err := nn.NewLinearEmpty(w.Dim(1), w.Dim(0), a.kvBias != nil, dt, dev)
 			if err != nil {
 				return nil, err
 			}
 			if err := copyExactCastKeep(l.W, map[string]*tensor.Tensor{"w": w}, "w"); err != nil {
 				return nil, err
+			}
+			if a.kvBias != nil {
+				// An F32 bias: added to the F32 output of a 16-bit-weight
+				// (W16A32) matmul.
+				if l.B, err = tensor.Zeros(dtype.F32, []int{w.Dim(0)}, dev); err != nil {
+					return nil, err
+				}
+				if err := copyExactCastKeep(l.B, map[string]*tensor.Tensor{"b": a.kvBias[i][j]}, "b"); err != nil {
+					return nil, err
+				}
 			}
 			out[i][j] = l
 		}
@@ -295,6 +361,9 @@ func (m *SDUNet) SetIPAdapter(a *IPAdapter, scale float32) error {
 		}
 		m.ip = nil
 		return nil
+	}
+	if a.kvBias != nil {
+		return fmt.Errorf("ip-adapter: a FLUX.1 adapter (biased to_k_ip / to_v_ip), not one for a UNet")
 	}
 	if len(blocks) != len(a.kv) {
 		return fmt.Errorf("ip-adapter: weights for %d cross-attentions, the UNet has %d (an adapter for another model?)", len(a.kv), len(blocks))

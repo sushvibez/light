@@ -57,6 +57,7 @@ type FluxTransformer struct {
 	// error it returns ends the forward pass with that error.
 	Trace       func(kind string, i int, x, ctx *tensor.Tensor) error
 	firstDouble *fluxDoubleBlock // the block fluxDebug reports
+	ip          *fluxIP          // an attached IP-Adapter (SetIPAdapter)
 }
 
 // fluxStream is the streamed form of the blocks (FluxTransformerLoadOptions.
@@ -606,6 +607,10 @@ type FluxInputs struct {
 	// residuals, as for XLabs' nets).
 	ControlDouble, ControlSingle []*tensor.Tensor
 	ControlRepeat                bool
+	// IPTokens are an attached IP-Adapter's image tokens (B, N,
+	// joint_attention_dim) (SetIPAdapter; IPAdapter.EncodeTokens); nil leaves the
+	// adapter out of this call.
+	IPTokens *tensor.Tensor
 }
 
 // fluxCtl collects a ControlNet's projected block outputs.
@@ -793,12 +798,18 @@ func (m *FluxTransformer) forward(in FluxInputs, c *fluxCtl) (*tensor.Tensor, er
 		return nil, err
 	}
 
+	var ipTok *tensor.Tensor
+	if m.ip != nil && in.IPTokens != nil && c == nil {
+		ipTok = in.IPTokens
+	} else if in.IPTokens != nil && c == nil {
+		return nil, fmt.Errorf("flux: IPTokens without an attached IP-Adapter")
+	}
 	if m.stream != nil {
 		err = m.stream.double.Each(seq(m.Cfg.NumLayers), func(i int, b *fluxDoubleBlock) error {
 			if i == 0 {
 				m.firstDouble = b
 			}
-			x, ctx, err = m.doubleBlock(b, x, ctx, stemb, cos, sin)
+			x, ctx, err = m.doubleBlock(b, i, x, ctx, stemb, cos, sin, ipTok)
 			if err == nil {
 				err = afterDouble(i)
 			}
@@ -812,7 +823,7 @@ func (m *FluxTransformer) forward(in FluxInputs, c *fluxCtl) (*tensor.Tensor, er
 			if i == 0 {
 				m.firstDouble = b
 			}
-			if x, ctx, err = m.doubleBlock(b, x, ctx, stemb, cos, sin); err != nil {
+			if x, ctx, err = m.doubleBlock(b, i, x, ctx, stemb, cos, sin, ipTok); err != nil {
 				err = fmt.Errorf("flux: double block %d: %w", i, err)
 				break
 			}
@@ -893,7 +904,9 @@ func mlpSiLU(l1, l2 *nn.Linear, x *tensor.Tensor) (*tensor.Tensor, error) {
 // double block and the embeddings feeding it.
 var fluxDebug func(name string, t *tensor.Tensor)
 
-func (m *FluxTransformer) doubleBlock(b *fluxDoubleBlock, x, ctx, stemb, cos, sin *tensor.Tensor) (*tensor.Tensor, *tensor.Tensor, error) {
+// doubleBlock runs double block b (index i); ipTok, when set, are the
+// attached IP-Adapter's image tokens.
+func (m *FluxTransformer) doubleBlock(b *fluxDoubleBlock, i int, x, ctx, stemb, cos, sin, ipTok *tensor.Tensor) (*tensor.Tensor, *tensor.Tensor, error) {
 	H, Dh := m.Cfg.NumHeads, m.Cfg.HeadDim
 	St := ctx.Dim(1)
 	dbg := func(name string, t *tensor.Tensor) {
@@ -1006,6 +1019,18 @@ func (m *FluxTransformer) doubleBlock(b *fluxDoubleBlock, x, ctx, stemb, cos, si
 	}
 	if x, err = stream(x, oi, mi, b.FF1, b.FF2, "ff_img"); err != nil {
 		return nil, nil, err
+	}
+	if ipTok != nil {
+		ip, err := m.ipAttention(i, qi, ipTok)
+		if err != nil {
+			return nil, nil, fmt.Errorf("ip-adapter: %w", err)
+		}
+		if ip, err = ipCast(ip, x.DType()); err != nil {
+			return nil, nil, err
+		}
+		if x, err = ops.Add(x, ip); err != nil {
+			return nil, nil, err
+		}
 	}
 	if ctx, err = stream(ctx, oc, mc, b.CtxFF1, b.CtxFF2, "ff_txt"); err != nil {
 		return nil, nil, err

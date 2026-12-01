@@ -516,3 +516,95 @@ func TestFluxControlNetTinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// A FLUX.1 IP-Adapter in XLabs' layout (scripts/verify/ref_flux_ip_adapter.py:
+// 4 tokens, biased to_k_ip / to_v_ip on each of the 3 double blocks of
+// flux-cn-tiny's transformer, the tiny CLIP vision encoder of
+// models/testdata/ip-adapter-tiny) against FluxPipeline.load_ip_adapter:
+// the image tokens (and a black image's), the image at IP scale 1, and at
+// 0.7 under true CFG 3 with an empty negative prompt; afterwards the
+// transformer runs without the adapter. CPU and WebGPU.
+func TestFluxIPAdapterTinyMatchesDiffusers(t *testing.T) {
+	raw, err := os.ReadFile("testdata/flux-ip-tiny.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Prompt               string
+		Width, Height, Steps int
+		MaxSeqLen            int `json:"max_seq_len"`
+		Guidance             float32
+		Latents              []float32 `json:"latents"`
+		LatentsShape         []int     `json:"latents_shape"`
+		Tokens               []float32 `json:"tokens"`
+		NegTokens            []float32 `json:"neg_tokens"`
+		Images               map[string][]float32
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	cmp := func(t *testing.T, name string, x *tensor.Tensor, want []float32, tol float64) {
+		t.Helper()
+		x, err := x.To(device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tensor.MustSlice[float32](x)
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d values, want %d", name, len(got), len(want))
+		}
+		md := 0.0
+		for i := range got {
+			md = math.Max(md, math.Abs(float64(got[i]-want[i])))
+		}
+		t.Logf("%s: max diff %.3g over %d values", name, md, len(got))
+		if md > tol {
+			t.Errorf("%s differs by %.3g", name, md)
+		}
+	}
+	img := refPNG(t)
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadFluxOpts("testdata/flux-tiny-pipe", dev, FluxLoadOptions{Components: map[string]string{"transformer": "testdata/flux-cn-tiny/transformer"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ad, err := models.LoadIPAdapter("testdata/flux-ip-tiny.safetensors", "../models/testdata/ip-adapter-tiny/image_encoder", dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tok, err := ad.EncodeTokens(img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmp(t, "tokens", tok, ref.Tokens, 1e-5)
+			if tok, err = ad.EncodeTokens(image.NewGray(image.Rect(0, 0, ref.Width, ref.Height))); err != nil {
+				t.Fatal(err)
+			}
+			cmp(t, "black image tokens", tok, ref.NegTokens, 1e-5)
+			lat, err := tensor.New(ref.Latents, ref.LatentsShape, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, run := range []struct {
+				name           string
+				scale, trueCFG float32
+			}{{"scale1", 1, 0}, {"scale07_truecfg3", 0.7, 3}} {
+				res, err := p.Generate(FluxOptions{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: ref.Steps,
+					Guidance: ref.Guidance, MaxSeqLen: ref.MaxSeqLen, Noise: lat,
+					IPAdapter: ad, IPImage: img, IPScale: run.scale, TrueCFG: run.trueCFG})
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmp(t, "image "+run.name, res.Image, ref.Images[run.name], 1e-4)
+			}
+			if p.Transformer.HasIPAdapter() {
+				t.Error("the adapter stayed attached after Generate")
+			}
+		})
+	}
+}
