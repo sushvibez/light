@@ -52,9 +52,10 @@ func maxRel(a, b []float32) (float64, error) {
 // checkKokoroHar compares the source spectrogram (11 magnitude rows, 11
 // phase rows) with the reference's: magnitudes within 2e-3 of the largest,
 // phases (mod 2π) within 0.02 rad wherever the magnitude is at least 1 % of
-// the largest. The F0 curve's float32 rounding integrates into the sine
-// phase, and the phase of a near-zero bin is noise, so neither is exact.
-func checkKokoroHar(t *testing.T, got, want []float32) {
+// the largest (tiny model; the real one passes its own bounds). The F0
+// curve's float32 rounding integrates into the sine phase, and the phase of
+// a near-zero bin is noise, so neither is exact.
+func checkKokoroHar(t *testing.T, got, want []float32, magTol, phaseTol float64) {
 	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("har: %d values, want %d", len(got), len(want))
@@ -77,7 +78,7 @@ func checkKokoroHar(t *testing.T, got, want []float32) {
 		worst = math.Max(worst, math.Min(d, 2*math.Pi-d))
 	}
 	t.Logf("har    magnitude %.3g, phase %.3g rad", mag, worst)
-	if mag > 2e-3 || worst > 0.02 {
+	if mag > magTol || worst > phaseTol {
 		t.Errorf("har: magnitude error %.3g, phase error %.3g rad", mag, worst)
 	}
 }
@@ -130,7 +131,7 @@ func TestKokoroTinyMatchesReference(t *testing.T) {
 				t.Fatal(err)
 			}
 			tr := m.trace
-			checkKokoroHar(t, tr.har, har)
+			checkKokoroHar(t, tr.har, har, 2e-3, 0.02)
 			if fmt.Sprint(tr.dur) != fmt.Sprint(ref.Dur) {
 				t.Fatalf("durations %v, want %v", tr.dur, ref.Dur)
 			}
