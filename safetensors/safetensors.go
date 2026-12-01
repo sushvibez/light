@@ -322,6 +322,10 @@ func WriteStream(w io.Writer, entries []Entry, metadata map[string]string) error
 
 // --- helpers ---
 
+// ParseDType maps a header dtype name ("F32", "BF16", "F8_E4M3", ...) to
+// its DType, for tools that plan a rewrite from Header alone.
+func ParseDType(s string) (dtype.DType, error) { return parseDType(s) }
+
 func parseDType(s string) (dtype.DType, error) {
 	switch strings.ToUpper(s) {
 	case "F64":

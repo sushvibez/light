@@ -49,6 +49,7 @@ func init() {
 		{"bench", "<model>", "measure load / RAM / GPU memory / prefill / decode on each device", cmdBench, []Positional{{Name: "model", Kind: "model"}}},
 		{"perf", "[model]", "this host's measured performance table", cmdPerf, []Positional{{Name: "model", Kind: "model", Optional: true}}},
 		{"image", "<org/repo> [prompt]", "generate or edit an image (FLUX.2 klein, Z-Image, FLUX.1) into a PNG; no prompt: an interactive session", cmdImage, []Positional{{Name: "repo", Kind: "repo", Help: "pipeline repo or folder"}, {Name: "prompt", Kind: "prompt", Optional: true, Help: "without one the command opens an interactive session"}}},
+		{"convert", "<org/repo or folder>", "cast a pipeline's transformer / text encoder to FP8 weights (half the 16-bit size) for `light image -fp8`", cmdConvert, []Positional{{Name: "source", Kind: "repo", Optional: true, Help: "pipeline repo or folder (not needed with -list)"}}},
 		{"video", "<org/repo> <prompt>", "text-to-video (Wan2.1 T2V) into an .mp4 / .avi / .gif", cmdVideo, []Positional{{Name: "repo", Kind: "repo", Help: "WanPipeline repo or folder"}, {Name: "prompt", Kind: "prompt"}}},
 		{"tts", "[flags] [text]", "text-to-speech (Kokoro-82M, English) into a 24 kHz WAV; no text: an interactive session", cmdTTS, []Positional{{Name: "text", Kind: "prompt", Optional: true, Help: "without it (and with a terminal) the command opens an interactive session"}}},
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol, []Positional{{Name: "image", Kind: "image"}}},
