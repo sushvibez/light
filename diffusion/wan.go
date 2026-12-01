@@ -327,7 +327,12 @@ type WanOptions struct {
 	// Image, with a Wan2.2-TI2V or image-to-video A14B pipeline, runs
 	// image-to-video: the image, resized to Width x Height (Pillow Lanczos,
 	// as diffusers' video processor), is the first frame.
-	Image         image.Image
+	Image image.Image
+	// LastImage, with an image-to-video A14B pipeline and Image, is the
+	// last frame as well (WanImageToVideoPipeline's last_image: the clip
+	// [image, black frames, last image] through the VAE, the last pixel
+	// frame marked in the mask).
+	LastImage     image.Image
 	Width, Height int // pixels, default DefaultSize (multiples of 16; Wan2.2: 32)
 	Frames        int // default DefaultFrames (1 + 4k)
 	Steps         int // default DefaultSteps
@@ -496,6 +501,9 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if o.Image != nil && !p.ExpandTimesteps && !p.ImageConcat {
 		return nil, fmt.Errorf("wan: image-to-video needs a Wan2.2-TI2V or image-to-video A14B pipeline")
 	}
+	if o.LastImage != nil && (o.Image == nil || !p.ImageConcat) {
+		return nil, fmt.Errorf("wan: a last frame needs an image-to-video A14B pipeline and a first frame")
+	}
 	if o.Image == nil && p.ImageConcat {
 		return nil, fmt.Errorf("wan: an image-to-video pipeline needs an image")
 	}
@@ -584,7 +592,7 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	// black frames] along the channels (the result is the latents).
 	var cond, concat *tensor.Tensor
 	if o.Image != nil && p.ImageConcat {
-		if concat, err = p.concatCondition(o.Image, o.Width, o.Height, o.Frames); err != nil {
+		if concat, err = p.concatCondition(o.Image, o.LastImage, o.Width, o.Height, o.Frames); err != nil {
 			return nil, err
 		}
 		pt.mark("encode image", concat)
@@ -776,11 +784,13 @@ func (p *Wan) imageLatent(img image.Image, w, h int) (*tensor.Tensor, error) {
 }
 
 // concatCondition is the image-to-video A14B conditioning (1, 4 + z, f,
-// h/s, w/s) of WanImageToVideoPipeline.prepare_latents: the first-frame
-// mask (all ones on latent frame 0: its four frames are the image; zeros
-// after) and the normalised VAE mean of the clip [image, frames − 1 black
-// frames] (black: 0 in [-1, 1]).
-func (p *Wan) concatCondition(img image.Image, w, h, frames int) (*tensor.Tensor, error) {
+// h/s, w/s) of WanImageToVideoPipeline.prepare_latents: the frame mask
+// and the normalised VAE mean of the clip [image, frames − 1 black frames]
+// (black: 0 in [-1, 1]), or [image, frames − 2 black frames, last] with a
+// last frame. The mask is the pixel frames' (1: given) with the first
+// repeated four times, folded into 4 channels per latent frame: all ones on
+// latent frame 0, and with a last frame a one in channel 3 of the last.
+func (p *Wan) concatCondition(img, last image.Image, w, h, frames int) (*tensor.Tensor, error) {
 	px, err := wanImagePixels(img, w, h, p.Dev)
 	if err != nil {
 		return nil, err
@@ -789,12 +799,33 @@ func (p *Wan) concatCondition(img image.Image, w, h, frames int) (*tensor.Tensor
 		return nil, err
 	}
 	clip := px
+	if last != nil && frames < 2 {
+		return nil, fmt.Errorf("wan: a last frame needs at least 2 frames")
+	}
 	if frames > 1 {
-		zeros, err := tensor.Zeros(dtype.F32, []int{1, 3, frames - 1, h, w}, p.Dev)
-		if err != nil {
-			return nil, err
+		parts := []*tensor.Tensor{px}
+		black := frames - 1
+		var lp *tensor.Tensor
+		if last != nil {
+			black--
+			if lp, err = wanImagePixels(last, w, h, p.Dev); err != nil {
+				return nil, err
+			}
+			if lp, err = lp.Reshape(1, 3, 1, h, w); err != nil {
+				return nil, err
+			}
 		}
-		if clip, err = ops.Concat([]*tensor.Tensor{px, zeros}, 2); err != nil {
+		if black > 0 {
+			zeros, err := tensor.Zeros(dtype.F32, []int{1, 3, black, h, w}, p.Dev)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, zeros)
+		}
+		if lp != nil {
+			parts = append(parts, lp)
+		}
+		if clip, err = ops.Concat(parts, 2); err != nil {
 			return nil, err
 		}
 	}
@@ -808,8 +839,17 @@ func (p *Wan) concatCondition(img image.Image, w, h, frames int) (*tensor.Tensor
 	T, F, lh, lw := p.VAE.TemporalScale(), z.Dim(2), z.Dim(3), z.Dim(4)
 	mask := make([]float32, T*F*lh*lw)
 	for c := range T {
-		for i := range lh * lw {
-			mask[c*F*lh*lw+i] = 1 // latent frame 0 of every mask channel
+		for f := range F {
+			// Expanded frame f·T + c: the first T are pixel frame 0, then
+			// pixel frames 1, 2, ...
+			j := f*T + c
+			pf := max(0, j-T+1)
+			if pf != 0 && (last == nil || pf != frames-1) {
+				continue
+			}
+			for i := range lh * lw {
+				mask[(c*F+f)*lh*lw+i] = 1
+			}
 		}
 	}
 	m, err := tensor.New(mask, []int{1, T, F, lh, lw}, p.Dev)

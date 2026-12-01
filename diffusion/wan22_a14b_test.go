@@ -130,7 +130,7 @@ func TestWan22A14BTinyMatchesDiffusers(t *testing.T) {
 						t.Fatalf("%s: boundary %v, image concat %v, steps %d", mode, p.Boundary, p.ImageConcat, p.DefaultSteps())
 					}
 					if mode == "i2v" && !seq {
-						c, err := p.concatCondition(img, 96, 64, 9)
+						c, err := p.concatCondition(img, nil, 96, 64, 9)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -256,4 +256,71 @@ func mustCPU(t *testing.T, x *tensor.Tensor) *tensor.Tensor {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// First + last frame on the tiny two-expert I2V pipeline
+// (scripts/verify/ref_wan22_flf.py: WanImageToVideoPipeline's last_image):
+// the conditioning ([mask with the last pixel frame, latent of image, black
+// frames, last image]), the latents after every step, the result and the
+// video, on the CPU, WebGPU and CUDA when present.
+func TestWan22A14BFirstLastTinyMatchesDiffusers(t *testing.T) {
+	ref, _, err := safetensors.LoadFiles([]string{"testdata/wan22-a14b-tiny.ref.safetensors",
+		"testdata/wan22-a14b-flf.ref.safetensors"}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(name string) image.Image {
+		f, err := os.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		img, _, err := image.Decode(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	first, last := load("testdata/wan22-tiny-image.png"), load("testdata/wan22-tiny-last.png")
+	ids := func(name string) []int64 { return tensor.MustSlice[int64](ref[name]) }
+	dir := wan22A14BTinyPipe(t, "wan22-a14b-i2v-tiny-pipe")
+	for _, dev := range wanTinyDevices() {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadWan(dir, dev, WanLoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := p.concatCondition(first, last, 96, 64, 9)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, mx := meanMaxDiff(t, c, ref["flf_condition"]); mx > 1e-5 {
+				t.Errorf("condition: mean %.3g max %.3g", m, mx)
+			} else {
+				t.Logf("condition: mean %.3g max %.3g", m, mx)
+			}
+			init, err := ref["init"].To(dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var steps []*tensor.Tensor
+			res, err := p.Generate(WanOptions{PromptIDs: ids("ids"), NegativeIDs: ids("neg_ids"), Width: 96, Height: 64,
+				Frames: 9, Steps: 4, Guidance: 5, Guidance2: 3, MaxSequenceLength: 16, Latents: init, Image: first,
+				LastImage: last, OnStep: func(i int, x *tensor.Tensor) { steps = append(steps, x) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, x := range steps {
+				if m, mx := meanMaxDiff(t, x, ref["flf_step"+string(rune('0'+i))]); mx > 1e-4 {
+					t.Errorf("step %d: mean %.3g max %.3g", i, m, mx)
+				}
+			}
+			lm, lmax := meanMaxDiff(t, res.Latents, ref["flf_latents"])
+			vm, vmax := meanMaxDiff(t, res.Video, ref["flf_video"])
+			t.Logf("latents mean %.3g max %.3g; video mean %.3g max %.3g", lm, lmax, vm, vmax)
+			if lmax > 1e-4 || vmax > 1e-4 {
+				t.Errorf("first + last frame differs from diffusers")
+			}
+		})
+	}
 }
