@@ -5,13 +5,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"light/device"
 	"light/dtype"
 	"light/nn"
 	"light/ops"
 	"light/safetensors"
+	"light/storage"
 	"light/tensor"
 )
 
@@ -35,6 +42,14 @@ type WanTransformerLoadOptions struct {
 	// .safetensors file (the Wan repo's own layout, e.g. ComfyUI's
 	// wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors).
 	ConfigDir string
+	// HostCast, with Stream and 16-bit storage, narrows the streamed
+	// blocks' F32 checkpoint weights to the storage dtype once at load,
+	// into host memory (pinned on CUDA when it can be had): each forward
+	// then uploads 16-bit bytes from RAM instead of re-reading (from disk,
+	// when the page cache cannot hold the F32 files) and narrowing them.
+	// Costs the streamed blocks' 16-bit size in host RAM; the results are
+	// the same bit for bit.
+	HostCast bool
 }
 
 // wanBlockStream builds blocks first.. of a streamed model on demand.
@@ -47,6 +62,27 @@ type wanBlockStream struct {
 	first  int              // the first streamed block
 	tables []*tensor.Tensor // the streamed blocks' scale_shift_tables (resident: small)
 	cache  *nn.ExpertCache[*wanDiTBlock]
+	// loadTime is the nanoseconds spent building streamed blocks;
+	// castBytes the host memory HostCast holds.
+	loadTime  atomic.Int64
+	castBytes int64
+}
+
+// WanStreamStats are a streamed transformer's counters since it loaded.
+type WanStreamStats struct {
+	Loads     int64         // blocks built
+	Wait      time.Duration // forward passes waiting for blocks (loads not hidden behind compute)
+	Load      time.Duration // building blocks (on the loader goroutines)
+	CastBytes int64         // host memory of HostCast's 16-bit copies
+}
+
+// StreamStats reports the block stream's counters (zero when not streamed).
+func (m *WanTransformer) StreamStats() WanStreamStats {
+	s := m.stream
+	if s == nil {
+		return WanStreamStats{}
+	}
+	return WanStreamStats{Loads: s.cache.Loads, Wait: s.cache.Wait, Load: time.Duration(s.loadTime.Load()), CastBytes: s.castBytes}
 }
 
 // Streamed reports whether blocks are streamed per forward pass, and how
@@ -397,7 +433,21 @@ func (m *WanTransformer) streamBlocks(hf map[string]*tensor.Tensor, dev device.D
 		s.tables = append(s.tables, t)
 	}
 	var err error
+	if o.HostCast && wdt != dtype.F32 {
+		var free func()
+		if s.castBytes, free, err = castStreamedHost(hf, s.first, wdt, dev); err != nil {
+			return err
+		}
+		if free != nil { // the pinned buffer goes with the stream (and the model)
+			runtime.AddCleanup(s, func(f func()) { f() }, free)
+		}
+		if s.castBytes > 0 {
+			runtime.GC() // the casts' transients
+		}
+	}
 	s.cache, err = nn.NewExpertCache(slots, func(i int) (*wanDiTBlock, error) {
+		t0 := time.Now()
+		defer func() { s.loadTime.Add(int64(time.Since(t0))) }()
 		var berr error
 		lin, rms, zeros := wanBuilders(D, m.Cfg.Eps, dev, false, &berr)
 		b := newWanBlock(m.Cfg, lin, rms, zeros, s.tables[i-s.first])
@@ -428,3 +478,66 @@ func (m *WanTransformer) streamBlocks(hf map[string]*tensor.Tensor, dev device.D
 	_, err = s.cache.Get(s.first)
 	return err
 }
+
+// castStreamedHost replaces the F32 2-D weights of blocks first.. in hf by
+// copies narrowed to wdt in one host buffer (pinned when dev is CUDA and
+// the driver grants it), as wanLinear would narrow them per load; weights
+// with an odd input width stay (wanLinear keeps those at F32). It returns
+// the buffer's size and, for pinned memory, the function that frees it.
+func castStreamedHost(hf map[string]*tensor.Tensor, first int, wdt dtype.DType, dev device.Device) (int64, func(), error) {
+	var keys []string
+	var total int
+	for k, t := range hf {
+		m := wanBlockKey.FindStringSubmatch(k)
+		if m == nil || t.DType() != dtype.F32 || t.Rank() != 2 || t.Dim(1)%2 != 0 || !strings.HasSuffix(k, ".weight") {
+			continue
+		}
+		if i, _ := strconv.Atoi(m[1]); i < first {
+			continue
+		}
+		keys = append(keys, k)
+		total += wdt.ByteSize(t.NumElements())
+	}
+	if total == 0 {
+		return 0, nil, nil
+	}
+	sort.Strings(keys)
+	var buf []byte
+	var free func()
+	if device.IsCUDA(dev) {
+		if b, f, err := tensor.AllocPinnedHost(total); err == nil && len(b) == total {
+			buf, free = b, f
+		}
+	}
+	if buf == nil {
+		buf = make([]byte, total)
+	}
+	off := 0
+	for _, k := range keys {
+		src := hf[k]
+		c, err := ops.Cast(src, wdt)
+		if err == nil {
+			c, err = c.Contiguous()
+		}
+		if err != nil {
+			if free != nil {
+				free()
+			}
+			return 0, nil, fmt.Errorf("%s: %w", k, err)
+		}
+		n := wdt.ByteSize(src.NumElements())
+		copy(buf[off:off+n], c.Storage().CPUBytes()[:n])
+		t, err := tensor.FromStorage(storage.WrapCPU(wdt, src.NumElements(), buf[off:off+n:off+n]), src.Shape().Dims())
+		if err != nil {
+			if free != nil {
+				free()
+			}
+			return 0, nil, fmt.Errorf("%s: %w", k, err)
+		}
+		hf[k] = t
+		off += n
+	}
+	return int64(total), free, nil
+}
+
+var wanBlockKey = regexp.MustCompile(`^blocks\.(\d+)\.`)

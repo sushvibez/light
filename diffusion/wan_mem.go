@@ -15,6 +15,10 @@ type WanExpertSize struct {
 	Blocks   int   // DiT blocks
 	PerBlock int64 // bytes of the largest block
 	Rest     int64 // embeddings, output head, tables
+	// Wide is the 16-bit size of the block weights the checkpoint stores
+	// at F32 (with s16: narrowed at every load of a streamed block, or once
+	// with WanLoadOptions.HostCast).
+	Wide int64
 }
 
 // Total is the whole transformer's bytes.
@@ -43,6 +47,9 @@ func WanExpertFootprint(dir string, s16, keepFP8 bool) (WanExpertSize, error) {
 		if m := wanBlockIndex.FindStringSubmatch(name); m != nil {
 			i, _ := strconv.Atoi(m[1])
 			blocks[i] += b
+			if s16 && dt == "F32" && rank == 2 && strings.HasSuffix(name, ".weight") {
+				s.Wide += 2 * n
+			}
 			return
 		}
 		s.Rest += b

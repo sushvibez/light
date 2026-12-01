@@ -3,6 +3,7 @@ package nn
 import (
 	"fmt"
 	"sync"
+	"time"
 )
 
 // ExpertCache is ExpertStream's residency policy for MoE layers that run
@@ -19,6 +20,9 @@ type ExpertCache[V any] struct {
 	// Prefetched counts background loads Prefetch started; PrefetchUsed
 	// those a Get then asked for.
 	Loads, Hits, Prefetched, PrefetchUsed int64
+	// Wait is the time Get spent waiting for loads (a load not hidden
+	// behind the caller's work).
+	Wait time.Duration
 
 	mu      sync.Mutex
 	res     map[int]*cachedExpert[V]
@@ -133,7 +137,11 @@ func (c *ExpertCache[V]) Get(e int) (V, error) {
 		p = c.start(e)
 	}
 	c.mu.Unlock()
+	t0 := time.Now()
 	<-p.done
+	c.mu.Lock()
+	c.Wait += time.Since(t0)
+	c.mu.Unlock()
 	if p.err != nil {
 		var zero V
 		return zero, fmt.Errorf("nn.ExpertCache: expert %d: %w", e, p.err)
