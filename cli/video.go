@@ -61,6 +61,9 @@ func cmdVideo(args []string) error {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers,\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image),\nWan-AI/Wan2.2-T2V-A14B-Diffusers; image-to-video with\nWan-AI/Wan2.2-I2V-A14B-Diffusers -image <file>.\n\nflags:")
 		fs.PrintDefaults()
 	}
+	if describing != nil { // every pipeline's flags, by variant
+		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs})
+	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

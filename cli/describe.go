@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -39,6 +40,11 @@ type FlagInfo struct {
 	// AliasOf names the flag this one is another spelling of (light
 	// image -out for -o): a form shows one of them.
 	AliasOf string `json:"alias_of,omitempty"`
+	// Variants, for a command whose flags depend on the model it is given
+	// (CommandInfo.Variants), are the variants this flag belongs to; a
+	// name can appear once per variant with another type, default or
+	// help. Empty: the command has one set of flags.
+	Variants []string `json:"variants,omitempty"`
 }
 
 // CommandInfo describes one `light` command.
@@ -48,6 +54,11 @@ type CommandInfo struct {
 	Help  string       `json:"help"`
 	Args  []Positional `json:"args"`
 	Flags []FlagInfo   `json:"flags"`
+	// Variants lists the flag sets of a command that picks them by the
+	// model it is given (light video: "wan" for the WanPipeline repos,
+	// "ltx2" for LTX2Pipeline, "minimax-h3" for MiniMax-H3), in order;
+	// FlagInfo.Variants says which flags belong to which.
+	Variants []string `json:"variants,omitempty"`
 }
 
 // errDescribed stops a command right after its flags are defined.
@@ -81,11 +92,49 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 
 // Flags that name a file by what the command does with it.
 var (
-	imageFlags = map[string]bool{"image": true, "mask": true, "control": true}
+	imageFlags = map[string]bool{"image": true, "mask": true, "control": true, "last-image": true, "ip-image": true}
 	fileFlags  = map[string]bool{"transformer": true, "text-encoder": true, "tokenizer": true, "weights": true, "backbone": true,
 		"tatitok": true, "clip": true, "clip-tokenizer": true}
 	outFlags = map[string]bool{"o": true, "out": true, "mesh": true, "cpuprofile": true}
 )
+
+// flagVariant is one of a command's model-dependent flag sets.
+type flagVariant struct {
+	name string
+	fs   *flag.FlagSet
+}
+
+// describeVariants is parseFlags for a command with several flag sets
+// under Describe: each flag of each set, a flag shared verbatim (type,
+// default, help) by several sets listed once with all their names. It
+// always returns errDescribed.
+func describeVariants(vs ...flagVariant) error {
+	var out []FlagInfo
+	for _, v := range vs {
+		seen := map[any]string{}
+		v.fs.VisitAll(func(f *flag.Flag) {
+			fi := flagInfo(v.fs.Name(), f)
+			if k := valueKey(f.Value); k != nil {
+				if first, ok := seen[k]; ok {
+					fi.AliasOf = first
+				} else {
+					seen[k] = f.Name
+				}
+			}
+			for i := range out {
+				o := &out[i]
+				if o.Name == fi.Name && o.Type == fi.Type && o.Default == fi.Default && o.Help == fi.Help && o.AliasOf == fi.AliasOf {
+					o.Variants = append(o.Variants, v.name)
+					return
+				}
+			}
+			fi.Variants = []string{v.name}
+			out = append(out, fi)
+		})
+	}
+	*describing = append(*describing, out...)
+	return errDescribed
+}
 
 // valueKey is what two names of one flag share: the variable behind the
 // value (flag's own Value types are pointers to it); nil when not a pointer.
@@ -154,6 +203,13 @@ func Describe() []CommandInfo {
 			if !errors.Is(err, errDescribed) {
 				panic(fmt.Sprintf("cli: command %q does not parse its flags through parseFlags (%v)", c.name, err))
 			}
+			for _, f := range ci.Flags {
+				for _, v := range f.Variants {
+					if !slices.Contains(ci.Variants, v) {
+						ci.Variants = append(ci.Variants, v)
+					}
+				}
+			}
 		} else {
 			ci.Flags = append(ci.Flags, FlagInfo{Name: "json", Type: "bool", Default: "false", Help: "print the commands as JSON"})
 		}
@@ -181,7 +237,11 @@ func cmdCommands(args []string) error {
 			if f.Default != "" && f.Default != "false" && f.Default != "0" {
 				def = " (default " + f.Default + ")"
 			}
-			fmt.Printf("    -%-16s %-6s %s%s\n", f.Name, f.Type, firstSentence(f.Help), def)
+			vs := ""
+			if len(f.Variants) > 0 && len(f.Variants) < len(c.Variants) {
+				vs = " [" + strings.Join(f.Variants, ", ") + "]"
+			}
+			fmt.Printf("    -%-16s %-6s %s%s%s\n", f.Name, f.Type, firstSentence(f.Help), def, vs)
 		}
 	}
 	return nil
