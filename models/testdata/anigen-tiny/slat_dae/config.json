@@ -1,0 +1,51 @@
+{
+  "models": {
+    "decoder": {
+      "name": "AniGenElasticSLatMeshDecoder",
+      "args": {
+        "resolution": 8,
+        "model_channels": 64,
+        "model_channels_skl": 32,
+        "model_channels_skin": 32,
+        "latent_channels": 8,
+        "latent_channels_skl": 4,
+        "latent_channels_vertskin": 8,
+        "num_blocks": 2,
+        "num_heads": 4,
+        "num_heads_skl": 2,
+        "num_heads_skin": 2,
+        "skin_cross_from_groupped": false,
+        "h_skin_unet_num_levels": -1,
+        "skin_decoder_config": {
+          "model_type": "tree",
+          "skin_feat_channels": 4,
+          "model_channels": 16,
+          "num_blocks": 2,
+          "vert_cross_blocks_num": 0
+        },
+        "attn_mode_cross": "swin",
+        "upsample_skl": false,
+        "skl_defined_on_center": true,
+        "mlp_ratio": 4,
+        "attn_mode": "swin",
+        "window_size": 4,
+        "use_fp16": false,
+        "representation_config": {
+          "use_color": true,
+          "use_conf_jp": true,
+          "use_conf_skin": false
+        },
+        "use_pretrain_branch": true,
+        "freeze_pretrain_branch": true,
+        "skin_cross_from_geo": false,
+        "skl_cross_from_geo": false,
+        "skin_skl_cross": false,
+        "normalize_z": false,
+        "normalize_scale": 1.0,
+        "jp_residual_fields": true,
+        "jp_hyper_continuous": true,
+        "num_groups": 4
+      }
+    }
+  }
+}

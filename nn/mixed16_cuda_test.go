@@ -88,5 +88,51 @@ func TestForwardMixed16MatchesForward(t *testing.T) {
 				t.Fatalf("bias=%v: element %d: %g, Forward %g", bias, i, gs[i], ws[i])
 			}
 		}
+
+		// A LoRA side path is applied on the 16-bit path too (it was
+		// dropped before 2026-12-01): ForwardMixed16 with the adapter ≈
+		// Forward with it (the adapter sees the BF16-rounded input there).
+		av, bv := make([]float32, 3*in), make([]float32, out*3)
+		for i := range av {
+			av[i] = float32(rng.NormFloat64())
+		}
+		for i := range bv {
+			bv[i] = float32(rng.NormFloat64())
+		}
+		a, _ := tensor.New(av, []int{3, in}, device.CPU())
+		b, _ := tensor.New(bv, []int{out, 3}, device.CPU())
+		lr, err := nn.NewLoRA(a, b, 0.5, gpu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.LoRA = lr
+		wantL, err := l.Forward(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotL, err := l.ForwardMixed16(xr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gl, _ := gotL.To(device.CPU())
+		wl, _ := wantL.To(device.CPU())
+		gls, wls := tensor.MustSlice[float32](gl), tensor.MustSlice[float32](wl)
+		md, mdelta, ma := 0.0, 0.0, 0.0
+		for i := range gls {
+			md = max(md, abs64(float64(gls[i]-wls[i])))
+			mdelta = max(mdelta, abs64(float64(wls[i]-ws[i])))
+			ma = max(ma, abs64(float64(wls[i])))
+		}
+		t.Logf("bias=%v LoRA: Mixed16 vs Forward %.3g (LoRA moves the output %.3g, max |y| %.3g)", bias, md, mdelta, ma)
+		if md > 0.02*ma || mdelta < 1 {
+			t.Errorf("bias=%v: LoRA on the 16-bit path differs by %.3g (adapter delta %.3g)", bias, md, mdelta)
+		}
 	}
+}
+
+func abs64(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

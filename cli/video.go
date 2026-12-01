@@ -263,6 +263,22 @@ func planWanStream(p *diffusion.Wan, d device.Device, lo *diffusion.WanLoadOptio
 	}
 	lo.StreamBlocks, lo.ResidentBlocks = true, resident
 	streamed := size.Blocks - resident
+	if size.Wide > 0 {
+		// F32 checkpoint blocks (the Wan-AI A14B Diffusers repos): narrowed to
+		// 16 bits at every load, read from the mapped files each step (from
+		// disk when the page cache cannot hold them). Cast them once into
+		// host memory when it has room.
+		cast := size.Wide * int64(streamed) / int64(size.Blocks)
+		ram := int64(totalRAM())
+		if ram > 0 && cast <= ram/2 {
+			lo.HostCast = true
+			fmt.Fprintf(os.Stderr, "memory: the streamed blocks are F32 in the checkpoint: narrowing them to BF16 once into %.1f GiB of host memory (of %.1f GiB) instead of re-reading %.1f GiB of F32 every step\n",
+				gb(cast), gb(ram), gb(2*cast))
+		} else {
+			fmt.Fprintf(os.Stderr, "memory: the streamed blocks are F32 in the checkpoint and host memory (%.1f GiB) cannot hold a 16-bit copy (%.1f GiB): each step re-reads %.1f GiB of F32, likely from disk; use BF16 or FP8 expert folders (-transformer / -transformer2, scripts/verify/make_wan_fp8_real.py) for speed\n",
+				gb(ram), gb(cast), gb(2*cast))
+		}
+	}
 	per := gb(int64(streamed) * size.PerBlock)
 	passes := 1.0
 	if separate {

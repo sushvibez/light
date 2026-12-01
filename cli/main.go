@@ -56,6 +56,7 @@ func init() {
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol, []Positional{{Name: "image", Kind: "image"}}},
 		{"triposplat", "<image>", "one image of an object to a 3D Gaussian splat .ply / .splat (VAST-AI/TripoSplat)", cmdTripoSplat, []Positional{{Name: "image", Kind: "image"}}},
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis, []Positional{{Name: "image", Kind: "image"}}},
+		{"anigen", "<image>", "one image of a character or object to a rigged mesh: a GLB with a skeleton and skin weights (VAST-AI/AniGen)", cmdAniGen, []Positional{{Name: "image", Kind: "image"}}},
 		{"energraft", "<prompt>", "continue a prompt with Energraft-EBT, an energy-based LM (gradient-refined next tokens)", cmdEnergraft, []Positional{{Name: "prompt", Kind: "prompt"}}},
 		{"classify", "-labels a,b <model> <image>", "zero-shot image classification (CLIP, SigLIP)", cmdClassify, []Positional{{Name: "model", Kind: "repo", Help: "CLIP or SigLIP repo or folder"}, {Name: "image", Kind: "image"}}},
 		{"depth", "<image>", "monocular relative depth into a PNG (Depth-Anything V2)", cmdDepth, []Positional{{Name: "image", Kind: "image"}}},

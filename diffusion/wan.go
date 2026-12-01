@@ -94,6 +94,9 @@ type WanLoadOptions struct {
 	StreamBlocks   bool
 	ResidentBlocks int
 	StreamSlots    int
+	// HostCast narrows streamed blocks stored at F32 to the 16-bit storage
+	// dtype once, into host memory (models.WanTransformerLoadOptions.HostCast).
+	HostCast bool
 	// Notes, when set, receives one-line notices (expert switches, reused
 	// prompt embeddings).
 	Notes io.Writer
@@ -277,7 +280,7 @@ func (p *Wan) loadExpert(k int) error {
 		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
 	}
 	o := models.WanTransformerLoadOptions{KeepFP8: p.opts.KeepFP8, Stream: p.opts.StreamBlocks,
-		Resident: p.opts.ResidentBlocks, Slots: p.opts.StreamSlots, ConfigDir: p.ExpertConfigDir(k)}
+		Resident: p.opts.ResidentBlocks, Slots: p.opts.StreamSlots, ConfigDir: p.ExpertConfigDir(k), HostCast: p.opts.HostCast}
 	return load(func() error {
 		m, err := models.LoadWanTransformerOpts(p.ExpertDir(k), p.Dev, o)
 		if err != nil {
@@ -619,6 +622,7 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	}
 	p.Scheduler.SetTimesteps(o.Steps)
 	var experts []int
+	streamStats := map[int]models.WanStreamStats{}
 	for i, t := range p.Scheduler.Timesteps {
 		k, g := p.ExpertAt(t), o.Guidance
 		if k == 2 {
@@ -660,7 +664,21 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 			return nil, fmt.Errorf("wan step %d: %w", i, err)
 		}
 		endProfile()
+		before := streamStats[k]
 		pt.mark(fmt.Sprintf("step %d", i), x)
+		if pt.on {
+			// The block stream's share of the step: forward passes waiting
+			// for blocks (uploads not hidden behind compute) and loader time.
+			st := tr.StreamStats()
+			if st.Loads < before.Loads { // the expert was reloaded
+				before = models.WanStreamStats{}
+			}
+			if st.Loads > 0 {
+				fmt.Fprintf(os.Stderr, "timing   stream: %d blocks built in %.2f s (loader), forward waited %.2f s for them; host cast %.1f GiB\n",
+					st.Loads-before.Loads, (st.Load - before.Load).Seconds(), (st.Wait - before.Wait).Seconds(), float64(st.CastBytes)/(1<<30))
+				streamStats[k] = st
+			}
+		}
 		if o.OnStep != nil {
 			o.OnStep(i, x)
 		}

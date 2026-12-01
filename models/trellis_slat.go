@@ -431,17 +431,27 @@ type trellisSwinTorso struct {
 
 // swinTorso loads input_layer and blocks.0 ... blocks.<n-1>.
 func (l *idolLoader) swinTorso(C, H, n, window int, qk bool, dev device.Device) (trellisSwinTorso, error) {
+	return l.swinTorsoAt("input_layer", "blocks", "attn", C, H, n, window, qk, dev)
+}
+
+// swinTorsoAt loads a torso from <input> and <blocks>.<i> with the
+// attention under <blocks>.<i>.<attn>; window 0 means full attention.
+func (l *idolLoader) swinTorsoAt(input, blocks, attn string, C, H, n, window int, qk bool, dev device.Device) (trellisSwinTorso, error) {
 	c, err := newIdolCommon(C, H, dev)
 	if err != nil {
 		return trellisSwinTorso{}, err
 	}
-	t := trellisSwinTorso{Input: l.linear("input_layer"), window: window, c: c}
+	shift := window / 2
+	if window == 0 {
+		window, shift = 1<<16, 0 // one window holds every voxel
+	}
+	t := trellisSwinTorso{Input: l.linear(input), window: window, c: c}
 	for i := range n {
-		p := fmt.Sprintf("blocks.%d", i)
-		b := &trellisSwinBlock{QKV: l.linear(p + ".attn.to_qkv"), Out: l.linear(p + ".attn.to_out"),
-			FFN: l.ffn(p + ".mlp"), Shift: window / 2 * (i % 2)}
+		p := fmt.Sprintf("%s.%d", blocks, i)
+		b := &trellisSwinBlock{QKV: l.linear(p + "." + attn + ".to_qkv"), Out: l.linear(p + "." + attn + ".to_out"),
+			FFN: l.ffn(p + ".mlp"), Shift: shift * (i % 2)}
 		if qk {
-			b.QNorm, b.KNorm = l.param(p+".attn.q_rms_norm.gamma"), l.param(p+".attn.k_rms_norm.gamma")
+			b.QNorm, b.KNorm = l.param(p+"."+attn+".q_rms_norm.gamma"), l.param(p+"."+attn+".k_rms_norm.gamma")
 		}
 		t.Blocks = append(t.Blocks, b)
 	}
