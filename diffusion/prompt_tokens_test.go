@@ -51,3 +51,34 @@ func TestPromptTokens(t *testing.T) {
 		t.Error("a folder without a pipeline must be an error")
 	}
 }
+
+func TestDefaultsOf(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for _, c := range []struct {
+		repo           string
+		w, steps, mult int
+		guidance       float32
+		used           bool
+	}{
+		{"testdata/flux-tiny-pipe", 1024, 4, 16, 0, false},
+		{"testdata/flux-fill-tiny-pipe", 1024, 50, 16, 30, true},
+		{"black-forest-labs/FLUX.1-dev", 1024, 28, 16, 3.5, true},
+		{"black-forest-labs/FLUX.2-klein-4B", 1024, 4, 16, 0, false},
+		{"Tongyi-MAI/Z-Image-Turbo", 1024, 8, 16, 0, true},
+		{"runwayml/stable-diffusion-v1-5", 512, 50, 8, 7.5, true},
+	} {
+		if _, err := os.Stat(c.repo); err != nil {
+			if _, err := os.Stat(home + "/.cache/huggingface/hub/models--" + strings.ReplaceAll(c.repo, "/", "--")); err != nil {
+				t.Logf("skip %s: not here", c.repo)
+				continue
+			}
+		}
+		d, err := DefaultsOf(c.repo, "")
+		if err != nil {
+			t.Fatalf("%s: %v", c.repo, err)
+		}
+		if d.Width != c.w || d.Height != c.w || d.Steps != c.steps || d.Multiple != c.mult || d.Guidance != c.guidance || d.GuidanceUsed != c.used {
+			t.Errorf("%s: %+v", c.repo, d)
+		}
+	}
+}
