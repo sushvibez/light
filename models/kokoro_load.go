@@ -149,19 +149,32 @@ func readKokoroVoice(path string) ([]float32, error) {
 
 // kokoroLoader reads checkpoint tensors on the host and uploads the
 // (re-laid-out) weights to the device.
+// With hf set it reads those (safetensors) tensors instead of pf: the DAC
+// decoder of Parler-TTS reuses the convolution layouts.
 type kokoroLoader struct {
 	pf  *pth.File
+	hf  map[string]*tensor.Tensor
 	dev device.Device
 }
 
 func (l *kokoroLoader) has(name string) bool {
+	if l.hf != nil {
+		_, ok := l.hf[name]
+		return ok
+	}
 	_, ok := l.pf.Infos()[name]
 	return ok
 }
 
 func (l *kokoroLoader) host(name string) ([]float32, []int, error) {
-	t, err := l.pf.Get(name, device.CPU())
-	if err != nil {
+	var t *tensor.Tensor
+	var err error
+	if l.hf != nil {
+		var ok bool
+		if t, ok = l.hf[name]; !ok {
+			return nil, nil, fmt.Errorf("missing tensor %q", name)
+		}
+	} else if t, err = l.pf.Get(name, device.CPU()); err != nil {
 		return nil, nil, err
 	}
 	if t.DType() != dtype.F32 {

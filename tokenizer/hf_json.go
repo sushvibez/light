@@ -47,6 +47,9 @@ func (h *hfTokenizerJSON) isSentencePieceBPE() bool {
 	norm := strings.TrimSpace(string(h.Normalizer))
 	hasNorm := norm != "" && norm != "null"
 	if pt != "" && pt != "null" {
+		if h.metaspaceBPE() != nil {
+			return true
+		}
 		// Gemma 3: normalizer Replace " "→"▁" followed by a Split on " "
 		// (MergedWithPrevious). After the Replace there are no spaces left,
 		// so the split is a no-op and the tokenizer is plain SentencePiece.
@@ -62,6 +65,22 @@ func (h *hfTokenizerJSON) isSentencePieceBPE() bool {
 		return h.Model.ByteFallback
 	}
 	return h.Model.ByteFallback || hasNorm
+}
+
+// metaspaceBPE returns the pre_tokenizer of the newer SentencePiece BPE
+// export (Llama 2 with legacy=false, Indic Parler-TTS's prompt tokenizer):
+// no normalizer, a single Metaspace (split false) that turns spaces into
+// "▁" and prepends one, with byte fallback. Nil otherwise.
+func (h *hfTokenizerJSON) metaspaceBPE() *preTokenizerJSON {
+	norm := strings.TrimSpace(string(h.Normalizer))
+	if (norm != "" && norm != "null") || !h.Model.ByteFallback {
+		return nil
+	}
+	var pt preTokenizerJSON
+	if json.Unmarshal(h.PreTokenizer, &pt) != nil || pt.Type != "Metaspace" || (pt.Split != nil && *pt.Split) {
+		return nil
+	}
+	return &pt
 }
 
 // decoderStripsLeadingSpace reports whether the decoder chain contains a
@@ -149,6 +168,24 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 		norm, err := compileNormalizer(cfg.Normalizer)
 		if err != nil {
 			return nil, err
+		}
+		if ms := cfg.metaspaceBPE(); ms != nil {
+			// Metaspace: spaces become the replacement, which is prepended
+			// unless the text already starts with it (prepend_scheme
+			// "always" / "first"; specials split the text, so "first"
+			// differs only after a special token).
+			rep := "▁"
+			if ms.Replacement != "" {
+				rep = ms.Replacement
+			}
+			prepend := ms.PrependScheme != "never" && (ms.AddPrefixSpace == nil || *ms.AddPrefixSpace || ms.PrependScheme != "")
+			norm.steps = append(norm.steps, func(s string) string {
+				s = strings.ReplaceAll(s, " ", rep)
+				if prepend && s != "" && !strings.HasPrefix(s, rep) {
+					s = rep + s
+				}
+				return s
+			})
 		}
 		bpe.SetSentencePiece(norm, cfg.Model.ByteFallback, cfg.Model.UnkToken)
 		bpe.spmStripLeading = cfg.decoderStripsLeadingSpace()
