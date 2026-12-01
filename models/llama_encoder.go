@@ -99,6 +99,21 @@ func planEncoder(cfg *LlamaConfig, hf map[string]*tensor.Tensor, o CausalLMOptio
 	if o.Layers > 0 && o.Layers < keep {
 		keep = o.Layers
 	}
+	// A trimmed converter output (make_flux2_encoder_fp8_real.py) holds only
+	// its first layers; config.json keeps the real num_hidden_layers, so
+	// the final norm still belongs to layer cfg.NumLayers alone.
+	present := 0
+	for k := range hf {
+		if m := decoderLayerKey.FindStringSubmatch(k); m != nil {
+			if i, _ := strconv.Atoi(m[1]); i+1 > present {
+				present = i + 1
+			}
+		}
+	}
+	if present > 0 && present < keep {
+		return encoderPlan{}, fmt.Errorf("encoder options: the checkpoint holds only its first %d of %d decoder layers (a trimmed conversion); %d are needed (convert again with --layers %d or --no-trim)",
+			present, cfg.NumLayers, keep, keep)
+	}
 	for k := range hf {
 		if m := decoderLayerKey.FindStringSubmatch(k); m != nil {
 			if i, _ := strconv.Atoi(m[1]); i >= keep {
