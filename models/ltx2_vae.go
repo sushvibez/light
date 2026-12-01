@@ -696,3 +696,11 @@ func (v *LTX2VAE) NormalizeLatents(z *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	return ops.Div(y, s)
 }
+
+// ResizeRGBBilinear resizes row-major RGB bytes with Pillow's BILINEAR
+// (antialiased triangle filter), as LTX-2's image-to-video processor does.
+func ResizeRGBBilinear(src []uint8, w, h, ow, oh int) []uint8 {
+	return pilResizeRGBWith(src, w, h, ow, oh, func(in, out int) ([]int, [][]int32) {
+		return pilCoeffsWith(in, out, pilTriangle, 1)
+	})
+}

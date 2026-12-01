@@ -157,6 +157,24 @@ with torch.no_grad():
     lat, alat = pipe(output_type="latent", generator=torch.Generator().manual_seed(42), **kw)
     vid, wav = pipe(output_type="pt", generator=torch.Generator().manual_seed(42), **kw)
 vid = vid.permute(0, 2, 1, 3, 4).contiguous()  # (1, 3, F, H, W)
+# Image-to-video on the same components: a 96 x 40 image (resized to 64 x 32
+# with Pillow's Lanczos), no H.264 re-compression (image_crf=0).
+import numpy as np
+from PIL import Image
+from diffusers import LTX2ImageToVideoPipeline
+img_path = os.path.join(os.path.dirname(out_json), "ltx2-tiny-image.png")
+rs = np.random.RandomState(3)
+img = Image.fromarray((np.clip(rs.rand(40, 96, 3) * 0.6 + np.linspace(0, 0.4, 96)[None, :, None], 0, 1) * 255).astype(np.uint8))
+img.save(img_path)
+i2v = LTX2ImageToVideoPipeline(**pipe.components)
+with torch.no_grad():
+    px = i2v.video_processor.preprocess(Image.open(img_path), height=H, width=W)
+    ilat = vae.encode(px.unsqueeze(2)).latent_dist.mode()
+    ilat = LTX2Pipeline._normalize_latents(ilat, vae.latents_mean, vae.latents_std)
+    ikw = dict(kw, image=Image.open(img_path), image_crf=0)
+    ilat_out, ialat_out = i2v(output_type="latent", generator=torch.Generator().manual_seed(42), **ikw)
+    ivid, iwav = i2v(output_type="pt", generator=torch.Generator().manual_seed(42), **ikw)
+ivid = ivid.permute(0, 2, 1, 3, 4).contiguous()
 # The text states of the prompt's tokens alone (what Light computes): (n, G * (NL + 1)).
 pstates = pe[0, L - len(ids):]
 print("latents", tuple(lat.shape), "audio", tuple(alat.shape), "video", tuple(vid.shape), "wav", tuple(wav.shape),
@@ -168,4 +186,5 @@ json.dump({"ids": ids, "neg": neg, "L": L, "steps": STEPS, "frames": NF, "height
            "fwd_video": f(fv), "fwd_audio": f(fa), "fwd_video_iso": f(fvi), "fwd_audio_iso": f(fai),
            "vae_decode": f(dec), "vae_decode_shape": list(dec.shape), "latents": f(lat), "audio_latents": f(alat),
            "audio_latents_shape": list(alat.shape), "video": f(vid), "video_shape": list(vid.shape),
-           "wav": f(wav), "wav_shape": list(wav.shape)}, open(out_json, "w"))
+           "wav": f(wav), "wav_shape": list(wav.shape), "image_latent": f(ilat), "i2v_latents": f(ilat_out),
+           "i2v_audio_latents": f(ialat_out), "i2v_video": f(ivid), "i2v_wav": f(iwav)}, open(out_json, "w"))
