@@ -1,0 +1,37 @@
+{
+  "_class_name": "LTX2Vocoder",
+  "_diffusers_version": "0.42.1",
+  "act_fn": "leaky_relu",
+  "antialias": false,
+  "antialias_kernel_size": 12,
+  "antialias_ratio": 2,
+  "final_act_fn": "tanh",
+  "final_bias": true,
+  "hidden_channels": 16,
+  "in_channels": 32,
+  "leaky_relu_negative_slope": 0.1,
+  "out_channels": 2,
+  "output_sampling_rate": 24000,
+  "resnet_dilations": [
+    [
+      1,
+      3
+    ],
+    [
+      1,
+      2
+    ]
+  ],
+  "resnet_kernel_sizes": [
+    3,
+    5
+  ],
+  "upsample_factors": [
+    2,
+    2
+  ],
+  "upsample_kernel_sizes": [
+    4,
+    4
+  ]
+}

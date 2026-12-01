@@ -1,0 +1,1337 @@
+package models
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+
+	"light/device"
+	"light/dtype"
+	"light/nn"
+	"light/ops"
+	"light/tensor"
+)
+
+// LTX2Config is diffusers' LTX2VideoTransformer3DModel config: LTX-2's
+// joint audio-video DiT. The LTX-2.3 / 2.5 switches (gated attention,
+// prompt AdaLN, perturbed attention, per-modality text projections in the
+// connectors, keyframe embeddings) are rejected.
+type LTX2Config struct {
+	InChannels             int     `json:"in_channels"`
+	OutChannels            int     `json:"out_channels"`
+	PatchSize              int     `json:"patch_size"`
+	PatchSizeT             int     `json:"patch_size_t"`
+	NumHeads               int     `json:"num_attention_heads"`
+	HeadDim                int     `json:"attention_head_dim"`
+	CrossAttentionDim      int     `json:"cross_attention_dim"`
+	VAEScaleFactors        []int   `json:"vae_scale_factors"`
+	PosEmbedMaxPos         int     `json:"pos_embed_max_pos"`
+	BaseHeight             int     `json:"base_height"`
+	BaseWidth              int     `json:"base_width"`
+	AudioInChannels        int     `json:"audio_in_channels"`
+	AudioOutChannels       int     `json:"audio_out_channels"`
+	AudioPatchSize         int     `json:"audio_patch_size"`
+	AudioPatchSizeT        int     `json:"audio_patch_size_t"`
+	AudioNumHeads          int     `json:"audio_num_attention_heads"`
+	AudioHeadDim           int     `json:"audio_attention_head_dim"`
+	AudioCrossAttentionDim int     `json:"audio_cross_attention_dim"`
+	AudioScaleFactor       int     `json:"audio_scale_factor"`
+	AudioPosEmbedMaxPos    int     `json:"audio_pos_embed_max_pos"`
+	AudioSamplingRate      int     `json:"audio_sampling_rate"`
+	AudioHopLength         int     `json:"audio_hop_length"`
+	NumLayers              int     `json:"num_layers"`
+	ActivationFn           string  `json:"activation_fn"`
+	QKNorm                 string  `json:"qk_norm"`
+	NormElementwiseAffine  bool    `json:"norm_elementwise_affine"`
+	NormEps                float64 `json:"norm_eps"`
+	CaptionChannels        int     `json:"caption_channels"`
+	AttentionBias          bool    `json:"attention_bias"`
+	AttentionOutBias       bool    `json:"attention_out_bias"`
+	RopeTheta              float64 `json:"rope_theta"`
+	CausalOffset           int     `json:"causal_offset"`
+	TimestepScale          float64 `json:"timestep_scale_multiplier"`
+	CrossAttnTimestepScale float64 `json:"cross_attn_timestep_scale_multiplier"`
+	RopeType               string  `json:"rope_type"`
+
+	GatedAttn           bool  `json:"gated_attn"`
+	CrossAttnMod        bool  `json:"cross_attn_mod"`
+	AudioGatedAttn      bool  `json:"audio_gated_attn"`
+	AudioCrossAttnMod   bool  `json:"audio_cross_attn_mod"`
+	PerturbedAttn       bool  `json:"perturbed_attn"`
+	UsePromptEmbeddings *bool `json:"use_prompt_embeddings"`
+	FFBias              *bool `json:"ff_bias"`
+	AudioFFBias         *bool `json:"audio_ff_bias"`
+	KeyframesAbsPos     bool  `json:"use_keyframes_abs_pos_embedding"`
+}
+
+func ltx2ConfigDefaults() LTX2Config {
+	return LTX2Config{InChannels: 128, PatchSize: 1, PatchSizeT: 1, NumHeads: 32, HeadDim: 128,
+		CrossAttentionDim: 4096, VAEScaleFactors: []int{8, 32, 32}, PosEmbedMaxPos: 20, BaseHeight: 2048,
+		BaseWidth: 2048, AudioInChannels: 128, AudioPatchSize: 1, AudioPatchSizeT: 1, AudioNumHeads: 32,
+		AudioHeadDim: 64, AudioCrossAttentionDim: 2048, AudioScaleFactor: 4, AudioPosEmbedMaxPos: 20,
+		AudioSamplingRate: 16000, AudioHopLength: 160, NumLayers: 48, ActivationFn: "gelu-approximate",
+		QKNorm: "rms_norm_across_heads", NormEps: 1e-6, CaptionChannels: 3840, AttentionBias: true,
+		AttentionOutBias: true, RopeTheta: 10000, CausalOffset: 1, TimestepScale: 1000,
+		CrossAttnTimestepScale: 1000, RopeType: "interleaved"}
+}
+
+func (c LTX2Config) inner() int      { return c.NumHeads * c.HeadDim }
+func (c LTX2Config) audioInner() int { return c.AudioNumHeads * c.AudioHeadDim }
+
+// check validates what this port supports (LTX-2).
+func (c *LTX2Config) check() error {
+	if c.OutChannels == 0 {
+		c.OutChannels = c.InChannels
+	}
+	if c.AudioOutChannels == 0 {
+		c.AudioOutChannels = c.AudioInChannels
+	}
+	switch {
+	case c.GatedAttn || c.CrossAttnMod || c.AudioGatedAttn || c.AudioCrossAttnMod || c.PerturbedAttn || c.KeyframesAbsPos ||
+		(c.UsePromptEmbeddings != nil && !*c.UsePromptEmbeddings) || (c.FFBias != nil && !*c.FFBias) ||
+		(c.AudioFFBias != nil && !*c.AudioFFBias):
+		return fmt.Errorf("ltx2: LTX-2.3 / 2.5 transformer options are not supported (LTX-2 only)")
+	case c.PatchSize != 1 || c.PatchSizeT != 1 || c.AudioPatchSize != 1 || c.AudioPatchSizeT != 1:
+		return fmt.Errorf("ltx2: patch sizes other than 1 are not supported")
+	case c.RopeType != "split":
+		return fmt.Errorf("ltx2: rope_type %q not supported (split)", c.RopeType)
+	case c.ActivationFn != "gelu-approximate" || c.QKNorm != "rms_norm_across_heads" || c.NormElementwiseAffine:
+		return fmt.Errorf("ltx2: activation %q / qk_norm %q / affine norms not supported", c.ActivationFn, c.QKNorm)
+	case c.CrossAttentionDim != c.inner() || c.AudioCrossAttentionDim != c.audioInner():
+		return fmt.Errorf("ltx2: cross_attention_dim %d / %d must equal the stream widths %d / %d",
+			c.CrossAttentionDim, c.AudioCrossAttentionDim, c.inner(), c.audioInner())
+	case len(c.VAEScaleFactors) != 3:
+		return fmt.Errorf("ltx2: vae_scale_factors %v, want 3", c.VAEScaleFactors)
+	case c.HeadDim%2 != 0 || c.AudioHeadDim%2 != 0:
+		return fmt.Errorf("ltx2: odd head dims")
+	}
+	return nil
+}
+
+// ltx2Attn is LTX2Attention: q / k / v / out projections and RMSNorms over
+// the whole q and k width (rms_norm_across_heads).
+type ltx2Attn struct {
+	Q, K, V, Out *nn.Linear
+	NormQ, NormK *nn.RMSNorm
+	heads        int
+}
+
+// ltx2Block is LTX2VideoTransformerBlock.
+type ltx2Block struct {
+	Attn1, AudioAttn1 ltx2Attn // self-attention
+	Attn2, AudioAttn2 ltx2Attn // prompt cross-attention
+	A2V, V2A          ltx2Attn // audio-to-video (q video) and video-to-audio (q audio)
+	FF1, FF2          *nn.Linear
+	AudioFF1          *nn.Linear
+	AudioFF2          *nn.Linear
+	Table             *tensor.Tensor // scale_shift_table (6, D)
+	AudioTable        *tensor.Tensor // (6, Da)
+	VideoCATable      *tensor.Tensor // video_a2v_cross_attn_scale_shift_table (5, D)
+	AudioCATable      *tensor.Tensor // (5, Da)
+}
+
+// ltx2AdaLN is LTX2AdaLayerNormSingle: the sinusoidal timestep through a
+// two-layer SiLU MLP (the embedding), then linear(silu(·)) to n·D.
+type ltx2AdaLN struct {
+	L1, L2, Lin *nn.Linear
+}
+
+// LTX2Transformer is LTX-2's audio-video DiT (diffusers'
+// LTX2VideoTransformer3DModel): a video stream (D = heads·head_dim) and an
+// audio stream (Da) of AdaLN blocks with RMSNorm, self-attention (split
+// RoPE over frame / row / column in the video, time in the audio),
+// cross-attention to the projected text states, audio-to-video and
+// video-to-audio cross-attention (time RoPE, their own modulation) and
+// tanh-GELU MLPs; then a shift / scale LayerNorm and a projection per
+// stream.
+type LTX2Transformer struct {
+	Cfg                  LTX2Config
+	ProjIn, AudioProjIn  *nn.Linear
+	Caption1, Caption2   *nn.Linear // caption_projection
+	ACaption1, ACaption2 *nn.Linear // audio_caption_projection
+	TimeEmbed            ltx2AdaLN  // 6 · D
+	AudioTimeEmbed       ltx2AdaLN  // 6 · Da
+	CAVideo, CAAudio     ltx2AdaLN  // av_cross_attn_{video,audio}_scale_shift: 4 · D, 4 · Da
+	CAVideoGate          ltx2AdaLN  // av_cross_attn_video_a2v_gate: D
+	CAAudioGate          ltx2AdaLN  // av_cross_attn_audio_v2a_gate: Da
+	OutTable, AudioOut   *tensor.Tensor
+	ProjOut, AudioProj   *nn.Linear
+	Blocks               []*ltx2Block
+
+	stream               *ltx2Stream
+	ones, aones          *tensor.Tensor
+	zeros, azeros        *tensor.Tensor
+	ropeKey              string
+	rope                 [4][2]*tensor.Tensor // video, audio, video cross, audio cross: cos, sin
+	firstStreamed, total int
+}
+
+// LTX2TransformerLoadOptions adjust LoadLTX2TransformerOpts.
+type LTX2TransformerLoadOptions struct {
+	// KeepFP8 keeps an FP8 folder's F8E4M3 weights at 8 bits (widened per
+	// matmul); otherwise they are widened at load.
+	KeepFP8 bool
+	// Stream keeps the first Resident blocks loaded and builds the rest
+	// from the (memory-mapped) checkpoint per forward pass, Slots at a time.
+	Stream          bool
+	Resident, Slots int
+}
+
+// ltx2Stream streams blocks from the host checkpoint.
+type ltx2Stream struct {
+	hf    map[string]*tensor.Tensor
+	dev   device.Device
+	wdt   dtype.DType
+	mixed bool
+	keep8 bool
+	cache *nn.ExpertCache[*ltx2Block]
+}
+
+// Streamed reports whether some blocks are streamed per forward pass.
+func (m *LTX2Transformer) Streamed() bool { return m.stream != nil }
+
+type ltx2Builder struct {
+	dev  device.Device
+	err  error
+	lin  func(in, out int, bias bool) *nn.Linear
+	vec  func(shape ...int) *tensor.Tensor
+	norm func(dim int) *nn.RMSNorm
+}
+
+// newLTX2Builder returns constructors whose linears are placeholders (the
+// loader installs the weights) and whose tables and norms are F32.
+func newLTX2Builder(eps float64, dev device.Device) *ltx2Builder {
+	b := &ltx2Builder{dev: dev}
+	b.lin = func(in, out int, bias bool) *nn.Linear {
+		if b.err != nil {
+			return nil
+		}
+		l, err := nn.NewLinearPlaceholder(in, out, bias, dev)
+		b.err = err
+		return l
+	}
+	b.vec = func(shape ...int) *tensor.Tensor {
+		if b.err != nil {
+			return nil
+		}
+		t, err := tensor.Zeros(dtype.F32, shape, dev)
+		b.err = err
+		return t
+	}
+	b.norm = func(dim int) *nn.RMSNorm {
+		if b.err != nil {
+			return nil
+		}
+		n, err := nn.NewRMSNormWithDType(dim, eps, dtype.F32, dev)
+		b.err = err
+		return n
+	}
+	return b
+}
+
+func (b *ltx2Builder) attn(qDim, kvDim, heads, headDim int, bias, outBias bool) ltx2Attn {
+	inner := heads * headDim
+	return ltx2Attn{Q: b.lin(qDim, inner, bias), K: b.lin(kvDim, inner, bias), V: b.lin(kvDim, inner, bias),
+		Out: b.lin(inner, qDim, outBias), NormQ: b.norm(inner), NormK: b.norm(inner), heads: heads}
+}
+
+func (b *ltx2Builder) adaLN(D, n int) ltx2AdaLN {
+	return ltx2AdaLN{L1: b.lin(256, D, true), L2: b.lin(D, D, true), Lin: b.lin(D, n*D, true)}
+}
+
+func (b *ltx2Builder) block(c LTX2Config) *ltx2Block {
+	D, Da := c.inner(), c.audioInner()
+	ab, ob := c.AttentionBias, c.AttentionOutBias
+	return &ltx2Block{
+		Attn1:        b.attn(D, D, c.NumHeads, c.HeadDim, ab, ob),
+		AudioAttn1:   b.attn(Da, Da, c.AudioNumHeads, c.AudioHeadDim, ab, ob),
+		Attn2:        b.attn(D, c.CrossAttentionDim, c.NumHeads, c.HeadDim, ab, ob),
+		AudioAttn2:   b.attn(Da, c.AudioCrossAttentionDim, c.AudioNumHeads, c.AudioHeadDim, ab, ob),
+		A2V:          b.attn(D, Da, c.AudioNumHeads, c.AudioHeadDim, ab, ob),
+		V2A:          b.attn(Da, D, c.AudioNumHeads, c.AudioHeadDim, ab, ob),
+		FF1:          b.lin(D, 4*D, true),
+		FF2:          b.lin(4*D, D, true),
+		AudioFF1:     b.lin(Da, 4*Da, true),
+		AudioFF2:     b.lin(4*Da, Da, true),
+		Table:        b.vec(6, D),
+		AudioTable:   b.vec(6, Da),
+		VideoCATable: b.vec(5, D),
+		AudioCATable: b.vec(5, Da),
+	}
+}
+
+// loadLTX2Block fills block i's weights.
+func loadLTX2Block(b *ltx2Block, i int, lin func(*nn.Linear, string), vec func(*tensor.Tensor, string), norm func(*nn.RMSNorm, string)) {
+	p := fmt.Sprintf("transformer_blocks.%d.", i)
+	attn := func(a *ltx2Attn, name string) {
+		lin(a.Q, p+name+".to_q")
+		lin(a.K, p+name+".to_k")
+		lin(a.V, p+name+".to_v")
+		lin(a.Out, p+name+".to_out.0")
+		norm(a.NormQ, p+name+".norm_q")
+		norm(a.NormK, p+name+".norm_k")
+	}
+	attn(&b.Attn1, "attn1")
+	attn(&b.AudioAttn1, "audio_attn1")
+	attn(&b.Attn2, "attn2")
+	attn(&b.AudioAttn2, "audio_attn2")
+	attn(&b.A2V, "audio_to_video_attn")
+	attn(&b.V2A, "video_to_audio_attn")
+	lin(b.FF1, p+"ff.net.0.proj")
+	lin(b.FF2, p+"ff.net.2")
+	lin(b.AudioFF1, p+"audio_ff.net.0.proj")
+	lin(b.AudioFF2, p+"audio_ff.net.2")
+	vec(b.Table, p+"scale_shift_table")
+	vec(b.AudioTable, p+"audio_scale_shift_table")
+	vec(b.VideoCATable, p+"video_a2v_cross_attn_scale_shift_table")
+	vec(b.AudioCATable, p+"audio_a2v_cross_attn_scale_shift_table")
+}
+
+// LoadLTX2Transformer loads a diffusers LTX2VideoTransformer3DModel folder
+// at F32 on dev (16-bit linears under nn.WithWeightStorage16[Mixed]).
+func LoadLTX2Transformer(dir string, dev device.Device) (*LTX2Transformer, error) {
+	return LoadLTX2TransformerOpts(dir, dev, LTX2TransformerLoadOptions{})
+}
+
+// ReadLTX2Config reads a transformer folder's config.json.
+func ReadLTX2Config(dir string) (LTX2Config, error) {
+	cfg := ltx2ConfigDefaults()
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, fmt.Errorf("ltx2 config: %w", err)
+	}
+	return cfg, cfg.check()
+}
+
+// LoadLTX2TransformerOpts is LoadLTX2Transformer with options. A weight-only
+// FP8 folder (scripts/verify/make_ltx2_fp8_real.py: F8E4M3 block weights
+// with per-tensor weight_scale) is widened at load unless KeepFP8.
+func LoadLTX2TransformerOpts(dir string, dev device.Device, o LTX2TransformerLoadOptions) (*LTX2Transformer, error) {
+	cfg, err := ReadLTX2Config(dir)
+	if err != nil {
+		return nil, err
+	}
+	hf, err := loadCheckpointTensors(dir)
+	if err != nil {
+		return nil, err
+	}
+	m, err := newLTX2Transformer(cfg, dev)
+	if err != nil {
+		return nil, err
+	}
+	nres := cfg.NumLayers
+	if o.Stream {
+		nres = max(0, min(o.Resident, cfg.NumLayers))
+	}
+	wdt, mixed := nn.WeightStorage(cfg.inner())
+	ld := &ltx2Loader{hf: hf, dev: dev, wdt: wdt, mixed: mixed, keep8: o.KeepFP8, keep: o.Stream}
+	b := newLTX2Builder(cfg.NormEps, dev)
+	for i := range nres {
+		blk := b.block(cfg)
+		if b.err != nil {
+			return nil, b.err
+		}
+		loadLTX2Block(blk, i, ld.linear, ld.vec, ld.norm)
+		if ld.err != nil {
+			return nil, fmt.Errorf("ltx2 block %d: %w", i, ld.err)
+		}
+		m.Blocks = append(m.Blocks, blk)
+	}
+	ld.linear(m.ProjIn, "proj_in")
+	ld.linear(m.AudioProjIn, "audio_proj_in")
+	ld.linear(m.Caption1, "caption_projection.linear_1")
+	ld.linear(m.Caption2, "caption_projection.linear_2")
+	ld.linear(m.ACaption1, "audio_caption_projection.linear_1")
+	ld.linear(m.ACaption2, "audio_caption_projection.linear_2")
+	for _, a := range []struct {
+		a    *ltx2AdaLN
+		name string
+	}{{&m.TimeEmbed, "time_embed"}, {&m.AudioTimeEmbed, "audio_time_embed"},
+		{&m.CAVideo, "av_cross_attn_video_scale_shift"}, {&m.CAAudio, "av_cross_attn_audio_scale_shift"},
+		{&m.CAVideoGate, "av_cross_attn_video_a2v_gate"}, {&m.CAAudioGate, "av_cross_attn_audio_v2a_gate"}} {
+		ld.linear(a.a.L1, a.name+".emb.timestep_embedder.linear_1")
+		ld.linear(a.a.L2, a.name+".emb.timestep_embedder.linear_2")
+		ld.linear(a.a.Lin, a.name+".linear")
+	}
+	ld.vec(m.OutTable, "scale_shift_table")
+	ld.vec(m.AudioOut, "audio_scale_shift_table")
+	ld.linear(m.ProjOut, "proj_out")
+	ld.linear(m.AudioProj, "audio_proj_out")
+	if ld.err != nil {
+		return nil, fmt.Errorf("ltx2 transformer: %w", ld.err)
+	}
+	if nres < cfg.NumLayers {
+		slots := o.Slots
+		if slots <= 0 {
+			slots = 2
+		}
+		s := &ltx2Stream{hf: hf, dev: dev, wdt: wdt, mixed: mixed, keep8: o.KeepFP8}
+		s.cache, err = nn.NewExpertCache(slots, func(i int) (*ltx2Block, error) {
+			bb := newLTX2Builder(cfg.NormEps, dev)
+			blk := bb.block(cfg)
+			if bb.err != nil {
+				return nil, bb.err
+			}
+			l := &ltx2Loader{hf: hf, dev: dev, wdt: wdt, mixed: mixed, keep8: o.KeepFP8, keep: true}
+			loadLTX2Block(blk, i, l.linear, l.vec, l.norm)
+			if l.err != nil {
+				return nil, fmt.Errorf("ltx2 block %d: %w", i, l.err)
+			}
+			return blk, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		m.stream = s
+	}
+	m.firstStreamed = nres
+	return m, nil
+}
+
+// newLTX2Transformer builds the model without blocks (the loader adds them).
+func newLTX2Transformer(cfg LTX2Config, dev device.Device) (*LTX2Transformer, error) {
+	if err := cfg.check(); err != nil {
+		return nil, err
+	}
+	D, Da := cfg.inner(), cfg.audioInner()
+	b := newLTX2Builder(cfg.NormEps, dev)
+	m := &LTX2Transformer{Cfg: cfg, total: cfg.NumLayers,
+		ProjIn: b.lin(cfg.InChannels, D, true), AudioProjIn: b.lin(cfg.AudioInChannels, Da, true),
+		Caption1: b.lin(cfg.CaptionChannels, D, true), Caption2: b.lin(D, D, true),
+		ACaption1: b.lin(cfg.CaptionChannels, Da, true), ACaption2: b.lin(Da, Da, true),
+		TimeEmbed: b.adaLN(D, 6), AudioTimeEmbed: b.adaLN(Da, 6), CAVideo: b.adaLN(D, 4), CAAudio: b.adaLN(Da, 4),
+		CAVideoGate: b.adaLN(D, 1), CAAudioGate: b.adaLN(Da, 1),
+		OutTable: b.vec(2, D), AudioOut: b.vec(2, Da),
+		ProjOut: b.lin(D, cfg.OutChannels, true), AudioProj: b.lin(Da, cfg.AudioOutChannels, true)}
+	m.zeros = b.vec(D)
+	m.azeros = b.vec(Da)
+	if b.err != nil {
+		return nil, b.err
+	}
+	var err error
+	if m.ones, err = tensor.Ones(dtype.F32, []int{D}, dev); err != nil {
+		return nil, err
+	}
+	if m.aones, err = tensor.Ones(dtype.F32, []int{Da}, dev); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// ltx2Loader installs checkpoint tensors into placeholder layers; the first
+// error sticks. keep leaves hf's entries in place (streamed blocks).
+type ltx2Loader struct {
+	hf    map[string]*tensor.Tensor
+	dev   device.Device
+	wdt   dtype.DType
+	mixed bool
+	keep8 bool
+	keep  bool
+	err   error
+}
+
+func (l *ltx2Loader) copy(dst *tensor.Tensor, name string) {
+	if l.err != nil {
+		return
+	}
+	if l.keep {
+		l.err = copyExactCastKeep(dst, l.hf, name)
+	} else {
+		l.err = copyExactCast(dst, l.hf, name)
+	}
+}
+
+func (l *ltx2Loader) vec(dst *tensor.Tensor, name string) { l.copy(dst, name) }
+
+func (l *ltx2Loader) norm(n *nn.RMSNorm, name string) { l.copy(n.Weight, name+".weight") }
+
+// scale is FP8 weight name's per-tensor scale (1 without one).
+func (l *ltx2Loader) scale(name string) (float32, error) {
+	base := name[:len(name)-len(".weight")]
+	for _, k := range []string{base + ".weight_scale", base + ".scale_weight"} {
+		s, ok := l.hf[k]
+		if !ok {
+			continue
+		}
+		if s.NumElements() != 1 {
+			return 0, fmt.Errorf("%s: only per-tensor FP8 scales are supported", k)
+		}
+		s32, err := ops.Cast(s, dtype.F32)
+		if err != nil {
+			return 0, err
+		}
+		if s32, err = s32.Contiguous(); err != nil {
+			return 0, err
+		}
+		if !l.keep {
+			delete(l.hf, k)
+		}
+		return tensor.MustSlice[float32](s32)[0], nil
+	}
+	return 1, nil
+}
+
+// linear installs name.weight / name.bias into a placeholder Linear: 16-bit
+// (or F32) storage per the weight-storage scope recorded at load, FP8 kept
+// at 8 bits with KeepFP8, else widened (times its scale).
+func (l *ltx2Loader) linear(lin *nn.Linear, name string) {
+	if l.err != nil {
+		return
+	}
+	wn := name + ".weight"
+	src, ok := l.hf[wn]
+	if !ok {
+		l.err = fmt.Errorf("missing tensor %q", wn)
+		return
+	}
+	if src.Rank() != 2 || src.Dim(0) != lin.OutFeatures() || src.Dim(1) != lin.InFeatures() {
+		l.err = fmt.Errorf("%s: shape %v, want (%d, %d)", wn, src.Shape(), lin.OutFeatures(), lin.InFeatures())
+		return
+	}
+	wdt, mixed := l.wdt, l.mixed
+	if lin.InFeatures()%2 != 0 {
+		wdt, mixed = dtype.F32, false
+	}
+	if src.DType() == dtype.F8E4M3 {
+		sc, err := l.scale(wn)
+		if err != nil {
+			l.err = err
+			return
+		}
+		if l.keep8 {
+			w, err := tensor.Zeros(dtype.F8E4M3, src.Shape().Dims(), l.dev)
+			if err == nil {
+				err = lin.SetWeight(w)
+			}
+			if err != nil {
+				l.err = err
+				return
+			}
+			lin.F8WeightOnly, lin.WScale, lin.Mixed16 = true, sc, l.mixed
+			l.copy(lin.W, wn)
+		} else {
+			w, err := ops.Cast(src, dtype.F32)
+			if err == nil && sc != 1 {
+				w, err = ops.Affine(w, float64(sc), 0)
+			}
+			if err == nil && wdt != dtype.F32 {
+				w, err = ops.Cast(w, wdt)
+			}
+			if err == nil {
+				w, err = w.To(l.dev)
+			}
+			if err == nil {
+				err = lin.SetWeight(w)
+			}
+			if err != nil {
+				l.err = fmt.Errorf("%s: %w", wn, err)
+				return
+			}
+			lin.Mixed16 = mixed && wdt != dtype.F32
+			if !l.keep {
+				delete(l.hf, wn)
+			}
+		}
+	} else {
+		w, err := tensor.Empty(wdt, src.Shape().Dims(), l.dev)
+		if err == nil {
+			err = lin.SetWeight(w)
+		}
+		if err != nil {
+			l.err = err
+			return
+		}
+		lin.Mixed16 = mixed && wdt != dtype.F32
+		l.copy(lin.W, wn)
+	}
+	if lin.B != nil {
+		l.copy(lin.B, name+".bias")
+	}
+}
+
+// eachBlock runs f over the blocks in order: the resident ones, then the
+// streamed ones (prefetched Slots ahead).
+func (m *LTX2Transformer) eachBlock(f func(i int, b *ltx2Block) error) error {
+	s := m.stream
+	if s != nil {
+		s.cache.Prefetch(ltx2Seq(m.firstStreamed, min(m.total, m.firstStreamed+s.cache.Slots)))
+	}
+	for i, b := range m.Blocks {
+		if err := f(i, b); err != nil {
+			return err
+		}
+	}
+	if s == nil {
+		return nil
+	}
+	return s.cache.Each(ltx2Seq(m.firstStreamed, m.total), f)
+}
+
+func ltx2Seq(a, b int) []int {
+	out := make([]int, 0, max(0, b-a))
+	for i := a; i < b; i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- RoPE
+
+// ltx2Linspace01 is torch.linspace(0, 1, n) in F64.
+func ltx2Linspace01(n int) []float64 {
+	out := make([]float64, n)
+	if n == 1 {
+		return out
+	}
+	step := 1 / float64(n-1)
+	for i := range n {
+		if i < n/2 {
+			out[i] = float64(i) * step
+		} else {
+			out[i] = 1 - float64(n-1-i)*step
+		}
+	}
+	return out
+}
+
+// LTX2SplitRoPE builds LTX-2's "split" RoPE tables for S tokens with npd
+// position coordinates each (grid, row-major (S, npd), already divided by
+// the maximum positions): per frequency k (dim / (2·npd) of them,
+// θ^linspace(0, 1) · π/2 in F64 rounded to F32) and axis a the angle
+// (2·grid − 1) · f_k at index k·npd + a, the first dim/2 − npd·nf entries
+// padded (cos 1, sin 0); laid out (1, S, heads, dim / (2·heads)).
+func LTX2SplitRoPE(grid []float32, npd, S, dim, heads int, theta float64, dev device.Device) (*tensor.Tensor, *tensor.Tensor, error) {
+	nf := dim / (2 * npd)
+	half := dim / 2
+	pad := half - nf*npd
+	if half%heads != 0 || len(grid) != S*npd {
+		return nil, nil, fmt.Errorf("ltx2 rope: dim %d, %d heads, %d grid values for %d x %d", dim, heads, len(grid), S, npd)
+	}
+	freqs := make([]float32, nf)
+	for k, e := range ltx2Linspace01(nf) {
+		freqs[k] = float32(math.Pow(theta, e) * math.Pi / 2)
+	}
+	cs, sn := make([]float32, S*half), make([]float32, S*half)
+	for s := range S {
+		row := s * half
+		for i := range pad {
+			cs[row+i] = 1
+		}
+		for a := range npd {
+			g := float32(float32(grid[s*npd+a]*2) - 1)
+			for k := range nf {
+				v := float64(float32(g * freqs[k]))
+				cs[row+pad+k*npd+a] = float32(math.Cos(v))
+				sn[row+pad+k*npd+a] = float32(math.Sin(v))
+			}
+		}
+	}
+	c, err := tensor.New(cs, []int{1, S, heads, half / heads}, dev)
+	if err != nil {
+		return nil, nil, err
+	}
+	sv, err := tensor.New(sn, []int{1, S, heads, half / heads}, dev)
+	return c, sv, err
+}
+
+// videoGrid is the video tokens' RoPE grid (S × 3): per latent frame / row
+// / column the midpoint of its pixel-space span (frames shifted for the
+// causal first frame, clamped at 0, in seconds at fps), divided by
+// (pos_embed_max_pos, base_height, base_width). timeOnly keeps the frame
+// axis (cross-attention), its divisor maxT.
+func (c LTX2Config) videoGrid(F, H, W int, fps float64, timeOnly bool, maxT int) []float32 {
+	st, sh, sw := float32(c.VAEScaleFactors[0]), float32(c.VAEScaleFactors[1]), float32(c.VAEScaleFactors[2])
+	off := float32(c.CausalOffset)
+	fp := float32(fps)
+	tcoord := func(f int) float32 {
+		s := max(float32(float32(f)*st)+off-st, 0) / fp
+		e := max(float32(float32(f+1)*st)+off-st, 0) / fp
+		return float32(s+e) / 2
+	}
+	npd := 3
+	if timeOnly {
+		npd = 1
+	}
+	out := make([]float32, 0, F*H*W*npd)
+	for f := range F {
+		t := tcoord(f) / float32(maxT)
+		for h := range H {
+			hc := float32(float32(float32(h)*sh)+float32(float32(h+1)*sh)) / 2 / float32(c.BaseHeight)
+			for w := range W {
+				if timeOnly {
+					out = append(out, t)
+					continue
+				}
+				wc := float32(float32(float32(w)*sw)+float32(float32(w+1)*sw)) / 2 / float32(c.BaseWidth)
+				out = append(out, t, hc, wc)
+			}
+		}
+	}
+	return out
+}
+
+// audioGrid is the audio tokens' RoPE grid: each latent frame's span in
+// seconds (mel frames ·scale, shifted for the causal first frame, clamped
+// at 0, · hop / sample rate), its midpoint divided by maxT.
+func (c LTX2Config) audioGrid(n int, maxT int) []float32 {
+	sc := float32(c.AudioScaleFactor)
+	off := float32(c.CausalOffset)
+	hop, sr := float32(c.AudioHopLength), float32(c.AudioSamplingRate)
+	out := make([]float32, n)
+	for f := range n {
+		s := max(float32(float32(f)*sc)+off-sc, 0)
+		e := max(float32(float32(f+1)*sc)+off-sc, 0)
+		s = float32(s*hop) / sr
+		e = float32(e*hop) / sr
+		out[f] = float32(s+e) / 2 / float32(maxT)
+	}
+	return out
+}
+
+// ropeTables returns the (video, audio, video cross, audio cross) tables
+// for a latent grid and audio length, cached for the last one.
+func (m *LTX2Transformer) ropeTables(F, H, W, A int, fps float64, dev device.Device) error {
+	key := fmt.Sprint(F, H, W, A, fps, dev)
+	if m.ropeKey == key {
+		return nil
+	}
+	c := m.Cfg
+	S := F * H * W
+	crossMax := max(c.PosEmbedMaxPos, c.AudioPosEmbedMaxPos)
+	var err error
+	set := func(i int, grid []float32, npd, n, dim, heads int) {
+		if err == nil {
+			m.rope[i][0], m.rope[i][1], err = LTX2SplitRoPE(grid, npd, n, dim, heads, c.RopeTheta, dev)
+		}
+	}
+	set(0, c.videoGrid(F, H, W, fps, false, c.PosEmbedMaxPos), 3, S, c.inner(), c.NumHeads)
+	set(1, c.audioGrid(A, c.AudioPosEmbedMaxPos), 1, A, c.audioInner(), c.AudioNumHeads)
+	set(2, c.videoGrid(F, H, W, fps, true, crossMax), 1, S, c.AudioCrossAttentionDim, c.NumHeads)
+	set(3, c.audioGrid(A, crossMax), 1, A, c.AudioCrossAttentionDim, c.AudioNumHeads)
+	if err != nil {
+		return err
+	}
+	m.ropeKey = key
+	return nil
+}
+
+// ltx2ApplyRoPE rotates x (B, S, H·Dh) with split tables (1, S, H, Dh/2):
+// per head the halves (a, b) → (a·cos − b·sin, b·cos + a·sin); returns
+// (B, S, H, Dh).
+func ltx2ApplyRoPE(x, cos, sin *tensor.Tensor, H int) (*tensor.Tensor, error) {
+	B, S := x.Dim(0), x.Dim(1)
+	Dh := x.Dim(2) / H
+	x4, err := x.Reshape(B, S, H, Dh)
+	if err != nil {
+		return nil, err
+	}
+	a, err := narrowContig(x4, 3, 0, Dh/2)
+	if err != nil {
+		return nil, err
+	}
+	b, err := narrowContig(x4, 3, Dh/2, Dh/2)
+	if err != nil {
+		return nil, err
+	}
+	ac, err := ops.Mul(a, cos)
+	if err != nil {
+		return nil, err
+	}
+	bs, err := ops.Mul(b, sin)
+	if err != nil {
+		return nil, err
+	}
+	first, err := ops.Sub(ac, bs)
+	if err != nil {
+		return nil, err
+	}
+	bc, err := ops.Mul(b, cos)
+	if err != nil {
+		return nil, err
+	}
+	as, err := ops.Mul(a, sin)
+	if err != nil {
+		return nil, err
+	}
+	second, err := ops.Add(bc, as)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Concat([]*tensor.Tensor{first, second}, 3)
+}
+
+// ---------------------------------------------------------------- attention
+
+// ltx2AttnChunk caps an SDPA's score tensor (B·H·Sq·Sk F32) by splitting
+// the queries.
+const ltx2AttnChunk = int64(512) << 20
+
+// ltx2SDPA is softmax(q·kᵀ/√Dh)·v for (B, S, H, Dh) q and (B, Sk, H, Dh)
+// k, v; (B, S, H·Dh). Self-attention on CUDA with 16-bit linears runs the
+// BF16 flash kernel; otherwise SDPA, in query chunks when the scores would
+// be large.
+func ltx2SDPA(q, k, v *tensor.Tensor, bf16 bool) (*tensor.Tensor, error) {
+	B, S, H, Dh := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3)
+	Sk := k.Dim(1)
+	if bf16 && S == Sk {
+		if o, ok, err := attendBF16(q, k, v); err != nil || ok {
+			return o, err
+		}
+	}
+	perm := func(t *tensor.Tensor) (*tensor.Tensor, error) { return permuteContig(t, 0, 2, 1, 3) }
+	kp, err := perm(k)
+	if err != nil {
+		return nil, err
+	}
+	vp, err := perm(v)
+	if err != nil {
+		return nil, err
+	}
+	chunk := S
+	if S != Sk || !device.IsCUDA(q.Device()) {
+		per := int64(B) * int64(H) * int64(Sk) * 4
+		chunk = int(max(1, min(int64(S), ltx2AttnChunk/max(per, 1))))
+	}
+	var parts []*tensor.Tensor
+	for s0 := 0; s0 < S; s0 += chunk {
+		n := min(chunk, S-s0)
+		qc := q
+		if n != S {
+			if qc, err = q.Narrow(1, s0, n); err != nil {
+				return nil, err
+			}
+		}
+		qp, err := perm(qc)
+		if err != nil {
+			return nil, err
+		}
+		o, err := nn.SDPA(qp, kp, vp, nil)
+		if err != nil {
+			return nil, err
+		}
+		if o, err = perm(o); err != nil {
+			return nil, err
+		}
+		parts = append(parts, o)
+	}
+	o := parts[0]
+	if len(parts) > 1 {
+		if o, err = ops.Concat(parts, 1); err != nil {
+			return nil, err
+		}
+	}
+	return o.Reshape(B, S, H*Dh)
+}
+
+// forward is LTX2AudioVideoAttnProcessor: q from x, k / v from ctx (x when
+// nil), RMSNorm across heads on q and k, split RoPE (k with kRope, or q's
+// tables), attention, output projection.
+func (a *ltx2Attn) forward(x, ctx *tensor.Tensor, qRope, kRope [2]*tensor.Tensor) (*tensor.Tensor, error) {
+	if ctx == nil {
+		ctx = x
+	}
+	B := x.Dim(0)
+	q, err := a.Q.Forward(x)
+	if err != nil {
+		return nil, err
+	}
+	if q, err = a.NormQ.Forward(q); err != nil {
+		return nil, err
+	}
+	k, err := a.K.Forward(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if k, err = a.NormK.Forward(k); err != nil {
+		return nil, err
+	}
+	v, err := a.V.Forward(ctx)
+	if err != nil {
+		return nil, err
+	}
+	H := a.heads
+	Dh := q.Dim(2) / H
+	if qRope[0] != nil {
+		if kRope[0] == nil {
+			kRope = qRope
+		}
+		if q, err = ltx2ApplyRoPE(q, qRope[0], qRope[1], H); err != nil {
+			return nil, err
+		}
+		if k, err = ltx2ApplyRoPE(k, kRope[0], kRope[1], H); err != nil {
+			return nil, err
+		}
+	} else {
+		if q, err = q.Reshape(B, x.Dim(1), H, Dh); err != nil {
+			return nil, err
+		}
+		if k, err = k.Reshape(B, ctx.Dim(1), H, Dh); err != nil {
+			return nil, err
+		}
+	}
+	if v, err = v.Reshape(B, ctx.Dim(1), H, Dh); err != nil {
+		return nil, err
+	}
+	o, err := ltx2SDPA(q, k, v, a.Q.Mixed16)
+	if err != nil {
+		return nil, err
+	}
+	return a.Out.Forward(o)
+}
+
+// ---------------------------------------------------------------- blocks
+
+// forward is linear(silu(emb)) with emb = MLP(sinusoid(t)): (n·D, emb).
+func (a *ltx2AdaLN) forward(ts []float32, dev device.Device) (*tensor.Tensor, *tensor.Tensor, error) {
+	p, err := ltx2Sinusoid(ts, 256, dev)
+	if err != nil {
+		return nil, nil, err
+	}
+	emb, err := mlpSiLU(a.L1, a.L2, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	s, err := ops.SiLU(emb)
+	if err != nil {
+		return nil, nil, err
+	}
+	mod, err := a.Lin.Forward(s)
+	return mod, emb, err
+}
+
+// ltx2Sinusoid is diffusers' Timesteps(dim, flip_sin_to_cos=True,
+// downscale_freq_shift=0) in F32: [cos | sin].
+func ltx2Sinusoid(ts []float32, dim int, dev device.Device) (*tensor.Tensor, error) {
+	half := dim / 2
+	out := make([]float32, len(ts)*dim)
+	for b, t := range ts {
+		for i := range half {
+			e := float32(-math.Log(10000)) * float32(i) / float32(half)
+			a := t * float32(math.Exp(float64(e)))
+			out[b*dim+i] = float32(math.Cos(float64(a)))
+			out[b*dim+half+i] = float32(math.Sin(float64(a)))
+		}
+	}
+	return tensor.New(out, []int{len(ts), dim}, dev)
+}
+
+// ltx2Chunks is get_mod_params: table (n, D) + mod (R, n·D) as n (R, 1, D)
+// tensors.
+func ltx2Chunks(table, mod *tensor.Tensor, n int) ([]*tensor.Tensor, error) {
+	R, D := mod.Dim(0), table.Dim(1)
+	m3, err := mod.Reshape(R, n, D)
+	if err != nil {
+		return nil, err
+	}
+	t3, err := table.Reshape(1, n, D)
+	if err != nil {
+		return nil, err
+	}
+	s, err := ops.Add(m3, t3)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*tensor.Tensor, n)
+	for i := range n {
+		if out[i], err = narrowContig(s, 1, i, 1); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ltx2Groups applies f to x (B, S, D) viewed as (B·g, S/g, D): g token
+// groups (latent frames) with their own modulation rows.
+func ltx2Groups(x *tensor.Tensor, g int, f func(*tensor.Tensor) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
+	if g == 1 {
+		return f(x)
+	}
+	B, S, D := x.Dim(0), x.Dim(1), x.Dim(2)
+	xc, err := x.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	if xc, err = xc.Reshape(B*g, S/g, D); err != nil {
+		return nil, err
+	}
+	y, err := f(xc)
+	if err != nil {
+		return nil, err
+	}
+	return y.Reshape(B, S, D)
+}
+
+// rms is the weightless RMSNorm (eps norm_eps) over the last dim.
+func (m *LTX2Transformer) rms(x, ones *tensor.Tensor) (*tensor.Tensor, error) {
+	return ops.RMSNorm(x, ones, m.Cfg.NormEps)
+}
+
+// modulate is x · (1 + scale) + shift.
+func modulate(x, shift, scale, ones *tensor.Tensor) (*tensor.Tensor, error) {
+	s1, err := ops.Add(scale, ones)
+	if err != nil {
+		return nil, err
+	}
+	y, err := ops.Mul(x, s1)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Add(y, shift)
+}
+
+// ltx2StepState is one forward's shared inputs.
+type ltx2StepState struct {
+	vmodRaw, amodRaw *tensor.Tensor // (B·G, 6·D), (B, 6·Da)
+	vca, aca         *tensor.Tensor // (B, 4·D), (B, 4·Da)
+	vgate, agate     *tensor.Tensor // (B, D), (B, Da)
+	text, atext      *tensor.Tensor // projected prompt states
+	G                int            // video modulation groups (latent frames) per batch element
+	isolate          bool
+	vr, ar, vcr, acr [2]*tensor.Tensor
+	ones, aones      *tensor.Tensor
+}
+
+func (m *LTX2Transformer) block(b *ltx2Block, x, ax *tensor.Tensor, st *ltx2StepState) (*tensor.Tensor, *tensor.Tensor, error) {
+	vc, err := ltx2Chunks(b.Table, st.vmodRaw, 6)
+	if err != nil {
+		return nil, nil, err
+	}
+	ac, err := ltx2Chunks(b.AudioTable, st.amodRaw, 6)
+	if err != nil {
+		return nil, nil, err
+	}
+	G := st.G
+	// 1. self-attention
+	n, err := ltx2Groups(x, G, func(x *tensor.Tensor) (*tensor.Tensor, error) {
+		n, err := m.rms(x, st.ones)
+		if err != nil {
+			return nil, err
+		}
+		return modulate(n, vc[0], vc[1], st.ones)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	a, err := b.Attn1.forward(n, nil, st.vr, [2]*tensor.Tensor{})
+	if err != nil {
+		return nil, nil, err
+	}
+	if a, err = ltx2Groups(a, G, func(a *tensor.Tensor) (*tensor.Tensor, error) { return ops.Mul(a, vc[2]) }); err != nil {
+		return nil, nil, err
+	}
+	if x, err = ops.Add(x, a); err != nil {
+		return nil, nil, err
+	}
+	an, err := m.rms(ax, st.aones)
+	if err != nil {
+		return nil, nil, err
+	}
+	if an, err = modulate(an, ac[0], ac[1], st.aones); err != nil {
+		return nil, nil, err
+	}
+	aa, err := b.AudioAttn1.forward(an, nil, st.ar, [2]*tensor.Tensor{})
+	if err != nil {
+		return nil, nil, err
+	}
+	if ax, err = gateAdd(ax, ac[2], aa); err != nil {
+		return nil, nil, err
+	}
+	// 2. prompt cross-attention
+	if n, err = m.rms(x, st.ones); err != nil {
+		return nil, nil, err
+	}
+	if a, err = b.Attn2.forward(n, st.text, [2]*tensor.Tensor{}, [2]*tensor.Tensor{}); err != nil {
+		return nil, nil, err
+	}
+	if x, err = ops.Add(x, a); err != nil {
+		return nil, nil, err
+	}
+	if an, err = m.rms(ax, st.aones); err != nil {
+		return nil, nil, err
+	}
+	if aa, err = b.AudioAttn2.forward(an, st.atext, [2]*tensor.Tensor{}, [2]*tensor.Tensor{}); err != nil {
+		return nil, nil, err
+	}
+	if ax, err = ops.Add(ax, aa); err != nil {
+		return nil, nil, err
+	}
+	// 3. audio-to-video and video-to-audio cross-attention
+	if !st.isolate {
+		nv, err := m.rms(x, st.ones)
+		if err != nil {
+			return nil, nil, err
+		}
+		na, err := m.rms(ax, st.aones)
+		if err != nil {
+			return nil, nil, err
+		}
+		vss, err := ltx2Chunks(narrowRows(b.VideoCATable, 0, 4), st.vca, 4) // a2v scale, shift, v2a scale, shift
+		if err != nil {
+			return nil, nil, err
+		}
+		vg, err := ltx2Chunks(narrowRows(b.VideoCATable, 4, 1), st.vgate, 1)
+		if err != nil {
+			return nil, nil, err
+		}
+		ass, err := ltx2Chunks(narrowRows(b.AudioCATable, 0, 4), st.aca, 4)
+		if err != nil {
+			return nil, nil, err
+		}
+		ag, err := ltx2Chunks(narrowRows(b.AudioCATable, 4, 1), st.agate, 1)
+		if err != nil {
+			return nil, nil, err
+		}
+		qv, err := modulate(nv, vss[1], vss[0], st.ones)
+		if err != nil {
+			return nil, nil, err
+		}
+		kva, err := modulate(na, ass[1], ass[0], st.aones)
+		if err != nil {
+			return nil, nil, err
+		}
+		a2v, err := b.A2V.forward(qv, kva, st.vcr, st.acr)
+		if err != nil {
+			return nil, nil, err
+		}
+		qa, err := modulate(na, ass[3], ass[2], st.aones)
+		if err != nil {
+			return nil, nil, err
+		}
+		kvv, err := modulate(nv, vss[3], vss[2], st.ones)
+		if err != nil {
+			return nil, nil, err
+		}
+		v2a, err := b.V2A.forward(qa, kvv, st.acr, st.vcr)
+		if err != nil {
+			return nil, nil, err
+		}
+		if x, err = gateAdd(x, vg[0], a2v); err != nil {
+			return nil, nil, err
+		}
+		if ax, err = gateAdd(ax, ag[0], v2a); err != nil {
+			return nil, nil, err
+		}
+	}
+	// 4. feed-forward
+	if n, err = ltx2Groups(x, G, func(x *tensor.Tensor) (*tensor.Tensor, error) {
+		n, err := m.rms(x, st.ones)
+		if err != nil {
+			return nil, err
+		}
+		return modulate(n, vc[3], vc[4], st.ones)
+	}); err != nil {
+		return nil, nil, err
+	}
+	f, err := mlp(b.FF1, b.FF2, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	if f, err = ltx2Groups(f, G, func(f *tensor.Tensor) (*tensor.Tensor, error) { return ops.Mul(f, vc[5]) }); err != nil {
+		return nil, nil, err
+	}
+	if x, err = ops.Add(x, f); err != nil {
+		return nil, nil, err
+	}
+	if an, err = m.rms(ax, st.aones); err != nil {
+		return nil, nil, err
+	}
+	if an, err = modulate(an, ac[3], ac[4], st.aones); err != nil {
+		return nil, nil, err
+	}
+	af, err := mlp(b.AudioFF1, b.AudioFF2, an)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ax, err = gateAdd(ax, ac[5], af); err != nil {
+		return nil, nil, err
+	}
+	return x, ax, nil
+}
+
+// narrowRows is rows [start, start+n) of a (R, D) table (contiguous).
+func narrowRows(t *tensor.Tensor, start, n int) *tensor.Tensor {
+	r, err := narrowContig(t, 0, start, n)
+	if err != nil {
+		panic(err) // static shapes checked at load
+	}
+	return r
+}
+
+// LTX2Inputs are one transformer call's inputs.
+type LTX2Inputs struct {
+	Video *tensor.Tensor // (B, F·H·W, in_channels) packed latents
+	Audio *tensor.Tensor // (B, A, audio_in_channels) packed audio latents
+	Text  *tensor.Tensor // (B, L, caption_channels): the video connector's states
+	AText *tensor.Tensor // (B, L, caption_channels): the audio connector's states
+	// Timesteps on the 0..1000 scale: B values (one per batch element), or
+	// B·F (one per latent frame: image-to-video's conditioning frame at 0)
+	// for the video stream. AudioTimesteps (B) default to Timesteps.
+	Timesteps, AudioTimesteps []float32
+	// Sigma (B, 0..1000) drives the cross-modal modulation (diffusers'
+	// use_cross_timestep: the audio stream's for the video, and back); nil:
+	// the streams' own timesteps.
+	Sigma   []float32
+	F, H, W int     // latent grid
+	FPS     float64 // the frame rate the video positions are in
+	// Isolate turns the audio-to-video and video-to-audio attention off
+	// (diffusers' isolate_modalities: modality guidance).
+	Isolate bool
+}
+
+// Forward predicts the velocities (B, F·H·W, out_channels) and (B, A,
+// audio_out_channels).
+func (m *LTX2Transformer) Forward(in LTX2Inputs) (*tensor.Tensor, *tensor.Tensor, error) {
+	c := m.Cfg
+	x, ax := in.Video, in.Audio
+	B, S, A := x.Dim(0), x.Dim(1), ax.Dim(1)
+	if S != in.F*in.H*in.W || x.Dim(2) != c.InChannels || ax.Dim(0) != B || ax.Dim(2) != c.AudioInChannels {
+		return nil, nil, fmt.Errorf("ltx2: video %v (grid %dx%dx%d), audio %v", x.Shape(), in.F, in.H, in.W, ax.Shape())
+	}
+	if in.Text.Dim(0) != B || in.AText.Dim(0) != B || in.Text.Dim(2) != c.CaptionChannels {
+		return nil, nil, fmt.Errorf("ltx2: text %v / %v for a batch of %d", in.Text.Shape(), in.AText.Shape(), B)
+	}
+	dev := x.Device()
+	bcast := func(ts []float32, n int) []float32 {
+		if len(ts) == 1 && n > 1 {
+			out := make([]float32, n)
+			for i := range out {
+				out[i] = ts[0]
+			}
+			return out
+		}
+		return ts
+	}
+	vts := bcast(in.Timesteps, B)
+	G := 1
+	if len(vts) == B*in.F && in.F > 1 && len(vts) != B {
+		G = in.F
+	} else if len(vts) != B {
+		return nil, nil, fmt.Errorf("ltx2: %d video timesteps for a batch of %d (%d frames)", len(vts), B, in.F)
+	}
+	ats := in.AudioTimesteps
+	if ats == nil {
+		if G != 1 {
+			return nil, nil, fmt.Errorf("ltx2: per-frame video timesteps need AudioTimesteps")
+		}
+		ats = vts
+	}
+	ats = bcast(ats, B)
+	if len(ats) != B {
+		return nil, nil, fmt.Errorf("ltx2: %d audio timesteps for a batch of %d", len(ats), B)
+	}
+	vca, aca := ats, vts // diffusers' use_cross_timestep: the other stream's sigma
+	if in.Sigma != nil {
+		sg := bcast(in.Sigma, B)
+		vca, aca = sg, sg
+	} else if G != 1 {
+		return nil, nil, fmt.Errorf("ltx2: per-frame video timesteps need Sigma")
+	}
+	if err := m.ropeTables(in.F, in.H, in.W, A, in.FPS, dev); err != nil {
+		return nil, nil, err
+	}
+	st := &ltx2StepState{G: G, isolate: in.Isolate, ones: m.ones, aones: m.aones,
+		vr: m.rope[0], ar: m.rope[1], vcr: m.rope[2], acr: m.rope[3]}
+	var err error
+	if x, err = m.ProjIn.Forward(x); err != nil {
+		return nil, nil, err
+	}
+	if ax, err = m.AudioProjIn.Forward(ax); err != nil {
+		return nil, nil, err
+	}
+	vmod, vemb, err := m.TimeEmbed.forward(vts, dev)
+	if err != nil {
+		return nil, nil, err
+	}
+	amod, aemb, err := m.AudioTimeEmbed.forward(ats, dev)
+	if err != nil {
+		return nil, nil, err
+	}
+	st.vmodRaw, st.amodRaw = vmod, amod
+	gscale := float32(c.CrossAttnTimestepScale / c.TimestepScale)
+	scaled := func(ts []float32) []float32 {
+		out := make([]float32, len(ts))
+		for i, t := range ts {
+			out[i] = t * gscale
+		}
+		return out
+	}
+	if st.vca, _, err = m.CAVideo.forward(vca, dev); err != nil {
+		return nil, nil, err
+	}
+	if st.vgate, _, err = m.CAVideoGate.forward(scaled(vca), dev); err != nil {
+		return nil, nil, err
+	}
+	if st.aca, _, err = m.CAAudio.forward(aca, dev); err != nil {
+		return nil, nil, err
+	}
+	if st.agate, _, err = m.CAAudioGate.forward(scaled(aca), dev); err != nil {
+		return nil, nil, err
+	}
+	if st.text, err = mlp(m.Caption1, m.Caption2, in.Text); err != nil {
+		return nil, nil, err
+	}
+	if st.atext, err = mlp(m.ACaption1, m.ACaption2, in.AText); err != nil {
+		return nil, nil, err
+	}
+	err = m.eachBlock(func(i int, b *ltx2Block) error {
+		var err error
+		if x, ax, err = m.block(b, x, ax, st); err != nil {
+			return fmt.Errorf("ltx2 block %d: %w", i, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	// Output layers: LayerNorm (no affine), · (1 + scale) + shift with
+	// table + embedded timestep.
+	out := func(x, table, emb, ones, zeros *tensor.Tensor, g int, proj *nn.Linear) (*tensor.Tensor, error) {
+		D := table.Dim(1)
+		R := emb.Dim(0)
+		e3, err := emb.Reshape(R, 1, D)
+		if err != nil {
+			return nil, err
+		}
+		t3, err := table.Reshape(1, 2, D)
+		if err != nil {
+			return nil, err
+		}
+		ss, err := ops.Add(e3, t3) // (R, 2, D)
+		if err != nil {
+			return nil, err
+		}
+		shift, err := narrowContig(ss, 1, 0, 1)
+		if err != nil {
+			return nil, err
+		}
+		scale, err := narrowContig(ss, 1, 1, 1)
+		if err != nil {
+			return nil, err
+		}
+		y, err := ltx2Groups(x, g, func(x *tensor.Tensor) (*tensor.Tensor, error) {
+			n, err := ops.LayerNorm(x, ones, zeros, 1e-6)
+			if err != nil {
+				return nil, err
+			}
+			return modulate(n, shift, scale, ones)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return proj.Forward(y)
+	}
+	vo, err := out(x, m.OutTable, vemb, m.ones, m.zeros, G, m.ProjOut)
+	if err != nil {
+		return nil, nil, err
+	}
+	ao, err := out(ax, m.AudioOut, aemb, m.aones, m.azeros, 1, m.AudioProj)
+	if err != nil {
+		return nil, nil, err
+	}
+	return vo, ao, nil
+}
