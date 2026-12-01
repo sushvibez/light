@@ -94,6 +94,7 @@ status are in the commits (and, up to 2026-11-09, the
 | **Qwen3-ASR (1.7B / 0.6B)** | `models/qwen3_asr.go`, `qwen3_asr_load.go` | ✅ Verified 2026-10-28 | Audio encoder + Qwen3 decoder; values and greedy = transformers on 1.7B |
 | **Mimi (codec)** | `models/mimi.go`, `mimi_load.go` | ✅ Verified 2026-10-29 | SEANet + transformer + split RVQ; codes and decoded audio match the reference |
 | **Moshi (speech-to-speech LM)** | `models/moshi.go`, `moshi_load.go`, `moshi_converse.go`, `tokenizer/spm_model.go` | ✅ Verified 2026-11-06; real time on an L4 2026-11-08 | Temporal transformer + depformer over Mimi codes; Q8 GGUF real time on an L4 (58 ms / 80 ms frame) |
+| **Kokoro-82M (TTS)** | `models/kokoro*.go`, `g2p/`, `cli/tts.go` | ✅ Verified 2026-12-01 | StyleTTS 2 / iSTFTNet, 24 kHz. Real weights vs kokoro 0.9.4 (af_heart, same source noise): durations equal, F0 1.7e-6, audio 3.8e-5 on the reference's source spectrogram (28.6 dB end to end); tiny every stage ≤ 5e-6 (CPU, WebGPU). English G2P = misaki 0.9.4 on 22 / 22 test sentences (heuristic tagger for spaCy, letter-to-sound rules for espeak). CPU real-time factor 0.3-0.6; `light tts` |
 
 ### 1.3 Diffusion
 
@@ -235,7 +236,7 @@ are listed in ROADMAP.md.
 - [x] BF16 tensor-core flash attention (`ops.FlashAttentionBF16`, CUDA mma.sync, head dim 128, (B, S, H, D) in place; 35 TFLOPS on the L4) — 2026-11-13
 - [x] Kimi delta attention (`ops.KimiDeltaRule`, per-channel decay; host) — 2026-11-15
 - [x] SDPA query chunking above 256 MB of scores (bit-identical; long-sequence attention on WebGPU / CPU) — 2026-11-15
-- [x] `audio`: WAV decoder, resampler, `audio.LogMel` (Whisper), `audio.LogMelFrames` (any length) + `audio.MelFilterBank` (slaney, matches transformers' `mel_filter_bank`)
+- [x] `audio`: WAV decoder / 16-bit writer, resampler, `audio.LogMel` (Whisper), `audio.LogMelFrames` (any length) + `audio.MelFilterBank` (slaney, matches transformers' `mel_filter_bank`)
 - [x] `models.CausalLM` interface; `Llama.Embed` + `Llama.ForwardEmbeds` for multimodal front ends
 
 ### Autograd
@@ -499,7 +500,7 @@ Legend: ✅ have · ⚠️ partial · ❌ missing · — not applicable.
 | **Quantized inference** | GGUF Q4_0…Q8_K matmul on CPU/CUDA/Metal, MMVQ/MMQ fast kernels, quantized MoE, quantized embeddings | GGUF dequant for all 12 types; fused dequant-matmul Q4_0/Q5_0/Q8_0/Q4_K/Q5_K/Q6_K on CUDA (v1 kernels), AVX2 CPU kernels, WebGPU GEMV; quantized MoE and embeddings; GPTQ / AWQ 4-bit; FP8 per-tensor and blockwise; int8 per-column | ⚠️ CUDA kernel speed (MMVQ/MMQ); Light ahead on GPTQ / AWQ / FP8 |
 | MoE | fused `moe_gemm` (f16/bf16/GGUF, CUDA) | ✅ `ops.MoEGemm` F32/BF16/F16 + `ops.MoEGemmQ` GGUF + `ops.MoEInt4`, `MoERoute` / `MoERouteFromIDs`, `nn.SparseMoE` with custom routers (DeepSeek V2 / V3) | WMMA tensor-core tiles are a perf item |
 | Models | ~110 modules (see §4.4) | see §1 | large, by design |
-| Audio | whisper, encodec, mimi, dac, snac, metavoice, parler_tts, csm | Whisper + Qwen3-ASR (STT), Mimi codec (streaming), Moshi speech-to-speech LM (real time on an L4) | TTS gap (parler/metavoice/csm) |
+| Audio | whisper, encodec, mimi, dac, snac, metavoice, parler_tts, csm | Whisper + Qwen3-ASR (STT), Mimi codec (streaming), Moshi speech-to-speech LM (real time on an L4), Kokoro-82M TTS | parler / metavoice / csm TTS |
 | Training | tape autograd, SGD (no momentum), AdamW, 5 losses; no schedulers; 2 examples | dynamic DAG autograd, SGD+momentum, AdamW, CosineLR, 10+ training examples, 90% CIFAR recipe | Light ahead (but LLM fine-tune blocked, see §4.6) |
 | ONNX | candle-onnx, ~80 ops | ❌ | ecosystem |
 | Tokenizers | `tokenizers` crate (everything) + GGUF-metadata tokenizer | BPE byte-level, BPE SentencePiece, WordPiece, Unigram, raw SentencePiece `.model`, CLIP, GGUF-metadata tokenizer (llama.cpp-exact), Jinja chat templates (byte-identical to transformers) | none |
@@ -559,7 +560,7 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
 | Multimodal | — | clip (SD text tower) | siglip, blip, llava, moondream, paligemma, pixtral, qwen3_vl, paddleocr_vl, voxtral |
 | Diffusion | flux | stable_diffusion (1.5 only) | SD 2.1 / XL, mmdit (SD3), wuerstchen, z_image |
-| Audio | whisper, mimi, moshi (+ qwen3_asr) | — | encodec, dac, snac, metavoice, parler_tts, csm |
+| Audio | whisper, mimi, moshi (+ qwen3_asr) | kokoro (+ misaki G2P) | encodec, dac, snac, metavoice, parler_tts, csm |
 
 Light-only: Qwen3.5, LFM3, Spark-X, Muse Glimmer, Mellum, Nemotron, MiMo (+ MTP), MiniMax-Text-01, SDAR, Qwen3-ASR, EmbeddingGemma 2, Ministral 3.
 
