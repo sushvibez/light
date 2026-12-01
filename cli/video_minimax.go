@@ -1,0 +1,202 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"image"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"light/audio"
+	"light/diffusion"
+	"light/engine"
+	"light/hub"
+	"light/tensor"
+	"light/video"
+)
+
+type minimaxH3Flags struct {
+	fs                          *flag.FlagSet
+	dev, encDev, out, img, last *string
+	tok                         *string
+	width, height, frames       *int
+	steps                       *int
+	seed                        *uint64
+	bf16, streamEnc             *bool
+}
+
+func newMiniMaxH3Flags() *minimaxH3Flags {
+	fs := flag.NewFlagSet("video", flag.ContinueOnError)
+	f := &minimaxH3Flags{fs: fs,
+		dev:       fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)"),
+		encDev:    fs.String("encoder-device", "", "Qwen3-VL-32B conditioner device (default: -device)"),
+		out:       fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov with the stereo soundtrack (ffmpeg on PATH); .avi or .gif get a .wav beside them"),
+		img:       fs.String("image", "", "first keyframe (fl2va; sets the canvas aspect, stretched onto it)"),
+		last:      fs.String("last-image", "", "last keyframe (fl2va; cover-cropped onto the canvas)"),
+		tok:       fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/"),
+		width:     fs.Int("width", 0, "width in pixels, a multiple of 32 (default: 768 short edge, at most 768x1344 pixels, the keyframe's aspect or 16:9)"),
+		height:    fs.Int("height", 0, "height in pixels, a multiple of 32"),
+		frames:    fs.Int("frames", 124, "frames at 24 fps, rounded up to 17n + 5; MiniMax-H3 makes 5 to 15 s (120 .. 360)"),
+		steps:     fs.Int("steps", 50, "sigma grid points, the terminal 0 included (steps - 1 transformer forwards)"),
+		seed:      fs.Uint64("seed", 0, "noise seed"),
+		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
+		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time)"),
+	}
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3's base model (t2va / fl2va; the ref2va partition and the hosted\nContext-IR / Regenerate-2K stages are not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
+		fs.PrintDefaults()
+	}
+	return f
+}
+
+// isMiniMaxH3Video reports whether `light video` args name a MiniMax-H3
+// pipeline (model_index.json's MiniMaxH3 class).
+func isMiniMaxH3Video(args []string) bool {
+	if describing != nil {
+		return false
+	}
+	f := newMiniMaxH3Flags()
+	f.fs.SetOutput(io.Discard)
+	if err := f.fs.Parse(args); err != nil || f.fs.NArg() < 1 {
+		return false
+	}
+	repo := f.fs.Arg(0)
+	idx := filepath.Join(repo, "model_index.json")
+	if st, err := os.Stat(repo); err != nil || !st.IsDir() {
+		if !strings.Contains(repo, "/") {
+			return false
+		}
+		p, err := hub.Download(repo, "main", "model_index.json")
+		if err != nil {
+			return false
+		}
+		idx = p
+	}
+	raw, err := os.ReadFile(idx)
+	if err != nil {
+		return false
+	}
+	var m struct {
+		Class string `json:"_class_name"`
+	}
+	return json.Unmarshal(raw, &m) == nil && strings.HasPrefix(m.Class, "MiniMaxH3")
+}
+
+// cmdVideoMiniMaxH3 is `light video` for MiniMax-H3.
+func cmdVideoMiniMaxH3(args []string) error {
+	f := newMiniMaxH3Flags()
+	if err := parseFlags(f.fs, args); err != nil {
+		return err
+	}
+	if f.fs.NArg() != 2 {
+		f.fs.Usage()
+		return errors.New("need a pipeline repo and a prompt")
+	}
+	repo, prompt := f.fs.Arg(0), f.fs.Arg(1)
+	frames := diffusion.MiniMaxH3AlignFrames(*f.frames)
+	if s := float64(frames) / diffusion.MiniMaxH3FPS; s < 5 || s > 15 {
+		return fmt.Errorf("-frames %d (%d after rounding to 17n + 5) is %.2f s; MiniMax-H3 generates 5 to 15 s", *f.frames, frames, s)
+	}
+	d, err := engine.PickDevice(*f.dev)
+	if err != nil {
+		return err
+	}
+	ed := d
+	if *f.encDev != "" {
+		if ed, err = engine.PickDevice(*f.encDev); err != nil {
+			return err
+		}
+	}
+	var first, last image.Image
+	if *f.img != "" {
+		if first, err = engine.LoadImage(*f.img); err != nil {
+			return err
+		}
+	}
+	if *f.last != "" {
+		if last, err = engine.LoadImage(*f.last); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(os.Stderr, "MiniMax H3 Community License: not licensed for use in the EU, UK, South Korea or the US.")
+	t0 := time.Now()
+	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
+		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded in %s\n", time.Since(t0).Round(time.Millisecond))
+	t1 := time.Now()
+	r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: prompt, Image: first, LastImage: last, Width: *f.width,
+		Height: *f.height, Frames: frames, Steps: *f.steps, Seed: *f.seed,
+		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "\ngenerated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
+		float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
+	return writeMiniMaxH3(*f.out, r)
+}
+
+// writeMiniMaxH3 writes the clip; .mp4 / .mkv / .mov carry the soundtrack
+// (muxed with ffmpeg), other formats get it as <name>.wav beside them.
+func writeMiniMaxH3(path string, r *diffusion.MiniMaxH3Result) error {
+	ext := strings.ToLower(filepath.Ext(path))
+	mux := (ext == ".mp4" || ext == ".mkv" || ext == ".mov") && video.HaveFFmpeg()
+	if !mux && (ext == ".mp4" || ext == ".mkv" || ext == ".mov") {
+		path = strings.TrimSuffix(path, filepath.Ext(path)) + ".avi"
+		fmt.Fprintf(os.Stderr, "ffmpeg not found: writing %s and a .wav instead\n", path)
+	}
+	wavPath := strings.TrimSuffix(path, filepath.Ext(path)) + ".wav"
+	vidPath := path
+	if mux {
+		tmp, err := os.MkdirTemp("", "light-minimax-h3")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		wavPath, vidPath = filepath.Join(tmp, "audio.wav"), filepath.Join(tmp, "video"+ext)
+	}
+	if err := diffusion.SaveWanVideo(vidPath, r.Video, r.FPS); err != nil {
+		return err
+	}
+	if err := writeStereoWAV(wavPath, r.Audio, r.SampleRate); err != nil {
+		return err
+	}
+	if mux {
+		if err := video.MuxAudio(vidPath, wavPath, path); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "wrote %s\n", path)
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s and %s\n", path, wavPath)
+	return nil
+}
+
+func writeStereoWAV(path string, a *tensor.Tensor, rate int) error {
+	c, err := a.Contiguous()
+	if err != nil {
+		return err
+	}
+	v := tensor.MustSlice[float32](c)
+	n := a.Dim(1)
+	chans := make([][]float32, a.Dim(0))
+	for i := range chans {
+		chans[i] = v[i*n : (i+1)*n]
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := audio.WriteWAV16Channels(f, chans, rate); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
