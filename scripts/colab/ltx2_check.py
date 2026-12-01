@@ -1,29 +1,32 @@
 #!/usr/bin/env python3
-"""LTX-2 real-weight references (Colab A100) for diffusion/ltx2_real_test.go.
+"""LTX-2 real-weight references for diffusion/ltx2_real_test.go (Colab: an
+A100 / G4, or a High-RAM CPU runtime with LTX2_DEVICE=cpu and small sizes).
 
     python scripts/colab/ltx2_check.py <out_dir>
 
 Downloads what LTX2Pipeline reads from Lightricks/LTX-2 (~90 GB: the Gemma 3
 12B text encoder at F32 (its model-* shards only), the 19B DiT at BF16,
 connectors, VAEs, vocoder) to <out_dir>/pipe and runs diffusers at BF16 (TF32
-off) with the components moved to the GPU one at a time:
+off) in two phases so that host memory holds one large model at a time
+(50 GB is enough): the text encoder alone, then the rest.
 
   1. the prompt / negative token ids, the prompt's stacked Gemma states
      (its own tokens) and both prompts' connector outputs;
   2. transformer forwards at t = 1000 on saved noise (the conditional
      prompt; with and without isolate_modalities);
   3. LTX2Pipeline text-to-video + audio at LTX2_WIDTH x LTX2_HEIGHT x
-     LTX2_FRAMES (512 x 320 x 25), LTX2_STEPS (8) steps, the default guidance
-     (CFG 3 / audio 7, modality 3, rescale 0.7; STG off: a no-op pass on
-     LTX-2's blocks) from saved noise: denormalised video and audio latents,
-     the video in [0, 1] and the waveform.
+     LTX2_FRAMES (512 x 320 x 25), LTX2_STEPS (8) steps, LTX2_SEQ (1024)
+     text tokens, the default guidance (CFG 3 / audio 7, modality 3,
+     rescale 0.7; STG off: a no-op pass on LTX-2's blocks) from saved noise:
+     denormalised video and audio latents, the video in [0, 1] and the
+     waveform.
 
 <out_dir>/ltx2.ref.safetensors holds the tensors, ltx2.ref.json the settings
 and timings. Then, with Light on the same machine:
 
     LIGHT_LTX2_REF=<out_dir> go test ./diffusion -run TestLTX2RealMatchesDiffusers -v -timeout 3h
 """
-import json, os, sys, time
+import gc, json, os, sys, time
 
 import torch
 from huggingface_hub import snapshot_download
@@ -33,19 +36,19 @@ from diffusers import LTX2Pipeline
 REPO = os.environ.get("LTX2_REPO", "Lightricks/LTX-2")
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
-dev = "cuda"
+dev = os.environ.get("LTX2_DEVICE", "cuda")
 torch.backends.cudnn.allow_tf32 = False
 torch.backends.cuda.matmul.allow_tf32 = False
 W = int(os.environ.get("LTX2_WIDTH", 512))
 H = int(os.environ.get("LTX2_HEIGHT", 320))
 NF = int(os.environ.get("LTX2_FRAMES", 25))
 STEPS = int(os.environ.get("LTX2_STEPS", 8))
+L = int(os.environ.get("LTX2_SEQ", 1024))
 FPS = 24.0
 SEED = 1234
 PROMPT = ("A red fox trotting through fresh snow in a birch forest at sunrise, its breath steaming; "
           "birds chirp and the snow crunches under its paws. Cinematic, shallow depth of field.")
 NEG = "worst quality, inconsistent motion, blurry, jittery, distorted"
-L = 1024
 pats = ["model_index.json", "scheduler/*", "tokenizer/*", "text_encoder/config.json",
         "text_encoder/generation_config.json", "text_encoder/model*", "connectors/*", "transformer/*", "vae/*",
         "audio_vae/*", "vocoder/*"]
@@ -53,31 +56,39 @@ t0 = time.time()
 local = snapshot_download(REPO, local_dir=os.path.join(out, "pipe"), allow_patterns=pats)
 print(f"download {time.time() - t0:.0f} s", flush=True)
 timings = {}
+sync = torch.cuda.synchronize if dev == "cuda" else (lambda: None)
+f32 = lambda t: t.detach().float().cpu().contiguous()
+ref = {}
 
-pipe = LTX2Pipeline.from_pretrained(local, torch_dtype=torch.bfloat16)
+# Phase 1: the text encoder alone.
+pipe = LTX2Pipeline.from_pretrained(local, transformer=None, vae=None, audio_vae=None, vocoder=None,
+                                    torch_dtype=torch.bfloat16)
 tok = pipe.tokenizer
 ids = tok(PROMPT.strip(), add_special_tokens=True).input_ids
 neg = tok(NEG.strip(), add_special_tokens=True).input_ids
 print("ids", len(ids), ids[:8], "neg", len(neg), flush=True)
-
-ref = {}
-f32 = lambda t: t.detach().float().cpu().contiguous()
 with torch.no_grad():
     pipe.text_encoder.to(dev)
     t0 = time.time()
     pe, pm, ne, nm = pipe.encode_prompt(PROMPT, NEG, do_classifier_free_guidance=True, max_sequence_length=L,
                                         device=dev)
-    torch.cuda.synchronize()
+    sync()
     timings["encode"] = time.time() - t0
     ref["states"] = f32(pe[0, L - len(ids):])
-    pipe.text_encoder.to("cpu")
-    del pipe.text_encoder
-    pipe.text_encoder = None
+    pe, pm, ne, nm = pe.cpu(), pm.cpu(), ne.cpu(), nm.cpu()
+del pipe
+gc.collect()
+if dev == "cuda":
     torch.cuda.empty_cache()
+print("phase 1 done", timings, flush=True)
+
+# Phase 2: connectors, transformer, VAEs.
+pipe = LTX2Pipeline.from_pretrained(local, text_encoder=None, tokenizer=None, torch_dtype=torch.bfloat16)
+with torch.no_grad():
+    pe, pm, ne, nm = pe.to(dev), pm.to(dev), ne.to(dev), nm.to(dev)
     pipe.connectors.to(dev)
     cv, ca, cm = pipe.connectors(torch.cat([ne, pe]), torch.cat([nm, pm]), padding_side="left")
     ref["conn_video"], ref["conn_audio"] = f32(cv), f32(ca)
-    pipe.connectors.to("cpu")
     assert bool((cm == 1).all()), "connector mask not all ones"
 
     lf, lh, lw = (NF - 1) // 8 + 1, H // 32, W // 32
@@ -95,44 +106,56 @@ with torch.no_grad():
     ac = tr.audio_rope.prepare_audio_coords(1, alen, dev)
     t1 = torch.tensor([1000.0], device=dev)
     for iso in (False, True):
-        torch.cuda.synchronize()
+        sync()
         t0 = time.time()
         fv, fa = tr(hidden_states=vtok, audio_hidden_states=atok, encoder_hidden_states=cv[1:],
                     audio_encoder_hidden_states=ca[1:], timestep=t1, sigma=t1, encoder_attention_mask=cm[1:],
                     audio_encoder_attention_mask=cm[1:], num_frames=lf, height=lh, width=lw, fps=FPS,
                     audio_num_frames=alen, video_coords=vc, audio_coords=ac, isolate_modalities=iso,
                     use_cross_timestep=True, return_dict=False)
-        torch.cuda.synchronize()
+        sync()
         timings["forward_iso" if iso else "forward"] = time.time() - t0
         sfx = "_iso" if iso else ""
         ref["fwd_video" + sfx], ref["fwd_audio" + sfx] = f32(fv), f32(fa)
+        print("forward", sfx, timings, flush=True)
     del vtok, atok
     pipe.vae.to(dev)
     pipe.audio_vae.to(dev)
     pipe.vocoder.to(dev)
-    print("gpu GiB after load", torch.cuda.max_memory_allocated() / 2**30, flush=True)
+    if dev == "cuda":
+        print("gpu GiB after load", torch.cuda.max_memory_allocated() / 2**30, flush=True)
+        torch.cuda.reset_peak_memory_stats()
     kw = dict(prompt_embeds=pe, prompt_attention_mask=pm, negative_prompt_embeds=ne, negative_prompt_attention_mask=nm,
               height=H, width=W, num_frames=NF, frame_rate=FPS, num_inference_steps=STEPS, guidance_scale=3.0,
               stg_scale=0.0, audio_stg_scale=0.0, modality_scale=3.0, audio_guidance_scale=7.0, guidance_rescale=0.7,
               max_sequence_length=L, return_dict=False)
-    torch.cuda.reset_peak_memory_stats()
-    torch.cuda.synchronize()
+    # One run: the denoised latents through the step callback (packed,
+    # normalised; de-normalised here as output_type="latent" would), the
+    # decoded video and waveform from the return value.
+    last = {}
+
+    def grab(p, i, t, kw_):
+        last["latents"] = kw_["latents"]
+        return {}
+
+    sync()
     t0 = time.time()
-    lat, alat = pipe(output_type="latent", generator=torch.Generator("cpu").manual_seed(SEED), **kw)
-    torch.cuda.synchronize()
-    timings["pipeline_latents"] = time.time() - t0
-    timings["pipeline_peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
-    ref["latents"], ref["audio_latents"] = f32(lat), f32(alat)
-    t0 = time.time()
-    vid, wav = pipe(output_type="pt", generator=torch.Generator("cpu").manual_seed(SEED), **kw)
-    torch.cuda.synchronize()
-    timings["pipeline_full"] = time.time() - t0
+    vid, wav = pipe(output_type="pt", generator=torch.Generator("cpu").manual_seed(SEED),
+                    callback_on_step_end=grab, callback_on_step_end_tensor_inputs=["latents"], **kw)
+    sync()
+    timings["pipeline"] = time.time() - t0
+    if dev == "cuda":
+        timings["pipeline_peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
+    lat = LTX2Pipeline._unpack_latents(last["latents"], lf, lh, lw)
+    lat = LTX2Pipeline._denormalize_latents(lat, pipe.vae.latents_mean, pipe.vae.latents_std)
+    ref["latents"] = f32(lat)
     ref["video"] = f32(vid.permute(0, 2, 1, 3, 4))  # (1, 3, F, H, W) in [0, 1]
     ref["wav"] = f32(wav)
 
 save_file({k: v.contiguous() for k, v in ref.items()}, os.path.join(out, "ltx2.ref.safetensors"))
 json.dump({"repo": REPO, "prompt": PROMPT, "negative": NEG, "ids": ids, "neg_ids": neg, "width": W, "height": H,
-           "frames": NF, "fps": FPS, "steps": STEPS, "seed": SEED, "L": L, "audio_frames": alen,
-           "timings": timings, "torch": torch.__version__, "gpu": torch.cuda.get_device_name()},
+           "frames": NF, "fps": FPS, "steps": STEPS, "seed": SEED, "L": L, "audio_frames": alen, "device": dev,
+           "timings": timings, "torch": torch.__version__,
+           "gpu": torch.cuda.get_device_name() if dev == "cuda" else "cpu"},
           open(os.path.join(out, "ltx2.ref.json"), "w"), indent=1)
 print(json.dumps(timings), flush=True)
