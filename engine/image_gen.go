@@ -59,12 +59,50 @@ type ImageOptions struct {
 	Pipeline *PipelineSpec
 }
 
-// ImageResult is the generated image with its timings.
+// ImageResult is the generated image with its timings and how it ran.
 type ImageResult struct {
 	Image    *image.NRGBA
 	Pipeline string
 	LoadS    float64
 	GenS     float64
+	// Device is the device the denoiser ran on ("cuda", "cpu", "webgpu").
+	Device string
+	// Memory says how the weights sat on the device: "full" (every model
+	// loaded together), "swapped" (the text encoder and the denoiser
+	// loaded in turn, one at a time) or "streamed" (in turn, and the
+	// denoiser's blocks uploaded from host memory at each step).
+	Memory string
+	// Weights lists the large components with the format they were held
+	// in, the denoiser first.
+	Weights []ComponentWeights
+	// Loras are the adapters that were applied, with their strengths.
+	Loras []LoraSpec
+}
+
+// ComponentWeights is one component of a run: Format is "fp8", "16-bit"
+// (BF16 or F16 as stored) or "f32"; Path is set when the weights came
+// from outside the pipeline's repo (a converted folder, a checkpoint).
+type ComponentWeights struct {
+	Component string `json:"component"`
+	Format    string `json:"format"`
+	Path      string `json:"path,omitempty"`
+}
+
+// weightsOf describes one component: path "" means the repo's own.
+func weightsOf(component, path, repoDir string, s16, keepFP8 bool) ComponentWeights {
+	w := ComponentWeights{Component: component, Format: "f32", Path: path}
+	if !s16 {
+		return w
+	}
+	w.Format = "16-bit"
+	at := path
+	if at == "" {
+		at = filepath.Join(repoDir, component)
+	}
+	if _, ok := convert.InspectPath(at); ok && keepFP8 {
+		w.Format = "fp8"
+	}
+	return w
 }
 
 // GenerateImage runs the pipeline of a cached repo (its model_index.json
@@ -164,6 +202,13 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 	t0 := time.Now()
 	var img diffusion.Image
 	var loadS float64
+	info := ImageResult{Pipeline: class, Device: deviceName(d), Memory: "swapped", Loras: loraSpec.Loras}
+	swapped := func(streamed bool) string {
+		if streamed {
+			return "streamed"
+		}
+		return "swapped"
+	}
 	switch class {
 	case "Flux2KleinPipeline", "Flux2Pipeline":
 		lo := diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true, Loras: loras}
@@ -187,6 +232,10 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		lo.KeepFP8 = s16 && device.IsCUDA(d)
 		lo.Mixed16 = s16 && device.IsCUDA(d)
 		lo.StreamBlocks = s16 && device.IsCUDA(d) && dirBytes(tdir, "*.safetensors") > 13<<30
+		info.Memory = swapped(lo.StreamBlocks)
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", lo.Components["transformer"], snapshotDir(repo), s16, lo.KeepFP8),
+			weightsOf("text_encoder", lo.Components["text_encoder"], snapshotDir(repo), s16, true)}
 		p, err := diffusion.LoadFlux2(repo, d, lo)
 		if err != nil {
 			return nil, err
@@ -204,8 +253,12 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", comp["transformer"], snapshotDir(o.Repo), s16, true),
+			weightsOf("text_encoder", comp["text_encoder"], snapshotDir(o.Repo), s16, true)}
 		p, err := diffusion.LoadZImage(o.Repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
-			KeepFP8: s16, Components: withFP8(nil, convert.Transformer, convert.TextEncoder)})
+			KeepFP8: s16, Components: comp})
 		if err != nil {
 			return nil, err
 		}
@@ -256,6 +309,10 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		lo.KeepFP8 = s16 && device.IsCUDA(d)
 		lo.Mixed16 = s16 && device.IsCUDA(d) // BF16 tensor-core compute, as diffusers
 		lo.StreamBlocks = s16 && device.IsCUDA(d) && tbytes > 13<<30
+		info.Memory = swapped(lo.StreamBlocks)
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", lo.Components["transformer"], snapshotDir(repo), s16, lo.KeepFP8),
+			weightsOf("text_encoder_2", lo.Components["text_encoder_2"], snapshotDir(repo), s16, false)}
 		p, err := diffusion.LoadFluxOpts(repo, d, lo)
 		if err != nil {
 			return nil, err
@@ -269,8 +326,12 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		img = diffusion.Image{Pixels: res.Image}
 	case "Flux3ModularPipeline":
+		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", comp["transformer"], snapshotDir(o.Repo), s16, true),
+			weightsOf("text_encoder", comp["text_encoder"], snapshotDir(o.Repo), s16, true)}
 		p, err := diffusion.LoadFlux3(o.Repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
-			KeepFP8: s16, Components: withFP8(nil, convert.Transformer, convert.TextEncoder)})
+			KeepFP8: s16, Components: comp})
 		if err != nil {
 			return nil, err
 		}
@@ -286,6 +347,9 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		if len(o.Refs) > 0 {
 			return nil, fmt.Errorf("%s: reference images are not supported for Qwen-Image 2.1 yet", o.Repo)
 		}
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", "", snapshotDir(o.Repo), s16, false),
+			weightsOf("text_encoder", "", snapshotDir(o.Repo), s16, false)}
 		p, err := diffusion.LoadQwenImage21(o.Repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true})
 		if err != nil {
 			return nil, err
@@ -305,6 +369,12 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		var opts models.SDGenerateOpts
 		var run func(models.SDGenerateOpts) (*tensor.Tensor, error)
+		// every model loaded together; SD 1.5 is F32, SDXL 16-bit unless -f32
+		info.Memory = "full"
+		info.Weights = []ComponentWeights{{Component: "unet", Format: "f32"}}
+		if class == "StableDiffusionXLPipeline" && !o.F32 {
+			info.Weights[0].Format = "16-bit"
+		}
 		if class == "StableDiffusionXLPipeline" {
 			wdt := dtype.BF16
 			if o.F32 {
@@ -368,7 +438,8 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ImageResult{Image: rgba, Pipeline: class, LoadS: loadS, GenS: t1.Sub(t0).Seconds() - loadS}, nil
+	info.Image, info.LoadS, info.GenS = rgba, loadS, t1.Sub(t0).Seconds()-loadS
+	return &info, nil
 }
 
 // sdToCHW turns the SD pipelines' (H, W, 3) image into diffusion.Image's
@@ -442,4 +513,15 @@ func stepProgress(o ImageOptions, defaultSteps int) func(int, *tensor.Tensor, *t
 		total = defaultSteps
 	}
 	return func(step int, _, _ *tensor.Tensor) { o.OnStep(step+1, total) }
+}
+
+// deviceName is the short name of a device for reports.
+func deviceName(d device.Device) string {
+	switch {
+	case device.IsCUDA(d):
+		return "cuda"
+	case d.Kind() == device.KindWebGPU:
+		return "webgpu"
+	}
+	return "cpu"
 }

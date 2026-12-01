@@ -125,11 +125,13 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
+	var last *ImageResult
 	run := func(fp8 bool) []uint8 {
 		res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red bicycle", Width: 64, Height: 64, Steps: 2, Seed: 1, Device: "cpu", FP8: fp8})
 		if err != nil {
 			t.Skipf("tiny flux pipe does not run here: %v", err)
 		}
+		last = res
 		return res.Image.Pix
 	}
 	base := run(false)
@@ -139,7 +141,21 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	if _, err := convert.FP8(convert.Options{Source: repo, Out: dir + "/flux-tiny-transformer-fp8"}); err != nil {
 		t.Fatal(err)
 	}
+	if last.Device != "cpu" || last.Memory != "swapped" || len(last.Weights) == 0 || last.Weights[0].Path != "" || last.Weights[0].Format != "16-bit" {
+		t.Errorf("run details without a conversion: %+v", *last)
+	}
 	got := run(true)
+	// the CPU widens FP8 at load, so the format held is still 16-bit; the
+	// path says where the weights came from
+	if w := last.Weights[0]; w.Component != "transformer" || w.Path != dir+"/flux-tiny-transformer-fp8" || w.Format != "16-bit" {
+		t.Errorf("run details with a conversion: %+v", w)
+	}
+	if w := weightsOf("transformer", dir+"/flux-tiny-transformer-fp8", "", true, true); w.Format != "fp8" {
+		t.Errorf("a kept FP8 folder reports %q", w.Format)
+	}
+	if w := weightsOf("transformer", "", repo, false, true); w.Format != "f32" {
+		t.Errorf("F32 storage reports %q", w.Format)
+	}
 	if slices.Equal(got, base) {
 		t.Error("FP8 with a converted transformer left the image unchanged: it was not loaded")
 	}
