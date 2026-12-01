@@ -57,35 +57,52 @@ type G2P struct {
 	Fallback bool
 }
 
-var (
-	loadOnce sync.Once
-	loaded   *G2P
-	loadErr  error
-)
+type dialect struct {
+	once   sync.Once
+	loaded *G2P
+	err    error
+}
+
+var dialects [2]dialect // American, British
 
 // NewEnglish loads (downloading once) misaki's American English
 // dictionaries. The result is shared and safe for concurrent use.
-func NewEnglish() (*G2P, error) {
-	loadOnce.Do(func() {
+func NewEnglish() (*G2P, error) { return newEnglish(false) }
+
+// NewBritish is NewEnglish for British English (Kokoro's b* voices): misaki's
+// gb dictionaries (RP vowels: ɒ, Q, ː, non-rhotic) and its British rules
+// (-s / -ed as ɪz / ɪd, no flapped t; -ing after ə / ː left to the fallback).
+// Letter-to-sound guesses for unknown words are mapped from the American
+// rules to the British symbols (approximate, as the American ones are).
+func NewBritish() (*G2P, error) { return newEnglish(true) }
+
+func newEnglish(british bool) (*G2P, error) {
+	d := &dialects[0]
+	pre := "us"
+	if british {
+		d, pre = &dialects[1], "gb"
+	}
+	d.once.Do(func() {
 		var paths [2]string
-		for i, name := range []string{"us_gold.json", "us_silver.json"} {
-			if paths[i], loadErr = lexiconFile(name); loadErr != nil {
+		for i, name := range []string{pre + "_gold.json", pre + "_silver.json"} {
+			if paths[i], d.err = lexiconFile(name); d.err != nil {
 				return
 			}
 		}
 		g := &G2P{Fallback: true}
-		if g.lex.golds, loadErr = loadDict(paths[0]); loadErr != nil {
+		g.lex.british = british
+		if g.lex.golds, d.err = loadDict(paths[0]); d.err != nil {
 			return
 		}
-		if g.lex.silvers, loadErr = loadDict(paths[1]); loadErr != nil {
+		if g.lex.silvers, d.err = loadDict(paths[1]); d.err != nil {
 			return
 		}
-		loaded = g
+		d.loaded = g
 	})
-	if loadErr != nil {
-		return nil, loadErr
+	if d.err != nil {
+		return nil, d.err
 	}
-	g := *loaded
+	g := *d.loaded
 	return &g, nil
 }
 
@@ -988,5 +1005,35 @@ func (g *G2P) Phonemize(text string) string {
 
 // String describes the converter.
 func (g *G2P) String() string {
-	return fmt.Sprintf("misaki en-us G2P (%d gold, %d silver entries)", len(g.lex.golds), len(g.lex.silvers))
+	lang := "en-us"
+	if g.lex.british {
+		lang = "en-gb"
+	}
+	return fmt.Sprintf("misaki %s G2P (%d gold, %d silver entries)", lang, len(g.lex.golds), len(g.lex.silvers))
 }
+
+// IsBritish reports whether lang (or, when lang is "" or "auto", the voice:
+// Kokoro's b* voices such as bf_emma, bm_george, the first of an averaged
+// "a,b" list or a .pt path's file name) asks for British English. lang is
+// "en-us" / "a" / "american" or "en-gb" / "b" / "british".
+func IsBritish(lang, voice string) (bool, error) {
+	switch strings.ToLower(lang) {
+	case "", "auto":
+		v := voice
+		if i := strings.IndexByte(v, ','); i >= 0 {
+			v = v[:i]
+		}
+		if i := strings.LastIndexAny(v, `/\`); i >= 0 {
+			v = v[i+1:]
+		}
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "b"), nil
+	case "en-us", "en", "a", "american", "us":
+		return false, nil
+	case "en-gb", "b", "british", "gb", "uk":
+		return true, nil
+	}
+	return false, fmt.Errorf("g2p: language %q: want en-us or en-gb", lang)
+}
+
+// NewDialect is NewBritish when british, else NewEnglish.
+func NewDialect(british bool) (*G2P, error) { return newEnglish(british) }

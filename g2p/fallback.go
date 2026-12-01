@@ -76,6 +76,9 @@ func (l *lexicon) guess(word string) (string, bool) {
 	ps, ok := l.compound(w)
 	if !ok {
 		ps = letterToSound(w)
+		if l.british {
+			ps = toBritish(ps)
+		}
 	}
 	if poss {
 		ps = l.suffixS(ps)
@@ -485,4 +488,17 @@ func consonant(w string, i int, out *[]seg, soft func(byte) bool) int {
 		add(string(c))
 	}
 	return 1
+}
+
+// toBritish maps an American letter-to-sound guess onto misaki's British
+// symbols: TRAP æ → a, GOAT O → Q, ᵻ → ɪ, flapped / glottal t → t, and the
+// rhotic vowels non-rhotic (ɜɹ → ɜː, ɑɹ → ɑː, ɔɹ → ɔː, ɪɹ → ɪə, ɛɹ → ɛː,
+// ʊɹ → ʊə, final əɹ → ə). An approximation, as the American rules are.
+func toBritish(ps string) string {
+	ps = strings.NewReplacer("ɜɹ", "ɜː", "ɑɹ", "ɑː", "ɔɹ", "ɔː", "ɪɹ", "ɪə", "ɛɹ", "ɛː", "ʊɹ", "ʊə",
+		"æ", "a", "O", "Q", "ᵻ", "ɪ", "ɾ", "t", "ʔ", "t").Replace(ps)
+	if strings.HasSuffix(ps, "əɹ") {
+		ps = strings.TrimSuffix(ps, "ɹ")
+	}
+	return ps
 }

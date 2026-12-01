@@ -10,14 +10,20 @@ import (
 
 // lexiconOrSkip loads the dictionaries when they are already cached (tests
 // do not download).
-func lexiconOrSkip(t *testing.T) *G2P {
+func lexiconOrSkip(t *testing.T) *G2P { return dialectOrSkip(t, false) }
+
+func dialectOrSkip(t *testing.T, british bool) *G2P {
 	t.Helper()
-	for _, f := range []string{"us_gold.json", "us_silver.json"} {
+	pre := "us"
+	if british {
+		pre = "gb"
+	}
+	for _, f := range []string{pre + "_gold.json", pre + "_silver.json"} {
 		if _, err := os.Stat(filepath.Join(LexiconDir(), f)); err != nil {
 			t.Skipf("misaki dictionaries not cached in %s (light tts downloads them)", LexiconDir())
 		}
 	}
-	g, err := NewEnglish()
+	g, err := newEnglish(british)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,10 +32,16 @@ func lexiconOrSkip(t *testing.T) *G2P {
 
 // misaki 0.9.4 (spaCy en_core_web_sm, no espeak) on testdata/sentences.txt:
 // scripts/verify/ref_kokoro_real.py --g2p.
-func TestEnglishMatchesMisaki(t *testing.T) {
-	g := lexiconOrSkip(t)
+func TestEnglishMatchesMisaki(t *testing.T) { checkMisaki(t, false, "testdata/misaki.json") }
+
+// The same sentences in British English (KPipeline lang_code "b"):
+// scripts/verify/ref_kokoro_real.py --g2p --gb.
+func TestBritishMatchesMisaki(t *testing.T) { checkMisaki(t, true, "testdata/misaki_gb.json") }
+
+func checkMisaki(t *testing.T, british bool, golden string) {
+	g := dialectOrSkip(t, british)
 	g.Fallback = false // misaki without espeak drops unknown words
-	raw, err := os.ReadFile("testdata/misaki.json")
+	raw, err := os.ReadFile(golden)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,5 +163,41 @@ func TestChunks(t *testing.T) {
 	}
 	if got := g.Phonemize("[Kokoro](/kˈOkəɹO/) speaks."); got != "kˈOkəɹO spˈiks." {
 		t.Errorf("phoneme override: %q", got)
+	}
+}
+
+// misaki's British suffix rules: -s / -ed as ɪz / ɪd, no flapped t before
+// -ed / -ing, -ing after ə / ː left unresolved; the letter-to-sound guess
+// mapped to British symbols.
+func TestBritishSuffixes(t *testing.T) {
+	us, gb := &lexicon{}, &lexicon{british: true}
+	for _, c := range []struct{ got, want string }{
+		{us.suffixS("bʌs"), "bʌsᵻz"}, {gb.suffixS("bʌs"), "bʌsɪz"},
+		{us.suffixEd("nˈid"), "nˈidᵻd"}, {gb.suffixEd("nˈiːd"), "nˈiːdɪd"},
+		{us.suffixEd("wˈAt"), "wˈAɾᵻd"}, {gb.suffixEd("wˈAt"), "wˈAtɪd"},
+		{us.suffixIng("wˈAt"), "wˈAɾɪŋ"}, {gb.suffixIng("wˈAt"), "wˈAtɪŋ"},
+		{gb.suffixIng("ʃˈɔː"), ""}, {gb.suffixIng("ɹˈʌn"), "ɹˈʌnɪŋ"},
+		{toBritish("kˈæɾᵻd"), "kˈatɪd"}, {toBritish("bˈɪɹ"), "bˈɪə"}, {toBritish("bˈOtəɹ"), "bˈQtə"}, {toBritish("kˈɑɹ"), "kˈɑː"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
+func TestIsBritish(t *testing.T) {
+	for _, c := range []struct {
+		lang, voice string
+		want        bool
+	}{
+		{"", "bf_emma", true}, {"auto", "bm_george,af_bella", true}, {"", "af_heart", false},
+		{"", "voices/bf_isabella.pt", true}, {"en-us", "bf_emma", false}, {"en-gb", "af_heart", true}, {"b", "", true},
+	} {
+		if got, err := IsBritish(c.lang, c.voice); err != nil || got != c.want {
+			t.Errorf("IsBritish(%q, %q) = %v, %v", c.lang, c.voice, got, err)
+		}
+	}
+	if _, err := IsBritish("fr", ""); err == nil {
+		t.Error("fr accepted")
 	}
 }

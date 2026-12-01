@@ -185,6 +185,7 @@ type tokenContext struct {
 // lexicon is misaki's Lexicon for American English.
 type lexicon struct {
 	golds, silvers map[string]entry
+	british        bool // misaki's British rules (gb dictionaries)
 }
 
 func (l *lexicon) gold(w string) (string, bool) {
@@ -388,6 +389,9 @@ func (l *lexicon) suffixS(stem string) string {
 	case strings.ContainsRune("ptkfθ", r):
 		return stem + "s"
 	case strings.ContainsRune("szʃʒʧʤ", r):
+		if l.british {
+			return stem + "ɪz"
+		}
 		return stem + "ᵻz"
 	}
 	return stem + "z"
@@ -424,10 +428,13 @@ func (l *lexicon) suffixEd(stem string) string {
 	case strings.ContainsRune("pkfθʃsʧ", rs[len(rs)-1]):
 		return stem + "t"
 	case rs[len(rs)-1] == 'd':
+		if l.british {
+			return stem + "ɪd"
+		}
 		return stem + "ᵻd"
 	case rs[len(rs)-1] != 't':
 		return stem + "d"
-	case len(rs) < 2:
+	case l.british || len(rs) < 2:
 		return stem + "ɪd"
 	case usTaus[rs[len(rs)-2]]:
 		return string(rs[:len(rs)-1]) + "ɾᵻd"
@@ -461,6 +468,10 @@ func (l *lexicon) suffixIng(stem string) string {
 	switch {
 	case len(rs) == 0:
 		return ""
+	case l.british:
+		if r := rs[len(rs)-1]; r == 'ə' || r == 'ː' {
+			return "" // misaki leaves these to its fallback
+		}
 	case len(rs) > 1 && rs[len(rs)-1] == 't' && usTaus[rs[len(rs)-2]]:
 		return string(rs[:len(rs)-1]) + "ɾɪŋ"
 	}
