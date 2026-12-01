@@ -9,6 +9,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/nn"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -126,5 +127,64 @@ func TestWanTransformerOriginalSingleFile(t *testing.T) {
 	}
 	if _, err := LoadWanTransformerOpts(file, device.CPU(), WanTransformerLoadOptions{}); err == nil {
 		t.Error("a single file without ConfigDir: no error")
+	}
+}
+
+// HostCast narrows a streamed F32 checkpoint's block weights to BF16 once
+// into host memory: the forward passes equal the per-load narrowing bit
+// for bit (CPU, WebGPU), resident blocks are left alone, and the stream
+// counters see the blocks built and the bytes cast.
+func TestWanStreamHostCast(t *testing.T) {
+	const dir = "../diffusion/testdata/wan22-a14b-tiny-pipe/transformer" // F32
+	cfg, err := ReadWanConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, dev := range devs {
+		x, err := tensor.Rand(dtype.F32, []int{1, cfg.InChannels, 3, 8, 12}, dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		txt, err := tensor.Rand(dtype.F32, []int{1, 16, cfg.TextDim}, dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fwd := func(cast bool) ([]float32, WanStreamStats) {
+			var m *WanTransformer
+			if err := nn.WithWeightStorage16(dtype.BF16, func() (err error) {
+				m, err = LoadWanTransformerOpts(dir, dev, WanTransformerLoadOptions{Stream: true, Resident: 1, Slots: 1, HostCast: cast})
+				return
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var y *tensor.Tensor
+			for range 2 {
+				if y, err = m.Forward(x, []float32{900}, txt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if y, err = y.To(device.CPU()); err != nil {
+				t.Fatal(err)
+			}
+			return tensor.MustSlice[float32](y), m.StreamStats()
+		}
+		want, _ := fwd(false)
+		got, st := fwd(true)
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%v: element %d: host-cast %g, per-load cast %g", dev, i, got[i], want[i])
+			}
+		}
+		// One streamed block of the two: its eight 2-D weights (D x D or D x FFN) at 2 bytes.
+		D := int64(cfg.inner())
+		wantBytes := 2 * (8*D*D + 2*D*int64(cfg.FFNDim))
+		if st.CastBytes != wantBytes || st.Loads < 1 {
+			t.Errorf("%v: cast %d bytes (want %d), %d blocks built", dev, st.CastBytes, wantBytes, st.Loads)
+		}
+		t.Logf("%v: host-cast = per-load cast over %d values; %d bytes cast, %d blocks built", dev, len(want), st.CastBytes, st.Loads)
 	}
 }
