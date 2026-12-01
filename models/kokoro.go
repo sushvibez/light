@@ -313,32 +313,14 @@ func (c *kConv) im2col(x *tensor.Tensor) (*tensor.Tensor, error) {
 	cin, L := x.Dim(1), x.Dim(2)
 	d := max(c.dil, 1)
 	lout := L + 2*c.pad - d*(c.k-1)
-	xp := x
-	var err error
-	if c.pad > 0 {
-		if xp, err = ops.Pad(x, 2, c.pad, c.pad); err != nil {
-			return nil, err
-		}
-	}
 	tile := max(256, im2colBudget/(c.k*cin))
 	var outs []*tensor.Tensor
 	for t0 := 0; t0 < lout; t0 += tile {
 		tn := min(tile, lout-t0)
-		parts := make([]*tensor.Tensor, c.k)
-		for j := range c.k {
-			if parts[j], err = xp.Narrow(2, t0+j*d, tn); err != nil {
-				return nil, err
-			}
-		}
-		cols := parts[0]
-		if c.k > 1 {
-			if cols, err = ops.Concat(parts, 1); err != nil {
-				return nil, err
-			}
-		} else if cols, err = cols.Contiguous(); err != nil {
-			return nil, err
-		}
-		if cols, err = cols.Reshape(c.k*cin, tn); err != nil {
+		// The k dilated taps of columns t0.. in one gather (padding
+		// included): (k·Cin, tn).
+		cols, err := ops.Im2Col1d(x, c.k, d, c.pad, t0, tn)
+		if err != nil {
 			return nil, err
 		}
 		y, err := ops.MatMul(c.wcol, cols)
@@ -354,6 +336,7 @@ func (c *kConv) im2col(x *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	y := outs[0]
 	if len(outs) > 1 {
+		var err error
 		if y, err = ops.Concat(outs, 1); err != nil {
 			return nil, err
 		}
@@ -455,16 +438,10 @@ func (c *kDWConvT) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 				return nil, err
 			}
 		}
-		if acc, err = acc.Reshape(1, C, Q, 1); err != nil {
-			return nil, err
-		}
 		phases[r] = acc
 	}
-	y, err := ops.Concat(phases, 3) // (1, C, Q, s)
+	y, err := interleaveLast(phases) // (1, C, Q·s)
 	if err != nil {
-		return nil, err
-	}
-	if y, err = y.Reshape(1, C, Q*c.s); err != nil {
 		return nil, err
 	}
 	if y, err = y.Narrow(2, c.pad, (L-1)*c.s-2*c.pad+c.k+c.op); err != nil {
@@ -482,16 +459,26 @@ func upsample2(x *tensor.Tensor) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	C, L := x.Dim(1), x.Dim(2)
-	x4, err := x.Reshape(1, C, L, 1)
+	return interleaveLast([]*tensor.Tensor{x, x})
+}
+
+// interleaveLast turns s tensors (1, C, Q) into (1, C, Q·s) with element
+// q·s + r from part r: the parts stacked in front, then one permuting
+// copy. (A concatenation along a new unit last axis copies one element per
+// region: on WebGPU ~0.6 s for 512 x 200.)
+func interleaveLast(parts []*tensor.Tensor) (*tensor.Tensor, error) {
+	C, Q := parts[0].Dim(1), parts[0].Dim(2)
+	y, err := ops.Concat(parts, 0) // (s, C, Q)
 	if err != nil {
 		return nil, err
 	}
-	y, err := ops.Concat([]*tensor.Tensor{x4, x4}, 3)
-	if err != nil {
+	if y, err = y.Permute(1, 2, 0); err != nil {
 		return nil, err
 	}
-	return y.Reshape(1, C, 2*L)
+	if y, err = y.Contiguous(); err != nil {
+		return nil, err
+	}
+	return y.Reshape(1, C, Q*len(parts))
 }
 
 // kAdaIN is AdaIN1d: an instance norm (affine weights when the checkpoint
@@ -899,6 +886,7 @@ func (m *Kokoro) SynthesizeIDs(ids []int, ref []float32, speed float64) (*Kokoro
 		return nil, err
 	}
 
+	st := newKStageTimer()
 	// PL-BERT → d_en (n, hidden).
 	bertOut, err := m.bert.forward(idT)
 	if err != nil {
@@ -938,6 +926,7 @@ func (m *Kokoro) SynthesizeIDs(ids []int, ref []float32, speed float64) (*Kokoro
 		}
 	}
 	d := x // (n, hidden + style)
+	st.mark("bert + dur enc", d)
 	if m.trace != nil {
 		if m.trace.d, err = kHost(d); err != nil {
 			return nil, err
@@ -975,6 +964,7 @@ func (m *Kokoro) SynthesizeIDs(ids []int, ref []float32, speed float64) (*Kokoro
 	if m.trace != nil {
 		m.trace.dur = dur
 	}
+	st.mark("durations", nil)
 	idx := make([]int64, 0, frames)
 	for i, k := range dur {
 		for range k {
@@ -1024,6 +1014,7 @@ func (m *Kokoro) SynthesizeIDs(ids []int, ref []float32, speed float64) (*Kokoro
 	if err != nil {
 		return nil, err
 	}
+	st.mark("F0 / N", nCurve)
 	if m.trace != nil {
 		m.trace.f0 = f0Host
 		if m.trace.n, err = kHost(nCurve); err != nil {
@@ -1041,6 +1032,7 @@ func (m *Kokoro) SynthesizeIDs(ids []int, ref []float32, speed float64) (*Kokoro
 			return nil, err
 		}
 	}
+	st.mark("text encoder", tEn)
 	asr, err := ops.IndexSelect(tEn, idxT) // (F, hidden)
 	if err != nil {
 		return nil, err
@@ -1052,7 +1044,7 @@ func (m *Kokoro) SynthesizeIDs(ids []int, ref []float32, speed float64) (*Kokoro
 		return nil, err
 	}
 
-	audio, err := m.decode(asr, f0, nCurve, f0Host, sDec)
+	audio, err := m.decode(asr, f0, nCurve, f0Host, sDec, st)
 	if err != nil {
 		return nil, fmt.Errorf("kokoro decoder: %w", err)
 	}
@@ -1131,7 +1123,7 @@ func (m *Kokoro) textEncoder(ids *tensor.Tensor) (*tensor.Tensor, error) {
 
 // decode runs the decoder and generator: asr (1, hidden, F), F0 and N
 // curves (1, 1, 2F), style (1, style).
-func (m *Kokoro) decode(asr, f0, nCurve *tensor.Tensor, f0Host []float32, s *tensor.Tensor) ([]float32, error) {
+func (m *Kokoro) decode(asr, f0, nCurve *tensor.Tensor, f0Host []float32, s *tensor.Tensor, st *kStageTimer) ([]float32, error) {
 	D := m.dec
 	F0, err := D.f0Conv.forward(f0)
 	if err != nil {
@@ -1167,10 +1159,11 @@ func (m *Kokoro) decode(asr, f0, nCurve *tensor.Tensor, f0Host []float32, s *ten
 			res = false
 		}
 	}
-	return m.generate(x, s, f0Host)
+	st.mark("decoder", x)
+	return m.generate(x, s, f0Host, st)
 }
 
-func (m *Kokoro) generate(x, s *tensor.Tensor, f0 []float32) ([]float32, error) {
+func (m *Kokoro) generate(x, s *tensor.Tensor, f0 []float32, st *kStageTimer) ([]float32, error) {
 	D := m.dec
 	cfg := m.Cfg.ISTFTNet
 	up := cfg.Hop
@@ -1202,6 +1195,7 @@ func (m *Kokoro) generate(x, s *tensor.Tensor, f0 []float32) ([]float32, error) 
 	if err != nil {
 		return nil, err
 	}
+	st.mark("source", harT)
 	nk := len(cfg.ResKernels)
 	for i, u := range D.ups {
 		if x, err = ops.LeakyReLU(x, 0.1); err != nil {
@@ -1244,6 +1238,7 @@ func (m *Kokoro) generate(x, s *tensor.Tensor, f0 []float32) ([]float32, error) 
 		if x, err = ops.Affine(sum, 1/float64(nk), 0); err != nil {
 			return nil, err
 		}
+		st.mark(fmt.Sprintf("generator up %d", i), x)
 	}
 	if x, err = ops.LeakyReLU(x, 0.01); err != nil {
 		return nil, err
@@ -1255,6 +1250,8 @@ func (m *Kokoro) generate(x, s *tensor.Tensor, f0 []float32) ([]float32, error) 
 	if err != nil {
 		return nil, err
 	}
-
-	return kokoroISTFT(spec, x.Dim(2), cfg.NFFT, cfg.Hop), nil
+	st.mark("conv_post", nil)
+	audio := kokoroISTFT(spec, x.Dim(2), cfg.NFFT, cfg.Hop)
+	st.mark("istft", nil)
+	return audio, nil
 }
