@@ -7,19 +7,31 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 // ErrOffline is returned (wrapped) when HF_HUB_OFFLINE is set and what was
 // asked for is not in the local cache. No request is made in offline mode.
 var ErrOffline = errors.New("not in the local cache and HF_HUB_OFFLINE is set")
 
+// SetOffline(true) forces offline mode for the whole process whatever
+// HF_HUB_OFFLINE says (light serve sets it once its startup models are
+// loaded, so HTTP clients cannot start downloads); SetOffline(false)
+// returns to the environment variable.
+func SetOffline(on bool) { forceOffline.Store(on) }
+
+var forceOffline atomic.Bool
+
 // Offline reports whether HF_HUB_OFFLINE is set to a true value ("1",
 // "true", "yes", "on"; any case), as huggingface_hub reads it. Download,
 // DownloadModelSafetensors, DownloadTo and ListFiles (and their Context
 // variants) then serve only the cache: refs/<revision> → snapshots/<sha>,
 // snapshots/<commit sha> for a SHA revision, or the legacy
-// snapshots/<revision> layout.
+// snapshots/<revision> layout. SetOffline(true) also turns it on.
 func Offline() bool {
+	if forceOffline.Load() {
+		return true
+	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("HF_HUB_OFFLINE"))) {
 	case "1", "true", "yes", "on":
 		return true

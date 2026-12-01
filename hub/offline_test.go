@@ -110,3 +110,17 @@ func TestOfflineEnvValues(t *testing.T) {
 		}
 	}
 }
+
+// SetOffline(true) overrides HF_HUB_OFFLINE; SetOffline(false) defers to it.
+func TestSetOffline(t *testing.T) {
+	t.Setenv("HF_HUB_OFFLINE", "0")
+	SetOffline(true)
+	t.Cleanup(func() { SetOffline(false) })
+	if !Offline() {
+		t.Error("SetOffline(true) ignored")
+	}
+	SetOffline(false)
+	if Offline() {
+		t.Error("SetOffline(false) still offline")
+	}
+}
