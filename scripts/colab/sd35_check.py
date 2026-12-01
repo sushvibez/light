@@ -65,7 +65,7 @@ with torch.no_grad():
                                            max_sequence_length=L, device=dev)
     secs["encode"] = time.time() - t0
 refs.update(embeds=f32(pe), neg_embeds=f32(ne), pooled=f32(pp), neg_pooled=f32(npool))
-print("embeds", tuple(pe.shape), "pooled", tuple(pp.shape), flush=True)
+print("embeds", tuple(pe.shape), "pooled", tuple(pp.shape), "transformer", pipe.transformer.dtype, "vae", pipe.vae.dtype, flush=True)
 
 g = torch.Generator().manual_seed(42)
 noise = torch.randn(1, 16, S // 8, S // 8, generator=g).bfloat16().float()  # the pipeline casts it to BF16
@@ -100,7 +100,17 @@ print(f"t2i {STEPS} steps in {secs['t2i']:.1f}s, steps {[round(x, 2) for x in d]
 # Image-to-image: the same noise, the latent mode.
 i2i_mod.retrieve_latents = lambda enc, generator=None, sample_mode="sample": enc.latent_dist.mode()
 i2i_mod.randn_tensor = lambda shape, generator=None, device=None, dtype=None: noise.to(device, dtype)
-i2i = StableDiffusion3Img2ImgPipeline.from_pipe(pipe)
+if offload:
+    pipe.remove_all_hooks()
+i2i = StableDiffusion3Img2ImgPipeline(**pipe.components)
+i2i.transformer.to(torch.bfloat16)  # from the hooks' teardown it can come back F32
+if offload:
+    i2i.enable_model_cpu_offload()
+else:
+    i2i.to(dev)
+print("transformer", i2i.transformer.dtype, "vae", i2i.vae.dtype, flush=True)
+enc = i2i.vae.encode  # the image comes cast to the prompt embeddings' BF16; the VAE may be F32
+i2i.vae.encode = lambda x, *a, **k: enc(x.to(i2i.vae.dtype), *a, **k)
 step_at.clear()
 with torch.no_grad():
     t0 = time.time()
