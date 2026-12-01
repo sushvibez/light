@@ -137,6 +137,9 @@ func LoadFlux3(repo string, dev device.Device, o Flux3LoadOptions) (*Flux3, erro
 	tj := o.TokenizerJSON
 	if tj == "" {
 		tj = filepath.Join(sub("text_encoder"), "tokenizer.json")
+		if models.IsGGUF(sub("text_encoder")) { // a GGUF encoder: the repo's own tokenizer
+			tj = filepath.Join(dir, "text_encoder", "tokenizer.json")
+		}
 	}
 	if p.Tok, err = tokenizer.Load(tj); err != nil {
 		return nil, fmt.Errorf("flux3 tokenizer: %w", err)
