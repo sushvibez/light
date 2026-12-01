@@ -156,7 +156,7 @@ Light already has. Sizes are BF16 safetensors.
    Wan2.1 T2V DiT + pipeline: done, real 1.3B matches diffusers on the L4; step speed
    (F32 7.4 s vs 7.5, BF16 1.5 s vs 1.85) and `light video` done. Wan2.2-TI2V-5B
    (per-frame timesteps, first-frame I2V, `light video -image`): tiny parity done;
-   real 5B check on the L4 (`scripts/colab/wan22_check.py`). Next: two-stage Wan2.2 A14B.
+   real 5B check on the L4 (`scripts/colab/wan22_check.py`). Wan2.2 A14B (two experts, T2V + I2V, FP8 / streamed blocks): tiny parity and real-weight slices done; next: full-size GPU run vs diffusers and quality renders (needs an A100 / L4).
    Then **MiniMax-H3** (MiniMaxAI, text / frames / reference → video +
    audio; MiniMax H3 Community License, not for EU / UK / KR / US): 33B
    video DiT (66 GB BF16; Comfy-Org repacks 16–21 GB), Qwen3-VL-32B

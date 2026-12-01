@@ -32,7 +32,13 @@ func TestWanA14BSliceReal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dev := device.CPU()
+	devs := []device.Device{device.CPU()}
+	if g, err := device.CUDA(0); err == nil {
+		devs = append(devs, g) // F32: the fused block kernels at width 5120
+	}
+	if os.Getenv("LIGHT_WAN_A14B_SLICE_DEVICE") == "cuda" {
+		devs = devs[1:]
+	}
 	diff := func(got, want *tensor.Tensor) (mean, max, rel float64) {
 		c, err := got.To(device.CPU())
 		if err != nil {
@@ -51,51 +57,61 @@ func TestWanA14BSliceReal(t *testing.T) {
 		n := float64(len(w))
 		return mean / n, max, (mean / n) / math.Sqrt(ss/n)
 	}
-	for _, name := range []string{"t2v_transformer", "t2v_transformer_2", "i2v_transformer", "i2v_transformer_2"} {
-		t.Run(name, func(t *testing.T) {
-			x, ok := ref[name+"_latents"]
-			if !ok {
-				t.Skip("not in the reference")
-			}
-			ts := tensor.MustSlice[float32](ref[name+"_t"])
-			text := ref["text"]
-			want := ref[name+"_out"]
-			run := func(label string, load func() (*WanTransformer, error), against *tensor.Tensor, tol float64) {
-				m, err := load()
-				if err != nil {
-					t.Fatal(err)
+	for _, dev := range devs {
+		for _, name := range []string{"t2v_transformer", "t2v_transformer_2", "i2v_transformer", "i2v_transformer_2"} {
+			t.Run(dev.String()+"/"+name, func(t *testing.T) {
+				x, ok := ref[name+"_latents"]
+				if !ok {
+					t.Skip("not in the reference")
 				}
-				out, err := m.Forward(x, ts, text)
-				if err != nil {
-					t.Fatal(err)
+				ts := tensor.MustSlice[float32](ref[name+"_t"])
+				text := ref["text"]
+				want := ref[name+"_out"]
+				run := func(label string, load func() (*WanTransformer, error), against *tensor.Tensor, tol float64) {
+					m, err := load()
+					if err != nil {
+						t.Fatal(err)
+					}
+					xd, err := x.To(dev)
+					if err != nil {
+						t.Fatal(err)
+					}
+					td, err := text.To(dev)
+					if err != nil {
+						t.Fatal(err)
+					}
+					out, err := m.Forward(xd, ts, td)
+					if err != nil {
+						t.Fatal(err)
+					}
+					mean, max, rel := diff(out, against)
+					t.Logf("%s: mean %.3g max %.3g (relative %.3g)", label, mean, max, rel)
+					if rel > tol {
+						t.Errorf("%s: relative error %.3g > %.3g", label, rel, tol)
+					}
+					if against != want {
+						mean, max, rel = diff(out, want)
+						t.Logf("%s vs the F32 reference: mean %.3g max %.3g (relative %.3g)", label, mean, max, rel)
+					}
 				}
-				mean, max, rel := diff(out, against)
-				t.Logf("%s: mean %.3g max %.3g (relative %.3g)", label, mean, max, rel)
-				if rel > tol {
-					t.Errorf("%s: relative error %.3g > %.3g", label, rel, tol)
+				folder := filepath.Join(dir, name)
+				run("F32", func() (*WanTransformer, error) { return LoadWanTransformer(folder, dev) }, want, 1e-5)
+				run("BF16 weights", func() (m *WanTransformer, err error) {
+					err = nn.WithWeightStorage16(dtype.BF16, func() error {
+						m, err = LoadWanTransformer(folder, dev)
+						return err
+					})
+					return
+				}, want, 2e-2)
+				if fw, ok := ref[name+"_fp8_out"]; ok {
+					run("FP8 kept", func() (*WanTransformer, error) {
+						return LoadWanTransformerOpts(filepath.Join(dir, name+"_fp8"), dev, WanTransformerLoadOptions{KeepFP8: true})
+					}, fw, 1e-5)
+					run("FP8 streamed (1 resident)", func() (*WanTransformer, error) {
+						return LoadWanTransformerOpts(filepath.Join(dir, name+"_fp8"), dev, WanTransformerLoadOptions{KeepFP8: true, Stream: true, Resident: 1})
+					}, fw, 1e-5)
 				}
-				if against != want {
-					mean, max, rel = diff(out, want)
-					t.Logf("%s vs the F32 reference: mean %.3g max %.3g (relative %.3g)", label, mean, max, rel)
-				}
-			}
-			folder := filepath.Join(dir, name)
-			run("F32", func() (*WanTransformer, error) { return LoadWanTransformer(folder, dev) }, want, 1e-5)
-			run("BF16 weights", func() (m *WanTransformer, err error) {
-				err = nn.WithWeightStorage16(dtype.BF16, func() error {
-					m, err = LoadWanTransformer(folder, dev)
-					return err
-				})
-				return
-			}, want, 2e-2)
-			if fw, ok := ref[name+"_fp8_out"]; ok {
-				run("FP8 kept", func() (*WanTransformer, error) {
-					return LoadWanTransformerOpts(filepath.Join(dir, name+"_fp8"), dev, WanTransformerLoadOptions{KeepFP8: true})
-				}, fw, 1e-5)
-				run("FP8 streamed (1 resident)", func() (*WanTransformer, error) {
-					return LoadWanTransformerOpts(filepath.Join(dir, name+"_fp8"), dev, WanTransformerLoadOptions{KeepFP8: true, Stream: true, Resident: 1})
-				}, fw, 1e-5)
-			}
-		})
+			})
+		}
 	}
 }
