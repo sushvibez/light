@@ -109,11 +109,15 @@ func deviceBytes(dt string, n int64, rank int, s16, keepFP8 bool) int64 {
 	return 2 * n
 }
 
-// eachTensor calls f for every tensor of the safetensors files in dir.
+// eachTensor calls f for every tensor of the safetensors files in dir (or
+// of dir itself when it is a file).
 func eachTensor(dir string, f func(name, dtype string, elems int64, rank int)) error {
 	files, err := filepath.Glob(filepath.Join(dir, "*.safetensors"))
 	if err != nil {
 		return err
+	}
+	if st, serr := os.Stat(dir); serr == nil && !st.IsDir() {
+		files = []string{dir}
 	}
 	for _, path := range files {
 		r, err := os.Open(path)

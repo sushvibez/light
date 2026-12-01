@@ -31,11 +31,12 @@ func cmdImage(args []string) error {
 	fs := flag.NewFlagSet("image", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "image.png", "output PNG")
+	fs.StringVar(out, "out", "image.png", "output PNG (the same as -o)")
 	width := fs.Int("width", 0, "image width in pixels (default 1024, or the first reference image's)")
 	height := fs.Int("height", 0, "image height in pixels (default 1024, or the first reference image's)")
 	steps := fs.Int("steps", 0, "denoising steps (default: the pipeline's)")
 	guidance := fs.Float64("guidance", 0, "classifier-free / distilled guidance (default: the pipeline's)")
-	seed := fs.Uint64("seed", 0, "noise seed")
+	seed := fs.Uint64("seed", 0, "noise seed, the same for every pipeline (0 too) and every image of a session; a session without -seed draws a new random seed for each image and prints it")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
 	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image (default: cpu with webgpu, which shares system memory; else -device)")
 	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2 / FLUX 3 / Qwen-Image 2.1: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image does this whenever weights are 16-bit")
@@ -55,8 +56,8 @@ func cmdImage(args []string) error {
 	fs.Var(&controlNets, "controlnet", "SD 1.5 / SDXL: ControlNetModel repo (e.g. lllyasviel/sd-controlnet-canny); FLUX.1: FluxControlNetModel (InstantX/FLUX.1-dev-Controlnet-Canny); repeatable")
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
 	var refs, loraSpecs stringList
-	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed)")
-	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's")
+	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
+	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's. A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
@@ -80,10 +81,11 @@ func cmdImage(args []string) error {
 		prompt = strings.Join(fs.Args()[1:], " ")
 	}
 	interactive := fs.NArg() == 1
-	strengthSet, keepSet := false, false
+	strengthSet, keepSet, seedSet := false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		strengthSet = strengthSet || f.Name == "strength"
 		keepSet = keepSet || f.Name == "keep-loaded"
+		seedSet = seedSet || f.Name == "seed"
 	})
 	// One-shot runs load the text encoder and transformer in turn (peak
 	// memory: the larger); a session keeps both resident so only the first
@@ -181,17 +183,26 @@ func cmdImage(args []string) error {
 			return fmt.Errorf("-fp8: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image only)", mi.Class)
 		}
 	}
-	// initImage is the image-to-image input of the single-image pipelines.
-	initImage := func() (diffusion.Img2Img, error) {
-		switch len(refs) {
-		case 0:
-			return diffusion.Img2Img{}, nil
-		case 1:
-			im, err := engine.LoadImage(refs[0])
-			return diffusion.Img2Img{Image: im, Strength: float32(*strength)}, err
+	// The -image files: FLUX.2 / FLUX 3 reference images, the others' init
+	// image (a session's /image replaces them).
+	var imgs []image.Image
+	for _, r := range refs {
+		im, err := engine.LoadImage(r)
+		if err != nil {
+			return err
 		}
-		return diffusion.Img2Img{}, fmt.Errorf("%s: one -image (the init image) at most", repo)
+		imgs = append(imgs, im)
 	}
+	// oneImage checks the single-image pipelines' -image count.
+	oneImage := func() error {
+		if len(imgs) > 1 {
+			return fmt.Errorf("%s: one -image (the init image) at most", repo)
+		}
+		return nil
+	}
+	// The init image's strength (a mask's pipeline default unless -strength).
+	initStrength := *strength
+	var caps imageCaps
 	if *cpuprof != "" {
 		f, err := os.Create(*cpuprof)
 		if err != nil {
@@ -263,6 +274,10 @@ func cmdImage(args []string) error {
 	// The editing inputs (-image, -mask, -control, LoRAs) are read here, so
 	// they apply to every prompt of a session.
 	t0 := time.Now()
+	msg := imageMsg // the session's messages
+	if msg == nil {
+		msg = os.Stderr
+	}
 	var gen imageGen
 	usesGuidance := true
 	// What stays resident between images (the interactive mode's banner).
@@ -286,20 +301,10 @@ func cmdImage(args []string) error {
 	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline":
-		var imgs []image.Image
-		var i2i diffusion.Img2Img
-		for _, r := range refs {
-			im, err := engine.LoadImage(r)
-			if err != nil {
-				return err
-			}
-			imgs = append(imgs, im)
-		}
-		if strengthSet { // -strength: -image is the init image (SDEdit), not a reference
-			if len(imgs) != 1 {
-				return fmt.Errorf("%s: -strength takes one -image (the init image)", repo)
-			}
-			i2i, imgs = diffusion.Img2Img{Image: imgs[0], Strength: float32(*strength)}, nil
+		// -strength: -image is the init image (SDEdit), not a reference (a
+		// session may set the image later with /image).
+		if strengthSet && len(imgs) != 1 && !(interactive && len(imgs) == 0) {
+			return fmt.Errorf("%s: -strength takes one -image (the init image)", repo)
 		}
 		o := diffusion.Flux2LoadOptions{Storage16: s16, EncoderDevice: ed, Mixed16: *mixed && s16, StreamBlocks: *stream,
 			KeepFP8: fp8, Components: comp, Loras: loras, Layers: layers}
@@ -315,20 +320,27 @@ func cmdImage(args []string) error {
 			return loadErr(err, interactive)
 		}
 		if interactive {
-			p.Notes = os.Stderr // "reusing prompt embeddings"
+			p.Notes = msg // "reusing prompt embeddings"
 		}
 		pipe = p
+		caps = imageCaps{refs: true, init: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
-			res, err := p.Generate(diffusion.Flux2Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
-				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Images: imgs, Img2Img: i2i})
+			o := diffusion.Flux2Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Images: r.images}
+			if r.initMode {
+				if len(r.images) > 1 {
+					return diffusion.Image{}, errors.New("image-to-image (a strength) takes one image (the init image)")
+				}
+				o.Images, o.Img2Img = nil, r.img2img()
+			}
+			res, err := p.Generate(o)
 			if err != nil {
 				return diffusion.Image{}, err
 			}
 			return diffusion.Image{Pixels: res.Image}, nil
 		}
 	case "ZImagePipeline":
-		i2i, err := initImage()
-		if err != nil {
+		if err := oneImage(); err != nil {
 			return err
 		}
 		o := diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, KeepFP8: fp8, Components: comp}
@@ -344,38 +356,33 @@ func cmdImage(args []string) error {
 			return loadErr(err, interactive)
 		}
 		if interactive {
-			p.Notes = os.Stderr // "reusing prompt embeddings"
+			p.Notes = msg // "reusing prompt embeddings"
 		}
 		pipe = p
+		caps.init = true
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.ZImageOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
-				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i})
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: r.img2img()})
 			if err != nil {
 				return diffusion.Image{}, err
 			}
 			return diffusion.Image{Pixels: res.Image}, nil
 		}
 	case "FluxPipeline", "FluxFillPipeline":
-		i2i, err := initImage()
-		if err != nil {
+		if err := oneImage(); err != nil {
 			return err
 		}
 		var maskImg image.Image
 		if *mask != "" {
-			if i2i.Image == nil {
+			if len(imgs) == 0 {
 				return errors.New("-mask needs -image (the picture to inpaint)")
 			}
 			if maskImg, err = engine.LoadImage(*mask); err != nil {
 				return err
 			}
 			if !strengthSet {
-				i2i.Strength = 1 // FluxFillPipeline's default
+				initStrength = 1 // FluxFillPipeline's default
 			}
-		}
-		if i2i.Image != nil && *width == 0 && *height == 0 {
-			// FluxImg2ImgPipeline defaults to 1024²; the image's size is the useful default.
-			b := i2i.Image.Bounds()
-			*width, *height = b.Dx()/16*16, b.Dy()/16*16
 		}
 		if len(controls) != len(controlNets) {
 			return fmt.Errorf("%s: %d -control images for %d -controlnet repos", repo, len(controls), len(controlNets))
@@ -390,6 +397,7 @@ func cmdImage(args []string) error {
 			return loadErr(err, interactive)
 		}
 		pipe = p
+		caps = imageCaps{init: true, setLoras: p.SetLoras}
 		var fctl []diffusion.FluxControl
 		for k, cr := range controlNets {
 			net, err := diffusion.LoadFluxControlNet(cr, d, s16)
@@ -403,6 +411,15 @@ func cmdImage(args []string) error {
 			fctl = append(fctl, diffusion.FluxControl{Net: net, Image: im, Scale: float32(*controlScale)})
 		}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
+			i2i := r.img2img()
+			if maskImg != nil && i2i.Image == nil {
+				return diffusion.Image{}, errors.New("-mask needs an image to inpaint (/image)")
+			}
+			if i2i.Image != nil && r.width == 0 && r.height == 0 {
+				// FluxImg2ImgPipeline defaults to 1024²; the image's size is the useful default.
+				b := i2i.Image.Bounds()
+				r.width, r.height = b.Dx()/16*16, b.Dy()/16*16
+			}
 			res, err := p.Generate(diffusion.FluxOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
 				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i, Mask: maskImg, Controls: fctl})
 			if err != nil {
@@ -412,14 +429,6 @@ func cmdImage(args []string) error {
 		}
 	case "Flux3ModularPipeline":
 		usesGuidance = false
-		var imgs []image.Image
-		for _, r := range refs {
-			im, err := engine.LoadImage(r)
-			if err != nil {
-				return err
-			}
-			imgs = append(imgs, im)
-		}
 		o := diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Mixed16: *mixed && s16, KeepFP8: fp8, Components: comp, Layers: layers}
 		if ed.SameAs(d) {
 			plan.pick(d, func() (diffusion.PipelineSizes, error) { return diffusion.Flux3Footprint(repo, o) })
@@ -433,11 +442,12 @@ func cmdImage(args []string) error {
 			return loadErr(err, interactive)
 		}
 		if interactive {
-			p.Notes = os.Stderr // "reusing prompt embeddings"
+			p.Notes = msg // "reusing prompt embeddings"
 		}
 		pipe = p
+		caps.refs = true
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
-			res, err := p.Generate(diffusion.Flux3Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Images: imgs})
+			res, err := p.Generate(diffusion.Flux3Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Images: r.images})
 			if err != nil {
 				return diffusion.Image{}, err
 			}
@@ -445,8 +455,7 @@ func cmdImage(args []string) error {
 		}
 	case "QwenImage21Pipeline":
 		usesGuidance = false
-		i2i, err := initImage()
-		if err != nil {
+		if err := oneImage(); err != nil {
 			return err
 		}
 		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.QwenImage21, error) {
@@ -456,8 +465,9 @@ func cmdImage(args []string) error {
 			return loadErr(err, interactive)
 		}
 		pipe = p
+		caps.init = true
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
-			res, err := p.Generate(diffusion.QwenImage21Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Img2Img: i2i})
+			res, err := p.Generate(diffusion.QwenImage21Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Img2Img: r.img2img()})
 			if err != nil {
 				return diffusion.Image{}, err
 			}
@@ -466,8 +476,7 @@ func cmdImage(args []string) error {
 	case "StableDiffusionPipeline", "StableDiffusionImg2ImgPipeline", "StableDiffusionInpaintPipeline",
 		"StableDiffusionXLPipeline", "StableDiffusionXLImg2ImgPipeline", "StableDiffusionXLInpaintPipeline",
 		"StableDiffusionControlNetPipeline", "StableDiffusionXLControlNetPipeline":
-		i2i, err := initImage()
-		if err != nil {
+		if err := oneImage(); err != nil {
 			return err
 		}
 		xl := strings.HasPrefix(mi.Class, "StableDiffusionXL")
@@ -479,16 +488,16 @@ func cmdImage(args []string) error {
 		resident = fmt.Sprintf("keeping the pipeline (%s, %s) loaded", devName(d), wdt)
 		var maskImg image.Image
 		if *mask != "" {
-			if i2i.Image == nil {
+			if len(imgs) == 0 {
 				return errors.New("-mask needs -image (the picture to inpaint)")
 			}
 			if maskImg, err = engine.LoadImage(*mask); err != nil {
 				return err
 			}
 			if !strengthSet { // the inpainting pipelines' defaults
-				i2i.Strength = 1
+				initStrength = 1
 				if xl {
-					i2i.Strength = 0.9999
+					initStrength = 0.9999
 				}
 			}
 		}
@@ -523,10 +532,16 @@ func cmdImage(args []string) error {
 			}
 			base.Controls = append(base.Controls, models.SDControl{Net: net, Image: im, Scale: float32(*controlScale)})
 		}
-		base.InitImage, base.Strength, base.Mask = i2i.Image, i2i.Strength, maskImg
+		base.Mask = maskImg
+		caps.init = true
 		gen = func(r imageReq, _ stepFunc) (diffusion.Image, error) {
 			o := base
-			o.Prompt, o.Seed = r.prompt, r.seed
+			i2i := r.img2img()
+			if maskImg != nil && i2i.Image == nil {
+				return diffusion.Image{}, errors.New("-mask needs an image to inpaint (/image)")
+			}
+			o.InitImage, o.Strength = i2i.Image, i2i.Strength
+			o.Prompt, o.Seed, o.SeedZero = r.prompt, r.seed, true // seed 0 is a seed like any other
 			if r.width != 0 || r.height != 0 || i2i.Image != nil {
 				o.Width, o.Height = r.width, r.height
 			}
@@ -557,12 +572,20 @@ func cmdImage(args []string) error {
 	}
 	imageLoads++
 	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
-	req := imageReq{prompt: prompt, width: *width, height: *height, steps: *steps, guidance: *guidance, seed: *seed}
+	req := imageReq{prompt: prompt, width: *width, height: *height, steps: *steps, guidance: *guidance, seed: *seed,
+		images: imgs, strength: initStrength, initMode: strengthSet && caps.refs}
 	if interactive {
-		s := &imageSession{gen: gen, req: req, base: *out, usesGuidance: usesGuidance, msg: os.Stderr}
+		s := &imageSession{gen: gen, req: req, base: *out, usesGuidance: usesGuidance, caps: caps, randomSeed: !seedSet, msg: msg}
+		s.imageSrc = append([]string(nil), refs...)
+		for i, l := range loras {
+			s.loras = append(s.loras, sessionLoRA{src: loraSpecs[i], lora: l})
+		}
+		s.memory = func() string { return resident }
 		if pipe != nil {
-			resident = residentText(pipe, resident)
+			first := resident
+			resident = residentText(pipe, first)
 			s.fallback = sessionFallback(pipe, plan)
+			s.memory = func() string { return residentText(pipe, first) }
 		}
 		fmt.Fprintln(os.Stderr, resident)
 		return s.run(imageStdin, true)
@@ -593,10 +616,19 @@ func stepLog(t1 time.Time) func(int, *tensor.Tensor, *tensor.Tensor) {
 		}
 		now := time.Now()
 		if i == 0 {
-			fmt.Fprintf(os.Stderr, "step 1 done at %.1f s (text encoding, the encoder / transformer loads and step 1)\n", now.Sub(t1).Seconds())
+			// Not a step time: everything before the first step counts here.
+			fmt.Fprintf(os.Stderr, "step 1 + warm-up: done at %.1f s (text encoding, any model loads, first-run kernel setup, then step 1)\n", now.Sub(t1).Seconds())
 		} else {
 			fmt.Fprintf(os.Stderr, "step %d: %.2f s (at %.1f s)\n", i+1, now.Sub(last).Seconds(), now.Sub(t1).Seconds())
 		}
 		last = now
 	}
+}
+
+// img2img is the request's init image at its strength (none: text-to-image).
+func (r imageReq) img2img() diffusion.Img2Img {
+	if len(r.images) == 0 {
+		return diffusion.Img2Img{}
+	}
+	return diffusion.Img2Img{Image: r.images[0], Strength: float32(r.strength)}
 }

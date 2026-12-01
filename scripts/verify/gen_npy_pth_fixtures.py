@@ -40,4 +40,5 @@ torch.save(sd, "pth/testdata/state_dict_p4.pth", pickle_protocol=4)
 torch.save({"epoch": 3, "state_dict": sd, "lr": 0.1}, "pth/testdata/checkpoint.pth")
 m = torch.nn.Linear(4, 3); m.weight.data.copy_(w); m.bias.data.copy_(sd["lin.bias"])
 torch.save(m, "pth/testdata/module.pth")                        # whole nn.Module pickled
+torch.save(w.t(), "pth/testdata/tensor.pth")                    # a bare tensor (Kokoro voice packs)
 print("ok")

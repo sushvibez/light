@@ -6,7 +6,8 @@
 // are gathered into contiguous row-major tensors on load.
 //
 // Accepted top-level objects: a state dict, a checkpoint dict holding the
-// state dict under a key (pass that key), or a pickled nn.Module whose
+// state dict under a key (pass that key), a bare tensor (named ""), or a
+// pickled nn.Module whose
 // `_parameters` / `_buffers` / `_modules` tree is flattened into dotted
 // names. Counterpart of Candle's `candle_core::pickle`.
 package pth
@@ -149,6 +150,15 @@ func (pf *File) collect(obj any, prefix, dir string) error {
 		}
 	case *build:
 		return pf.collectModule(o, prefix, dir)
+	case *reduce:
+		// A bare tensor (torch.save(tensor)), e.g. a Kokoro voice pack: it
+		// is named "" (or by its key).
+		if info, ok, err := tensorInfo(o, dir); err != nil {
+			return fmt.Errorf("pth: %w", err)
+		} else if ok {
+			info.Name = strings.TrimSuffix(prefix, ".")
+			pf.infos[info.Name] = info
+		}
 	}
 	return nil
 }

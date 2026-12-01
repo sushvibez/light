@@ -74,8 +74,15 @@ GPTQ / AWQ) is complete as of 2026-11-08 except for the items below.
 - Bigger sizes on bigger GPUs: Gemma 3 12B / 27B, Gemma 4 E4B / 12B / 31B
   (quantized path), Whisper beyond tiny.
 - LLaDA-8B / Dream-7B (done, F32): a 16-bit or quantized path to fit 16 GB.
-- **TTS**: Kokoro-82M (StyleTTS2 decoder, needs a phonemizer) or Parler-TTS
-  (Candle has it); EnCodec / SNAC codecs first, since both emit codec tokens.
+- **TTS**: Kokoro-82M done 2026-12-01 (English; other languages need their
+  G2P: misaki's ja / zh or an espeak-free phonemizer). Next: Indic
+  Parler-TTS (queued, 21.8); EnCodec / SNAC codecs, since both emit codec
+  tokens. Indic candidates after it: IndicF5 (AI4Bharat, voice cloning, flow
+  matching), Kokoro Hindi voices (needs a Hindi G2P), Veena (Hindi/English,
+  Llama + SNAC), MMS-TTS (per-language VITS, CC-BY-NC). Check licences first.
+- **Speech-to-speech in one model**: Qwen2.5-Omni / Qwen3-Omni (thinker +
+  talker; check Hindi in/out), GLM-4-Voice, Step-Audio (zh/en). Moshi done
+  (English).
 - Encoders: nomic-bert / modernbert (next on the encoder path), RoBERTa (BERT
   with byte-level BPE + position offset), T5 / Flan-T5 (relative position
   bias), Nemotron-3.5-Embed-1B (after a Ministral-3 backbone).
@@ -158,7 +165,7 @@ Light already has. Sizes are BF16 safetensors.
    Qwen3-VL-8B text, 14 + 17.5 GB BF16: Colab). Next: a real run, editing
    (condition images in the text stream, VAE encoder, Qwen3-VL vision), the
    prefix KV cache.
-14. Quick non-image wins: Kokoro-82M (TTS), Qwen3-Embedding-0.6B,
+14. Quick non-image wins: Kokoro-82M (TTS; done 2026-12-01), Qwen3-Embedding-0.6B,
    Depth-Anything-V2, RMBG-2.0 (background removal; BiRefNet is in, for Idol), Florence-2.
 15. **LTX-2.5** (queued): 76 GB DiT + 24 GB encoder; Colab only, after Wan
     proves the video path.
@@ -196,8 +203,16 @@ Light already has. Sizes are BF16 safetensors.
        `light triposplat`). Left: a CPU / WebGPU timing on real weights.
        Next: AniGen (rigged 3D assets; its BVH part is non-commercial) and
        Pixal3D (SIGGRAPH 2026).
-    4. Kokoro-82M TTS (first speech output).
+    4. Kokoro-82M TTS: done 2026-12-01 (real weights = kokoro 0.9.4, misaki
+       G2P port, `light tts`). Left: a CUDA run, WebGPU speed (RTF 2.3
+       here vs CPU 0.3-0.6), British English (gb dictionaries), streaming.
     5. SD3.5, LTX-2 (Colab).
+    6. Wan2.2 A14B (two-expert T2V / I2V, FP8 + streamed blocks for 16 GB).
+    7. MiniMax-H3.
+    8. Indic Parler-TTS (AI4Bharat, Apache-2.0, ~20 Indian languages) behind
+       `light tts -repo`, then a voice-chat loop: streamed STT (Whisper /
+       Qwen3-ASR) → chat LLM → TTS sentence by sentence; `/v1/audio/speech`
+       and a `light voice` session.
 
 ## 4. Backends
 

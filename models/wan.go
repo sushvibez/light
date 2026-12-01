@@ -1,11 +1,8 @@
 package models
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 
 	"light/device"
 	"light/dtype"
@@ -75,6 +72,7 @@ type WanTransformer struct {
 	ProjOut        *nn.Linear
 	ones, zeros    *tensor.Tensor
 
+	stream   *wanBlockStream                   // nil: every block is in Blocks
 	rope     *wanRoPE                          // the last grid's tables (the same every step)
 	f32Cache map[*tensor.Tensor]*tensor.Tensor // F32 copies of 16-bit biases for the fused path
 }
@@ -88,6 +86,11 @@ type wanRoPE struct {
 // NewWanTransformer allocates an uninitialised F32 model (16-bit weight
 // storage under nn.WithWeightStorage16).
 func NewWanTransformer(cfg WanConfig, dev device.Device) (*WanTransformer, error) {
+	return newWanTransformer(cfg, dev, true, -1)
+}
+
+// wanDefaults fills the config's defaults and checks what is supported.
+func wanDefaults(cfg *WanConfig) error {
 	if len(cfg.PatchSize) == 0 {
 		cfg.PatchSize = []int{1, 2, 2}
 	}
@@ -101,57 +104,93 @@ func NewWanTransformer(cfg WanConfig, dev device.Device) (*WanTransformer, error
 		cfg.Eps = 1e-6
 	}
 	if len(cfg.PatchSize) != 3 || cfg.PatchSize[0] != 1 {
-		return nil, fmt.Errorf("wan: patch_size %v not supported (1, p, p)", cfg.PatchSize)
+		return fmt.Errorf("wan: patch_size %v not supported (1, p, p)", cfg.PatchSize)
 	}
 	if cfg.ImageDim != nil || cfg.AddedKVDim != nil {
-		return nil, fmt.Errorf("wan: the image-to-video branch (image_dim / added_kv_proj_dim) is not supported")
+		return fmt.Errorf("wan: the Wan2.1 image-to-video branch (image_dim / added_kv_proj_dim, a CLIP image encoder) is not supported")
 	}
 	if cfg.QKNorm == nil || *cfg.QKNorm != "rms_norm_across_heads" {
-		return nil, fmt.Errorf("wan: qk_norm %v not supported (rms_norm_across_heads)", cfg.QKNorm)
+		return fmt.Errorf("wan: qk_norm %v not supported (rms_norm_across_heads)", cfg.QKNorm)
 	}
 	if cfg.FreqDim%2 != 0 || cfg.HeadDim%2 != 0 || cfg.ropeAxes()[0] <= 0 {
-		return nil, fmt.Errorf("wan: freq_dim %d / head dim %d not supported", cfg.FreqDim, cfg.HeadDim)
+		return fmt.Errorf("wan: freq_dim %d / head dim %d not supported", cfg.FreqDim, cfg.HeadDim)
+	}
+	return nil
+}
+
+// wanBuilders are the constructors of a model's layers: alloc gives
+// linears an uninitialised F32 weight (16-bit under the storage scope),
+// else a placeholder for the loader to fill; the first error sticks in *err.
+func wanBuilders(D int, eps float64, dev device.Device, alloc bool, err *error) (lin func(in, out int) *nn.Linear, rms func() *nn.RMSNorm, zeros func(shape ...int) *tensor.Tensor) {
+	lin = func(in, out int) *nn.Linear {
+		if *err != nil {
+			return nil
+		}
+		var l *nn.Linear
+		var e error
+		if alloc {
+			l, e = nn.NewLinearUninit(in, out, true, dtype.F32, dev)
+		} else {
+			l, e = nn.NewLinearPlaceholder(in, out, true, dev)
+		}
+		*err = e
+		return l
+	}
+	rms = func() *nn.RMSNorm {
+		if *err != nil {
+			return nil
+		}
+		n, e := nn.NewRMSNormWithDType(D, eps, dtype.F32, dev)
+		*err = e
+		return n
+	}
+	zeros = func(shape ...int) *tensor.Tensor {
+		if *err != nil {
+			return nil
+		}
+		t, e := tensor.Zeros(dtype.F32, shape, dev)
+		*err = e
+		return t
+	}
+	return
+}
+
+// newWanBlock builds one DiT block from the constructors (table: its
+// scale_shift_table, or nil to allocate one).
+func newWanBlock(cfg WanConfig, lin func(in, out int) *nn.Linear, rms func() *nn.RMSNorm, zeros func(shape ...int) *tensor.Tensor, table *tensor.Tensor) *wanDiTBlock {
+	D := cfg.inner()
+	attn := func() wanAttention {
+		return wanAttention{Q: lin(D, D), K: lin(D, D), V: lin(D, D), Out: lin(D, D), NormQ: rms(), NormK: rms()}
+	}
+	if table == nil {
+		table = zeros(1, 6, D)
+	}
+	b := &wanDiTBlock{Attn1: attn(), Attn2: attn(), FF1: lin(D, cfg.FFNDim), FF2: lin(cfg.FFNDim, D), Table: table}
+	if cfg.CrossAttnNorm {
+		b.Norm2W, b.Norm2B = zeros(D), zeros(D)
+	}
+	return b
+}
+
+// newWanTransformer builds the model with its first `layers` blocks (all
+// when negative); see wanBuilders for alloc.
+func newWanTransformer(cfg WanConfig, dev device.Device, alloc bool, layers int) (*WanTransformer, error) {
+	if err := wanDefaults(&cfg); err != nil {
+		return nil, err
 	}
 	D := cfg.inner()
 	P := cfg.PatchSize[0] * cfg.PatchSize[1] * cfg.PatchSize[2]
 	var err error
-	lin := func(in, out int) *nn.Linear {
-		if err != nil {
-			return nil
-		}
-		var l *nn.Linear
-		l, err = nn.NewLinearUninit(in, out, true, dtype.F32, dev)
-		return l
-	}
-	rms := func() *nn.RMSNorm {
-		if err != nil {
-			return nil
-		}
-		var n *nn.RMSNorm
-		n, err = nn.NewRMSNormWithDType(D, cfg.Eps, dtype.F32, dev)
-		return n
-	}
-	zeros := func(shape ...int) *tensor.Tensor {
-		if err != nil {
-			return nil
-		}
-		var t *tensor.Tensor
-		t, err = tensor.Zeros(dtype.F32, shape, dev)
-		return t
-	}
-	attn := func() wanAttention {
-		return wanAttention{Q: lin(D, D), K: lin(D, D), V: lin(D, D), Out: lin(D, D), NormQ: rms(), NormK: rms()}
-	}
+	lin, rms, zeros := wanBuilders(D, cfg.Eps, dev, alloc, &err)
 	m := &WanTransformer{Cfg: cfg, PatchEmbed: lin(cfg.InChannels*P, D),
 		TimeL1: lin(cfg.FreqDim, D), TimeL2: lin(D, D), TimeProj: lin(D, 6*D),
 		TextL1: lin(cfg.TextDim, D), TextL2: lin(D, D),
 		OutTable: zeros(1, 2, D), ProjOut: lin(D, cfg.OutChannels*P)}
-	for range cfg.NumLayers {
-		b := &wanDiTBlock{Attn1: attn(), Attn2: attn(), FF1: lin(D, cfg.FFNDim), FF2: lin(cfg.FFNDim, D), Table: zeros(1, 6, D)}
-		if cfg.CrossAttnNorm {
-			b.Norm2W, b.Norm2B = zeros(D), zeros(D)
-		}
-		m.Blocks = append(m.Blocks, b)
+	if layers < 0 || layers > cfg.NumLayers {
+		layers = cfg.NumLayers
+	}
+	for range layers {
+		m.Blocks = append(m.Blocks, newWanBlock(cfg, lin, rms, zeros, nil))
 	}
 	m.zeros = zeros(D)
 	if err != nil {
@@ -539,10 +578,15 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 		}
 		return m.unpatchify(x, F, h, w)
 	}
-	for i, b := range m.Blocks {
+	err = m.eachBlock(func(i int, b *wanDiTBlock) error {
+		var err error
 		if x, err = m.block(b, x, ctx, tproj, cos, sin); err != nil {
-			return nil, fmt.Errorf("wan block %d: %w", i, err)
+			return fmt.Errorf("wan block %d: %w", i, err)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	te, err := temb.Reshape(B*G, 1, D)
 	if err != nil {
@@ -563,70 +607,9 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 
 // LoadWanTransformer loads a diffusers WanTransformer3DModel folder
 // (config.json + safetensors, sharded or not) at F32 on dev; under
-// nn.WithWeightStorage16 the linears keep 16-bit storage.
+// nn.WithWeightStorage16 the linears keep 16-bit storage. An FP8 folder
+// (scripts/verify/make_wan_fp8_real.py) is widened at load; see
+// LoadWanTransformerOpts to keep it at 8 bits or stream the blocks.
 func LoadWanTransformer(dir string, dev device.Device) (*WanTransformer, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
-	if err != nil {
-		return nil, err
-	}
-	cfg := WanConfig{PatchSize: []int{1, 2, 2}, InChannels: 16, FreqDim: 256, Eps: 1e-6, CrossAttnNorm: true}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, fmt.Errorf("wan config: %w", err)
-	}
-	hf, err := loadCheckpointTensors(dir)
-	if err != nil {
-		return nil, err
-	}
-	m, err := NewWanTransformer(cfg, dev)
-	if err != nil {
-		return nil, err
-	}
-	// The Conv3d patch embedding (D, C, pt, ph, pw) is a matmul over patches.
-	if w, ok := hf["patch_embedding.weight"]; ok {
-		if hf["patch_embedding.weight"], err = w.Reshape(w.Dim(0), w.NumElements()/w.Dim(0)); err != nil {
-			return nil, err
-		}
-	}
-	var lerr error
-	cp := func(dst *tensor.Tensor, name string) {
-		if lerr == nil {
-			lerr = copyExactCast(dst, hf, name)
-		}
-	}
-	lin := func(l *nn.Linear, name string) {
-		cp(l.W, name+".weight")
-		cp(l.B, name+".bias")
-	}
-	lin(m.PatchEmbed, "patch_embedding")
-	lin(m.TimeL1, "condition_embedder.time_embedder.linear_1")
-	lin(m.TimeL2, "condition_embedder.time_embedder.linear_2")
-	lin(m.TimeProj, "condition_embedder.time_proj")
-	lin(m.TextL1, "condition_embedder.text_embedder.linear_1")
-	lin(m.TextL2, "condition_embedder.text_embedder.linear_2")
-	cp(m.OutTable, "scale_shift_table")
-	lin(m.ProjOut, "proj_out")
-	attn := func(a *wanAttention, p string) {
-		lin(a.Q, p+".to_q")
-		lin(a.K, p+".to_k")
-		lin(a.V, p+".to_v")
-		lin(a.Out, p+".to_out.0")
-		cp(a.NormQ.Weight, p+".norm_q.weight")
-		cp(a.NormK.Weight, p+".norm_k.weight")
-	}
-	for i, b := range m.Blocks {
-		p := fmt.Sprintf("blocks.%d.", i)
-		attn(&b.Attn1, p+"attn1")
-		attn(&b.Attn2, p+"attn2")
-		if b.Norm2W != nil {
-			cp(b.Norm2W, p+"norm2.weight")
-			cp(b.Norm2B, p+"norm2.bias")
-		}
-		lin(b.FF1, p+"ffn.net.0.proj")
-		lin(b.FF2, p+"ffn.net.2")
-		cp(b.Table, p+"scale_shift_table")
-	}
-	if lerr != nil {
-		return nil, fmt.Errorf("LoadWanTransformer: %w", lerr)
-	}
-	return m, nil
+	return LoadWanTransformerOpts(dir, dev, WanTransformerLoadOptions{})
 }

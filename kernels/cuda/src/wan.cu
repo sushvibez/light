@@ -43,10 +43,10 @@ __device__ __forceinline__ float wan_block_sum(float v, float *sh) {
   return s;
 }
 
-#define WAN_SLOTS 4 // float4 slots per thread: cols <= 4 * 4 * 256 = 4096
+#define WAN_SLOTS 5 // float4 slots per thread: cols <= 5 * 4 * 256 = 5120
 
 // One block (256 threads) per row of (rows, cols), cols a multiple of 4 up
-// to 4096; row r is batch r / rows_per_batch. When y is set: x' = x + (y +
+// to 5120; row r is batch r / rows_per_batch. When y is set: x' = x + (y +
 // bias) · gate[b] (bias, gate optional), written to xout; else x' = x.
 // Then out = LN(x') · w + b (w, b optional), then · (1 + scale[b]) +
 // shift[b] (optional). Per batch, gate rows are gate_stride apart and scale / shift
@@ -123,13 +123,13 @@ __device__ __forceinline__ void wan_res_ln(const float *x, const float *y, const
 WAN_RES_LN(wan_res_ln_f32, float)
 WAN_RES_LN(wan_res_ln_bf16, __nv_bfloat16)
 
-#define WAN_PAIRS 8 // float2 slots per thread: cols <= 2 * 8 * 256 = 4096
+#define WAN_PAIRS 10 // float2 slots per thread: cols <= 2 * 10 * 256 = 5120
 
 // One block (256 threads) per row of y (rows, cols) F32: z = y + bias
 // (optional), z · rsqrt(mean(z²) + eps) · gamma over the whole row (the
 // heads together), then, when cos is set, each interleaved pair (2i, 2i+1)
 // of a head of dh turned by the tables cos / sin (S, dh) of the row's
-// token r % S: (z0·c − z1·s, z1·c + z0·s). cols even, up to 4096.
+// token r % S: (z0·c − z1·s, z1·c + z0·s). cols even, up to 5120.
 template <typename T>
 __device__ __forceinline__ void wan_qk(const float *y, const float *bias, const float *gamma, const float *cos,
                                        const float *sin, T *out, long rows, int cols, int dh, long S, float eps) {

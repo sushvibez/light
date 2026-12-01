@@ -1,0 +1,106 @@
+# Desktop checks and profiling (RTX 5060 Ti 16 GB)
+
+Run from the repo root after `git pull && go build -o bin/light ./cmd/light`.
+Run one item at a time (each loads several GB). Paste back the lines named
+under **Send back**. `LIGHT_TIMINGS=1` prints one `timing <phase> ... dev-peak`
+line per phase.
+
+## 0. Free memory first
+
+```
+pkill -f -i chatgpt; free -g; nvidia-smi --query-gpu=memory.used,memory.total --format=csv
+```
+Close GoLand / browsers you don't need: more free RAM keeps checkpoints in
+the page cache, so reloads don't re-read the NVMe.
+
+## 1. FLUX.2 klein-4B, FP8 transformer + FP8 encoder (session)
+
+```
+python scripts/verify/make_flux2_encoder_fp8_real.py black-forest-labs/FLUX.2-klein-4B ~/ck/klein-te-fp8   # once
+LIGHT_TIMINGS=1 bin/light image -device gpu -mixed16 -transformer ~/ck/klein-fp8 \
+  -text-encoder ~/ck/klein-te-fp8 -o out/k4.png black-forest-labs/FLUX.2-klein-4B
+```
+Type the same prompt twice, then a different one, then `/q`.
+
+Expect: banner `keeping text encoder (gpu, FP8) + transformer (gpu, FP8) loaded`;
+~8–9 s per image after the first; second prompt prints `reusing prompt embeddings`.
+
+**Send back:** banner, the `timing` lines of images 2–3, any `oom-retry` > 0.
+
+## 2. Z-Image-Turbo, FP8 + FP8 (session)
+
+```
+python scripts/verify/make_zimage_fp8_real.py Tongyi-MAI/Z-Image-Turbo ~/ck/zimage-fp8          # once, downloads 24.6 GB
+python scripts/verify/make_flux2_encoder_fp8_real.py Tongyi-MAI/Z-Image-Turbo ~/ck/zimage-te-fp8  # once
+LIGHT_TIMINGS=1 bin/light image -device gpu -transformer ~/ck/zimage-fp8 -text-encoder ~/ck/zimage-te-fp8 \
+  -steps 8 -guidance 0 -o out/zi.png Tongyi-MAI/Z-Image-Turbo
+```
+Expect: both resident (~9.8 GB). Same three prompts as in 1.
+
+**Send back:** banner, `timing` lines of images 2–3.
+
+## 3. FLUX 3 Image Klein, FP8 + FP8 (session)
+
+```
+python scripts/verify/make_flux2_encoder_fp8_real.py black-forest-labs/flux-3-image-klein ~/ck/flux3-te-fp8  # once
+LIGHT_TIMINGS=1 bin/light image -device gpu -mixed16 -transformer ~/ck/flux3-klein-fp8 \
+  -text-encoder ~/ck/flux3-te-fp8 -o out/f3.png black-forest-labs/flux-3-image-klein
+```
+Expect: both resident (~8.9 GB); ~41–43 s per image at 16 steps (52.8 s one-shot before).
+
+**Send back:** banner, `timing` lines of images 2–3.
+
+## 4. Streamed encoder forced (klein-9B)
+
+```
+LIGHT_TIMINGS=1 bin/light image -device gpu -mixed16 -stream-encoder -transformer ~/ck/klein9b-fp8 \
+  -text-encoder ~/ck/klein9b-te-fp8 -o out/k9.png black-forest-labs/FLUX.2-klein-9B
+```
+**Send back:** the `encode` line for a new prompt (expect 1–3 s) and `dev-peak`.
+
+## 5. Profiling: where a denoising step goes
+
+`LIGHT_PROFILE_GPU=1` traces the second denoising step and prints the top
+kernels by GPU time. One-shot runs, one per model:
+
+```
+LIGHT_PROFILE_GPU=1 LIGHT_TIMINGS=1 bin/light image -device gpu -mixed16 -steps 4 \
+  -transformer ~/ck/klein9b-fp8 -text-encoder ~/ck/klein9b-te-fp8 -o out/p-k9.png \
+  black-forest-labs/FLUX.2-klein-9B "a red fox in snow" 2> prof-k9.txt
+
+LIGHT_PROFILE_GPU=1 LIGHT_TIMINGS=1 bin/light image -device gpu -mixed16 -steps 4 \
+  -transformer ~/ck/flux3-klein-fp8 -text-encoder ~/ck/flux3-te-fp8 -o out/p-f3.png \
+  black-forest-labs/flux-3-image-klein "a red fox in snow" 2> prof-f3.txt
+
+# BF16 transformer for comparison (no FP8 dequant in the step)
+LIGHT_PROFILE_GPU=1 LIGHT_TIMINGS=1 bin/light image -device gpu -mixed16 -steps 4 \
+  -o out/p-k4.png black-forest-labs/FLUX.2-klein-4B "a red fox in snow" 2> prof-k4bf16.txt
+```
+**Send back:** the three `prof-*.txt` files (the `gpu trace, step 1` table and the `timing` lines).
+
+## 6. Profiling: single ops and bandwidth
+
+```
+LIGHT_OPBENCH=1 go test -count=1 -run TestOpBenchCUDA -v ./ops 2>&1 | tee opbench.txt
+LIGHT_HEAVY_TESTS=1 go test -count=1 -run TestGEMVBandwidth -v ./ops 2>&1 | tee gemv.txt
+go test -count=1 -run TestUploadHtoDBandwidth -v ./tensor 2>&1 | tee upload.txt
+nvidia-smi -q | grep -iE "product name|link (gen|width)|max clocks|power limit" | tee gpuinfo.txt
+```
+`TestOpBenchCUDA` times matmuls, attention and elementwise ops at FLUX
+geometry; compare against `docs/image-bench.md` (A100/L4 rows).
+
+**Send back:** `opbench.txt`, `gemv.txt`, `upload.txt`, `gpuinfo.txt`.
+
+## 7. Native sm_120 kernels (optional, needs nvcc)
+
+The shipped PTX targets compute_80 and is JIT-compiled for Blackwell. To test
+native code for the 5060 Ti:
+
+```
+LIGHT_PTX_ARCH=compute_120 scripts/build_ptx.sh && go build -o bin/light-sm120 ./cmd/light
+```
+Re-run the klein-9B line from section 5 with `bin/light-sm120` into
+`prof-k9-sm120.txt`. Afterwards `git checkout kernels/cuda/ptx` restores the
+shipped PTX.
+
+**Send back:** `prof-k9-sm120.txt`.

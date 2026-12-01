@@ -1,0 +1,22 @@
+Hello! This is Light, a small engine written in pure Go, speaking to you.
+The quick brown fox jumps over the lazy dog.
+I can't believe it's already 2024; we've been waiting since 1999.
+She paid $5.50 for 3 apples and 21 oranges on May 1st.
+Dr. Smith said, "The results are 99.5% accurate."
+Don't worry about the API or the GPU: they're working fine.
+The old man read the newspaper, and then he went to the store to buy an umbrella.
+Well-known writers often use semi-colons; others prefer dashes - like this.
+What time is it? It's 10 o'clock, and the meeting starts at 3 PM.
+They were reading books, walking dogs, and talked about the weather.
+Our team's goal is to build models that run anywhere.
+The year 1905 was followed by 2010 and 2005.
+Please record the meeting; the record shows we object to the object.
+On March 3rd, 2021, the company earned £1,200 and spent €350.
+"Wait," she whispered, "isn't that the 4th time you've called?"
+NASA launched the rocket at 6:30 in the morning.
+Can you live with a live band playing next door?
+My phone number is 555-1234, and my email is not here.
+He's reading a book about the history of the U.S. and Canada.
+The temperature dropped to -5 degrees overnight.
+We'll present the present to her at the party tonight!
+It costs about $1.99 per pound, or 0.5 cents per gram.

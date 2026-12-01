@@ -290,7 +290,7 @@ func sdNoise(opts SDGenerateOpts, C, h, w int, dev device.Device) (*tensor.Tenso
 		return opts.Noise.To(dev)
 	}
 	seed := opts.Seed
-	if seed == 0 {
+	if seed == 0 && !opts.SeedZero {
 		seed = rand.Uint64()
 	}
 	rng := rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))

@@ -126,8 +126,8 @@ func TestImageSessionOOMFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := msg.String()
-	if fmt.Sprint(seeds) != "[5 5 6]" {
-		t.Errorf("generated seeds %v, want 5 (out of memory), 5 again, 6", seeds)
+	if fmt.Sprint(seeds) != "[5 5 5]" {
+		t.Errorf("generated seeds %v, want 5 (out of memory), 5 again, 5 (a fixed seed)", seeds)
 	}
 	if strings.Count(out, "out of memory with the text encoder") != 1 || strings.Contains(out, "error:") {
 		t.Errorf("want one notice and no error:\n%s", out)
@@ -253,7 +253,7 @@ func captureStderr(t *testing.T, f func() error) (string, error) {
 // memory limit injected between "the transformer + two encoder layers" and
 // "both models": it picks the transformer resident with the text encoder
 // streamed, says so, and its images equal the one-shot runs (loading in
-// turn); the second image, same prompt and the next seed, reuses the
+// turn); the second image, same prompt and seed 1, reuses the
 // prompt embeddings (one notice), still equal to its one-shot image.
 func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
@@ -277,7 +277,7 @@ func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 
 	args := []string{"-device", "cpu", "-steps", "2", "-width", "64", "-height", "64", "-guidance", "3", "-text-layers", "1,2,3"}
 	defer func(r io.Reader) { imageStdin = r }(imageStdin)
-	imageStdin = strings.NewReader("a red cube on a blue table\na red cube on a blue table\n/q\n")
+	imageStdin = strings.NewReader("/seed 0\na red cube on a blue table\n/seed 1\na red cube on a blue table\n/q\n")
 	out := filepath.Join(dir, "s.png")
 	log, err := captureStderr(t, func() error { return cmdImage(append(args, "-o", out, pipe)) })
 	if err != nil {
@@ -317,7 +317,7 @@ func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 // device memory limit injected between "the transformer + two encoder
 // layers" and "both models": it picks the transformer resident with the
 // text encoder streamed (notice and banner), its images equal the one-shot
-// runs (loading in turn), and the second image (same prompt, next seed)
+// runs (loading in turn), and the second image (same prompt, seed 1)
 // reuses the prompt embeddings.
 func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 	zt, zerr := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
@@ -368,7 +368,7 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 
 			args := append([]string{"-device", "cpu", "-steps", "2"}, c.args...)
 			defer func(r io.Reader) { imageStdin = r }(imageStdin)
-			imageStdin = strings.NewReader("a red cube on a blue table\na red cube on a blue table\n/q\n")
+			imageStdin = strings.NewReader("/seed 0\na red cube on a blue table\n/seed 1\na red cube on a blue table\n/q\n")
 			out := filepath.Join(dir, "s.png")
 			log, err := captureStderr(t, func() error { return cmdImage(append(args, "-o", out, pipe)) })
 			if err != nil {

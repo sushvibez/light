@@ -1,0 +1,134 @@
+[
+ {
+  "text": "Hello! This is Light, a small engine written in pure Go, speaking to you.",
+  "phonemes": [
+   "həlˈO! ðˌɪs ɪz lˈIt, ɐ smˈɔl ˈɛnʤən ɹˈɪtn ɪn pjˈʊɹ ɡˌO, spˈikɪŋ tə ju."
+  ]
+ },
+ {
+  "text": "The quick brown fox jumps over the lazy dog.",
+  "phonemes": [
+   "ðə kwˈɪk bɹˈWn fˈɑks ʤˈʌmps ˈOvəɹ ðə lˈAzi dˈɔɡ."
+  ]
+ },
+ {
+  "text": "I can't believe it's already 2024; we've been waiting since 1999.",
+  "phonemes": [
+   "ˌI kˈænt bəlˈiv ɪts ˌɔlɹˈɛdi twˈɛnti twˈɛnti fˈɔɹ; wiv bɪn wˈATɪŋ sˈɪns nˌIntˈin nˈIndi nˈIn."
+  ]
+ },
+ {
+  "text": "She paid $5.50 for 3 apples and 21 oranges on May 1st.",
+  "phonemes": [
+   "ʃˌi pˈAd fˈIv dˈɑləɹz ænd fˈɪfti sˈɛnts fɔɹ θɹˈi ˈæpᵊlz ænd twˈɛnti wˈʌn ˈɔɹᵊnʤᵻz ˌɔn mˈA fˈɜɹst."
+  ]
+ },
+ {
+  "text": "Dr. Smith said, \"The results are 99.5% accurate.\"",
+  "phonemes": [
+   "dˈɑktəɹ smˈɪθ sˈɛd, “ðə ɹəzˈʌlts ɑɹ nˈIndi nˈIn pYnt fˈIv pəɹsˈɛnt ˈækjəɹət.”"
+  ]
+ },
+ {
+  "text": "Don't worry about the API or the GPU: they're working fine.",
+  "phonemes": [
+   "dˈOnt wˈɜɹi əbˈWt ði ˌApˌiˈI ɔɹ ðə ʤˌipˌijˈu: ðɛɹ wˈɜɹkɪŋ fˈIn."
+  ]
+ },
+ {
+  "text": "The old man read the newspaper, and then he went to the store to buy an umbrella.",
+  "phonemes": [
+   "ði ˈOld mˈæn ɹˈɛd ðə nˈuzpˌApəɹ, ænd ðˈɛn hi wˈɛnt tə ðə stˈɔɹ tə bˈI ɐn ˌʌmbɹˈɛlə."
+  ]
+ },
+ {
+  "text": "Well-known writers often use semi-colons; others prefer dashes - like this.",
+  "phonemes": [
+   "wˌɛlnˈOn ɹˈITəɹz ˈɔfᵊn jˈuz sˌɛmIkˈOlənz; ˈʌðəɹz pɹifˈɜɹ dˈæʃᵻz  lˈIk ðˈɪs."
+  ]
+ },
+ {
+  "text": "What time is it? It's 10 o'clock, and the meeting starts at 3 PM.",
+  "phonemes": [
+   "wˌʌt tˈIm ɪz ɪt? ˌɪts tˈɛn əklˈɑk, ænd ðə mˈiTɪŋ stˈɑɹts æt θɹˈi pˌiˈɛm."
+  ]
+ },
+ {
+  "text": "They were reading books, walking dogs, and talked about the weather.",
+  "phonemes": [
+   "ðˌA wɜɹ ɹˈidɪŋ bˈʊks, wˈɔkɪŋ dˈɔɡz, ænd tˈɔkt əbˈWt ðə wˈɛðəɹ."
+  ]
+ },
+ {
+  "text": "Our team's goal is to build models that run anywhere.",
+  "phonemes": [
+   "ˌWəɹ tˈimz ɡˈOl ɪz tə bˈɪld mˈɑdᵊlz ðæt ɹˈʌn ˈɛniwˌɛɹ."
+  ]
+ },
+ {
+  "text": "The year 1905 was followed by 2010 and 2005.",
+  "phonemes": [
+   "ðə jˈɪɹ nˌIntˈin ˈO fˈIv wʌz fˈɑlOd bI twˈɛnti tˈɛn ænd tˈu θˈWzᵊnd fˈIv."
+  ]
+ },
+ {
+  "text": "Please record the meeting; the record shows we object to the object.",
+  "phonemes": [
+   "plˈiz ɹəkˈɔɹd ðə mˈiTɪŋ; ðə ɹˈɛkəɹd ʃˈOz wi əbʤˈɛkt tə ði ˈɑbʤəkt."
+  ]
+ },
+ {
+  "text": "On March 3rd, 2021, the company earned £1,200 and spent €350.",
+  "phonemes": [
+   "ˌɔn mˈɑɹʧ θˈɜɹd, twˈɛnti twˈɛnti wˈʌn, ðə kˈʌmpᵊni ˈɜɹnd wˈʌn θˈWzᵊnd tˈu hˈʌndɹəd pˈWndz ænd spˈɛnt θɹˈi hˈʌndɹəd fˈɪfti jˈʊɹOz."
+  ]
+ },
+ {
+  "text": "\"Wait,\" she whispered, \"isn't that the 4th time you've called?\"",
+  "phonemes": [
+   "“wˈAt,” ʃi wˈɪspəɹd, “ˈɪzᵊnt ðˈæt ðə fˈɔɹθ tˈIm juv kˈɔld?”"
+  ]
+ },
+ {
+  "text": "NASA launched the rocket at 6:30 in the morning.",
+  "phonemes": [
+   "nˈæsə lˈɔnʧt ðə ɹˈɑkət æt sˈɪks θˈɜɹTi ɪn ðə mˈɔɹnɪŋ."
+  ]
+ },
+ {
+  "text": "Can you live with a live band playing next door?",
+  "phonemes": [
+   "kˌæn ju lˈɪv wɪð ɐ lˈIv bˈænd plˈAɪŋ nˈɛkst dˈɔɹ?"
+  ]
+ },
+ {
+  "text": "My phone number is 555-1234, and my email is not here.",
+  "phonemes": [
+   "mˌI fˈOn nˈʌmbəɹ ɪz fˈIv hˈʌndɹəd fˈɪfti fˈIvtwˌɛlv θˌɜɹTi fˌɔɹ, ænd mI ˈimˌAl ɪz nˌɑt hˈɪɹ."
+  ]
+ },
+ {
+  "text": "He's reading a book about the history of the U.S. and Canada.",
+  "phonemes": [
+   "hˌiz ɹˈidɪŋ ɐ bˈʊk əbˈWt ðə hˈɪstəɹi ʌv ðə jˌuˈɛs ænd kˈænədə."
+  ]
+ },
+ {
+  "text": "The temperature dropped to -5 degrees overnight.",
+  "phonemes": [
+   "ðə tˈɛmpɹəʧəɹ dɹˈɑpt tə mˈInəs fˈIv dəɡɹˈiz ˌOvəɹnˈIt."
+  ]
+ },
+ {
+  "text": "We'll present the present to her at the party tonight!",
+  "phonemes": [
+   "wˌil pɹizˈɛnt ðə pɹˈɛzᵊnt tə hɜɹ æt ðə pˈɑɹTi tənˈIt!"
+  ]
+ },
+ {
+  "text": "It costs about $1.99 per pound, or 0.5 cents per gram.",
+  "phonemes": [
+   "ˌɪt kˈɔsts əbˈWt wˈʌn dˈɑləɹ ænd nˈIndi nˈIn sˈɛnts pɜɹ pˈWnd, ɔɹ zˈɪɹO pYnt fˈIv sˈɛnts pɜɹ ɡɹˈæm."
+  ]
+ }
+]

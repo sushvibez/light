@@ -548,3 +548,29 @@ func (ad *FluxLoRA) missing(have func(string) bool, nd, ns int) error {
 	}
 	return fmt.Errorf("lora: %d modules not in the model (%d double, %d single blocks): %s", len(missing), nd, ns, strings.Join(missing, ", "))
 }
+
+// ClearLoRAs removes every adapter ApplyLoRA added. A streamed model drops
+// the blocks it has built; they are rebuilt without them on the next pass.
+func (m *FluxTransformer) ClearLoRAs() {
+	clearLoRAs(m.topLinears())
+	if m.stream != nil {
+		m.stream.loras = nil
+		m.stream.double.Clear()
+		m.stream.single.Clear()
+		return
+	}
+	for i, b := range m.Double {
+		clearLoRAs(b.linears(i))
+	}
+	for i, b := range m.Single {
+		clearLoRAs(b.linears(i))
+	}
+}
+
+func clearLoRAs(lins map[string]*nn.Linear) {
+	for _, l := range lins {
+		if l != nil {
+			l.LoRA = nil
+		}
+	}
+}
