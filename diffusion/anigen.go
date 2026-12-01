@@ -156,6 +156,17 @@ type AniGenOptions struct {
 	NoFilter, NoSmooth bool
 	SmoothIters        int
 	SmoothAlpha        float32
+	// Simplify is run()'s simplify_ratio, the fraction of faces quadric
+	// decimation removes (0: AniGen's 0.95; negative: none). NoFillHoles
+	// skips closing boundary loops of up to HoleEdges (32) edges. The
+	// skin weights and colours move onto the new vertices by barycentric
+	// transfer from the closest point of the full mesh, as AniGen does.
+	// AniGen's removal of invisible inner faces (1000 rasterized views and
+	// a min cut) before the filling is not ported, nor its UV unwrap and
+	// texture bake: the GLB keeps vertex colours.
+	Simplify    float64
+	NoFillHoles bool
+	HoleEdges   int
 	// SSStep and SLatStep, when set, are called after each sampler step.
 	SSStep, SLatStep func(i, n int)
 }
@@ -319,6 +330,29 @@ func (p *AniGenPipeline) FromConditions(condN, condRGB *tensor.Tensor, o AniGenO
 	}
 	w = w2
 	msh = &models.AniGenMesh{Vertices: verts, Faces: faces, Colors: colors6}
+	simplify := o.Simplify
+	if simplify == 0 {
+		simplify = 0.95
+	}
+	if simplify > 0 || !o.NoFillHoles {
+		full := &mesh.Mesh{Vertices: verts, Faces: faces}
+		cur := full
+		if simplify > 0 {
+			cur, _ = mesh.Decimate(full, int((1-simplify)*float64(full.NumFaces())))
+		}
+		if !o.NoFillHoles {
+			he := o.HoleEdges
+			if he == 0 {
+				he = 32
+			}
+			cur, _ = mesh.FillHoles(cur, he)
+		}
+		if simplify > 0 { // new vertices: re-sample onto them
+			w = mesh.TransferAttributes(full, w, M, cur.Vertices)
+			colors6 = mesh.TransferAttributes(full, colors6, 6, cur.Vertices)
+		}
+		msh = &models.AniGenMesh{Vertices: cur.Vertices, Faces: cur.Faces, Colors: colors6}
+	}
 	if !o.NoFilter {
 		w = mesh.FilterSkinWeights(w, skl.JointsGrouped, parents)
 	}
