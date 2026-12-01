@@ -1,0 +1,932 @@
+package diffusion
+
+import (
+	"encoding/json"
+	"fmt"
+	"image"
+	"math"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+
+	"light/device"
+	"light/dtype"
+	"light/models"
+	"light/nn"
+	"light/ops"
+	"light/tensor"
+	"light/tokenizer"
+)
+
+// MiniMax-H3's fixed generation facts (diffusers' MiniMaxH3ModularPipeline).
+const (
+	MiniMaxH3FPS         = 24
+	MiniMaxH3SampleRate  = 32000 // the audio VAE's; read from its config when loaded
+	minimaxH3AudioRate   = 40    // audio latents a second
+	minimaxH3NoiseAug    = 0.999 // the t a conditioning keyframe is held at
+	minimaxH3EncodeSeed  = 42    // the keyframe posterior's own seed
+	minimaxH3RopeFrame   = 5.0 / 3.0
+	minimaxH3RopeSpatial = 32
+	minimaxH3Short       = 768
+	minimaxH3MaxPixels   = 768 * 1344
+)
+
+var (
+	minimaxH3FramesPerLatent = [5]float64{1, 4, 4, 4, 4}
+	minimaxH3PixelMean       = [3]float32{0.485, 0.456, 0.406}
+	minimaxH3PixelStd        = [3]float32{0.229, 0.224, 0.225}
+)
+
+// MiniMaxH3 is MiniMax-H3's base text / first-last-frame → video + audio
+// pipeline (t2va and fl2va: diffusers' MiniMaxH3ModularPipeline with the
+// transformer/ partition): a Qwen3-VL-32B conditioner read at hidden
+// layer 50 (keyframes enter it as vision blocks), one packed sequence of
+// [text | keyframe latents | stereo audio latents | video latents]
+// denoised by the guidance-distilled Omni DiT with one forward a step on
+// two rectified-flow schedules (video shift 12, audio 3), the ViT video
+// VAE and the BigVGAN audio decoder. The reference (ref2va) partition and
+// the hosted H3-Context-IR / Regenerate-2K stages are not covered.
+type MiniMaxH3 struct {
+	Dev         device.Device
+	Tok         tokenizer.Tokenizer
+	TextEncoder *models.Llama
+	Vision      *models.Qwen35Vision // loaded on the first keyframe
+	Transformer *models.MiniMaxH3Transformer
+	VAE         *models.MiniMaxH3VAE
+	AudioVAE    *models.MiniMaxH3AudioVAE
+	// VideoShift / AudioShift are the schedulers' sigma shifts (12, 3).
+	VideoShift, AudioShift float64
+	// TextLayer is the conditioner hidden state read (50).
+	TextLayer int
+	dir       string
+	encDev    device.Device
+	opts      MiniMaxH3LoadOptions
+}
+
+// MiniMaxH3LoadOptions adjust LoadMiniMaxH3.
+type MiniMaxH3LoadOptions struct {
+	// Storage16 keeps the linears at BF16 (Mixed16: BF16 compute on CUDA).
+	Storage16, Mixed16 bool
+	// EncoderDevice runs the conditioner (default: the pipeline's device).
+	EncoderDevice device.Device
+	// StreamEncoder streams the conditioner's layers (CausalLMOptions.Stream).
+	StreamEncoder bool
+	// TokenizerJSON overrides <repo>/tokenizer/tokenizer.json.
+	TokenizerJSON string
+}
+
+// LoadMiniMaxH3 loads a MiniMax-H3 pipeline in the diffusers layout
+// (MiniMaxAI/MiniMax-H3's root folders, or a local copy): tokenizer,
+// text_encoder (its first TextLayer layers), transformer, vae, audio_vae
+// and the two schedulers. The Hub download skips transformer_ref (ref2va).
+func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*MiniMaxH3, error) {
+	dir, err := snapshotExcept(repo, map[string]string{"transformer_ref": "ref2va is not supported"})
+	if err != nil {
+		return nil, err
+	}
+	sub := func(s string) string { return filepath.Join(dir, s) }
+	p := &MiniMaxH3{Dev: dev, encDev: dev, dir: dir, opts: o, VideoShift: 12, AudioShift: 3, TextLayer: 50}
+	if o.EncoderDevice != nil {
+		p.encDev = o.EncoderDevice
+	}
+	var idx struct {
+		Layer int `json:"light_text_encoder_layer"`
+	}
+	if raw, err := os.ReadFile(sub("model_index.json")); err == nil {
+		if json.Unmarshal(raw, &idx) == nil && idx.Layer > 0 {
+			p.TextLayer = idx.Layer
+		}
+	}
+	for _, s := range []struct {
+		dir string
+		dst *float64
+	}{{"scheduler", &p.VideoShift}, {"audio_scheduler", &p.AudioShift}} {
+		var c struct {
+			Shift float64 `json:"shift"`
+		}
+		if raw, err := os.ReadFile(filepath.Join(sub(s.dir), "scheduler_config.json")); err == nil {
+			if json.Unmarshal(raw, &c) == nil && c.Shift > 0 {
+				*s.dst = c.Shift
+			}
+		}
+	}
+	tj := o.TokenizerJSON
+	if tj == "" {
+		tj = sub("tokenizer/tokenizer.json")
+	}
+	if p.Tok, err = tokenizer.Load(tj); err != nil {
+		return nil, fmt.Errorf("minimax-h3 tokenizer: %w", err)
+	}
+	load16 := func(f func() error) error {
+		switch {
+		case o.Storage16 && o.Mixed16:
+			return nn.WithWeightStorage16Mixed(dtype.BF16, f)
+		case o.Storage16:
+			return nn.WithWeightStorage16(dtype.BF16, f)
+		}
+		return f()
+	}
+	err = load16(func() (err error) {
+		p.TextEncoder, err = models.LoadCausalLMFromHFOpts(sub("text_encoder"), p.encDev, dtype.F32,
+			models.CausalLMOptions{Layers: p.TextLayer, Stream: o.StreamEncoder})
+		if err != nil {
+			return fmt.Errorf("minimax-h3 text_encoder: %w", err)
+		}
+		if p.Transformer, err = models.LoadMiniMaxH3Transformer(sub("transformer"), dev); err != nil {
+			return fmt.Errorf("minimax-h3 transformer: %w", err)
+		}
+		if p.VAE, err = models.LoadMiniMaxH3VAE(sub("vae"), dev); err != nil {
+			return fmt.Errorf("minimax-h3 vae: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if p.AudioVAE, err = models.LoadMiniMaxH3AudioVAE(sub("audio_vae"), dev); err != nil {
+		return nil, fmt.Errorf("minimax-h3 audio_vae: %w", err)
+	}
+	return p, nil
+}
+
+// MiniMaxH3Options control one generation.
+type MiniMaxH3Options struct {
+	Prompt string
+	// Image / LastImage are the optional first / last keyframes (fl2va).
+	// The first (or only) one sets the canvas aspect and is stretched onto
+	// it; a last one after a first is cover-cropped (both Pillow Lanczos).
+	Image, LastImage image.Image
+	// Width, Height: pixels, multiples of 32 (default: the 768-short-edge,
+	// ≤ 768·1344-pixel canvas of the first keyframe's aspect, else 16:9).
+	Width, Height int
+	// Frames at 24 fps, rounded up to 17n + 5 (default 124, 5.2 s).
+	Frames int
+	// Steps is the number of sigma grid points, the terminal 0 included:
+	// Steps − 1 transformer forwards (default 50).
+	Steps int
+	Seed  uint64
+	// Explicit noise, to match a reference run: CondNoise[i] per keyframe
+	// (its latent shape), PostNoise[i] the keyframe posterior's draw,
+	// VideoNoise (1, 24, f, h, w), AudioNoise (2·n, 32) rows.
+	CondNoise, PostNoise   []*tensor.Tensor
+	VideoNoise, AudioNoise *tensor.Tensor
+	// OnStep, when set, sees each step's index.
+	OnStep func(step, steps int)
+}
+
+// MiniMaxH3Result is a generated clip with its soundtrack.
+type MiniMaxH3Result struct {
+	Video        *tensor.Tensor // (1, 3, F, H, W) in [0, 1] on the CPU
+	Audio        *tensor.Tensor // (2, samples) in [−1, 1] on the CPU (left, right)
+	SampleRate   int
+	FPS          float64
+	Embeds       *tensor.Tensor // the conditioner state (1, T, 5120)
+	IDs          []int64
+	Tags         []int
+	Latents      *tensor.Tensor // (1, 24, f, h, w) normalised video latents
+	AudioLatents *tensor.Tensor // (2, 32, n) normalised audio latents
+	Sigmas       []float32
+}
+
+// MiniMaxH3Canvas is resolve_canvas_size: the short edge 768, the area
+// capped at 768·1344, both sides rounded to multiples of 32.
+func MiniMaxH3Canvas(aw, ah float64) (w, h int, err error) {
+	if aw <= 0 || ah <= 0 {
+		return 0, 0, fmt.Errorf("minimax-h3: aspect %g:%g", aw, ah)
+	}
+	r := aw / ah
+	if r < 0.25 || r > 4 {
+		return 0, 0, fmt.Errorf("minimax-h3: aspect ratio %g is outside 1:4 .. 4:1", r)
+	}
+	fw, fh := float64(minimaxH3Short)*r, float64(minimaxH3Short)
+	if r < 1 {
+		fw, fh = minimaxH3Short, minimaxH3Short/r
+	}
+	if a := fw * fh; a > minimaxH3MaxPixels {
+		s := math.Sqrt(minimaxH3MaxPixels / a)
+		fw, fh = fw*s, fh*s
+	}
+	rnd := func(v float64) int { return max(32, int(math.RoundToEven(v/32))*32) }
+	return rnd(fw), rnd(fh), nil
+}
+
+// MiniMaxH3AlignFrames rounds a frame count up to 17n + 5.
+func MiniMaxH3AlignFrames(n int) int {
+	n = max(n, 1)
+	for n%17 != 5 {
+		n++
+	}
+	return n
+}
+
+// minimaxPairwiseSum is numpy's pairwise float64 summation.
+func minimaxPairwiseSum(a []float64) float64 {
+	n := len(a)
+	switch {
+	case n < 8:
+		s := 0.0
+		for _, v := range a {
+			s += v
+		}
+		return s
+	case n <= 128:
+		var r [8]float64
+		copy(r[:], a[:8])
+		i := 8
+		for ; i < n-n%8; i += 8 {
+			for j := range 8 {
+				r[j] += a[i+j]
+			}
+		}
+		s := ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
+		for ; i < n; i++ {
+			s += a[i]
+		}
+		return s
+	}
+	n2 := n / 2
+	n2 -= n2 % 8
+	return minimaxPairwiseSum(a[:n2]) + minimaxPairwiseSum(a[n2:])
+}
+
+// minimaxSpatialGrid is _spatial_position_grid: dim/patch coordinates
+// centred on the unit interval (np.linspace, endpoint excluded) · 32.
+func minimaxSpatialGrid(dim, patch int, sqrtArea float64) []float64 {
+	ratio := float64(dim) / sqrtArea
+	left := (1 - ratio) / 2
+	n := dim / patch
+	step := ((left + ratio) - left) / float64(n)
+	g := make([]float64, n)
+	for i := range g {
+		g[i] = (float64(i)*step + left) * minimaxH3RopeSpatial
+	}
+	return g
+}
+
+// MiniMaxH3PackLayout is MiniMaxH3PrepareLayoutStep.build_packed_sequence:
+// [text | keyframe rows | audio rows (channel-major) | video rows], the
+// (t, h, w) rotary grid and the tags; anchors "first" / "last" per
+// keyframe. Timesteps are filled per step (MiniMaxH3RowTimesteps).
+func MiniMaxH3PackLayout(textTags []int, nlat, lh, lw, naud, ph, pw int, anchors []string) (*models.MiniMaxH3Layout, int, error) {
+	rows := (lh / ph) * (lw / pw)
+	nt := len(textTags)
+	ncond := len(anchors) * rows
+	na := 2 * naud
+	nv := nlat * rows
+	S := nt + ncond + na + nv
+	l := &models.MiniMaxH3Layout{Pos: make([][3]float64, S), Tags: make([]int, S)}
+	for i := range nt {
+		l.Pos[i][0] = float64(i)
+		l.Tags[i] = textTags[i]
+		l.TextIdx = append(l.TextIdx, i)
+	}
+	sq := math.Sqrt(float64(lh * lw))
+	hg, wg := minimaxSpatialGrid(lh, ph, sq), minimaxSpatialGrid(lw, pw, sq)
+	frame := func(base int, t float64) {
+		k := 0
+		for _, y := range hg {
+			for _, x := range wg {
+				l.Pos[base+k] = [3]float64{t, y, x}
+				k++
+			}
+		}
+	}
+	spans := make([]float64, nlat)
+	for i := range spans {
+		spans[i] = minimaxH3RopeFrame * minimaxH3FramesPerLatent[i%5]
+	}
+	for i, a := range anchors {
+		var t float64
+		switch a {
+		case "first":
+			t = float64(nt)
+		case "last":
+			t = float64(nt) + minimaxPairwiseSum(spans) - minimaxH3RopeFrame
+		default:
+			return nil, 0, fmt.Errorf("minimax-h3: keyframe anchor %q (first / last)", a)
+		}
+		frame(nt+i*rows, t)
+	}
+	as := nt + ncond
+	for c := range 2 {
+		for i := range naud {
+			r := as + c*naud + i
+			l.Pos[r][0] = float64(nt) + float64(i)
+			l.Pos[r][2] = wg[0]
+			if c == 1 {
+				l.Pos[r][2] = wg[len(wg)-1]
+			}
+		}
+	}
+	vs := as + na
+	t, cum := float64(nt), 0.0
+	for f := range nlat {
+		frame(vs+f*rows, t+cum)
+		cum += spans[f]
+	}
+	for i := nt; i < as; i++ {
+		l.VideoIdx = append(l.VideoIdx, i)
+	}
+	for i := vs; i < S; i++ {
+		l.VideoIdx = append(l.VideoIdx, i)
+	}
+	for i := as; i < vs; i++ {
+		l.AudioIdx = append(l.AudioIdx, i)
+		l.Tags[i] = models.MiniMaxH3TagAudio
+	}
+	for _, i := range l.VideoIdx {
+		l.Tags[i] = models.MiniMaxH3TagVideo
+	}
+	return l, ncond, nil
+}
+
+// MiniMaxH3RowTimesteps fills l's distinct timesteps (sorted) and per-row
+// indices for one step (build_row_timesteps): generated video rows (and
+// text) at tv, audio at ta, the first ncond video rows at tc.
+func MiniMaxH3RowTimesteps(l *models.MiniMaxH3Layout, ncond int, tv, ta, tc float32) {
+	row := make([]float32, l.S())
+	for i := range row {
+		row[i] = tv
+	}
+	for _, i := range l.VideoIdx[:ncond] {
+		row[i] = tc
+	}
+	for _, i := range l.AudioIdx {
+		row[i] = ta
+	}
+	var uniq []float32
+	for _, v := range row {
+		found := false
+		for _, u := range uniq {
+			found = found || u == v
+		}
+		if !found {
+			uniq = append(uniq, v)
+		}
+	}
+	for i := 1; i < len(uniq); i++ { // sort (≤ 3 values)
+		for j := i; j > 0 && uniq[j] < uniq[j-1]; j-- {
+			uniq[j], uniq[j-1] = uniq[j-1], uniq[j]
+		}
+	}
+	l.Timesteps = uniq
+	l.TimestepIdx = make([]int, len(row))
+	for i, v := range row {
+		for k, u := range uniq {
+			if u == v {
+				l.TimestepIdx[i] = k
+			}
+		}
+	}
+}
+
+// MiniMaxH3Sigmas is MiniMaxH3Scheduler.set_timesteps: linspace(1, 0, n)
+// (F32, as torch) through the shift s·σ / (1 + (s − 1)·σ), consecutive
+// duplicates dropped.
+func MiniMaxH3Sigmas(n int, shift float64) []float32 {
+	if n < 2 {
+		n = 2
+	}
+	step := float32(0-1) / float32(n-1)
+	var out []float32
+	for i := range n {
+		var b float32
+		if i < n/2 {
+			b = 1 + step*float32(i)
+		} else {
+			b = 0 - step*float32(n-1-i)
+		}
+		s := float32(shift) * b / (1 + float32(shift-1)*b)
+		if len(out) == 0 || out[len(out)-1] != s {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// minimaxPatchify packs (1, C, F, H, W) latents into rows (F·h·w, C·4)
+// (frame, row, column order; features (c, ph, pw)).
+func minimaxPatchify(x *tensor.Tensor) (*tensor.Tensor, error) {
+	C, F, H, W := x.Dim(1), x.Dim(2), x.Dim(3), x.Dim(4)
+	xc, err := x.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	if xc, err = xc.Reshape(C, F, H/2, 2, W/2, 2); err != nil {
+		return nil, err
+	}
+	if xc, err = permuteContigD(xc, 1, 2, 4, 0, 3, 5); err != nil {
+		return nil, err
+	}
+	return xc.Reshape(F*(H/2)*(W/2), C*4)
+}
+
+// minimaxUnpatchify inverts minimaxPatchify.
+func minimaxUnpatchify(rows *tensor.Tensor, C, F, H, W int) (*tensor.Tensor, error) {
+	x, err := rows.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	if x, err = x.Reshape(F, H/2, W/2, C, 2, 2); err != nil {
+		return nil, err
+	}
+	if x, err = permuteContigD(x, 3, 0, 1, 4, 2, 5); err != nil {
+		return nil, err
+	}
+	return x.Reshape(1, C, F, H, W)
+}
+
+func permuteContigD(x *tensor.Tensor, perm ...int) (*tensor.Tensor, error) {
+	p, err := x.Permute(perm...)
+	if err != nil {
+		return nil, err
+	}
+	return p.Contiguous()
+}
+
+// channelAffine is x · scale[c] + shift[c] over axis 1 of x.
+func channelAffine(x *tensor.Tensor, scale, shift []float32) (*tensor.Tensor, error) {
+	shape := make([]int, x.Rank())
+	for i := range shape {
+		shape[i] = 1
+	}
+	shape[1] = len(scale)
+	s, err := tensor.New(append([]float32(nil), scale...), shape, x.Device())
+	if err != nil {
+		return nil, err
+	}
+	b, err := tensor.New(append([]float32(nil), shift...), shape, x.Device())
+	if err != nil {
+		return nil, err
+	}
+	y, err := ops.Mul(x, s)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Add(y, b)
+}
+
+func randnTensor(rng *rand.Rand, shape []int, dev device.Device) (*tensor.Tensor, error) {
+	n := 1
+	for _, d := range shape {
+		n *= d
+	}
+	v := make([]float32, n)
+	for i := range v {
+		v[i] = float32(rng.NormFloat64())
+	}
+	return tensor.New(v, shape, dev)
+}
+
+// minimaxKeyframe is MiniMaxH3ResizeStep: the first keyframe stretched
+// onto the canvas, a later one cover-cropped (round, centred by (src −
+// dst) / 2), both with Pillow's Lanczos.
+func minimaxKeyframe(img image.Image, w, h int, stretch bool) image.Image {
+	rgb, iw, ih := models.ImageRGB(img)
+	if iw == w && ih == h {
+		return rgbImage(rgb, w, h)
+	}
+	if stretch {
+		return rgbImage(models.ResizeRGBLanczos(rgb, iw, ih, w, h), w, h)
+	}
+	s := math.Max(float64(w)/float64(iw), float64(h)/float64(ih))
+	rw := max(w, int(math.RoundToEven(float64(iw)*s)))
+	rh := max(h, int(math.RoundToEven(float64(ih)*s)))
+	r := models.ResizeRGBLanczos(rgb, iw, ih, rw, rh)
+	left, top := max(0, (rw-w)/2), max(0, (rh-h)/2)
+	out := make([]uint8, 3*w*h)
+	for y := range h {
+		copy(out[3*y*w:3*(y+1)*w], r[3*((top+y)*rw+left):3*((top+y)*rw+left+w)])
+	}
+	return rgbImage(out, w, h)
+}
+
+func rgbImage(rgb []uint8, w, h int) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := range w * h {
+		img.Pix[4*i], img.Pix[4*i+1], img.Pix[4*i+2], img.Pix[4*i+3] = rgb[3*i], rgb[3*i+1], rgb[3*i+2], 255
+	}
+	return img
+}
+
+// encodeText builds and encodes the presentation: per keyframe a
+// "<Picture i>: " label and a vision block (tagged video), then the prompt
+// verbatim (no chat template, no special tokens).
+func (p *MiniMaxH3) encodeText(prompt string, keyframes []image.Image) (*tensor.Tensor, []int64, []int, error) {
+	var ids []int64
+	var tags []int
+	enc := func(s string) []int64 {
+		r := p.Tok.Encode(s)
+		out := make([]int64, len(r))
+		for i, v := range r {
+			out[i] = int64(v)
+		}
+		return out
+	}
+	special := func(s string) (int64, error) {
+		id := p.Tok.TokenToID(s)
+		if id < 0 {
+			return 0, fmt.Errorf("minimax-h3 tokenizer: no %s", s)
+		}
+		return int64(id), nil
+	}
+	var img *tensor.Tensor
+	var grids [][3]int
+	var deep []*tensor.Tensor
+	if len(keyframes) > 0 {
+		if p.Vision == nil {
+			v, err := models.LoadQwen35VisionFromHF(filepath.Join(p.dir, "text_encoder"), p.encDev)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("minimax-h3 vision tower: %w", err)
+			}
+			p.Vision = v
+		}
+		vs, err := special("<|vision_start|>")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ve, err := special("<|vision_end|>")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		pad := p.TextEncoder.Cfg.ImageTokenID
+		cfg := p.Vision.ImageConfig()
+		var feats []*tensor.Tensor
+		var deeps [][]*tensor.Tensor
+		for i, kf := range keyframes {
+			px, grid, err := models.Qwen35ImagePatches(kf, cfg)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			pt, err := tensor.New(px, []int{grid[1] * grid[2], len(px) / (grid[1] * grid[2])}, p.encDev)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			f, d, err := p.Vision.ForwardDeepstack(pt, [][3]int{grid})
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("minimax-h3 vision tower: %w", err)
+			}
+			feats, deeps, grids = append(feats, f), append(deeps, d), append(grids, grid)
+			label := enc(fmt.Sprintf("<Picture %d>: ", i+1))
+			n := grid[0] * grid[1] * grid[2] / (cfg.MergeSize * cfg.MergeSize)
+			ids = append(ids, label...)
+			for range label {
+				tags = append(tags, models.MiniMaxH3TagText)
+			}
+			ids = append(ids, vs)
+			for range n {
+				ids = append(ids, pad)
+			}
+			ids = append(ids, ve)
+			for range n + 2 {
+				tags = append(tags, models.MiniMaxH3TagVideo)
+			}
+		}
+		if img, err = ops.Concat(feats, 0); err != nil {
+			return nil, nil, nil, err
+		}
+		for j := range deeps[0] {
+			parts := make([]*tensor.Tensor, len(deeps))
+			for i := range deeps {
+				parts[i] = deeps[i][j]
+			}
+			d, err := ops.Concat(parts, 0)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			deep = append(deep, d)
+		}
+	}
+	pid := enc(prompt)
+	if len(pid) == 0 && len(ids) == 0 {
+		return nil, nil, nil, fmt.Errorf("minimax-h3: empty prompt")
+	}
+	ids = append(ids, pid...)
+	for range pid {
+		tags = append(tags, models.MiniMaxH3TagText)
+	}
+	pos, _, err := models.Qwen35RopeIndex(ids, p.TextEncoder.Cfg.ImageTokenID, grids, 2)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	x, err := tensor.New(ids, []int{1, len(ids)}, p.encDev)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	h, err := p.TextEncoder.HiddenStatesQwen3VL(x, img, deep, pos, p.TextLayer)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if h.DType() != dtype.F32 {
+		if h, err = ops.Cast(h, dtype.F32); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	h, err = h.To(p.Dev)
+	return h, ids, tags, err
+}
+
+// conditionLatent is encode_vae_condition for one keyframe at the canvas
+// size: ImageNet-normalised pixels, the posterior sampled with postNoise,
+// rounded to F16, normalised with the VAE's latent statistics.
+func (p *MiniMaxH3) conditionLatent(img image.Image, postNoise *tensor.Tensor, rng *rand.Rand) (*tensor.Tensor, error) {
+	rgb, w, h := models.ImageRGB(img)
+	px := make([]float32, 3*h*w)
+	for c := range 3 {
+		for i := range h * w {
+			px[c*h*w+i] = (float32(rgb[3*i+c])/255 - minimaxH3PixelMean[c]) / minimaxH3PixelStd[c]
+		}
+	}
+	x, err := tensor.New(px, []int{1, 3, 1, h, w}, p.Dev)
+	if err != nil {
+		return nil, err
+	}
+	m, err := p.VAE.EncodeMoments(x)
+	if err != nil {
+		return nil, err
+	}
+	C := m.Dim(1) / 2
+	mean, err := m.Narrow(1, 0, C)
+	if err != nil {
+		return nil, err
+	}
+	lv, err := m.Narrow(1, C, C)
+	if err != nil {
+		return nil, err
+	}
+	if lv, err = ops.Clamp(lv, -30, 20); err != nil {
+		return nil, err
+	}
+	std, err := ops.Affine(lv, 0.5, 0)
+	if err != nil {
+		return nil, err
+	}
+	if std, err = ops.Exp(std); err != nil {
+		return nil, err
+	}
+	shape := mean.Shape().Dims()
+	if postNoise == nil {
+		if postNoise, err = randnTensor(rng, shape, p.Dev); err != nil {
+			return nil, err
+		}
+	} else if postNoise, err = postNoise.To(p.Dev); err != nil {
+		return nil, err
+	}
+	if std, err = ops.Mul(std, postNoise); err != nil {
+		return nil, err
+	}
+	z, err := ops.Add(mean, std)
+	if err != nil {
+		return nil, err
+	}
+	if z, err = ops.Cast(z, dtype.F16); err != nil {
+		return nil, err
+	}
+	if z, err = ops.Cast(z, dtype.F32); err != nil {
+		return nil, err
+	}
+	return minimaxNormalize(z, p.VAE.Cfg.LatentsMean, p.VAE.Cfg.LatentsStd)
+}
+
+// minimaxNormalize is (z − mean[c]) / std[c].
+func minimaxNormalize(z *tensor.Tensor, mean, std []float32) (*tensor.Tensor, error) {
+	neg, one := make([]float32, len(mean)), make([]float32, len(mean))
+	for i := range mean {
+		neg[i], one[i] = -mean[i], 1
+	}
+	y, err := channelAffine(z, one, neg)
+	if err != nil {
+		return nil, err
+	}
+	shape := make([]int, z.Rank())
+	for i := range shape {
+		shape[i] = 1
+	}
+	shape[1] = len(std)
+	s, err := tensor.New(append([]float32(nil), std...), shape, z.Device())
+	if err != nil {
+		return nil, err
+	}
+	return ops.Div(y, s)
+}
+
+// eulerStep is MiniMaxH3Scheduler.step on rows x with velocity v at
+// timestep t = 1 − sigma: x0 = x + (1 − t)·v, then r·x + (1 − r)·x0.
+func minimaxEulerStep(x, v *tensor.Tensor, t, sigma, next float32) (*tensor.Tensor, error) {
+	st := 1 - t
+	d, err := ops.Affine(v, float64(st), 0)
+	if err != nil {
+		return nil, err
+	}
+	if d, err = ops.Add(x, d); err != nil {
+		return nil, err
+	}
+	r := next / sigma
+	a, err := ops.Affine(x, float64(r), 0)
+	if err != nil {
+		return nil, err
+	}
+	if d, err = ops.Affine(d, float64(1-r), 0); err != nil {
+		return nil, err
+	}
+	return ops.Add(a, d)
+}
+
+// Generate runs t2va (no keyframes) or fl2va.
+func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
+	if o.Steps == 0 {
+		o.Steps = 50
+	}
+	if o.Frames == 0 {
+		o.Frames = 124
+	}
+	o.Frames = MiniMaxH3AlignFrames(o.Frames)
+	var keyframes []image.Image
+	var anchors []string
+	if o.Image != nil {
+		keyframes, anchors = append(keyframes, o.Image), append(anchors, "first")
+	}
+	if o.LastImage != nil {
+		keyframes, anchors = append(keyframes, o.LastImage), append(anchors, "last")
+	}
+	if (o.Width == 0) != (o.Height == 0) {
+		return nil, fmt.Errorf("minimax-h3: width and height go together")
+	}
+	var err error
+	if o.Width == 0 {
+		aw, ah := 16.0, 9.0
+		if len(keyframes) > 0 {
+			b := keyframes[0].Bounds()
+			aw, ah = float64(b.Dx()), float64(b.Dy())
+		}
+		if o.Width, o.Height, err = MiniMaxH3Canvas(aw, ah); err != nil {
+			return nil, err
+		}
+	}
+	unit := p.VAE.SpatialRatio() * p.Transformer.Cfg.PatchSize[2]
+	if o.Width%unit != 0 || o.Height%unit != 0 {
+		return nil, fmt.Errorf("minimax-h3: width and height must be multiples of %d", unit)
+	}
+	for i := range keyframes {
+		keyframes[i] = minimaxKeyframe(keyframes[i], o.Width, o.Height, i == 0)
+	}
+	tpc := p.VAE.TokensPerChunk()
+	nlat := (o.Frames-5)/p.VAE.Cfg.ClipLength*tpc + 2
+	naud := int(math.RoundToEven(float64(o.Frames) / MiniMaxH3FPS * minimaxH3AudioRate))
+	lh, lw := o.Height/p.VAE.SpatialRatio(), o.Width/p.VAE.SpatialRatio()
+	C, Ca := p.Transformer.Cfg.InChannels, p.Transformer.Cfg.AudioChannels
+
+	embeds, ids, tags, err := p.encodeText(o.Prompt, keyframes)
+	if err != nil {
+		return nil, err
+	}
+	l, ncond, err := MiniMaxH3PackLayout(tags, nlat, lh, lw, naud, p.Transformer.Cfg.PatchSize[1], p.Transformer.Cfg.PatchSize[2], anchors)
+	if err != nil {
+		return nil, err
+	}
+	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
+	postRng := rand.New(rand.NewPCG(minimaxH3EncodeSeed, minimaxH3EncodeSeed^0x9e3779b97f4a7c15))
+	given := func(t *tensor.Tensor, shape []int, r *rand.Rand) (*tensor.Tensor, error) {
+		if t == nil {
+			return randnTensor(r, shape, p.Dev)
+		}
+		return t.To(p.Dev)
+	}
+	var rows []*tensor.Tensor
+	for i, kf := range keyframes {
+		var pn, cn *tensor.Tensor
+		if i < len(o.PostNoise) {
+			pn = o.PostNoise[i]
+		}
+		z, err := p.conditionLatent(kf, pn, postRng)
+		if err != nil {
+			return nil, err
+		}
+		if i < len(o.CondNoise) {
+			cn = o.CondNoise[i]
+		}
+		if cn, err = given(cn, z.Shape().Dims(), rng); err != nil {
+			return nil, err
+		}
+		// scale_noise at t = 0.999: t·x + (1 − t)·noise.
+		a, err := ops.Affine(z, float64(float32(minimaxH3NoiseAug)), 0)
+		if err != nil {
+			return nil, err
+		}
+		b, err := ops.Affine(cn, float64(1-float32(minimaxH3NoiseAug)), 0)
+		if err != nil {
+			return nil, err
+		}
+		if a, err = ops.Add(a, b); err != nil {
+			return nil, err
+		}
+		r, err := minimaxPatchify(a)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, r)
+	}
+	noise, err := given(o.VideoNoise, []int{1, C, nlat, lh, lw}, rng)
+	if err != nil {
+		return nil, err
+	}
+	gen, err := minimaxPatchify(noise)
+	if err != nil {
+		return nil, err
+	}
+	xa, err := given(o.AudioNoise, []int{2 * naud, Ca}, rng)
+	if err != nil {
+		return nil, err
+	}
+	var cond *tensor.Tensor
+	if len(rows) > 0 {
+		if cond, err = ops.Concat(rows, 0); err != nil {
+			return nil, err
+		}
+	}
+	sig := MiniMaxH3Sigmas(o.Steps, p.VideoShift)
+	asig := MiniMaxH3Sigmas(o.Steps, p.AudioShift)
+	if len(sig) != len(asig) {
+		return nil, fmt.Errorf("minimax-h3: %d video and %d audio sigmas", len(sig), len(asig))
+	}
+	for i := 0; i+1 < len(sig); i++ {
+		tv, ta := 1-sig[i], 1-asig[i]
+		tc := float32(math.Max(float64(tv), minimaxH3NoiseAug))
+		MiniMaxH3RowTimesteps(l, ncond, tv, ta, tc)
+		xv := gen
+		if cond != nil {
+			if xv, err = ops.Concat([]*tensor.Tensor{cond, gen}, 0); err != nil {
+				return nil, err
+			}
+		}
+		vv, va, err := p.Transformer.Forward(xv, xa, embeds, l)
+		if err != nil {
+			return nil, err
+		}
+		if vv, err = vv.Reshape(vv.Dim(1), vv.Dim(2)); err != nil {
+			return nil, err
+		}
+		if va, err = va.Reshape(va.Dim(1), va.Dim(2)); err != nil {
+			return nil, err
+		}
+		if ncond > 0 {
+			if vv, err = vv.Narrow(0, ncond, vv.Dim(0)-ncond); err != nil {
+				return nil, err
+			}
+		}
+		if gen, err = minimaxEulerStep(gen, vv, tv, sig[i], sig[i+1]); err != nil {
+			return nil, err
+		}
+		if xa, err = minimaxEulerStep(xa, va, ta, asig[i], asig[i+1]); err != nil {
+			return nil, err
+		}
+		if o.OnStep != nil {
+			o.OnStep(i, len(sig)-1)
+		}
+	}
+	res := &MiniMaxH3Result{Embeds: embeds, IDs: ids, Tags: tags, Sigmas: sig, FPS: MiniMaxH3FPS,
+		SampleRate: p.AudioVAE.Cfg.SamplingRate}
+	if res.Latents, err = minimaxUnpatchify(gen, C, nlat, lh, lw); err != nil {
+		return nil, err
+	}
+	z, err := channelAffine(res.Latents, p.VAE.Cfg.LatentsStd, p.VAE.Cfg.LatentsMean)
+	if err != nil {
+		return nil, err
+	}
+	vid, err := p.VAE.Decode(z)
+	if err != nil {
+		return nil, err
+	}
+	if vid, err = channelAffine(vid, minimaxH3PixelStd[:], minimaxH3PixelMean[:]); err != nil {
+		return nil, err
+	}
+	if vid, err = ops.Clamp(vid, 0, 1); err != nil {
+		return nil, err
+	}
+	if res.Video, err = vid.To(device.CPU()); err != nil {
+		return nil, err
+	}
+	al, err := xa.Reshape(2, naud, Ca)
+	if err != nil {
+		return nil, err
+	}
+	if al, err = permuteContigD(al, 0, 2, 1); err != nil {
+		return nil, err
+	}
+	res.AudioLatents = al
+	az, err := channelAffine(al, p.AudioVAE.Cfg.LatentsStd, p.AudioVAE.Cfg.LatentsMean)
+	if err != nil {
+		return nil, err
+	}
+	wav, err := p.AudioVAE.Decode(az)
+	if err != nil {
+		return nil, err
+	}
+	if wav, err = wav.Reshape(2, wav.Dim(2)); err != nil {
+		return nil, err
+	}
+	if res.Audio, err = wav.To(device.CPU()); err != nil {
+		return nil, err
+	}
+	return res, nil
+}

@@ -30,6 +30,9 @@ func cmdVideo(args []string) error {
 	if isLTX2Video(args) { // an LTX2Pipeline: cli/video_ltx2.go
 		return cmdVideoLTX2(args)
 	}
+	if isMiniMaxH3Video(args) { // a MiniMax-H3 pipeline: cli/video_minimax.go
+		return cmdVideoMiniMaxH3(args)
+	}
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")
