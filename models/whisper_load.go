@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"light/audio"
 	"light/device"
 	"light/hub"
 	"light/tensor"
@@ -93,7 +94,8 @@ func fetchWhisperConfig(repo string) (WhisperConfig, error) {
 }
 
 // LoadWhisperMelFilters reads the slaney mel filterbank (nMels × 201) from
-// the repo's preprocessor_config.json.
+// the repo's preprocessor_config.json; configs without one (large-v3, its
+// turbo) get transformers' mel_filter_bank of their feature_size.
 func LoadWhisperMelFilters(repo string) ([][]float32, error) {
 	path, err := hub.Download(repo, "main", "preprocessor_config.json")
 	if err != nil {
@@ -103,16 +105,26 @@ func LoadWhisperMelFilters(repo string) ([][]float32, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pc struct {
-		MelFilters [][]float32 `json:"mel_filters"`
-	}
+	return whisperMelFilters(raw)
+}
+
+// whisperMelFilters is WhisperFeatureExtractor's filterbank: the shipped
+// mel_filters, else mel_filter_bank(feature_size, n_fft, sampling_rate,
+// 0-8000 Hz, slaney) as transformers computes it at load.
+func whisperMelFilters(raw []byte) ([][]float32, error) {
+	pc := struct {
+		MelFilters   [][]float32 `json:"mel_filters"`
+		FeatureSize  int         `json:"feature_size"`
+		NFFT         int         `json:"n_fft"`
+		SamplingRate int         `json:"sampling_rate"`
+	}{FeatureSize: 80, NFFT: audio.WhisperNFFT, SamplingRate: audio.WhisperSampleRate}
 	if err := json.Unmarshal(raw, &pc); err != nil {
 		return nil, fmt.Errorf("preprocessor_config.json: %w", err)
 	}
-	if len(pc.MelFilters) == 0 {
-		return nil, fmt.Errorf("preprocessor_config.json: no mel_filters")
+	if len(pc.MelFilters) > 0 {
+		return pc.MelFilters, nil
 	}
-	return pc.MelFilters, nil
+	return audio.MelFilterBank(pc.FeatureSize, pc.NFFT, pc.SamplingRate, 0, 8000), nil
 }
 
 // LoadWhisperFromHF loads any openai/whisper-* checkpoint (or a fine-tune
