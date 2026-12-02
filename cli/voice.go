@@ -66,6 +66,57 @@ func speakable(s string) string {
 	return strings.TrimSpace(strings.Join(lines, " "))
 }
 
+// thinkFilter drops a reasoning model's <think>…</think> blocks from a
+// streamed reply (tags may arrive split across deltas), so they are not
+// spoken; an unclosed block drops the rest.
+type thinkFilter struct {
+	in      bool
+	pending string // a possible tag prefix held back
+}
+
+func (f *thinkFilter) Push(delta string) string {
+	s := f.pending + delta
+	f.pending = ""
+	var out strings.Builder
+	for s != "" {
+		tag := "<think>"
+		if f.in {
+			tag = "</think>"
+		}
+		if i := strings.Index(s, tag); i >= 0 {
+			if !f.in {
+				out.WriteString(s[:i])
+			}
+			s, f.in = s[i+len(tag):], !f.in
+			continue
+		}
+		// Hold back a tail that may start the tag.
+		keep := 0
+		for k := min(len(tag)-1, len(s)); k > 0; k-- {
+			if strings.HasPrefix(tag, s[len(s)-k:]) {
+				keep = k
+				break
+			}
+		}
+		if !f.in {
+			out.WriteString(s[:len(s)-keep])
+		}
+		f.pending = s[len(s)-keep:]
+		break
+	}
+	return out.String()
+}
+
+// Flush returns a held-back tail that turned out not to be a tag.
+func (f *thinkFilter) Flush() string {
+	s := f.pending
+	f.pending = ""
+	if f.in {
+		return ""
+	}
+	return s
+}
+
 // doTurn runs one turn from input (a .wav path or text).
 func (v *voiceSession) doTurn(ctx context.Context, input string) (*voiceTurnResult, error) {
 	res := &voiceTurnResult{}
@@ -146,6 +197,7 @@ func (v *voiceSession) doTurn(ctx context.Context, input string) (*voiceTurnResu
 		}
 	}()
 	split := engine.SentenceSplitter{MaxRunes: engine.ParlerMaxRunes}
+	var think thinkFilter // a reasoning model's thoughts are printed, not spoken
 	send := func(ss []string) {
 		for _, s := range ss {
 			if s = speakable(s); s != "" {
@@ -156,9 +208,10 @@ func (v *voiceSession) doTurn(ctx context.Context, input string) (*voiceTurnResu
 	fmt.Fprint(v.out, "assistant: ")
 	reply, err := v.deps.chat(ctx, msgs, func(delta string) {
 		fmt.Fprint(v.out, delta)
-		send(split.Push(delta))
+		send(split.Push(think.Push(delta)))
 	})
 	fmt.Fprintln(v.out)
+	send(split.Push(think.Flush()))
 	send(split.Flush())
 	close(sentences)
 	wg.Wait()
