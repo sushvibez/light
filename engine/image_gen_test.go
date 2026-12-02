@@ -109,8 +109,8 @@ func TestGenerateImageFluxTinyLoras(t *testing.T) {
 		t.Errorf("missing LoRA file: %v", err)
 	}
 	if z := "../diffusion/testdata/zimage-tiny-pipe"; fileExists(z + "/model_index.json") {
-		if _, err := GenerateImage(ImageOptions{Repo: z, Prompt: "x", Device: "cpu", Loras: []LoraSpec{{Path: lora}}}); err == nil || !strings.Contains(err.Error(), "FLUX.1 and FLUX.2") {
-			t.Errorf("LoRA on Z-Image: %v", err)
+		if _, err := GenerateImage(ImageOptions{Repo: z, Prompt: "x", Device: "cpu", Loras: []LoraSpec{{Path: lora}}}); err != nil && strings.Contains(err.Error(), "LoRAs apply to") {
+			t.Errorf("Z-Image takes LoRAs now: %v", err) // (the tiny pipe has no tokenizer, so the run itself stops later)
 		}
 	}
 }
