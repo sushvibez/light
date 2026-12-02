@@ -51,6 +51,7 @@ var (
 
 	_ TemplateEncoder = (*WordPiece)(nil)
 	_ TemplateEncoder = (*Unigram)(nil)
+	_ TemplateEncoder = (*BPE)(nil)
 )
 
 // Load reads an HF tokenizer.json from disk and returns the tokenizer

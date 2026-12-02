@@ -164,6 +164,9 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 		bpe.RegisterSpecial(at.Content, at.ID)
 		bpe.SetSpecialStrip(at.Content, at.LStrip, at.RStrip)
 	}
+	if post, err := compilePostProcessor(cfg.PostProcessor); err == nil {
+		bpe.post = post // a template this package cannot compile leaves EncodeWithSpecial = Encode
+	}
 	if cfg.isSentencePieceBPE() {
 		norm, err := compileNormalizer(cfg.Normalizer)
 		if err != nil {

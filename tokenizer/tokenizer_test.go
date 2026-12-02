@@ -126,3 +126,26 @@ func TestLoadConfigAdditionalSpecialTokens(t *testing.T) {
 		t.Errorf("Encode = %v, want [7 8 2 9]", got)
 	}
 }
+
+// A BPE tokenizer.json's TemplateProcessing post_processor (Gemma 3's
+// leading <bos>) is applied by EncodeWithSpecial, not by Encode.
+func TestBPEPostProcessorTemplate(t *testing.T) {
+	js := `{"model":{"type":"BPE","vocab":{"h":0,"i":1,"hi":2},"merges":["h i"]},` +
+		`"added_tokens":[{"id":10,"content":"<bos>","special":true}],` +
+		`"post_processor":{"type":"TemplateProcessing","single":[{"SpecialToken":{"id":"<bos>","type_id":0}},` +
+		`{"Sequence":{"id":"A","type_id":0}}],"pair":[],"special_tokens":{"<bos>":{"id":"<bos>","ids":[10],"tokens":["<bos>"]}}}}`
+	tok, err := tokenizer.Parse([]byte(js))
+	if err != nil {
+		t.Fatal(err)
+	}
+	te, ok := tok.(tokenizer.TemplateEncoder)
+	if !ok {
+		t.Fatalf("%T is not a TemplateEncoder", tok)
+	}
+	if got := te.EncodeWithSpecial("hi"); !reflect.DeepEqual(got, []int32{10, 2}) {
+		t.Errorf("EncodeWithSpecial = %v, want [10 2]", got)
+	}
+	if got := tok.Encode("hi"); !reflect.DeepEqual(got, []int32{2}) {
+		t.Errorf("Encode = %v, want [2]", got)
+	}
+}
