@@ -7,6 +7,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"light/convert"
@@ -46,13 +47,20 @@ type ImageOptions struct {
 	// loading (done of total bytes), so a first run can show the download
 	// instead of a silent "load".
 	OnDownload func(file string, done, total int64)
-	// Loras are adapters for the transformer (FLUX.1, FLUX.2), applied in
+	// Loras are adapters for the transformer (FLUX.1, FLUX.2, FLUX 3,
+	// Z-Image, Qwen-Image 2.1), applied in
 	// order after any the Pipeline spec names; files on disk, Scale 0 = 1.
 	Loras []LoraSpec
 	// FP8 loads the pipeline's converted FP8 transformer and text encoder
 	// (FLUX.1: transformer only) when convert.Find has them, as `light
 	// image -fp8`; components a Pipeline spec names stay as named.
 	FP8 bool
+	// Components loads a component from a folder (FLUX.1 transformer: also
+	// a single file) instead of the repo's, as `light image -transformer /
+	// -text-encoder`: keys "transformer" (FLUX.1, FLUX.2, FLUX 3, Z-Image)
+	// and "text_encoder" (FLUX.2, FLUX 3, Z-Image). They win over FP8's
+	// matches; an FP8 folder stays 8-bit where the pipeline keeps FP8.
+	Components map[string]string
 	// Pipeline, when set, composes the pipeline from separately chosen
 	// parts (PipelineSpec); Repo then only fills its empty slots. FLUX.1
 	// for now.
@@ -182,11 +190,23 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(loras) > 0 && class != "FluxPipeline" && class != "Flux2KleinPipeline" && class != "Flux2Pipeline" {
-		return nil, fmt.Errorf("%s: LoRAs apply to FLUX.1 and FLUX.2 transformers, not %s", o.Repo, class)
+	switch class {
+	case "FluxPipeline", "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline":
+	default:
+		if len(loras) > 0 {
+			return nil, fmt.Errorf("%s: LoRAs apply to FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1 transformers, not %s", o.Repo, class)
+		}
 	}
 	// withFP8 adds the converted components a pipeline has to comp.
 	withFP8 := func(comp map[string]string, components ...string) map[string]string {
+		for _, c := range components {
+			if comp[c] == "" && o.Components[c] != "" {
+				if comp == nil {
+					comp = map[string]string{}
+				}
+				comp[c] = o.Components[c]
+			}
+		}
 		if !o.FP8 || o.F32 {
 			return comp
 		}
@@ -203,6 +223,25 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 			}
 		}
 		return comp
+	}
+	// component overrides: only where the pipeline takes them, and present
+	for c, path := range o.Components {
+		if path == "" {
+			continue
+		}
+		ok := false
+		switch c {
+		case convert.Transformer:
+			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline"
+		case convert.TextEncoder:
+			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline"
+		}
+		if !ok {
+			return nil, fmt.Errorf("%s: %s takes no separate %s", o.Repo, class, strings.ReplaceAll(c, "_", " "))
+		}
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("%s: %w", strings.ReplaceAll(c, "_", " "), err)
+		}
 	}
 	if o.OnDownload != nil {
 		if _, err := diffusion.SnapshotWithProgress(o.Repo, o.OnDownload); err != nil {
@@ -269,7 +308,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 			weightsOf("transformer", comp["transformer"], snapshotDir(o.Repo), s16, true),
 			weightsOf("text_encoder", comp["text_encoder"], snapshotDir(o.Repo), s16, true)}
 		p, err := diffusion.LoadZImage(o.Repo, d, diffusion.ZImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
-			KeepFP8: s16, Components: comp})
+			KeepFP8: s16, Components: comp, Loras: loras})
 		if err != nil {
 			return nil, err
 		}
@@ -342,7 +381,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 			weightsOf("transformer", comp["transformer"], snapshotDir(o.Repo), s16, true),
 			weightsOf("text_encoder", comp["text_encoder"], snapshotDir(o.Repo), s16, true)}
 		p, err := diffusion.LoadFlux3(o.Repo, d, diffusion.Flux3LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
-			KeepFP8: s16, Components: comp})
+			KeepFP8: s16, Components: comp, Loras: loras})
 		if err != nil {
 			return nil, err
 		}
@@ -361,7 +400,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		info.Weights = []ComponentWeights{
 			weightsOf("transformer", "", snapshotDir(o.Repo), s16, false),
 			weightsOf("text_encoder", "", snapshotDir(o.Repo), s16, false)}
-		p, err := diffusion.LoadQwenImage21(o.Repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true})
+		p, err := diffusion.LoadQwenImage21(o.Repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true, Loras: loras})
 		if err != nil {
 			return nil, err
 		}
