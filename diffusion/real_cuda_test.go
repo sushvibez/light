@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"light/device"
+	"light/hub"
 	"light/internal/cudart"
 	"light/models"
 	"light/safetensors"
@@ -50,7 +51,9 @@ type realRef struct {
 	Pooled       []float32 `json:"pooled"`
 	LatentsStep0 []float32 `json:"latents_step0"`
 	Sigmas       []float32 `json:"sigmas"`
-	StepS        []float32 `json:"step_s"` // the reference's step times (fill)
+	StepS        []float32 `json:"step_s"`   // the reference's step times (fill)
+	IPScale      []float32 `json:"ip_scale"` // flux1ip: the IP-Adapter scale and true CFG
+	TrueCFG      []float32 `json:"true_cfg"`
 }
 
 // stats logs mean / max |got - want| for an intermediate.
@@ -600,6 +603,74 @@ func TestFluxFillRealCUDA(t *testing.T) {
 	}
 	t.Logf("step times (the first includes loading the transformer) %v; diffusers %v", stepTimes, ref.StepS)
 	tol := 0.05
+	if mixed {
+		tol += 0.01
+	}
+	compareRealTol(t, res.Image, ref, tol)
+}
+
+// TestFluxIPAdapterRealCUDA: FLUX.1-dev + XLabs-AI/flux-ip-adapter-v2
+// (openai/clip-vit-large-patch14) with true CFG on an empty negative
+// prompt (ref_real_pipe.py flux1ip; ip_image.png beside the JSON). The
+// transformer streams its blocks unless LIGHT_FLUX_RESIDENT=1.
+//
+//	LIGHT_HEAVY_TESTS=1 LIGHT_FLUX_IP_REAL_REF=/path/flux1ip.json go test ./diffusion -run TestFluxIPAdapterRealCUDA -v
+func TestFluxIPAdapterRealCUDA(t *testing.T) {
+	ref, dev := loadRealRef(t, "LIGHT_FLUX_IP_REAL_REF")
+	if len(ref.IPScale) != 1 || len(ref.TrueCFG) != 1 {
+		t.Fatal("reference without ip_scale / true_cfg (ref_real_pipe.py flux1ip)")
+	}
+	dir := filepath.Dir(os.Getenv("LIGHT_FLUX_IP_REAL_REF"))
+	mixed := os.Getenv("LIGHT_FLUX_MIXED16") != ""
+	lo := FluxLoadOptions{Storage16: true, Sequential: true, StreamBlocks: os.Getenv("LIGHT_FLUX_RESIDENT") == "", Mixed16: mixed}
+	file, err := hub.Download("XLabs-AI/flux-ip-adapter-v2", "main", "ip_adapter.safetensors")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var enc string
+	for _, f := range []string{"config.json", "model.safetensors"} {
+		if enc, err = hub.Download("openai/clip-vit-large-patch14", "main", f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ad, err := models.LoadIPAdapter(file, filepath.Dir(enc), dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadFluxOpts(ref.Repo, dev, lo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(dir, "ip_image.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipImg, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	noise, err := tensor.New(ref.Latents, ref.LatentsShape, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stepTimes []time.Duration
+	t0 := time.Now()
+	last := t0
+	res, err := p.Generate(FluxOptions{Prompt: ref.Prompt, Width: ref.Width, Height: ref.Height, Steps: ref.Steps,
+		Guidance: ref.Guidance, MaxSeqLen: 512, Noise: noise, TrueCFG: ref.TrueCFG[0],
+		IPAdapter: ad, IPImage: ipImg, IPScale: ref.IPScale[0],
+		OnStep: func(int, *tensor.Tensor, *tensor.Tensor) {
+			_ = cudart.DeviceSynchronize()
+			now := time.Now()
+			stepTimes = append(stepTimes, now.Sub(last).Round(10*time.Millisecond))
+			last = now
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("generate %s; step times (the first includes loading) %v; diffusers %v", time.Since(t0).Round(100*time.Millisecond), stepTimes, ref.StepS)
+	tol := 0.045 // dev at 8 steps: 0.036 without the adapter
 	if mixed {
 		tol += 0.01
 	}
