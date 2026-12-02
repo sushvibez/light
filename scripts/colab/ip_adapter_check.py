@@ -58,7 +58,8 @@ im.save(img_path)
 adapter = hf_hub_download("h94/IP-Adapter", "sdxl_models/ip-adapter_sdxl.safetensors")
 enc_dir = os.path.join(snapshot_download("h94/IP-Adapter", allow_patterns=["sdxl_models/image_encoder/*"]),
                        "sdxl_models", "image_encoder")
-pipe = StableDiffusionXLPipeline.from_pretrained(BASE, torch_dtype=torch.float32)
+# The fp16 files, upcast (Light reads the same ones; the F32 files are a second 14 GB download).
+pipe = StableDiffusionXLPipeline.from_pretrained(BASE, torch_dtype=torch.float32, variant="fp16")
 pipe.scheduler = DDIMScheduler.from_config(pipe.scheduler.config, set_alpha_to_one=False, clip_sample=False)
 pipe.load_ip_adapter("h94/IP-Adapter", subfolder="sdxl_models", weight_name="ip-adapter_sdxl.safetensors",
                      image_encoder_folder="image_encoder")
@@ -85,7 +86,7 @@ for name, sc in (("ip", SCALE), ("no_ip", 0.0)):
     tensors[name] = img[0].float().cpu().contiguous()
     Image.fromarray((img[0].permute(1, 2, 0).cpu().numpy() * 255).round().astype(np.uint8)).save(
         os.path.join(out, f"diffusers_{name}.png"))
-    print(name, meta[name], flush=True)
+    print(name, meta[name], "peak allocated %.2f GiB" % (torch.cuda.max_memory_allocated() / 2**30), flush=True)
 save_file(tensors, os.path.join(out, "ip_adapter.ref.safetensors"))
 json.dump(meta, open(os.path.join(out, "ip_adapter.ref.json"), "w"), indent=1)
 print("wrote", out, flush=True)
