@@ -345,7 +345,11 @@ func (v *LTX2VAE) TemporalScale() int { return v.temporalRat }
 func LoadLTX2VAE(dir string, dev device.Device) (*LTX2VAE, error) {
 	cfg := LTX2VAEConfig{InChannels: 3, OutChannels: 3, LatentChannels: 128, PatchSize: 4, PatchSizeT: 1,
 		ScalingFactor: 1, EncoderCausal: true, DecoderCausal: true, EncoderPadding: "zeros", DecoderPadding: "reflect",
-		ResnetEps: 1e-6}
+		ResnetEps: 1e-6,
+		// AutoencoderKLLTX2Video's defaults: Lightricks/LTX-2's vae config
+		// leaves both out.
+		DownsampleType: []string{"spatial", "temporal", "spatiotemporal", "spatiotemporal"},
+		UpsampleType:   []string{"spatiotemporal", "spatiotemporal", "spatiotemporal"}}
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return nil, err
