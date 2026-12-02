@@ -574,15 +574,21 @@ func (m *MiniMaxH3Transformer) Forward(video, audio, text *tensor.Tensor, l *Min
 	if err != nil {
 		return nil, nil, err
 	}
-	runs := h3Runs(func(i int) int { return l.TimestepIdx[i]*minimaxH3Mods + l.Tags[i] }, S)
-	if err = m.eachBlock(func(i int, b *h3Block) error {
-		var err error
-		if x, err = m.block(i, b, x, stemb, cos, sin, runs, l); err != nil {
-			return fmt.Errorf("minimax-h3 block %d: %w", i, err)
+	if m.fusedOK(x) {
+		if err := m.forwardFused(x, stemb, cos, sin, l); err != nil {
+			return nil, nil, err
 		}
-		return nil
-	}); err != nil {
-		return nil, nil, err
+	} else {
+		runs := h3Runs(func(i int) int { return l.TimestepIdx[i]*minimaxH3Mods + l.Tags[i] }, S)
+		if err = m.eachBlock(func(i int, b *h3Block) error {
+			var err error
+			if x, err = m.block(i, b, x, stemb, cos, sin, runs, l); err != nil {
+				return fmt.Errorf("minimax-h3 block %d: %w", i, err)
+			}
+			return nil
+		}); err != nil {
+			return nil, nil, err
+		}
 	}
 	proj, err := m.NormOutLin.Forward(stemb)
 	if err != nil {
