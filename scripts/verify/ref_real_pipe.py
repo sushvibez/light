@@ -2,7 +2,8 @@
 """Real-weight end-to-end reference of Z-Image-Turbo, FLUX.2 klein 4B or
 FLUX.1 (schnell / dev; diffusers, BF16 on CUDA with CPU offload) for
 diffusion's *RealCUDA tests.
-    .venv/bin/python scripts/verify/ref_real_pipe.py zimage|klein|klein-f32|flux2dev|schnell|flux1dev|fill <out.json> [size] [steps]
+    .venv/bin/python scripts/verify/ref_real_pipe.py zimage|klein|klein-f32|flux2dev|schnell|flux1dev|fill|flux1ip <out.json> [size] [steps]
+flux1ip is FLUX.1-dev with XLabs' IP-Adapter v2 and true CFG (see its branch).
 klein-f32 is klein at F32 compute from the BF16 weights, as Light runs it
 without Mixed16: every weight stays BF16 on the card and widens to F32
 around its layer's forward (the 14.6 GB of true F32 weights do not fit a
@@ -213,8 +214,59 @@ elif which == "fill":
     st = [b - a for a, b in zip([t0] + times[:-1], times)]
     print("fill: total %.1f s, step times %s" % (time.perf_counter() - t0, [round(x, 3) for x in st]))
     extra = {"step_s": torch.tensor(st)}
+elif which == "flux1ip":
+    # FLUX.1-dev + XLabs-AI/flux-ip-adapter-v2 (openai/clip-vit-large-patch14
+    # encoder) with true CFG on an empty negative prompt (its pass gets a
+    # black image's tokens): a drawn image prompt (ip_image.png beside
+    # out.json) at IP_SCALE (0.8), TRUE_CFG (4). The 23.8 GB transformer
+    # streams its blocks (group offload) on a 24 GB card unless FLUX_RESIDENT=1.
+    from PIL import Image, ImageDraw
+    from diffusers import FluxPipeline
+    import diffusers.pipelines.flux.pipeline_flux as m
+    repo, guidance, seq = "black-forest-labs/FLUX.1-dev", 3.5, 512
+    prompt = os.environ.get("REF_PROMPT") or "a lighthouse at the edge of the sea, oil painting"
+    ip_scale, true_cfg = float(os.environ.get("IP_SCALE", "0.8")), float(os.environ.get("TRUE_CFG", "4"))
+    im = Image.new("RGB", (512, 512))
+    dr = ImageDraw.Draw(im)
+    for y in range(512):
+        dr.line([(0, y), (511, y)], fill=(255, 120 + y // 6, 60 + y // 8) if y < 330 else (30, 60, 110 + (y - 330) // 4))
+    dr.ellipse((330, 230, 430, 330), fill=(255, 220, 120))
+    dr.polygon([(220, 420), (250, 140), (290, 140), (320, 420)], fill=(240, 240, 240))
+    for y0 in (180, 260, 340):
+        dr.polygon([(250 - (y0 - 140) // 9, y0), (290 + (y0 - 140) // 9, y0), (296 + (y0 - 140) // 9, y0 + 35),
+                    (244 - (y0 - 140) // 9, y0 + 35)], fill=(200, 30, 30))
+    dr.polygon([(150, 512), (210, 400), (330, 400), (390, 512)], fill=(70, 60, 50))
+    im.save(os.path.join(os.path.dirname(os.path.abspath(out_json)), "ip_image.png"))
+    pipe = FluxPipeline.from_pretrained(repo, torch_dtype=torch.bfloat16)
+    m.randn_tensor = patched_randn
+    pipe.load_ip_adapter("XLabs-AI/flux-ip-adapter-v2", weight_name="ip_adapter.safetensors",
+                         image_encoder_pretrained_model_name_or_path="openai/clip-vit-large-patch14")
+    pipe.set_ip_adapter_scale(ip_scale)
+    if os.environ.get("FLUX_RESIDENT"):
+        pipe.to("cuda")
+    else:
+        pipe.transformer.enable_group_offload(onload_device=torch.device("cuda"), offload_device=torch.device("cpu"),
+                                              offload_type="block_level", num_blocks_per_group=1, use_stream=True,
+                                              low_cpu_mem_usage=True)
+        for c in (pipe.text_encoder, pipe.text_encoder_2, pipe.vae, pipe.image_encoder):
+            c.to("cuda")
+    times = []
+    def on_step(p, i, t, kw):
+        torch.cuda.synchronize()
+        times.append(time.perf_counter())
+        return {}
+    torch.cuda.reset_peak_memory_stats()
+    torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    img = pipe(prompt=prompt, negative_prompt="", true_cfg_scale=true_cfg, ip_adapter_image=im, height=size, width=size,
+               num_inference_steps=steps, guidance_scale=guidance, max_sequence_length=seq, output_type="pt",
+               callback_on_step_end=on_step).images
+    st = [b - a for a, b in zip([t0] + times[:-1], times)]
+    print("flux1ip: total %.1f s, step times %s, peak allocated %.2f GiB" % (
+        time.perf_counter() - t0, [round(x, 3) for x in st], torch.cuda.max_memory_allocated() / 2**30))
+    extra = {"step_s": torch.tensor(st), "ip_scale": torch.tensor([ip_scale]), "true_cfg": torch.tensor([true_cfg])}
 else:
-    sys.exit("zimage, klein, klein-f32, flux2dev, schnell, flux1dev or fill")
+    sys.exit("zimage, klein, klein-f32, flux2dev, schnell, flux1dev, fill or flux1ip")
 
 lat = captured["latents"]
 img = img[0].float().clamp(0, 1).cpu()
