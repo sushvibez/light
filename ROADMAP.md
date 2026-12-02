@@ -222,8 +222,7 @@ Light already has. Sizes are BF16 safetensors.
        stage 1 (dual SS flow + sampler + two-branch SS decoder) tiny-verified
        2026-12-01, DSINE normals, elastic SLat flow, SLat mesh /
        skin / skeleton decoders, rig post-processing + skinned GLB, `light
-       anigen` 2026-12-01; left: a real run (ss_flow_solo, ss_dae decoder,
-       slat_flow_control, slat_dae decoder, dsine: 7.6 GB of .pt), decimation,
+       anigen` 2026-12-01; real weights 2026-12-02; left:
        texture baking. Pixal3D (MIT card; main branch on TRELLIS.2: 1.3B
        DiTs + O-Voxel decoders needing FlexGEMM / CuMesh-style sparse ops,
        paper branch on Direct3D-S2): after TRELLIS.2 itself.

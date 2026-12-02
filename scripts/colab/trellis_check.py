@@ -25,7 +25,8 @@ the plain-PyTorch stand-in of scripts/verify/trellis_backends.py takes its
 place (TRELLIS_BACKENDS=standin forces both) and ref.json says which ran.
 With the real ones, the stand-ins are cross-checked against them on random
 data (ref.json backend_check: a 3^3 SubMConv3d on 6000 voxels of 64^3 at
-128 -> 128 channels, and block-diagonal attention), which validates the
+128 -> 128 channels, a 1^3 one at 128 -> 64, and block-diagonal attention),
+which validates the
 CPU reference scripts/verify/ref_trellis_slat.py uses. SPCONV_ALGO=native,
 NVIDIA_TF32_OVERRIDE=0 and torch's TF32 flags off keep the convolutions and
 matmuls at F32.
@@ -160,6 +161,12 @@ if backends["spconv"] != "stand-in":
     backend_check["subm_conv3d_max_diff"] = (a - b).abs().max().item()
     backend_check["subm_conv3d_max_abs"] = a.abs().max().item()
     assert real.weight.shape == (128, 3, 3, 3, 128), real.weight.shape
+    real, stand = spc.SubMConv3d(128, 64, 1).cuda(), trellis_backends.SubMConv3d(128, 64, 1).cuda()  # skip_connection
+    with torch.no_grad():
+        stand.weight.copy_(real.weight), stand.bias.copy_(real.bias)
+        a = real(spc.SparseConvTensor(f, idx, [64, 64, 64], 1)).features
+        b = stand(trellis_backends.SparseConvTensor(f, idx, [64, 64, 64], 1)).features
+    backend_check["subm_conv3d_1_max_diff"] = (a - b).abs().max().item()
 if backends["xformers"] != "stand-in":
     import xformers.ops as xo
     torch.manual_seed(1)
