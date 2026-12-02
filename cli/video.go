@@ -38,6 +38,7 @@ func cmdVideo(args []string) error {
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")
 	neg := fs.String("negative", "", "negative prompt (classifier-free guidance)")
 	img := fs.String("image", "", "first frame for image-to-video (Wan2.2-TI2V, Wan2.2-I2V-A14B; resized to -width x -height)")
+	lastImg := fs.String("last-image", "", "last frame as well as -image (Wan2.2-I2V-A14B first + last frame; resized to -width x -height)")
 	width := fs.Int("width", 0, "width in pixels, a multiple of 16 (Wan2.2: 32); default 832 (Wan2.1) or 1280 (Wan2.2-TI2V)")
 	height := fs.Int("height", 0, "height in pixels, a multiple of 16 (Wan2.2: 32); default 480 or 704")
 	frames := fs.Int("frames", 0, "frames, 1 + 4k; default 81 (Wan2.1: 5 s at 16 fps) or 121 (Wan2.2-TI2V: 5 s at 24 fps)")
@@ -125,6 +126,15 @@ func cmdVideo(args []string) error {
 	} else if p.ImageConcat {
 		return fmt.Errorf("%s is an image-to-video pipeline: pass -image", repo)
 	}
+	var lastFrame image.Image
+	if *lastImg != "" {
+		if !p.ImageConcat || first == nil {
+			return fmt.Errorf("-last-image needs -image and an image-to-video A14B pipeline (Wan-AI/Wan2.2-I2V-A14B-Diffusers)")
+		}
+		if lastFrame, err = engine.LoadImage(*lastImg); err != nil {
+			return err
+		}
+	}
 	dw, dh := p.DefaultSize()
 	if *width == 0 {
 		*width = dw
@@ -155,7 +165,7 @@ func cmdVideo(args []string) error {
 	var tStep, tDecode time.Time
 	n := 0
 	t1 := time.Now()
-	_, err = p.Generate(diffusion.WanOptions{Prompt: prompt, NegativePrompt: *neg, Image: first, Width: *width, Height: *height,
+	_, err = p.Generate(diffusion.WanOptions{Prompt: prompt, NegativePrompt: *neg, Image: first, LastImage: lastFrame, Width: *width, Height: *height,
 		Frames: *frames, Steps: *steps, Guidance: float32(*guidance), Guidance2: float32(*guidance2), Seed: *seed, SeparateCFG: *separate,
 		OnStep: func(i int, _ *tensor.Tensor) {
 			now := time.Now()

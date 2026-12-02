@@ -395,6 +395,9 @@ func splitPhi3Fused(hf map[string]*tensor.Tensor, cfg LlamaConfig) error {
 // linears at 8 bits under nn.WithWeightStorage16 and are dequantized
 // otherwise.
 func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*Llama, error) {
+	if IsGGUF(repo) { // a quantized text encoder (no LM head)
+		return loadLlamaGGUFOpts(repo, dev, CausalLMOptions{}, true)
+	}
 	path, err := hub.Download(repo, "main", "config.json")
 	if err != nil {
 		return nil, err

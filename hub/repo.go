@@ -110,6 +110,7 @@ func DownloadToContext(ctx context.Context, repo, revision, filename, dst string
 	if _, err := artifactPath(filename); err != nil {
 		return fmt.Errorf("hub.DownloadTo: %w", err)
 	}
+	progress = progressFor(progress, repo, filename)
 	if st, err := os.Stat(dst); err == nil && st.Size() > 0 {
 		return nil
 	}

@@ -145,7 +145,19 @@ func compareRealTol(t *testing.T, got *tensor.Tensor, ref realRef, tol float64) 
 
 func TestZImageTurboRealCUDA(t *testing.T) {
 	ref, dev := loadRealRef(t, "LIGHT_ZIMAGE_REAL_REF")
-	p, err := LoadZImage(ref.Repo, dev, ZImageLoadOptions{Storage16: true, Sequential: true})
+	lo := ZImageLoadOptions{Storage16: true, Sequential: true}
+	// LIGHT_ZIMAGE_LORA: path[:strength] (ref_real_pipe.py zimage with REF_LORA).
+	if l := os.Getenv("LIGHT_ZIMAGE_LORA"); l != "" {
+		s := float32(1)
+		if i := strings.LastIndex(l, ":"); i > 0 {
+			if v, err := strconv.ParseFloat(l[i+1:], 32); err == nil {
+				l, s = l[:i], float32(v)
+			}
+		}
+		lo.Loras = []FluxLoRA{{Path: l, Scale: s}}
+		t.Logf("LoRA %s at %v", filepath.Base(l), s)
+	}
+	p, err := LoadZImage(ref.Repo, dev, lo)
 	if err != nil {
 		t.Fatal(err)
 	}

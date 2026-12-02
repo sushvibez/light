@@ -39,6 +39,8 @@ func cmdAniGen(args []string) error {
 	noFilter := fs.Bool("no-filter-skin", false, "keep every joint's weight (skip the skeleton-hop filter)")
 	noSmooth := fs.Bool("no-smooth-skin", false, "skip the skin-weight smoothing over the mesh")
 	smoothIters := fs.Int("smooth-iters", 100, "skin-weight smoothing iterations")
+	simplify := fs.Float64("simplify", 0.95, "fraction of faces quadric decimation removes (AniGen's simplify_ratio; 0: keep the full mesh)")
+	noFill := fs.Bool("no-fill-holes", false, "leave small boundary loops open (default: close loops of up to 32 edges)")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
 	matte := fs.String("matte", "ZhengPeng7/BiRefNet", "BiRefNet weights for images without a transparent background (AniGen uses rembg's birefnet-general): a repo or folder with model.safetensors or birefnet.safetensors, or a .safetensors file (empty refuses such images)")
 	fs.Usage = func() {
@@ -90,10 +92,14 @@ func cmdAniGen(args []string) error {
 	progress := func(stage string) func(i, n int) {
 		return func(i, n int) { fmt.Fprintf(os.Stderr, "\r%s step %d/%d", stage, i+1, n) }
 	}
+	simp := *simplify
+	if simp <= 0 {
+		simp = -1
+	}
 	t1 := time.Now()
 	r, err := p.Generate(diffusion.AniGenOptions{Image: img, Seed: *seed, SSSteps: pick(*ssSteps), SLatSteps: pick(*slatSteps),
 		SSCFG: *ssCFG, SLatCFG: *slatCFG, JointsDensity: density, Joints: *joints, NoFilter: *noFilter, NoSmooth: *noSmooth,
-		SmoothIters: *smoothIters, SSStep: progress("sparse structure"), SLatStep: progress("structured latent")})
+		SmoothIters: *smoothIters, Simplify: simp, NoFillHoles: *noFill, SSStep: progress("sparse structure"), SLatStep: progress("structured latent")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err
