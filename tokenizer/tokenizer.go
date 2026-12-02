@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 )
 
 // Tokenizer is the interface shared by every model type in this package:
@@ -57,7 +60,120 @@ func Load(path string) (Tokenizer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tokenizer: read %q: %w", path, err)
 	}
+	if conf, err := os.ReadFile(filepath.Join(filepath.Dir(path), "tokenizer_config.json")); err == nil {
+		if data, err = withConfigAddedTokens(data, conf); err != nil {
+			return nil, fmt.Errorf("tokenizer: %q: %w", path, err)
+		}
+	}
 	return Parse(data)
+}
+
+// withConfigAddedTokens adds the tokens tokenizer_config.json declares and
+// tokenizer.json's `added_tokens` lacks, as transformers does when it loads
+// the pair: `added_tokens_decoder` entries at their ids, then
+// `additional_special_tokens` / `extra_special_tokens` (list form) not in
+// the vocabulary at the next free ids, in order (MiniMax-H3's <d>, </d>,
+// <|cutoff|> ... are only in that list). data is returned as is when
+// nothing is missing.
+func withConfigAddedTokens(data, conf []byte) ([]byte, error) {
+	var c struct {
+		Decoder    map[string]json.RawMessage `json:"added_tokens_decoder"`
+		Additional []json.RawMessage          `json:"additional_special_tokens"`
+		Extra      json.RawMessage            `json:"extra_special_tokens"`
+	}
+	if json.Unmarshal(conf, &c) != nil {
+		return data, nil
+	}
+	var extra []json.RawMessage
+	if json.Unmarshal(c.Extra, &extra) == nil {
+		c.Additional = append(c.Additional, extra...)
+	}
+	if len(c.Decoder) == 0 && len(c.Additional) == 0 {
+		return data, nil
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parse: %w", err)
+	}
+	var added []map[string]any
+	if raw, ok := doc["added_tokens"]; ok && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &added); err != nil {
+			return nil, fmt.Errorf("added_tokens: %w", err)
+		}
+	}
+	var model struct {
+		Vocab json.RawMessage `json:"vocab"`
+	}
+	_ = json.Unmarshal(doc["model"], &model)
+	var vocab map[string]int64 // BPE / WordPiece; a Unigram's list leaves it empty
+	_ = json.Unmarshal(model.Vocab, &vocab)
+	next := int64(len(vocab))
+	for _, id := range vocab {
+		next = max(next, id+1)
+	}
+	haveID, haveTok := map[int64]bool{}, map[string]bool{}
+	note := func(a map[string]any) {
+		if id, ok := a["id"].(float64); ok {
+			haveID[int64(id)] = true
+			next = max(next, int64(id)+1)
+		} else if id, ok := a["id"].(int64); ok {
+			haveID[id] = true
+			next = max(next, id+1)
+		}
+		if s, ok := a["content"].(string); ok {
+			haveTok[s] = true
+		}
+	}
+	for _, a := range added {
+		note(a)
+	}
+	n0 := len(added)
+	var ids []int64
+	for k := range c.Decoder {
+		if id, err := strconv.ParseInt(k, 10, 64); err == nil && !haveID[id] {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		var a map[string]any
+		if err := json.Unmarshal(c.Decoder[strconv.FormatInt(id, 10)], &a); err != nil {
+			return nil, fmt.Errorf("added_tokens_decoder %d: %w", id, err)
+		}
+		if s, _ := a["content"].(string); s == "" || haveTok[s] {
+			continue
+		}
+		a["id"] = id
+		note(a)
+		added = append(added, a)
+	}
+	for _, raw := range c.Additional {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			var a struct {
+				Content string `json:"content"`
+			}
+			if json.Unmarshal(raw, &a) != nil {
+				continue
+			}
+			s = a.Content
+		}
+		if _, ok := vocab[s]; ok || s == "" || haveTok[s] {
+			continue
+		}
+		a := map[string]any{"id": next, "content": s, "special": true}
+		note(a)
+		added = append(added, a)
+	}
+	if len(added) == n0 {
+		return data, nil
+	}
+	raw, err := json.Marshal(added)
+	if err != nil {
+		return nil, err
+	}
+	doc["added_tokens"] = raw
+	return json.Marshal(doc)
 }
 
 // Parse builds a tokenizer from tokenizer.json bytes, dispatching on
