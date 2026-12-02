@@ -1,6 +1,7 @@
 package pth
 
 import (
+	"io"
 	"testing"
 
 	"light/device"
@@ -170,4 +171,40 @@ func TestBareTensor(t *testing.T) {
 		t.Fatalf("got %v", keys(m))
 	}
 	expect(t, `""`, m[""], dtype.F32, []int{4, 3}, []float32{0, 1, 2, 0.25, 1.25, 2.25, 0.5, 1.5, 2.5, 0.75, 1.75, 2.75})
+}
+
+type countingReaderAt struct {
+	r io.ReaderAt
+	n int64
+}
+
+func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	c.n += int64(n)
+	return n, err
+}
+
+// A view reads only the bytes it spans of its (stored) storage member, not
+// the whole storage: AniGen's 3.4 GB denoiser.pt keeps its parameters as
+// views of one storage and was read once per tensor (130 GB and counting).
+func TestViewReadsItsRangeOnly(t *testing.T) {
+	f, err := Open("testdata/state_dict.pth", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c := &countingReaderAt{r: f.ra}
+	f.ra = c
+	x, err := f.Get("w_slice", device.CPU()) // w[1:, 1:3] of a 12-float storage: elements 5..10
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "w_slice", x, dtype.F32, []int{2, 2}, []float32{1.25, 1.5, 2.25, 2.5})
+	if c.n != 6*4 {
+		t.Errorf("read %d bytes for w_slice, want 24 (elements 5..10)", c.n)
+	}
+	if x, err = f.Get("w_t", device.CPU()); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "w_t", x, dtype.F32, []int{4, 3}, []float32{0, 1, 2, 0.25, 1.25, 2.25, 0.5, 1.5, 2.5, 0.75, 1.75, 2.75})
 }

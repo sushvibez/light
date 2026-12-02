@@ -40,6 +40,7 @@ type TensorInfo struct {
 // File is an opened checkpoint; tensors are read lazily by name.
 type File struct {
 	zr    *zip.Reader
+	ra    io.ReaderAt // the checkpoint file: stored (uncompressed) members are read by range
 	close io.Closer
 	files map[string]*zip.File
 	infos map[string]TensorInfo
@@ -62,7 +63,7 @@ func Open(path, key string) (*File, error) {
 		f.Close()
 		return nil, fmt.Errorf("pth: %s is not a zip-format checkpoint (legacy torch.save files are not supported): %w", path, err)
 	}
-	pf := &File{zr: zr, close: f, files: make(map[string]*zip.File, len(zr.File)), infos: make(map[string]TensorInfo)}
+	pf := &File{zr: zr, ra: f, close: f, files: make(map[string]*zip.File, len(zr.File)), infos: make(map[string]TensorInfo)}
 	for _, zf := range zr.File {
 		pf.files[zf.Name] = zf
 	}
@@ -332,21 +333,16 @@ func (pf *File) Get(name string, dev device.Device) (*tensor.Tensor, error) {
 	if !ok {
 		return nil, fmt.Errorf("pth: %s: storage member %q missing", name, info.storage)
 	}
-	rc, err := zf.Open()
-	if err != nil {
-		return nil, err
-	}
-	raw, err := io.ReadAll(rc)
-	rc.Close()
+	esz := info.DType.Size()
+	raw, off, err := pf.storageBytes(zf, info, esz)
 	if err != nil {
 		return nil, fmt.Errorf("pth: %s: read storage: %w", name, err)
 	}
-	esz := info.DType.Size()
 	n := 1
 	for _, d := range info.Shape {
 		n *= d
 	}
-	data, err := gather(raw, esz, info.Shape, info.Strides, info.Offset)
+	data, err := gather(raw, esz, info.Shape, info.Strides, off)
 	if err != nil {
 		return nil, fmt.Errorf("pth: %s: %w", name, err)
 	}
@@ -354,6 +350,48 @@ func (pf *File) Get(name string, dev device.Device) (*tensor.Tensor, error) {
 		return nil, fmt.Errorf("pth: %s: gathered %d bytes, want %d", name, len(data), n*esz)
 	}
 	return tensor.FromBytes(data, info.DType, info.Shape, dev)
+}
+
+// storageBytes returns the bytes of info's storage that its view touches
+// and the view's element offset into them. torch.save stores members
+// uncompressed, so only that byte range is read: checkpoints whose
+// parameters are views of one large storage (AniGen's 3.4 GB
+// ss_flow_solo denoiser.pt) were otherwise read whole for every tensor.
+// Compressed members are read whole.
+func (pf *File) storageBytes(zf *zip.File, info TensorInfo, esz int) ([]byte, int, error) {
+	if zf.Method == zip.Store && pf.ra != nil {
+		start, err := zf.DataOffset()
+		if err != nil {
+			return nil, 0, err
+		}
+		last, empty := info.Offset, false
+		for i, d := range info.Shape {
+			if d == 0 {
+				empty = true
+				break
+			}
+			last += (d - 1) * info.Strides[i]
+		}
+		lo, hi := int64(info.Offset)*int64(esz), int64(last+1)*int64(esz)
+		if empty {
+			hi = lo
+		}
+		if lo < 0 || hi > int64(zf.UncompressedSize64) {
+			return nil, 0, fmt.Errorf("view [%d, %d) outside the %d-byte storage", lo, hi, zf.UncompressedSize64)
+		}
+		buf := make([]byte, hi-lo)
+		if _, err := pf.ra.ReadAt(buf, start+lo); err != nil && !(err == io.EOF && len(buf) == 0) {
+			return nil, 0, err
+		}
+		return buf, 0, nil
+	}
+	rc, err := zf.Open()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rc.Close()
+	raw, err := io.ReadAll(rc)
+	return raw, info.Offset, err
 }
 
 // gather copies a strided view out of storage bytes into row-major order.
