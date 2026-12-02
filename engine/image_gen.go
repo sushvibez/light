@@ -7,6 +7,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"light/convert"
@@ -53,6 +54,12 @@ type ImageOptions struct {
 	// (FLUX.1: transformer only) when convert.Find has them, as `light
 	// image -fp8`; components a Pipeline spec names stay as named.
 	FP8 bool
+	// Components loads a component from a folder (FLUX.1 transformer: also
+	// a single file) instead of the repo's, as `light image -transformer /
+	// -text-encoder`: keys "transformer" (FLUX.1, FLUX.2, FLUX 3, Z-Image)
+	// and "text_encoder" (FLUX.2, FLUX 3, Z-Image). They win over FP8's
+	// matches; an FP8 folder stays 8-bit where the pipeline keeps FP8.
+	Components map[string]string
 	// Pipeline, when set, composes the pipeline from separately chosen
 	// parts (PipelineSpec); Repo then only fills its empty slots. FLUX.1
 	// for now.
@@ -187,6 +194,14 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 	}
 	// withFP8 adds the converted components a pipeline has to comp.
 	withFP8 := func(comp map[string]string, components ...string) map[string]string {
+		for _, c := range components {
+			if comp[c] == "" && o.Components[c] != "" {
+				if comp == nil {
+					comp = map[string]string{}
+				}
+				comp[c] = o.Components[c]
+			}
+		}
 		if !o.FP8 || o.F32 {
 			return comp
 		}
@@ -203,6 +218,25 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 			}
 		}
 		return comp
+	}
+	// component overrides: only where the pipeline takes them, and present
+	for c, path := range o.Components {
+		if path == "" {
+			continue
+		}
+		ok := false
+		switch c {
+		case convert.Transformer:
+			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline"
+		case convert.TextEncoder:
+			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline"
+		}
+		if !ok {
+			return nil, fmt.Errorf("%s: %s takes no separate %s", o.Repo, class, strings.ReplaceAll(c, "_", " "))
+		}
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("%s: %w", strings.ReplaceAll(c, "_", " "), err)
+		}
 	}
 	if o.OnDownload != nil {
 		if _, err := diffusion.SnapshotWithProgress(o.Repo, o.OnDownload); err != nil {

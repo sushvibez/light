@@ -162,6 +162,18 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	if w := weightsOf("transformer", "", repo, false, true); w.Format != "f32" {
 		t.Errorf("F32 storage reports %q", w.Format)
 	}
+	// the same folder named outright, without the FP8 switch
+	named, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red bicycle", Width: 64, Height: 64, Steps: 2, Seed: 1, Device: "cpu",
+		Components: map[string]string{"transformer": dir + "/flux-tiny-transformer-fp8"}})
+	if err != nil || !slices.Equal(named.Image.Pix, got) || named.Weights[0].Path != dir+"/flux-tiny-transformer-fp8" {
+		t.Errorf("a named transformer folder: %v", err)
+	}
+	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Components: map[string]string{"text_encoder": dir}}); err == nil || !strings.Contains(err.Error(), "takes no separate text encoder") {
+		t.Errorf("FLUX.1 with a text encoder folder: %v", err)
+	}
+	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Components: map[string]string{"transformer": dir + "/nope"}}); err == nil {
+		t.Error("a missing component folder must be an error")
+	}
 	if slices.Equal(got, base) {
 		t.Error("FP8 with a converted transformer left the image unchanged: it was not loaded")
 	}
