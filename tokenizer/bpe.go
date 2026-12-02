@@ -33,6 +33,7 @@ type BPE struct {
 	specialsByLen []string              // specials sorted longest first for greedy match
 	specialRStrip map[string]bool       // special swallows the whitespace after it
 	specialLStrip map[string]bool       // special swallows the whitespace before it
+	post          *PostProcessor        // tokenizer.json post_processor (EncodeWithSpecial), or nil
 
 	// SentencePiece mode (Llama-2 / Mistral / Phi-3 `tokenizer.json`: model
 	// BPE with byte_fallback and no pre_tokenizer). Each special-free segment
@@ -542,3 +543,13 @@ func buildByteEncoder(enc *[256]rune, dec map[rune]byte) {
 		dec[r] = byte(b)
 	}
 }
+
+// SetPostProcessor installs the template EncodeWithSpecial / EncodePair apply.
+func (b *BPE) SetPostProcessor(p *PostProcessor) { b.post = p }
+
+// EncodeWithSpecial encodes text and applies the post_processor template
+// (Gemma 3: a leading <bos>), as transformers' add_special_tokens=True.
+func (b *BPE) EncodeWithSpecial(text string) []int32 { return b.post.Apply(b.Encode(text)) }
+
+// EncodePair encodes a pair through the post_processor's pair template.
+func (b *BPE) EncodePair(a, c string) []int32 { return b.post.ApplyPair(b.Encode(a), b.Encode(c)) }
