@@ -28,7 +28,9 @@ type ltx2Flags struct {
 	encDev                             *string
 	width, height, frames, steps       *int
 	slots, maxSeq, crf                 *int
-	img                                *string
+	img, upsampler                     *string
+	upscale                            *bool
+	adain, toneMap                     *float64
 	fps, guidance, audioGuidance       *float64
 	modality, rescale                  *float64
 	seed                               *uint64
@@ -62,6 +64,10 @@ func newLTX2Flags() *ltx2Flags {
 	f.tok = fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
 	f.encDev = fs.String("encoder-device", "auto", "Gemma 3 12B text encoder + connectors device (27 GB at BF16): auto (the GPU when that much is free, else cpu), cpu or gpu")
 	f.separate = fs.Bool("separate-cfg", false, "conditional and unconditional passes in turn (default: one batch of two)")
+	f.upscale = fs.Bool("upscale", false, "two stages (LTX-2's recipe): generate at half -width x -height, 2x latent upsampler, then a 3-step refinement at full size (the distilled schedule's tail, no guidance)")
+	f.upsampler = fs.String("upsampler", "", "with -upscale: latent upsampler folder (default: the pipeline's latent_upsampler/, ~1 GB)")
+	f.adain = fs.Float64("adain", 0, "with -upscale: AdaIN of the upsampled latents toward the first stage's statistics (0: off)")
+	f.toneMap = fs.Float64("tone-map", 0, "with -upscale: tone-map compression of the upsampled latents, 0-1 (0: off)")
 	f.maxSeq = fs.Int("max-sequence-length", 1024, "text sequence length (a multiple of the connectors' 128 registers)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline): 768 x 512 x 121 at 24 fps by default; the 19B DiT at BF16\n(FP8 folders kept at 8 bits), blocks streamed when it does not fit;\nrootonchair/LTX-2-19b-distilled (or its transformer as -transformer) runs\nthe 8-step distilled schedule.\n\nflags:")
@@ -128,7 +134,7 @@ func cmdVideoLTX2(args []string) error {
 	distilled := *f.distilled || strings.Contains(strings.ToLower(repo+" "+*f.tr), "distill")
 	t0 := time.Now()
 	lo := diffusion.LTX2LoadOptions{TokenizerJSON: *f.tok, Storage16: true, Sequential: !*f.keep, Transformer: *f.tr,
-		KeepFP8: true, StreamSlots: *f.slots, NoAudio: *f.noAudio, Notes: os.Stderr}
+		KeepFP8: true, StreamSlots: *f.slots, NoAudio: *f.noAudio, Upsampler: *f.upsampler, Notes: os.Stderr}
 	switch *f.encDev {
 	case "auto":
 		if device.IsCUDA(d) {
@@ -164,7 +170,20 @@ func cmdVideoLTX2(args []string) error {
 		if *f.guidance == 0 {
 			o.Guidance, o.Modality = 1, 1
 		}
+		// The distilled checkpoint's scheduler has no shifting: its sigmas
+		// run as given whichever pipeline's scheduler is loaded.
+		o.NoShift = o.Sigmas != nil
 		fmt.Fprintln(os.Stderr, "distilled: 8-step schedule, no guidance")
+	}
+	if *f.upscale {
+		if *f.width%64 != 0 || *f.height%64 != 0 {
+			return fmt.Errorf("-upscale: -width and -height must be multiples of 64 (the first stage runs at half size)")
+		}
+		fmt.Fprintf(os.Stderr, "two stages: %d x %d, 2x latent upsampler, %d refinement steps at %d x %d\n",
+			*f.width/2, *f.height/2, len(diffusion.LTX2Stage2Sigmas), *f.width, *f.height)
+		if !distilled {
+			fmt.Fprintln(os.Stderr, "note: Lightricks refines with the distilled LoRA on the base model (not supported here yet); the distilled transformer (-transformer) refines as intended")
+		}
 	}
 	nsteps := o.Steps
 	if o.Sigmas != nil {
@@ -174,8 +193,14 @@ func cmdVideoLTX2(args []string) error {
 	}
 	var tStep time.Time
 	t1 := time.Now()
+	stage := 0
 	o.OnStep = func(i int, _, _ *tensor.Tensor) {
 		now := time.Now()
+		if stage == 2 {
+			fmt.Fprintf(os.Stderr, "refine %d/%d  %.1f s\n", i+1, len(diffusion.LTX2Stage2Sigmas), now.Sub(tStep).Seconds())
+			tStep = now
+			return
+		}
 		if i == 0 {
 			fmt.Fprintf(os.Stderr, "step 1/%d  %.1f s (with the prompt encoding and the DiT load)\n", nsteps, now.Sub(t1).Seconds())
 		} else {
@@ -197,7 +222,20 @@ func cmdVideoLTX2(args []string) error {
 			}
 		}
 	}
-	res, err := p.Generate(o)
+	var res *diffusion.LTX2Result
+	if *f.upscale {
+		res, err = p.GenerateTwoStage(o, diffusion.LTX2TwoStage{
+			Upsample: diffusion.LTX2UpsampleOptions{AdaIN: float32(*f.adain), ToneMap: float32(*f.toneMap)},
+			OnStage: func(s int) {
+				stage = s
+				if s == 2 {
+					tStep = time.Now()
+					fmt.Fprintln(os.Stderr, "upsampled; refining at full size")
+				}
+			}})
+	} else {
+		res, err = p.Generate(o)
+	}
 	if err != nil {
 		return err
 	}

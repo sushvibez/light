@@ -30,6 +30,13 @@ import (
 // a tied LM head on CPU or in a non-fused format adds an F32 copy). The tokenizer lives in the same file: `tokenizer.LoadGGUF(path)`
 // builds it from the tokenizer.ggml.* metadata (llama.cpp semantics).
 func LoadLlamaGGUF(path string, dev device.Device) (*Llama, error) {
+	return loadLlamaGGUFOpts(path, dev, CausalLMOptions{}, false)
+}
+
+// loadLlamaGGUFOpts is LoadLlamaGGUF, as a text encoder (no LM head; the
+// first o.Layers layers when set; o.Stream is ignored: the quantized
+// layers stay resident) when encoder.
+func loadLlamaGGUFOpts(path string, dev device.Device, o CausalLMOptions, encoder bool) (*Llama, error) {
 	fh, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -47,9 +54,19 @@ func LoadLlamaGGUF(path string, dev device.Device) (*Llama, error) {
 	if err != nil {
 		return nil, err
 	}
+	full := cfg.NumLayers
+	if encoder {
+		if o.Layers > 0 && o.Layers < full {
+			cfg.NumLayers = o.Layers
+		}
+		cfg.HiddenOnly = true
+	}
 	m, err := NewLlama(cfg, dev)
 	if err != nil {
 		return nil, err
+	}
+	if full > cfg.NumLayers {
+		m.full = full
 	}
 
 	// Token embedding → F32 (dequantized on the target device).
@@ -66,7 +83,9 @@ func LoadLlamaGGUF(path string, dev device.Device) (*Llama, error) {
 		}
 	}
 	m.TokenEmb.Weight = emb
-	if cfg.TieEmbed {
+	switch {
+	case cfg.HiddenOnly: // a text encoder: no head
+	case cfg.TieEmbed:
 		// The tied head runs MatMulQ on the same storage where a fused kernel
 		// exists; otherwise (CPU, or a format that would dequantize on every
 		// call) it gets a one-time F32 copy.
@@ -81,7 +100,7 @@ func LoadLlamaGGUF(path string, dev device.Device) (*Llama, error) {
 			return nil, err
 		}
 		m.LMHead = head
-	} else {
+	default:
 		w, err := loadGGUFLinearWeight(g, "output.weight", dev)
 		if err != nil {
 			return nil, err

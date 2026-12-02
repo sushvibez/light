@@ -54,6 +54,8 @@ type MiniMaxH3 struct {
 	Transformer *models.MiniMaxH3Transformer
 	VAE         *models.MiniMaxH3VAE
 	AudioVAE    *models.MiniMaxH3AudioVAE
+	// AudioEncoder encodes ref2va audio references (loaded on the first).
+	AudioEncoder *models.MiniMaxH3AudioEncoder
 	// VideoShift / AudioShift are the schedulers' sigma shifts (12, 3).
 	VideoShift, AudioShift float64
 	// TextLayer is the conditioner hidden state read (50).
@@ -82,6 +84,9 @@ type MiniMaxH3LoadOptions struct {
 	// host with their rows precomputed per schedule (HostAdaLN).
 	KeepFP8, StreamBlocks, HostAdaLN bool
 	Resident, Slots                  int
+	// Ref loads transformer_ref (ref2va: generation from references)
+	// instead of transformer (or Transformer when set).
+	Ref bool
 }
 
 // LoadMiniMaxH3 loads a MiniMax-H3 pipeline in the diffusers layout
@@ -89,9 +94,12 @@ type MiniMaxH3LoadOptions struct {
 // text_encoder (its first TextLayer layers), transformer, vae, audio_vae
 // and the two schedulers. The Hub download skips transformer_ref (ref2va).
 func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*MiniMaxH3, error) {
-	skip := map[string]string{"transformer_ref": "ref2va is not supported"}
+	skip := map[string]string{"transformer_ref": "t2va / fl2va use transformer/"}
+	if o.Ref {
+		skip = map[string]string{"transformer": "ref2va uses transformer_ref/"}
+	}
 	if o.Transformer != "" {
-		skip["transformer"] = o.Transformer
+		skip["transformer"], skip["transformer_ref"] = o.Transformer, o.Transformer
 	}
 	dir, err := snapshotExcept(repo, skip)
 	if err != nil {
@@ -146,6 +154,9 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 			return fmt.Errorf("minimax-h3 text_encoder: %w", err)
 		}
 		tdir := sub("transformer")
+		if o.Ref {
+			tdir = sub("transformer_ref")
+		}
 		if o.Transformer != "" {
 			tdir = o.Transformer
 		}
@@ -186,8 +197,16 @@ type MiniMaxH3Options struct {
 	// Explicit noise, to match a reference run: CondNoise[i] per keyframe
 	// (its latent shape), PostNoise[i] the keyframe posterior's draw,
 	// VideoNoise (1, 24, f, h, w), AudioNoise (2·n, 32) rows.
+	// With References, CondNoise / PostNoise are per image reference.
 	CondNoise, PostNoise   []*tensor.Tensor
 	VideoNoise, AudioNoise *tensor.Tensor
+	// References run ref2va (transformer_ref; MiniMaxH3LoadOptions.Ref):
+	// images and audio clips in the order the model reads them (labels
+	// and the rotary clock follow it); not with keyframes.
+	References []MiniMaxH3Reference
+	// RefShortEdge is the short edge image references are resized to
+	// (multiples of 32; default 2048, the released checkpoint's).
+	RefShortEdge int
 	// OnStep, when set, sees each step's index.
 	OnStep func(step, steps int)
 }
@@ -362,6 +381,12 @@ func MiniMaxH3PackLayout(textTags []int, nlat, lh, lw, naud, ph, pw int, anchors
 // indices for one step (build_row_timesteps): generated video rows (and
 // text) at tv, audio at ta, the first ncond video rows at tc.
 func MiniMaxH3RowTimesteps(l *models.MiniMaxH3Layout, ncond int, tv, ta, tc float32) {
+	minimaxRowTimesteps(l, ncond, 0, tv, ta, tc)
+}
+
+// minimaxRowTimesteps is build_row_timesteps with ncondA leading audio
+// reference rows, held at 1 (clean).
+func minimaxRowTimesteps(l *models.MiniMaxH3Layout, ncond, ncondA int, tv, ta, tc float32) {
 	row := make([]float32, l.S())
 	for i := range row {
 		row[i] = tv
@@ -369,8 +394,11 @@ func MiniMaxH3RowTimesteps(l *models.MiniMaxH3Layout, ncond int, tv, ta, tc floa
 	for _, i := range l.VideoIdx[:ncond] {
 		row[i] = tc
 	}
-	for _, i := range l.AudioIdx {
+	for k, i := range l.AudioIdx {
 		row[i] = ta
+		if k < ncondA {
+			row[i] = 1
+		}
 	}
 	var uniq []float32
 	for _, v := range row {
@@ -527,10 +555,26 @@ func rgbImage(rgb []uint8, w, h int) image.Image {
 	return img
 }
 
-// encodeText builds and encodes the presentation: per keyframe a
-// "<Picture i>: " label and a vision block (tagged video), then the prompt
-// verbatim (no chat template, no special tokens).
-func (p *MiniMaxH3) encodeText(prompt string, keyframes []image.Image) (*tensor.Tensor, []int64, []int, error) {
+// h3Item is one presentation entry: a label, and the image of its vision
+// block (nil: the label alone, as an audio reference's).
+type h3Item struct {
+	label string
+	img   image.Image
+}
+
+// keyframeItems labels keyframes "<Picture i>: ".
+func keyframeItems(keyframes []image.Image) []h3Item {
+	out := make([]h3Item, len(keyframes))
+	for i, kf := range keyframes {
+		out[i] = h3Item{fmt.Sprintf("<Picture %d>: ", i+1), kf}
+	}
+	return out
+}
+
+// encodeText builds and encodes the presentation: per item its label and
+// (for an image) a vision block (tagged video), then the prompt verbatim
+// (no chat template, no special tokens).
+func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, []int64, []int, error) {
 	var ids []int64
 	var tags []int
 	enc := func(s string) []int64 {
@@ -551,8 +595,14 @@ func (p *MiniMaxH3) encodeText(prompt string, keyframes []image.Image) (*tensor.
 	var img *tensor.Tensor
 	var grids [][3]int
 	var deep []*tensor.Tensor
-	if len(keyframes) > 0 {
-		if p.Vision == nil {
+	nimg := 0
+	for _, it := range items {
+		if it.img != nil {
+			nimg++
+		}
+	}
+	if len(items) > 0 {
+		if p.Vision == nil && nimg > 0 {
 			v, err := models.LoadQwen35VisionFromHF(filepath.Join(p.dir, "text_encoder"), p.encDev)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("minimax-h3 vision tower: %w", err)
@@ -568,11 +618,22 @@ func (p *MiniMaxH3) encodeText(prompt string, keyframes []image.Image) (*tensor.
 			return nil, nil, nil, err
 		}
 		pad := p.TextEncoder.Cfg.ImageTokenID
-		cfg := p.Vision.ImageConfig()
+		var cfg models.Qwen35ImageConfig
+		if nimg > 0 {
+			cfg = p.Vision.ImageConfig()
+		}
 		var feats []*tensor.Tensor
 		var deeps [][]*tensor.Tensor
-		for i, kf := range keyframes {
-			px, grid, err := models.Qwen35ImagePatches(kf, cfg)
+		for _, it := range items {
+			if it.img == nil {
+				label := enc(it.label)
+				ids = append(ids, label...)
+				for range label {
+					tags = append(tags, models.MiniMaxH3TagText)
+				}
+				continue
+			}
+			px, grid, err := models.Qwen35ImagePatches(it.img, cfg)
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -585,7 +646,7 @@ func (p *MiniMaxH3) encodeText(prompt string, keyframes []image.Image) (*tensor.
 				return nil, nil, nil, fmt.Errorf("minimax-h3 vision tower: %w", err)
 			}
 			feats, deeps, grids = append(feats, f), append(deeps, d), append(grids, grid)
-			label := enc(fmt.Sprintf("<Picture %d>: ", i+1))
+			label := enc(it.label)
 			n := grid[0] * grid[1] * grid[2] / (cfg.MergeSize * cfg.MergeSize)
 			ids = append(ids, label...)
 			for range label {
@@ -600,19 +661,21 @@ func (p *MiniMaxH3) encodeText(prompt string, keyframes []image.Image) (*tensor.
 				tags = append(tags, models.MiniMaxH3TagVideo)
 			}
 		}
-		if img, err = ops.Concat(feats, 0); err != nil {
-			return nil, nil, nil, err
-		}
-		for j := range deeps[0] {
-			parts := make([]*tensor.Tensor, len(deeps))
-			for i := range deeps {
-				parts[i] = deeps[i][j]
-			}
-			d, err := ops.Concat(parts, 0)
-			if err != nil {
+		if nimg > 0 {
+			if img, err = ops.Concat(feats, 0); err != nil {
 				return nil, nil, nil, err
 			}
-			deep = append(deep, d)
+			for j := range deeps[0] {
+				parts := make([]*tensor.Tensor, len(deeps))
+				for i := range deeps {
+					parts[i] = deeps[i][j]
+				}
+				d, err := ops.Concat(parts, 0)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				deep = append(deep, d)
+			}
 		}
 	}
 	pid := enc(prompt)
@@ -788,17 +851,38 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	for i := range keyframes {
 		keyframes[i] = minimaxKeyframe(keyframes[i], o.Width, o.Height, i == 0)
 	}
+	if len(o.References) > 0 && len(keyframes) > 0 {
+		return nil, fmt.Errorf("minimax-h3: references (ref2va) and keyframes (fl2va) do not mix")
+	}
+	if len(o.References) > 0 && !p.opts.Ref {
+		return nil, fmt.Errorf("minimax-h3: references need the transformer_ref checkpoint (MiniMaxH3LoadOptions.Ref)")
+	}
 	tpc := p.VAE.TokensPerChunk()
 	nlat := (o.Frames-5)/p.VAE.Cfg.ClipLength*tpc + 2
 	naud := int(math.RoundToEven(float64(o.Frames) / MiniMaxH3FPS * minimaxH3AudioRate))
 	lh, lw := o.Height/p.VAE.SpatialRatio(), o.Width/p.VAE.SpatialRatio()
 	C, Ca := p.Transformer.Cfg.InChannels, p.Transformer.Cfg.AudioChannels
 
-	embeds, ids, tags, err := p.encodeText(o.Prompt, keyframes)
+	items, conds := keyframeItems(keyframes), keyframes
+	var refs *h3Refs
+	if len(o.References) > 0 {
+		if refs, err = p.prepareReferences(o.References, o.Frames, o.RefShortEdge); err != nil {
+			return nil, err
+		}
+		items, conds = refs.items, refs.images
+	}
+	embeds, ids, tags, err := p.encodeText(o.Prompt, items)
 	if err != nil {
 		return nil, err
 	}
-	l, ncond, err := MiniMaxH3PackLayout(tags, nlat, lh, lw, naud, p.Transformer.Cfg.PatchSize[1], p.Transformer.Cfg.PatchSize[2], anchors)
+	var l *models.MiniMaxH3Layout
+	var ncond, ncondA int
+	ph, pw := p.Transformer.Cfg.PatchSize[1], p.Transformer.Cfg.PatchSize[2]
+	if refs == nil {
+		l, ncond, err = MiniMaxH3PackLayout(tags, nlat, lh, lw, naud, ph, pw, anchors)
+	} else {
+		l, ncond, ncondA, err = MiniMaxH3PackRef2VA(tags, refs.blocks(p.VAE.SpatialRatio()), nlat, lh, lw, naud, ph, pw)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -811,7 +895,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		return t.To(p.Dev)
 	}
 	var rows []*tensor.Tensor
-	for i, kf := range keyframes {
+	for i, kf := range conds {
 		var pn, cn *tensor.Tensor
 		if i < len(o.PostNoise) {
 			pn = o.PostNoise[i]
@@ -877,7 +961,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		tmp := *l
 		for i := 0; i+1 < len(sig); i++ {
 			tv, ta, tc := stepTimes(i)
-			MiniMaxH3RowTimesteps(&tmp, ncond, tv, ta, tc)
+			minimaxRowTimesteps(&tmp, ncond, ncondA, tv, ta, tc)
 			sets = append(sets, tmp.Timesteps)
 		}
 		if err := p.Transformer.PrecomputeAdaLN(sets); err != nil {
@@ -886,14 +970,20 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	}
 	for i := 0; i+1 < len(sig); i++ {
 		tv, ta, tc := stepTimes(i)
-		MiniMaxH3RowTimesteps(l, ncond, tv, ta, tc)
+		minimaxRowTimesteps(l, ncond, ncondA, tv, ta, tc)
 		xv := gen
 		if cond != nil {
 			if xv, err = ops.Concat([]*tensor.Tensor{cond, gen}, 0); err != nil {
 				return nil, err
 			}
 		}
-		vv, va, err := p.Transformer.Forward(xv, xa, embeds, l)
+		xin := xa
+		if refs != nil && refs.audio != nil {
+			if xin, err = ops.Concat([]*tensor.Tensor{refs.audio, xa}, 0); err != nil {
+				return nil, err
+			}
+		}
+		vv, va, err := p.Transformer.Forward(xv, xin, embeds, l)
 		if err != nil {
 			return nil, err
 		}
@@ -905,6 +995,11 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		}
 		if ncond > 0 {
 			if vv, err = vv.Narrow(0, ncond, vv.Dim(0)-ncond); err != nil {
+				return nil, err
+			}
+		}
+		if ncondA > 0 {
+			if va, err = va.Narrow(0, ncondA, va.Dim(0)-ncondA); err != nil {
 				return nil, err
 			}
 		}

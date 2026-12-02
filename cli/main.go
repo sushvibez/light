@@ -83,6 +83,7 @@ func Main(args []string) int {
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(25)
 	}
+	installDownloadProgress()
 	if len(args) == 0 {
 		if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
 			if err := cmdShell(); err != nil {
@@ -101,7 +102,7 @@ func Main(args []string) int {
 	}
 	for _, c := range commands {
 		if c.name == args[0] {
-			if err := c.run(args[1:]); err != nil {
+			if err := c.run(expandHomeArgs(args[1:])); err != nil {
 				fmt.Fprintln(os.Stderr, "light "+c.name+":", err)
 				return 1
 			}

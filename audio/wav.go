@@ -29,6 +29,33 @@ func ReadWAV(path string) ([]float32, int, error) {
 // the sample layout, truncated chunks, a partial trailing frame — rather
 // than decoding garbage.
 func DecodeWAV(raw []byte) ([]float32, int, error) {
+	chans, rate, err := DecodeWAVChannels(raw)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]float32, len(chans[0]))
+	for i := range out {
+		var sum float32
+		for _, c := range chans {
+			sum += c[i]
+		}
+		out[i] = sum / float32(len(chans))
+	}
+	return out, rate, nil
+}
+
+// ReadWAVChannels is ReadWAV keeping the channels apart.
+func ReadWAVChannels(path string) ([][]float32, int, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return DecodeWAVChannels(raw)
+}
+
+// DecodeWAVChannels is DecodeWAV keeping the channels apart: one slice of
+// samples per channel.
+func DecodeWAVChannels(raw []byte) ([][]float32, int, error) {
 	if len(raw) < 12 || string(raw[0:4]) != "RIFF" || string(raw[8:12]) != "WAVE" {
 		return nil, 0, errors.New("audio: not a RIFF/WAVE file")
 	}
@@ -91,9 +118,11 @@ func DecodeWAV(raw []byte) ([]float32, int, error) {
 		return nil, 0, fmt.Errorf("audio: data chunk of %d bytes is not a whole number of %d-byte frames", len(data), align)
 	}
 	frames := len(data) / align
-	out := make([]float32, frames)
+	out := make([][]float32, channels)
+	for c := range out {
+		out[c] = make([]float32, frames)
+	}
 	for i := range frames {
-		var sum float32
 		for c := range channels {
 			off := (i*channels + c) * bytesPer
 			var v float32
@@ -115,9 +144,8 @@ func DecodeWAV(raw []byte) ([]float32, int, error) {
 			default: // PCM 32-bit
 				v = float32(int32(binary.LittleEndian.Uint32(data[off:]))) / 2147483648
 			}
-			sum += v
+			out[c][i] = v
 		}
-		out[i] = sum / float32(channels)
 	}
 	return out, rate, nil
 }

@@ -15,16 +15,19 @@ import (
 
 // MiniMaxH3AudioConfig is diffusers' AutoencoderKLMiniMaxH3Audio config.
 type MiniMaxH3AudioConfig struct {
-	LatentDim      int       `json:"latent_dim"`
-	LatentChannels int       `json:"latent_channels"`
-	DecoderDim     int       `json:"decoder_dim"`
-	DecoderRates   []int     `json:"decoder_rates"`
-	DecoderKernels []int     `json:"decoder_kernel_sizes"`
-	ResKernels     []int     `json:"resblock_kernel_sizes"`
-	ResDilations   [][]int   `json:"resblock_dilation_sizes"`
-	SamplingRate   int       `json:"sampling_rate"`
-	LatentsMean    []float32 `json:"latents_mean"`
-	LatentsStd     []float32 `json:"latents_std"`
+	EncoderDim        int       `json:"encoder_dim"`
+	EncoderRates      []int     `json:"encoder_rates"`
+	NumAttentionHeads int       `json:"num_attention_heads"`
+	LatentDim         int       `json:"latent_dim"`
+	LatentChannels    int       `json:"latent_channels"`
+	DecoderDim        int       `json:"decoder_dim"`
+	DecoderRates      []int     `json:"decoder_rates"`
+	DecoderKernels    []int     `json:"decoder_kernel_sizes"`
+	ResKernels        []int     `json:"resblock_kernel_sizes"`
+	ResDilations      [][]int   `json:"resblock_dilation_sizes"`
+	SamplingRate      int       `json:"sampling_rate"`
+	LatentsMean       []float32 `json:"latents_mean"`
+	LatentsStd        []float32 `json:"latents_std"`
 }
 
 // h3AAAct is BigVGAN's alias-free activation: 2x Kaiser-sinc upsampling,
@@ -44,8 +47,8 @@ type h3AMP struct {
 // transposed-convolution upsampling by 800, AMP residual blocks with
 // alias-free SnakeBeta activations) giving a mono 32 kHz waveform per
 // latent channel stack (40 latents a second). MiniMax-H3 decodes the two
-// stereo channels separately. The encoder (only used for audio references)
-// is not ported.
+// stereo channels separately. The encoder (audio references) is
+// MiniMaxH3AudioEncoder.
 type MiniMaxH3AudioVAE struct {
 	Cfg     MiniMaxH3AudioConfig
 	inProj  *kConv
@@ -60,20 +63,35 @@ type MiniMaxH3AudioVAE struct {
 // LoadMiniMaxH3AudioVAE loads the decoder of a diffusers
 // AutoencoderKLMiniMaxH3Audio folder on dev (F32).
 func LoadMiniMaxH3AudioVAE(dir string, dev device.Device) (*MiniMaxH3AudioVAE, error) {
-	cfg := MiniMaxH3AudioConfig{LatentDim: 2048, LatentChannels: 32, DecoderDim: 1024, DecoderRates: []int{5, 5, 2, 2, 2, 2, 2},
-		DecoderKernels: []int{9, 9, 4, 4, 4, 4, 4}, ResKernels: []int{3, 7, 11}, ResDilations: [][]int{{1, 3, 5}, {1, 3, 5}, {1, 3, 5}},
-		SamplingRate: 32000}
-	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	cfg, err := readMiniMaxH3AudioConfig(dir)
 	if err != nil {
 		return nil, err
-	}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, fmt.Errorf("minimax-h3 audio vae config: %w", err)
 	}
 	hf, err := loadCheckpointTensors(dir)
 	if err != nil {
 		return nil, err
 	}
+	return loadMiniMaxH3AudioDecoder(cfg, hf, dev)
+}
+
+// readMiniMaxH3AudioConfig reads an audio_vae folder's config.json over
+// the released defaults.
+func readMiniMaxH3AudioConfig(dir string) (MiniMaxH3AudioConfig, error) {
+	cfg := MiniMaxH3AudioConfig{EncoderDim: 64, EncoderRates: []int{2, 4, 4, 5, 5}, NumAttentionHeads: 8, LatentDim: 2048, LatentChannels: 32, DecoderDim: 1024, DecoderRates: []int{5, 5, 2, 2, 2, 2, 2},
+		DecoderKernels: []int{9, 9, 4, 4, 4, 4, 4}, ResKernels: []int{3, 7, 11}, ResDilations: [][]int{{1, 3, 5}, {1, 3, 5}, {1, 3, 5}},
+		SamplingRate: 32000}
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, fmt.Errorf("minimax-h3 audio vae config: %w", err)
+	}
+	return cfg, nil
+}
+
+func loadMiniMaxH3AudioDecoder(cfg MiniMaxH3AudioConfig, hf map[string]*tensor.Tensor, dev device.Device) (*MiniMaxH3AudioVAE, error) {
+	var err error
 	kl := &kokoroLoader{dev: dev}
 	host := func(name string) ([]float32, []int, error) {
 		t, ok := hf[name]

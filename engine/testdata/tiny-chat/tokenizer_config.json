@@ -1,0 +1,6 @@
+{
+ "eos_token": "<|im_end|>",
+ "pad_token": "<|endoftext|>",
+ "bos_token": null,
+ "model_max_length": 2048
+}
