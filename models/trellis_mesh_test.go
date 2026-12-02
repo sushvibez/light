@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"light/device"
@@ -134,4 +135,34 @@ func TestTrellisMeshTinyStorage16(t *testing.T) {
 	}
 	t.Logf("16-bit storage: %d vertices, %d faces (reference %d, %d)", m.NumVertices(), m.NumFaces(),
 		ref["mesh.vertices"].Dim(0), ref["mesh.faces"].Dim(0))
+}
+
+// spconv's 1³ convolution is features @ weight.view(in, out): the (out, 1,
+// 1, 1, in) memory read as (in, out), not its transpose.
+func TestSparseConv1WeightLayout(t *testing.T) {
+	cpu := device.CPU()
+	w, err := tensor.New([]float32{1, 2, 3, 4, 5, 6}, []int{3, 1, 1, 1, 2}, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := tensor.New([]float32{10, 20, 30}, []int{3}, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &idolLoader{hf: map[string]*tensor.Tensor{"s.conv.weight": w, "s.conv.bias": b}, dev: cpu}
+	c := l.sparseConv1("s")
+	if l.err != nil {
+		t.Fatal(l.err)
+	}
+	x, err := tensor.New([]float32{1, 0, 0, 1}, []int{2, 2}, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, err := c.Forward(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tensor.MustSlice[float32](y), []float32{11, 22, 33, 14, 25, 36}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }

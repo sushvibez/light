@@ -174,7 +174,9 @@ func LoadTrellisSLatMeshDecoder(base string, dev device.Device) (*TrellisSLatMes
 }
 
 // sparseConv1 loads a 1³ spconv SubMConv3d (<name>.conv.weight (out, 1, 1,
-// 1, in), .bias) as a linear.
+// 1, in), .bias) as a linear. spconv computes these as features @
+// weight.view(in, out): the (out, in)-shaped memory is read as (in, out),
+// not transposed, and the released weights were trained that way.
 func (l *idolLoader) sparseConv1(name string) *nn.Linear {
 	if l.err != nil {
 		return nil
@@ -184,7 +186,13 @@ func (l *idolLoader) sparseConv1(name string) *nn.Linear {
 		l.err = fmt.Errorf("missing or non-1³ sparse conv %s.conv.weight", name)
 		return nil
 	}
-	r, err := w.Reshape(w.Dim(0), w.Dim(4))
+	r, err := w.Reshape(w.Dim(4), w.Dim(0))
+	if err == nil {
+		r, err = r.Permute(1, 0)
+	}
+	if err == nil {
+		r, err = r.Contiguous()
+	}
 	if err != nil {
 		l.err = err
 		return nil

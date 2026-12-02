@@ -26,6 +26,11 @@ spconv.pytorch (trellis/modules/sparse/{basic,conv/conv_spconv}.py)
                      parameters are weight (out, k, k, k, in) and bias
                      (out,), spconv 2.x's state-dict layout (the released
                      TRELLIS checkpoints store [128, 3, 3, 3, 128]).
+                     Kernel size 1 is the exception: spconv computes
+                     features @ weight.view(in, out) + bias, reading the
+                     (out, 1, 1, 1, in) memory as (in, out) without a
+                     transpose (spconv/pytorch/conv.py, conv1x1), so the
+                     released weights were trained that way.
                      Grids whose dense copy would exceed 2^28 values (the
                      mesh decoder at 256^3) sum the same products per
                      kernel offset through a (B, X, Y, Z) row lookup.
@@ -115,6 +120,9 @@ class SubMConv3d(nn.Module):
     def forward(self, x: SparseConvTensor) -> SparseConvTensor:
         idx = x.indices.long()
         f = x.features
+        if self.kernel_size == (1, 1, 1):  # spconv: mm(features, weight.view(in, out)), not a transpose
+            o = f @ self.weight.reshape(self.in_channels, self.out_channels)
+            return x.replace_feature(o if self.bias is None else o + self.bias)
         shape = [int(v) for v in (idx[:, 1:].max(0).values + 1).tolist()]
         shape = [max(a, b) for a, b in zip(shape, x.spatial_shape)]
         if x.batch_size * f.shape[1] * shape[0] * shape[1] * shape[2] > 1 << 28:
