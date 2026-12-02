@@ -136,3 +136,35 @@ func TestSpeakable(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A reasoning model's <think> block (tags split across deltas) is printed
+// but not spoken (Qwen3-4B's thoughts were read out in English by Parler).
+func TestVoiceTurnSkipsThinking(t *testing.T) {
+	var spoken []string
+	deps := voiceDeps{
+		chat: func(ctx context.Context, msgs []engine.Message, onDelta func(string)) (string, error) {
+			parts := []string{"<thi", "nk>\nThe user asks. I should answer.</th", "ink>\n\nनमस्ते। ", "ठीक है?", " a <", " b"}
+			for _, p := range parts {
+				onDelta(p)
+			}
+			return strings.Join(parts, ""), nil
+		},
+		speak: func(s string) ([]float32, error) { spoken = append(spoken, s); return make([]float32, 10), nil },
+		rate:  44100,
+	}
+	var out, msg bytes.Buffer
+	v := &voiceSession{deps: deps, outDir: t.TempDir(), out: &out, msg: &msg}
+	if _, err := v.doTurn(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"नमस्ते।", "ठीक है?", "a < b"}; fmt.Sprintf("%q", spoken) != fmt.Sprintf("%q", want) {
+		t.Fatalf("spoke %q, want %q", spoken, want)
+	}
+	if !strings.Contains(out.String(), "I should answer.") {
+		t.Errorf("thoughts not printed:\n%s", out.String())
+	}
+	var f thinkFilter // an unclosed block drops the rest
+	if got := f.Push("ok <think>never") + f.Push(" closed") + f.Flush(); got != "ok " {
+		t.Errorf("unclosed: %q", got)
+	}
+}
