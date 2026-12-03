@@ -80,6 +80,7 @@ func TestDescribe(t *testing.T) {
 		{"host-adaln", "minimax-h3", "bool", "false"},
 		{"last-image", "minimax-h3", "string", ""},
 		{"stream", "minimax-h3", "int", "-1"},
+		{"ff-rows", "minimax-h3", "int", "0"},
 		{"seed", "minimax-h3", "uint", "0"},
 	} {
 		f := variantFlag("video", c.name, c.variant)

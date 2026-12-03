@@ -31,6 +31,7 @@ type minimaxH3Flags struct {
 	tr                          *string
 	resident, slots             *int
 	hostAdaLN                   *bool
+	ffRows                      *int
 	refs                        *stringList
 }
 
@@ -54,6 +55,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: no streaming)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
 		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
+		ffRows:    fs.Int("ff-rows", 0, "rows of the sequence the DiT's feed-forward runs at a time, with the same result in less working memory (0: sliced when the buffers would take over 1/8 of the GPU's memory; -1: never)"),
 	}
 	fs.Var(f.refs, "ref", "ref2va reference, in the order the model reads them (repeatable): an image (subject / style / scene; up to 9) or a .wav (voice / music; up to 3, with at least one image); runs transformer_ref")
 	fs.Usage = func() {
@@ -168,7 +170,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, KeepFP8: true,
 		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
-		Ref: len(refs) > 0})
+		FFRows: *f.ffRows, Ref: len(refs) > 0})
 	if err != nil {
 		return err
 	}

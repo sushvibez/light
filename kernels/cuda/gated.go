@@ -33,7 +33,7 @@ func siluMulBF16CUDA(ctx *registry.Context) error {
 	if err != nil {
 		return err
 	}
-	gp, up, op := g.Storage().CUDAPtr(), u.Storage().CUDAPtr(), out.Storage().CUDAPtr()
+	gp, up, op := devPtr(g), devPtr(u), devPtr(out) // may be slices (ops.SiLUMulBF16Into)
 	args := []unsafe.Pointer{unsafe.Pointer(&gp), unsafe.Pointer(&up), unsafe.Pointer(&op), unsafe.Pointer(&n)}
 	return Launch1D(fn, uint64((n+3)/4), args)
 }
