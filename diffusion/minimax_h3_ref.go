@@ -178,7 +178,7 @@ func (p *MiniMaxH3) prepareReferences(refs []MiniMaxH3Reference, frames, short i
 // audio VAE encoder's posterior mean, normalized, as channel-major rows
 // (2·n, latent channels).
 func (p *MiniMaxH3) referenceAudioRows(ref MiniMaxH3Reference, maxSec float64) (*tensor.Tensor, error) {
-	rate := p.AudioVAE.Cfg.SamplingRate
+	rate := p.acfg.SamplingRate
 	if ref.SampleRate != 0 && ref.SampleRate != rate {
 		return nil, fmt.Errorf("minimax-h3: audio reference at %d Hz; resample it to %d Hz first", ref.SampleRate, rate)
 	}
@@ -207,7 +207,7 @@ func (p *MiniMaxH3) referenceAudioRows(ref MiniMaxH3Reference, maxSec float64) (
 	if err != nil {
 		return nil, err
 	}
-	z, err := minimaxNormalize(m, p.AudioVAE.Cfg.LatentsMean, p.AudioVAE.Cfg.LatentsStd)
+	z, err := minimaxNormalize(m, p.acfg.LatentsMean, p.acfg.LatentsStd)
 	if err != nil {
 		return nil, err
 	}

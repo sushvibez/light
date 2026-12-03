@@ -60,7 +60,28 @@ var (
 	peakOnce    sync.Once
 	peakMinFree atomic.Int64
 	peakTotal   int64
+	peakLive    atomic.Int64 // the same less the pool's cached free blocks
 )
+
+func samplePeak() {
+	f, _, err := cudart.MemInfo()
+	if err != nil {
+		return
+	}
+	for {
+		m := peakMinFree.Load()
+		if int64(f) >= m || peakMinFree.CompareAndSwap(m, int64(f)) {
+			break
+		}
+	}
+	live := peakTotal - int64(f) - storage.CUDAPoolCachedBytes()
+	for {
+		m := peakLive.Load()
+		if live <= m || peakLive.CompareAndSwap(m, live) {
+			break
+		}
+	}
+}
 
 func startPeakSampler() {
 	peakOnce.Do(func() {
@@ -73,33 +94,25 @@ func startPeakSampler() {
 		go func() {
 			for {
 				time.Sleep(2 * time.Millisecond)
-				if f, _, err := cudart.MemInfo(); err == nil {
-					for {
-						m := peakMinFree.Load()
-						if int64(f) >= m || peakMinFree.CompareAndSwap(m, int64(f)) {
-							break
-						}
-					}
-				}
+				samplePeak()
 			}
 		}()
 	})
 }
 
-// devPeak returns the most device memory in use since the last call (GB)
-// and restarts the window; 0 without CUDA.
-func devPeak() float64 {
+// devPeak returns the most device memory in use since the last call (GiB),
+// the pool's cached blocks included, and the most without them (live: what
+// the weights and activations held), and restarts the window; 0 without CUDA.
+func devPeak() (used, live float64) {
 	if peakTotal == 0 {
-		return 0
+		return 0, 0
 	}
-	min := peakMinFree.Swap(1 << 62)
-	if f, _, err := cudart.MemInfo(); err == nil && int64(f) < min {
-		min = int64(f)
-	}
+	samplePeak()
+	min, l := peakMinFree.Swap(1<<62), peakLive.Swap(0)
 	if min == 1<<62 {
-		return 0
+		return 0, 0
 	}
-	return float64(peakTotal-min) / (1 << 30)
+	return float64(peakTotal-min) / (1 << 30), float64(l) / (1 << 30)
 }
 
 func (pt *phaseTimer) mark(phase string, sync *tensor.Tensor) {
@@ -114,8 +127,8 @@ func (pt *phaseTimer) mark(phase string, sync *tensor.Tensor) {
 	d := h.cu.Sub(pt.host.cu)
 	p, q := h.pool, pt.host.pool
 	peak := ""
-	if g := devPeak(); g > 0 {
-		peak = fmt.Sprintf("  dev-peak %.2f GB", g)
+	if g, l := devPeak(); g > 0 {
+		peak = fmt.Sprintf("  dev-peak %.2f GB (live %.2f)", g, l)
 	}
 	fmt.Fprintf(os.Stderr, "timing %-18s %7.2f s  (total %.1f s)%s  launch %d gemm %d malloc %d free %d memset %d dtoh %d htod %d dtod %d sync %d | gc %d (forced %d, %.0f ms) oom-retry %d evict %d (%.0f ms) bestfit %d\n",
 		phase, now.Sub(pt.t).Seconds(), now.Sub(pt.total).Seconds(), peak, d.Launches, d.Gemms, d.Mallocs, d.Frees, d.Memsets,

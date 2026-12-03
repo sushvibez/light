@@ -103,23 +103,33 @@ func prodInts(a []int) int {
 	return p
 }
 
-// LoadMiniMaxH3VAE loads a diffusers AutoencoderKLMiniMaxH3 folder on dev
-// (F32; under nn.WithWeightStorage16 the decoder's linears keep 16-bit
-// storage).
-func LoadMiniMaxH3VAE(dir string, dev device.Device) (*MiniMaxH3VAE, error) {
+// ReadMiniMaxH3VAEConfig reads a vae folder's config.json over the released
+// defaults.
+func ReadMiniMaxH3VAEConfig(dir string) (MiniMaxH3VAEConfig, error) {
 	cfg := MiniMaxH3VAEConfig{InChannels: 3, OutChannels: 3, LatentChannels: 24, BlockOut: []int{128, 256, 256, 512, 512, 1024},
 		LayersPerBlock: 2, SpatialDown: []int{2, 2, 2, 2, 1, 1}, TemporalDown: []int{1, 2, 2, 1, 1, 1}, Groups: 32,
 		NormEps: 1e-6, PaddingMode: "reflect", DecLayers: 36, DecHeads: 32, DecHeadDim: 64, DecRegisters: 4,
 		DecFFNMult: 4, DecRopeTheta: 100, DecRopeDimRatio: 0.75, DecNormEps: 1e-5, ClipLength: 17, TokenDrop: 3}
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
-		return nil, err
+		return cfg, err
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, fmt.Errorf("minimax-h3 vae config: %w", err)
+		return cfg, fmt.Errorf("minimax-h3 vae config: %w", err)
 	}
 	if cfg.PaddingMode != "reflect" {
-		return nil, fmt.Errorf("minimax-h3 vae: spatial_padding_mode %q not supported (reflect)", cfg.PaddingMode)
+		return cfg, fmt.Errorf("minimax-h3 vae: spatial_padding_mode %q not supported (reflect)", cfg.PaddingMode)
+	}
+	return cfg, nil
+}
+
+// LoadMiniMaxH3VAE loads a diffusers AutoencoderKLMiniMaxH3 folder on dev
+// (F32; under nn.WithWeightStorage16 the decoder's linears keep 16-bit
+// storage).
+func LoadMiniMaxH3VAE(dir string, dev device.Device) (*MiniMaxH3VAE, error) {
+	cfg, err := ReadMiniMaxH3VAEConfig(dir)
+	if err != nil {
+		return nil, err
 	}
 	hf, err := loadCheckpointTensors(dir)
 	if err != nil {

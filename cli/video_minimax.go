@@ -200,7 +200,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, KeepFP8: true,
 		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
-		FFRows: *f.ffRows, Loras: loras, Ref: len(refs) > 0})
+		FFRows: *f.ffRows, Loras: loras, Sequential: true, Ref: len(refs) > 0})
 	if err != nil {
 		return err
 	}

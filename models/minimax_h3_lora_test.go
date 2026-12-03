@@ -463,6 +463,10 @@ func TestMiniMaxH3FusedCUDA(t *testing.T) {
 					if r > 1e-3 {
 						t.Errorf("fp8 %v, %q: slices differ from the whole by %.3g", fp8, kind, r)
 					}
+					buf, first := mm.scratch, h3RunWide(t, mm)
+					if mm.scratch != buf || !slices.Equal(h3RunWide(t, mm), first) {
+						t.Errorf("fp8 %v, %q: a second step makes new buffers or differs", fp8, kind)
+					}
 				}
 				mm.ClearLoRAs()
 				for j := range b {

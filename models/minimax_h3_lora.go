@@ -514,6 +514,7 @@ func applyH3LoRAs(uses []h3LoRAUse, lins map[string]*nn.Linear) error {
 // loraChanged drops what was computed with the previous adapters.
 func (m *MiniMaxH3Transformer) loraChanged() {
 	m.ClearAdaLN()
+	m.DropBuffers() // sized for the adapters
 	if m.stream != nil {
 		m.stream.cache.Clear()
 	}

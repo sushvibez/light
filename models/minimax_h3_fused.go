@@ -291,7 +291,12 @@ func (m *MiniMaxH3Transformer) newScratch(x *tensor.Tensor) (*h3Scratch, error) 
 	if device.IsCUDA(x.Device()) {
 		_, total, _ = device.CUDAMemInfo(x.Device().Ordinal())
 	}
-	s := &h3Scratch{h3ScratchPlan: newH3ScratchPlan(m.Cfg, S, m.ffRowsFused(S, int64(total)))}
+	plan := newH3ScratchPlan(m.Cfg, S, m.ffRowsFused(S, int64(total)))
+	if s := m.scratch; s != nil && s.h3ScratchPlan == plan && s.a.Device() == x.Device() {
+		return s, nil // a second set beside a dead one until the next collection otherwise
+	}
+	m.scratch = nil
+	s := &h3Scratch{h3ScratchPlan: plan}
 	qkv := []int{1, S, s.H, s.Dh}
 	var err error
 	for _, t := range []struct {
@@ -317,7 +322,11 @@ func (m *MiniMaxH3Transformer) newScratch(x *tensor.Tensor) (*h3Scratch, error) 
 	} else {
 		s.m, err = s.q.Reshape(s.q.NumElements())
 	}
-	return s, err
+	if err != nil {
+		return nil, err
+	}
+	m.scratch = s
+	return s, nil
 }
 
 // h3View is the first elements of the 1-D buf as shape.

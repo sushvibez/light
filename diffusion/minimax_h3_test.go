@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"fmt"
 	"image"
 	_ "image/png"
 	"math"
@@ -89,7 +90,9 @@ func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 			// The low-memory DiT: AdaLN rows precomputed on the host for the
 			// schedule, blocks streamed after the first.
 			run{dev, dev.String() + "/host-adaln+stream", MiniMaxH3LoadOptions{TokenizerJSON: tj, HostAdaLN: true,
-				StreamBlocks: true, Resident: 1, Slots: 1}})
+				StreamBlocks: true, Resident: 1, Slots: 1}},
+			// light video's: each stage loaded for its phase alone.
+			run{dev, dev.String() + "/sequential", MiniMaxH3LoadOptions{TokenizerJSON: tj, StreamEncoder: true, Sequential: true}})
 	}
 	for _, rn := range runs {
 		dev := rn.dev
@@ -184,9 +187,10 @@ func TestMiniMaxH3Ref2VATinyMatchesDiffusers(t *testing.T) {
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)
 	}
-	for _, dev := range devs {
-		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, MiniMaxH3LoadOptions{TokenizerJSON: tj, Ref: true,
+	for i := range 2 * len(devs) {
+		dev, seq := devs[i/2], i%2 == 1
+		t.Run(fmt.Sprintf("%s/sequential=%v", dev, seq), func(t *testing.T) {
+			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, MiniMaxH3LoadOptions{TokenizerJSON: tj, Ref: true, Sequential: seq,
 				Transformer: "testdata/minimax-h3-tiny-pipe/transformer"})
 			if err != nil {
 				t.Fatal(err)
