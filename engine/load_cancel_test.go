@@ -90,7 +90,11 @@ func (h *slowHub) unstall() {
 // .part file.
 func (h *slowHub) awaitPartial(t *testing.T) {
 	t.Helper()
-	<-h.stalled
+	select {
+	case <-h.stalled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the download never started")
+	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 		if st, err := os.Stat(h.shard2() + ".part"); err == nil && st.Size() == 10 {
 			return
@@ -185,7 +189,7 @@ func TestOpenAIChatLoadCanceledByClient(t *testing.T) {
 	rt := NewRuntime()
 	rt.loadFn = prefetchThenFake
 	rt.genFn = fakeRuntime(nil).genFn
-	srv := httptest.NewServer(OpenAIHandler(rt))
+	srv := httptest.NewServer(OpenAIHandlerLimits(rt, Limits{AllowDownload: true}))
 	defer srv.Close()
 	body := `{"model":"` + h.repo + `","messages":[{"role":"user","content":"hi"}]}`
 	post := func(ctx context.Context) (*http.Response, error) {
