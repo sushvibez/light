@@ -86,9 +86,12 @@ func decodeAttnLauncher(ctx *registry.Context) error {
 		return fmt.Errorf("cuda decode_attn: head dim %d / group %d unsupported", D, g)
 	}
 	splits := (Cap + decodeAttnKeys - 1) / decodeAttnKeys
-	part, err := tensor.Empty(dtype.F32, []int{B * NH * splits * (D + 2)}, out.Device())
-	if err != nil {
-		return err
+	var err error
+	part, _ := ctx.Attrs["part"].(*tensor.Tensor) // the caller's scratch (ops.DecodeAttentionInto), else a new one
+	if part == nil {
+		if part, err = tensor.Empty(dtype.F32, []int{B * NH * splits * (D + 2)}, out.Device()); err != nil {
+			return err
+		}
 	}
 	sfx := kernelSuffix(q.DType())
 	f1, err := GetKernel("decode_attn_partial_" + sfx)

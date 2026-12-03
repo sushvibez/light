@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"sort"
 
 	"light/autograd"
 	"light/device"
@@ -104,8 +103,12 @@ func (m *Parler) Device() device.Device { return m.dev }
 // attention keys / values per layer and the self-attention cache.
 type parlerState struct {
 	crossKT, crossV []*tensor.Tensor // (NH, HD, S), (NH, S, HD)
-	kv              *KVCache
-	pos             int // next position
+	// fusedStep's: the same as (1, NH, S, HD), and the index S-1 (I64).
+	crossK4, crossV4 []*tensor.Tensor
+	crossLast        *tensor.Tensor
+	buf              *parlerBufs
+	kv               *KVCache
+	pos              int // next position
 }
 
 // EncodeDescription runs the T5 encoder (and enc_to_dec_proj) on the
@@ -135,6 +138,16 @@ func (m *Parler) newState(enc *tensor.Tensor) (*parlerState, error) {
 	HD := cfg.HiddenSize / NH
 	S := enc.Dim(1)
 	st := &parlerState{kv: NewKVCache(len(m.layers))}
+	fused := m.fusedStepOK()
+	if fused {
+		var err error
+		if st.crossLast, err = tensor.New([]int64{int64(S - 1)}, []int{1}, m.dev); err != nil {
+			return nil, err
+		}
+		if st.buf, err = m.newBufs(); err != nil {
+			return nil, err
+		}
+	}
 	for _, l := range m.layers {
 		k, err := l.ck.Forward(enc)
 		if err != nil {
@@ -149,6 +162,17 @@ func (m *Parler) newState(enc *tensor.Tensor) (*parlerState, error) {
 		}
 		if v, err = parlerHeads(v, S, NH, HD); err != nil {
 			return nil, err
+		}
+		if fused {
+			k4, err := k.Reshape(1, NH, S, HD)
+			if err != nil {
+				return nil, err
+			}
+			v4, err := v.Reshape(1, NH, S, HD)
+			if err != nil {
+				return nil, err
+			}
+			st.crossK4, st.crossV4 = append(st.crossK4, k4), append(st.crossV4, v4)
 		}
 		kT, err := k.Transpose(1, 2)
 		if err != nil {
@@ -259,6 +283,13 @@ func (m *Parler) embed(st *parlerState, prompt []int, frames [][]int) (*tensor.T
 		for d := range D {
 			row[d] += p[d]
 		}
+	}
+	if st.buf != nil && rows == 1 { // fusedStep's input buffer
+		h, err := tensor.New(x, []int{1, 1, D}, device.CPU())
+		if err != nil {
+			return nil, err
+		}
+		return st.buf.x, st.buf.x.CopyFrom(h)
 	}
 	return tensor.New(x, []int{1, rows, D}, m.dev)
 }
@@ -382,7 +413,6 @@ func (m *Parler) forward(st *parlerState, x *tensor.Tensor) (*tensor.Tensor, err
 
 // logits applies the fused heads to row r of h (1, T, D): NCB rows of V.
 func (m *Parler) logits(h *tensor.Tensor, r int) ([][]float32, error) {
-	cfg := m.Cfg.Decoder
 	row, err := h.Narrow(1, r, 1)
 	if err != nil {
 		return nil, err
@@ -394,6 +424,12 @@ func (m *Parler) logits(h *tensor.Tensor, r int) ([][]float32, error) {
 	if err != nil {
 		return nil, err
 	}
+	return m.splitLogits(lg)
+}
+
+// splitLogits reads one position's fused logits back as NCB rows of V.
+func (m *Parler) splitLogits(lg *tensor.Tensor) ([][]float32, error) {
+	cfg := m.Cfg.Decoder
 	flat, err := kHost(lg)
 	if err != nil {
 		return nil, err
@@ -516,11 +552,15 @@ func (m *Parler) generateCodes(enc *tensor.Tensor, prompt []int, o ParlerGenOpts
 		if err != nil {
 			return nil, err
 		}
-		h, err := m.forward(st, x)
-		if err != nil {
-			return nil, err
+		var lg [][]float32
+		if step > 0 && st.crossLast != nil {
+			lg, err = m.fusedStep(st, x)
+		} else {
+			var h *tensor.Tensor
+			if h, err = m.forward(st, x); err == nil {
+				lg, err = m.logits(h, h.Dim(1)-1)
+			}
 		}
-		lg, err := m.logits(h, h.Dim(1)-1)
 		if err != nil {
 			return nil, err
 		}
@@ -623,13 +663,31 @@ func sampleTopK(logits []float32, temp float64, k int, rng *rand.Rand) int {
 	n := len(logits)
 	thr := math.Inf(-1)
 	if k > 0 && k < n {
-		s := make([]float64, n)
-		for i, v := range logits {
-			s[i] = float64(float32(float64(v) / temp))
+		// A min-heap of the k largest so far: its root is the k-th largest.
+		h := make([]float64, 0, k)
+		for _, v := range logits {
+			x := float64(float32(float64(v) / temp))
+			if len(h) < k {
+				h = append(h, x)
+				for i := len(h) - 1; i > 0 && h[i] < h[(i-1)/2]; i = (i - 1) / 2 {
+					h[i], h[(i-1)/2] = h[(i-1)/2], h[i]
+				}
+			} else if x > h[0] {
+				h[0] = x
+				for i := 0; ; {
+					c := 2*i + 1
+					if c+1 < k && h[c+1] < h[c] {
+						c++
+					}
+					if c >= k || h[i] <= h[c] {
+						break
+					}
+					h[i], h[c] = h[c], h[i]
+					i = c
+				}
+			}
 		}
-		sorted := append([]float64(nil), s...)
-		sort.Sort(sort.Reverse(sort.Float64Slice(sorted)))
-		thr = sorted[k-1]
+		thr = h[0]
 	}
 	mx := math.Inf(-1)
 	for _, v := range logits {
