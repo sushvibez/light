@@ -297,6 +297,23 @@ func (l *Lease) Release() {
 // Generate runs a chat completion on the leased model; Runtime.Stop
 // cancels it. One generation per lease at a time.
 func (l *Lease) Generate(ctx context.Context, msgs []Message, opts GenOpts, onToken func(string)) (string, Stats, error) {
+	return l.run(ctx, func(ctx context.Context) (string, Stats, error) {
+		if l.rt.genFn != nil {
+			return l.rt.genFn(l.m, ctx, msgs, opts, onToken)
+		}
+		return l.m.Generate(ctx, msgs, opts, onToken)
+	})
+}
+
+// GenerateTokens is Generate on a tokenized prompt (Model.GenerateTokens).
+func (l *Lease) GenerateTokens(ctx context.Context, ids []int32, opts GenOpts, onToken func(string)) (string, Stats, error) {
+	return l.run(ctx, func(ctx context.Context) (string, Stats, error) {
+		return l.m.GenerateTokens(ctx, ids, opts, onToken)
+	})
+}
+
+// run calls gen under a context Runtime.Stop cancels.
+func (l *Lease) run(ctx context.Context, gen func(context.Context) (string, Stats, error)) (string, Stats, error) {
 	r := l.rt
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -316,10 +333,7 @@ func (l *Lease) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 		l.cancel = nil
 		r.mu.Unlock()
 	}()
-	if r.genFn != nil {
-		return r.genFn(l.m, ctx, msgs, opts, onToken)
-	}
-	return l.m.Generate(ctx, msgs, opts, onToken)
+	return gen(ctx)
 }
 
 // Generate runs a chat completion on the loaded model, holding a lease for

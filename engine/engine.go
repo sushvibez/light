@@ -74,6 +74,9 @@ type GenOpts struct {
 	TopP        float32 `json:"top_p"`
 	TopK        int     `json:"top_k"`
 	Seed        uint64  `json:"seed"`
+	// IgnoreEOS keeps generating past end-of-sequence tokens, to MaxTokens
+	// (speed measurements want a fixed number of tokens).
+	IgnoreEOS bool `json:"ignore_eos,omitempty"`
 }
 
 // Stats describes one generation.
@@ -84,6 +87,11 @@ type Stats struct {
 	DecodeMS     float64 `json:"decode_ms"`
 	TokPerSec    float64 `json:"tok_per_sec"`
 	Stop         string  `json:"stop"` // "eos", "length" or "cancel"
+	// FirstTokenMS is the time to the first token: the prefill, the decode
+	// graph's capture and the first sample. Zero for diffusion LMs.
+	FirstTokenMS float64 `json:"first_token_ms,omitempty"`
+	TotalMS      float64 `json:"total_ms,omitempty"` // prefill to last token
+	IDs          []int32 `json:"-"`                  // the generated tokens
 	// Greedy requests on a model with an MTP head (MiMo) decode
 	// speculatively: draft tokens proposed by the head, and how many the
 	// main model kept (the output is identical to plain greedy).
@@ -439,6 +447,31 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 	}
 	defer m.mu.Unlock()
 
+	ids := m.Tok.Encode(m.Prompt(msgs))
+	if m.hasBOS && (len(ids) == 0 || int64(ids[0]) != m.bos) {
+		ids = append([]int32{int32(m.bos)}, ids...)
+	}
+	return m.generate(ctx, ids, msgs, opts, onToken)
+}
+
+// GenerateTokens is Generate on a prompt already tokenized: ids are used as
+// they are, with no chat template and no BOS added.
+func (m *Model) GenerateTokens(ctx context.Context, ids []int32, opts GenOpts, onToken func(string)) (string, Stats, error) {
+	if !m.mu.TryLock() {
+		return "", Stats{}, ErrBusy
+	}
+	defer m.mu.Unlock()
+	for i, id := range ids {
+		if id < 0 || int(id) >= m.LM.VocabSize() {
+			return "", Stats{}, fmt.Errorf("engine: token %d of the prompt is %d, outside the vocabulary of %d", i, id, m.LM.VocabSize())
+		}
+	}
+	return m.generate(ctx, ids, nil, opts, onToken)
+}
+
+// generate runs the prompt ids; msgs is the conversation behind them, for
+// its images. m.mu is held.
+func (m *Model) generate(ctx context.Context, ids []int32, msgs []Message, opts GenOpts, onToken func(string)) (string, Stats, error) {
 	if opts.MaxTokens <= 0 {
 		opts.MaxTokens = 512
 	}
@@ -450,10 +483,6 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 	}
 	sample := models.SampleOpts{Temperature: opts.Temperature, TopK: opts.TopK, TopP: opts.TopP, Rng: rng}
 
-	ids := m.Tok.Encode(m.Prompt(msgs))
-	if m.hasBOS && (len(ids) == 0 || int64(ids[0]) != m.bos) {
-		ids = append([]int32{int32(m.bos)}, ids...)
-	}
 	if len(ids) == 0 {
 		return "", Stats{}, errors.New("engine: empty prompt")
 	}
@@ -494,12 +523,24 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 	if m.Diffusion {
 		return m.generateDiffusion(ctx, ids, opts, onToken, st)
 	}
-	if l, ok := m.LM.(*models.Llama); ok && l.MTP != nil && opts.Temperature == 0 && !images {
+	if l, ok := m.LM.(*models.Llama); ok && l.MTP != nil && opts.Temperature == 0 && !images && !opts.IgnoreEOS {
 		return m.generateSpec(ctx, l, ids, opts, onToken, st)
 	}
 
 	t0 := time.Now()
-	row, err := forward(prompt)
+	var row *tensor.Tensor
+	var err error
+	if images {
+		row, err = forward(prompt)
+	} else {
+		// In chunks when the prompt is long. The cache is sized for the
+		// whole run now: the decode graph reserves that length anyway, and
+		// growing a long cache would hold two of them.
+		if device.IsCUDA(m.Dev) || len(prompt) > 4096 {
+			cache.MinCapacity = len(prompt) + opts.MaxTokens
+		}
+		row, err = models.Prefill(m.LM, prompt, cache, m.Dev)
+	}
 	if err != nil {
 		return "", st, fmt.Errorf("prefill: %w", err)
 	}
@@ -550,7 +591,11 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 		if err != nil {
 			return out.String(), st, fmt.Errorf("sample step %d: %w", step, err)
 		}
-		if m.eos[int64(next)] {
+		if step == 0 {
+			st.FirstTokenMS = float64(time.Since(t0).Microseconds()) / 1000
+		}
+		st.TotalMS = float64(time.Since(t0).Microseconds()) / 1000
+		if m.eos[int64(next)] && !opts.IgnoreEOS {
 			st.Stop = "eos"
 			break
 		}
@@ -578,6 +623,7 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 	if st.DecodeMS > 0 {
 		st.TokPerSec = float64(st.Tokens) / (st.DecodeMS / 1000)
 	}
+	st.IDs = gen
 	return out.String(), st, nil
 }
 
@@ -635,7 +681,8 @@ func (m *Model) generateSpec(ctx context.Context, l *models.Llama, ids []int32, 
 		}
 		return true
 	})
-	st.Drafted, st.Accepted = ss.Drafted, ss.Accepted
+	st.Drafted, st.Accepted, st.IDs = ss.Drafted, ss.Accepted, gen
+	st.FirstTokenMS, st.TotalMS = st.PrefillMS, float64(time.Since(t0).Microseconds())/1000
 	flush(true)
 	if err != nil {
 		return out.String(), st, fmt.Errorf("speculative decode: %w", err)

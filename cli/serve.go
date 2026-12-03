@@ -5,13 +5,14 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 
 	"light/engine"
 	"light/hub"
 )
 
 // cmdServe exposes the engine through an OpenAI-compatible HTTP API
-// (/v1/chat/completions, /v1/audio/transcriptions, /v1/audio/speech,
+// (/v1/chat/completions, /v1/completions, /v1/audio/transcriptions, /v1/audio/speech,
 // /v1/embeddings, /v1/audio/conversations; models load on request or
 // with -model / -tts). Requests may load only the -model / -tts models
 // and models already fully cached; -allow-download lifts that (otherwise
@@ -22,7 +23,7 @@ import (
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:8129", "listen address")
-	model := fs.String("model", "", "model to load at start (see `light list`)")
+	model := fs.String("model", "", "model to load at start (see `light list`), or a checkpoint folder")
 	ttsRepo := fs.String("tts", "", "text-to-speech model for /v1/audio/speech: hexgrad/Kokoro-82M or a Parler-TTS repo (ai4bharat/indic-parler-tts)")
 	ttsDev := fs.String("tts-device", "cpu", "device for the -tts model")
 	allowDL := fs.Bool("allow-download", false, "let requests load models that are not cached yet (Hub downloads chosen by clients)")
@@ -43,6 +44,9 @@ func cmdServe(args []string) error {
 			return err
 		}
 		e, err := resolve(entries, *model, nil)
+		if fi, serr := os.Stat(*model); serr == nil && fi.IsDir() {
+			e, err = resolveChat(entries, *model)
+		}
 		if err != nil {
 			return err
 		}

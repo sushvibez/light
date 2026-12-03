@@ -118,6 +118,7 @@ type Qwen35 struct {
 	attnScaleVal float64
 	masks        map[[2]int]*tensor.Tensor
 	masksDev     device.Device
+	lastOnly     bool // the LM head runs on the last position only (Prefill)
 
 	// deltaMode picks the delta-rule form; the zero value (Auto) is chunked
 	// for prefill and recurrent for decode. Tests force one form to check
@@ -382,6 +383,11 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 	}
 	if cache != nil {
 		if err := cache.advance(T); err != nil {
+			return nil, err
+		}
+	}
+	if m.lastOnly {
+		if h, err = lastPosition(h); err != nil {
 			return nil, err
 		}
 	}
@@ -777,6 +783,26 @@ func (m *Qwen35) causalMask(T, prior int, dt dtype.DType, dev device.Device) (*t
 	}
 	key := [2]int{T, prior}
 	if t, ok := m.masks[key]; ok && t.DType() == dt {
+		return t, nil
+	}
+	if prior > 0 {
+		// Zeros before the (T, T) mask. Only the newest such mask is kept:
+		// one forward's layers share it, and a long prefill makes a larger
+		// one per chunk.
+		causal, err := m.causalMask(T, 0, dt, dev)
+		if err != nil {
+			return nil, err
+		}
+		for k := range m.masks {
+			if k[1] > 0 {
+				delete(m.masks, k)
+			}
+		}
+		t, err := chunkMask(causal, prior)
+		if err != nil {
+			return nil, err
+		}
+		m.masks[key] = t
 		return t, nil
 	}
 	total := prior + T

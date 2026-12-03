@@ -366,8 +366,10 @@ type Llama struct {
 	// noFinalNorm makes HiddenStates return the last layer's output before
 	// the final norm (HiddenStatesPreNorm).
 	noFinalNorm bool
+	lastOnly    bool // the LM head runs on the last position only (Prefill)
 	maskDev     device.Device
 	maskCache   *tensor.Tensor
+	chunkCausal *tensor.Tensor // the (T, T) mask behind a chunked prefill's
 
 	// Block-diffusion decoding state for the current ForwardDiffusion call
 	// (SDAR): diffBlock > 0 selects the block-bidirectional mask, diffStore
@@ -451,6 +453,10 @@ type KVCache struct {
 	Conv []*tensor.Tensor
 	Rec  []*tensor.Tensor
 	Len  int
+	// MinCapacity is the least sequence length new capacity buffers get: set
+	// to the length a run will reach, they are allocated once instead of
+	// doubling (and briefly holding both copies) on the way there.
+	MinCapacity int
 	// kBuf / vBuf back K / V with spare capacity along the sequence axis
 	// (see appendKV). Reset keeps them so the next prompt reuses the memory.
 	kBuf, vBuf []*tensor.Tensor
@@ -537,7 +543,9 @@ func (c *KVCache) ensureBuf(layer int, like *tensor.Tensor, add int) (kbuf, vbuf
 		return buf, vb, prior, nil
 	}
 	capacity := (need/kvCapacityStep + 1) * kvCapacityStep
-	if buf != nil && buf.Dim(2)*2 > capacity {
+	if c.MinCapacity >= need {
+		capacity = (c.MinCapacity + kvCapacityStep - 1) / kvCapacityStep * kvCapacityStep
+	} else if buf != nil && buf.Dim(2)*2 > capacity {
 		capacity = buf.Dim(2) * 2
 	}
 	if buf, err = tensor.Empty(like.DType(), []int{B, KH, capacity, HD}, like.Device()); err != nil {
@@ -1116,7 +1124,12 @@ func (m *Llama) ForwardEmbeds(h *tensor.Tensor, cache *KVCache) (*tensor.Tensor,
 			return nil, err
 		}
 	}
-	m.LastHidden = h                   // the LM head's input; an MTP draft head reads it
+	m.LastHidden = h // the LM head's input; an MTP draft head reads it
+	if m.lastOnly {
+		if h, err = lastPosition(h); err != nil {
+			return nil, err
+		}
+	}
 	logits, err := m.LMHead.Forward(h) // (B, T, V)
 	if err != nil {
 		return nil, err
@@ -1274,6 +1287,11 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 					return nil, err
 				}
 			}
+		}
+	}
+	if ctx == nil && fixedCache && kvPrior == 0 && m.wholePrefill(T, dev) {
+		if ctx, err = m.flashAttend(q, k, v, B, T); err != nil {
+			return nil, err
 		}
 	}
 	if ctx == nil {
@@ -1697,6 +1715,24 @@ func (m *Llama) queryKeyMask(T, prior, window int, dev device.Device) (*tensor.T
 	if m.maskCache != nil && m.maskTotal == totalT && m.maskPrior == prior && m.maskT == T && m.maskWindow == window && m.maskBlock == block && m.maskValid == m.keyValid && m.maskDev != nil && m.maskDev.SameAs(dev) {
 		return m.maskCache, nil
 	}
+	if prior > 0 && window == 0 && block == 0 && m.keyValid == 0 {
+		// Every cached key is visible: zeros before the (T, T) mask. The
+		// layers of one forward share it; the next chunk needs another.
+		causal := m.chunkCausal
+		if causal == nil || causal.Dim(0) != T || !causal.Device().SameAs(dev) {
+			var err error
+			if causal, err = m.queryKeyMask(T, 0, 0, dev); err != nil {
+				return nil, err
+			}
+			m.chunkCausal = causal
+		}
+		mask, err := chunkMask(causal, prior)
+		if err != nil {
+			return nil, err
+		}
+		m.setMask(mask, T, prior, 0, dev)
+		return mask, nil
+	}
 	negInf := float32(math.Inf(-1))
 	data := make([]float32, T*totalT)
 	for i := range T {
@@ -1733,15 +1769,16 @@ func (m *Llama) queryKeyMask(T, prior, window int, dev device.Device) (*tensor.T
 			return nil, err
 		}
 	}
-	m.maskCache = mask
-	m.maskTotal = totalT
-	m.maskPrior = prior
-	m.maskT = T
-	m.maskWindow = window
-	m.maskBlock = block
-	m.maskValid = m.keyValid
-	m.maskDev = dev
+	m.setMask(mask, T, prior, window, dev)
 	return mask, nil
+}
+
+// setMask caches mask as queryKeyMask's result for these arguments and the
+// current diffusion block and padding.
+func (m *Llama) setMask(mask *tensor.Tensor, T, prior, window int, dev device.Device) {
+	m.maskCache, m.maskDev = mask, dev
+	m.maskTotal, m.maskPrior, m.maskT, m.maskWindow = prior+T, prior, T, window
+	m.maskBlock, m.maskValid = m.diffBlock, m.keyValid
 }
 
 // positionsFor returns (and caches) [offset..offset+S-1] as an (S,) I64
