@@ -4,6 +4,7 @@ import (
 	"light/convert"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -125,6 +126,7 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
+	fp8Dir := filepath.Join(dir, "flux-tiny-transformer-fp8")
 	var last *ImageResult
 	run := func(fp8 bool) []uint8 {
 		res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red bicycle", Width: 64, Height: 64, Steps: 2, Seed: 1, Device: "cpu", FP8: fp8})
@@ -138,7 +140,7 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	if !slices.Equal(run(true), base) {
 		t.Error("FP8 with nothing converted changed the image")
 	}
-	if _, err := convert.FP8(convert.Options{Source: repo, Out: dir + "/flux-tiny-transformer-fp8"}); err != nil {
+	if _, err := convert.FP8(convert.Options{Source: repo, Out: fp8Dir}); err != nil {
 		t.Fatal(err)
 	}
 	if last.Steps != 2 {
@@ -153,10 +155,10 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	got := run(true)
 	// the CPU widens FP8 at load, so the format held is still 16-bit; the
 	// path says where the weights came from
-	if w := last.Weights[0]; w.Component != "transformer" || w.Path != dir+"/flux-tiny-transformer-fp8" || w.Format != "16-bit" {
+	if w := last.Weights[0]; w.Component != "transformer" || w.Path != fp8Dir || w.Format != "16-bit" {
 		t.Errorf("run details with a conversion: %+v", w)
 	}
-	if w := weightsOf("transformer", dir+"/flux-tiny-transformer-fp8", "", true, true); w.Format != "fp8" {
+	if w := weightsOf("transformer", fp8Dir, "", true, true); w.Format != "fp8" {
 		t.Errorf("a kept FP8 folder reports %q", w.Format)
 	}
 	if w := weightsOf("transformer", "", repo, false, true); w.Format != "f32" {
@@ -164,8 +166,8 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	}
 	// the same folder named outright, without the FP8 switch
 	named, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red bicycle", Width: 64, Height: 64, Steps: 2, Seed: 1, Device: "cpu",
-		Components: map[string]string{"transformer": dir + "/flux-tiny-transformer-fp8"}})
-	if err != nil || !slices.Equal(named.Image.Pix, got) || named.Weights[0].Path != dir+"/flux-tiny-transformer-fp8" {
+		Components: map[string]string{"transformer": fp8Dir}})
+	if err != nil || !slices.Equal(named.Image.Pix, got) || named.Weights[0].Path != fp8Dir {
 		t.Errorf("a named transformer folder: %v", err)
 	}
 	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Components: map[string]string{"text_encoder": dir}}); err == nil || !strings.Contains(err.Error(), "takes no separate text encoder") {
