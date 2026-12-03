@@ -23,6 +23,22 @@ import common
 
 DTYPES = {"bf16": torch.bfloat16, "f32": torch.float32}
 
+_sdpa = torch.nn.functional.scaled_dot_product_attention
+
+
+def sdpa_f32(q, k, v, *args, enable_gqa=False, **kw):
+    """SDPA for the F32 check. PyTorch's memory-efficient kernel takes no
+    grouped queries and flash takes no F32, so F32 with enable_gqa falls back
+    to the kernel that holds every score (34 GB for Llama at 17K tokens). With
+    the key / value heads repeated the memory-efficient one applies."""
+    if enable_gqa and q.dtype == torch.float32 and k.shape[-3] != q.shape[-3]:
+        n = q.shape[-3] // k.shape[-3]
+        k, v, enable_gqa = k.repeat_interleave(n, -3), v.repeat_interleave(n, -3), False
+    return _sdpa(q, k, v, *args, enable_gqa=enable_gqa, **kw)
+
+
+torch.nn.functional.scaled_dot_product_attention = sdpa_f32  # BF16 goes through unchanged
+
 
 def load(job, dtype):
     m = AutoModelForCausalLM.from_pretrained(job["dir"], dtype=dtype, attn_implementation="sdpa")
