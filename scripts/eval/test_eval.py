@@ -298,6 +298,29 @@ class Trust(unittest.TestCase):
         self.assertEqual(run.verdict([], False), "unverified")
 
 
+class Reference(unittest.TestCase):
+    def test_f32_grouped_attention(self):
+        # Heads are repeated before PyTorch sees them, and the result is the grouped attention's.
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("no torch")
+        import hf_ref
+        torch.manual_seed(0)
+        q, k, v = torch.randn(1, 4, 9, 8), torch.randn(1, 2, 9, 8), torch.randn(1, 2, 9, 8)
+        seen, real = [], hf_ref._sdpa
+        hf_ref._sdpa = lambda q, k, v, *a, **kw: (seen.append((k.shape[1], kw["enable_gqa"])), real(q, k, v, *a, **kw))[1]
+        try:
+            got = hf_ref.sdpa_f32(q, k, v, is_causal=True, enable_gqa=True)
+            hf_ref.sdpa_f32(q.bfloat16(), k.bfloat16(), v.bfloat16(), is_causal=True, enable_gqa=True)
+        finally:
+            hf_ref._sdpa = real
+        self.assertEqual(seen, [(4, False), (2, True)])  # BF16 keeps the grouped flash kernel
+        w = (q @ k.repeat_interleave(2, 1).transpose(-1, -2)) / 8 ** 0.5
+        w = w.masked_fill(torch.ones(9, 9, dtype=torch.bool).triu(1), float("-inf")).softmax(-1)
+        self.assertLess((got - w @ v.repeat_interleave(2, 1)).abs().max().item(), 1e-5)
+
+
 class FakeModel:
     name, trained, overhead, full_layers, cfg = "fake", 64 * 1024, 10, 2, {"num_attention_heads": 2}
 
