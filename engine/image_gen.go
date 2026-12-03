@@ -244,7 +244,16 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 	}
 	if o.OnDownload != nil {
-		if _, err := diffusion.SnapshotWithProgress(o.Repo, o.OnDownload); err != nil {
+		// Components that load from converted folders are not fetched: their
+		// original weights may have been removed from the cache to save disk.
+		var skip map[string]string
+		switch class {
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline":
+			skip = withFP8(nil, convert.Transformer, convert.TextEncoder)
+		case "FluxPipeline":
+			skip = withFP8(nil, convert.Transformer)
+		}
+		if _, err := diffusion.SnapshotExcept(o.Repo, o.OnDownload, skip); err != nil {
 			return nil, err
 		}
 	}
@@ -530,12 +539,18 @@ func pipelineClass(repo string) (string, error) {
 }
 
 // snapshotDir is the local folder of repo ("" when it is not available).
+// It downloads no weights: the pipeline is loaded by the time it is asked,
+// and components taken from converted folders may be absent on purpose.
 func snapshotDir(repo string) string {
-	dir, err := diffusion.Snapshot(repo)
-	if err != nil {
-		return ""
+	if st, err := os.Stat(repo); err == nil && st.IsDir() {
+		return repo
 	}
-	return dir
+	for _, name := range []string{"model_index.json", "modular_model_index.json"} {
+		if p, err := hub.Download(repo, "main", name); err == nil {
+			return filepath.Dir(p)
+		}
+	}
+	return ""
 }
 
 // dirBytes is the size on disk of dir's files matching glob (0 when none),
