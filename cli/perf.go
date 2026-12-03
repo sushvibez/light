@@ -289,7 +289,7 @@ func cmdBench(args []string) error {
 	if err != nil {
 		return err
 	}
-	e, err := resolve(entries, fs.Arg(0), chatKinds)
+	e, err := resolveChat(entries, fs.Arg(0))
 	if err != nil {
 		return err
 	}

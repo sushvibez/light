@@ -84,7 +84,8 @@ func (l Limits) withDefaults() Limits {
 }
 
 // OpenAIHandler serves the subset of the OpenAI REST API that chat clients
-// use: GET /v1/models and POST /v1/chat/completions (streaming and not).
+// use: GET /v1/models, POST /v1/chat/completions (streaming and not) and
+// POST /v1/completions (raw prompts as text or token ids, with timings).
 // "model" in a request may be a catalog id; if it differs from the loaded
 // model, the runtime loads it first. Requests are bounded by
 // DefaultLimits.
@@ -187,6 +188,7 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 			fl.Flush()
 		}
 	})
+	mux.HandleFunc("POST /v1/completions", func(w http.ResponseWriter, r *http.Request) { completions(w, r, rt, lim) })
 	// OpenAI audio API: multipart form with `file` (WAV), optional `model`
 	// (catalog id of a Whisper repo), `language`, `response_format`.
 	mux.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
@@ -406,6 +408,80 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 		writeJSON(w, rt.Status())
 	})
 	return cors(mux)
+}
+
+// completions is the OpenAI completions API without streaming: the prompt
+// is used as given, with no chat template. "prompt" is a string (tokenized,
+// with the model's BOS when it has one) or an array of token ids, the form
+// for a caller that renders the template itself or compares backends on the
+// same input. Beyond the OpenAI fields, "ignore_eos" generates max_tokens
+// whatever comes out, the choice carries the generated "token_ids", and
+// "timings" the prefill, the first token and the whole run in ms.
+func completions(w http.ResponseWriter, r *http.Request, rt *Runtime, lim Limits) {
+	var req struct {
+		chatRequest
+		Prompt    json.RawMessage `json:"prompt"`
+		IgnoreEOS bool            `json:"ignore_eos"`
+	}
+	if !decodeJSON(w, r, lim.JSONBytes, &req) {
+		return
+	}
+	var text string
+	var ids []int32
+	if json.Unmarshal(req.Prompt, &text) != nil && json.Unmarshal(req.Prompt, &ids) != nil {
+		httpErr(w, 400, "prompt must be a string or an array of token ids")
+		return
+	}
+	if text == "" && len(ids) == 0 {
+		httpErr(w, 400, "prompt required")
+		return
+	}
+	if req.Stream {
+		httpErr(w, 400, "stream is not supported here; use /v1/chat/completions")
+		return
+	}
+	if msg := validateGenOpts(req.chatRequest, lim); msg != "" {
+		httpErr(w, 400, msg)
+		return
+	}
+	opts := GenOpts{MaxTokens: req.MaxTokens, Temperature: 0.7, TopP: 0.9, IgnoreEOS: req.IgnoreEOS}
+	if req.Temperature != nil {
+		opts.Temperature = float32(*req.Temperature)
+	}
+	if req.TopP != nil {
+		opts.TopP = float32(*req.TopP)
+	}
+	if req.Seed != nil {
+		opts.Seed = uint64(*req.Seed)
+	}
+	lease, err := acquireModel(r.Context(), rt, lim, req.Model)
+	if err != nil {
+		loadErr(w, err)
+		return
+	}
+	defer lease.Release()
+	m := lease.Model()
+	if text != "" {
+		ids = m.Tok.Encode(text)
+		if m.hasBOS && (len(ids) == 0 || int64(ids[0]) != m.bos) {
+			ids = append([]int32{int32(m.bos)}, ids...)
+		}
+	}
+	out, st, err := lease.GenerateTokens(r.Context(), ids, opts, nil)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	tokenIDs := st.IDs
+	if tokenIDs == nil {
+		tokenIDs = []int32{}
+	}
+	writeJSON(w, map[string]any{
+		"id": fmt.Sprintf("cmpl-%d", time.Now().UnixNano()), "object": "text_completion", "created": time.Now().Unix(), "model": m.Spec.ID,
+		"choices": []any{map[string]any{"index": 0, "text": out, "token_ids": tokenIDs, "finish_reason": finish(st)}},
+		"usage":   map[string]int{"prompt_tokens": st.PromptTokens, "completion_tokens": st.Tokens, "total_tokens": st.PromptTokens + st.Tokens},
+		"timings": map[string]float64{"prefill_ms": st.PrefillMS, "first_token_ms": st.FirstTokenMS, "total_ms": st.TotalMS},
+	})
 }
 
 // tooLarge reports whether err comes from an http.MaxBytesReader limit

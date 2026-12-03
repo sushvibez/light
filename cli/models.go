@@ -68,6 +68,20 @@ func resolve(entries []engine.Entry, q string, kinds map[string]bool) (engine.En
 	return engine.Entry{}, fmt.Errorf("no model matches %q (see `light list`; `light pull <org/repo>` downloads one)", q)
 }
 
+// resolveChat is resolve over chatKinds for the commands that load a model
+// (run, bench, serve), which also take a folder holding a checkpoint
+// (config.json, tokenizer.json and safetensors).
+func resolveChat(entries []engine.Entry, q string) (engine.Entry, error) {
+	if _, err := os.Stat(filepath.Join(q, "config.json")); err == nil && q != "" {
+		dir, err := filepath.Abs(q)
+		if err != nil {
+			return engine.Entry{}, err
+		}
+		return engine.Entry{Spec: engine.Spec{ID: dir, Repo: dir, DType: "bf16", Device: "gpu"}, Kind: "safetensors"}, nil
+	}
+	return resolve(entries, q, chatKinds)
+}
+
 func catalog() ([]engine.Entry, error) {
 	entries, err := engine.Catalog()
 	if err != nil {
