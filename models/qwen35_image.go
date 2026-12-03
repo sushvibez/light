@@ -241,3 +241,11 @@ func ResizeRGBLanczos(src []uint8, w, h, ow, oh int) []uint8 {
 		return pilCoeffsWith(in, out, pilLanczos, 3)
 	})
 }
+
+// Qwen35ImageTokens is how many image tokens a w x h image becomes with
+// Qwen35ImagePatches.
+func Qwen35ImageTokens(w, h int, c Qwen35ImageConfig) (int, error) {
+	f := c.PatchSize * c.MergeSize
+	rh, rw, err := qwenSmartResize(h, w, f, c.MinPixels, c.MaxPixels)
+	return rh / f * (rw / f), err
+}

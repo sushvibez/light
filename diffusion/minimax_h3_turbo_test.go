@@ -191,3 +191,30 @@ func TestMiniMaxH3LoRALoadRefusals(t *testing.T) {
 		}
 	}
 }
+
+// MiniMaxH3RefRows / MiniMaxH3ClipRows against a packed layout: an image
+// reference's rows are its latent patches plus its vision block.
+func TestMiniMaxH3RowCounts(t *testing.T) {
+	for _, c := range []struct{ w, h, short, tw, th int }{{1920, 1080, 0, 3648, 2048}, {1000, 2000, 1024, 1024, 2048}, {640, 480, 768, 1024, 768}} {
+		tw, th, rows, err := MiniMaxH3RefRows(c.w, c.h, c.short)
+		if err != nil || tw != c.tw || th != c.th {
+			t.Fatalf("%+v: %dx%d, %v", c, tw, th, err)
+		}
+		clip, err := MiniMaxH3ClipRows(1344, 768, 124)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vision := tw * th / 1024 // in the text part, between its two markers
+		l, _, _, err := MiniMaxH3PackRef2VA(make([]int, vision+2), []h3RefBlock{{Kind: "image", F: 1, H: th / 16, W: tw / 16}},
+			37, 48, 84, 207, 2, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.S() != clip+rows {
+			t.Errorf("%+v: %d + %d rows, the layout has %d", c, clip, rows, l.S())
+		}
+	}
+	if _, _, _, err := MiniMaxH3RefRows(100, 500, 768); err == nil {
+		t.Error("a 1:5 reference was accepted")
+	}
+}

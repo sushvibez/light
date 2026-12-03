@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,5 +83,32 @@ func TestVideoCommandMiniMaxH3LoRA(t *testing.T) {
 	c, _ := run("base", "-steps", "3", "-schedule", "simple", "-video-shift", "6")
 	if !bytes.Equal(b, c) {
 		t.Error("-lora at strength 0 differs from the base model on the same schedule")
+	}
+}
+
+// -ref-size: the cost shown before anything loads.
+func TestMiniMaxH3RefCost(t *testing.T) {
+	refs := []diffusion.MiniMaxH3Reference{{Image: image.NewRGBA(image.Rect(0, 0, 1920, 1080))}, {Audio: [][]float32{{0}}}}
+	for _, c := range []struct {
+		short int
+		want  []string
+	}{
+		// 3648x2048: 114 x 64 latent patches, as many vision tokens, 2 markers.
+		{2048, []string{"1920x1080 -> 3648x2048, 14594 rows", "37710 rows for the clip + 14594", "(attention work x1.9)", "-ref-size 1024: + 3650 (x1.2)"}},
+		{768, []string{"-> 1376x768, 2066 rows", "-ref-size 384"}},
+	} {
+		out, err := captureStderr(t, func() error { return printMiniMaxH3RefCost(refs, c.short, 0, 0, 124) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s", out)
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("-ref-size %d: %q lacks %q", c.short, out, w)
+			}
+		}
+	}
+	if err := printMiniMaxH3RefCost(refs, 16, 0, 0, 124); err == nil {
+		t.Error("-ref-size 16 was accepted")
 	}
 }
