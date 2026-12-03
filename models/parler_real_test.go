@@ -21,7 +21,7 @@ import (
 // prompt / description ids, the description states, teacher-forced logits
 // over the reference's greedy sequence, Light's own greedy sequence (steps
 // equal before the first difference) and the DAC audio of the reference's
-// codes. LIGHT_PARLER_DEVICE=webgpu runs on WebGPU.
+// codes. LIGHT_PARLER_DEVICE=webgpu / cuda runs on that device.
 func TestParlerRealMatchesReference(t *testing.T) {
 	dir := os.Getenv("LIGHT_PARLER_REF")
 	if dir == "" {
@@ -32,8 +32,15 @@ func TestParlerRealMatchesReference(t *testing.T) {
 		repo = ParlerRepo
 	}
 	dev := device.CPU()
-	if os.Getenv("LIGHT_PARLER_DEVICE") == "webgpu" {
+	switch os.Getenv("LIGHT_PARLER_DEVICE") {
+	case "webgpu":
 		g, err := device.WebGPU(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev = g
+	case "cuda":
+		g, err := device.CUDA(0)
 		if err != nil {
 			t.Fatal(err)
 		}

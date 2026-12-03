@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
+	"slices"
 	"testing"
 
 	"light/device"
@@ -66,8 +68,8 @@ func TestParlerTinyMatchesReference(t *testing.T) {
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		t.Fatal(err)
 	}
-	devs := []device.Device{device.CPU()}
-	if g, err := device.WebGPU(0); err == nil {
+	devs := testDevices()
+	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)
 	}
 	for _, dev := range devs {
@@ -173,5 +175,40 @@ func TestParlerTinyMatchesReference(t *testing.T) {
 				t.Errorf("seeds 1 and 2 gave the same codes")
 			}
 		})
+	}
+}
+
+// sampleTopK's threshold is the k-th largest scaled logit: the draws equal
+// those of a full sort, ties and -Inf entries included.
+func TestSampleTopKMatchesSort(t *testing.T) {
+	ref := func(logits []float32, temp float64, k int, rng *rand.Rand) int {
+		s := make([]float64, len(logits))
+		for i, v := range logits {
+			s[i] = float64(float32(float64(v) / temp))
+		}
+		slices.Sort(s)
+		cut := slices.Clone(logits)
+		for i, v := range logits {
+			if float64(v)/temp < s[len(s)-k] {
+				cut[i] = float32(math.Inf(-1))
+			}
+		}
+		return sampleTopK(cut, temp, 0, rng)
+	}
+	rng := rand.New(rand.NewPCG(3, 4))
+	for c := range 400 {
+		v := make([]float32, 64)
+		for i := range v {
+			v[i] = float32(math.Round(rng.NormFloat64()*8) / 4) // many ties
+			if rng.IntN(10) == 0 {
+				v[i] = float32(math.Inf(-1))
+			}
+		}
+		k := 1 + rng.IntN(63)
+		temp := []float64{1, 0.5}[c%2] // exact, so the F32 rounding of the threshold is no matter
+		a := sampleTopK(v, temp, k, rand.New(rand.NewPCG(uint64(c), 1)))
+		if b := ref(v, temp, k, rand.New(rand.NewPCG(uint64(c), 1))); a != b {
+			t.Fatalf("case %d, k %d: %d, want %d", c, k, a, b)
+		}
 	}
 }

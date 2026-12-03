@@ -75,6 +75,20 @@ func KVAppend(kBuf, vBuf, k, v, pos *tensor.Tensor) error {
 // cached. Scores and the softmax are F32 on CUDA; the composed fallback
 // runs the batched matmul, scale and softmax at the tensor dtype.
 func DecodeAttention(q, kBuf, vBuf, pos *tensor.Tensor, scale float64, window int) (*tensor.Tensor, error) {
+	return DecodeAttentionInto(nil, nil, q, kBuf, vBuf, pos, scale, window)
+}
+
+// DecodeAttentionScratch is the number of F32 values DecodeAttentionInto's
+// part buffer holds for q and buffers of capacity positions.
+func DecodeAttentionScratch(q *tensor.Tensor, capacity int) int {
+	return q.Dim(0) * q.Dim(1) * ((capacity + 31) / 32) * (q.Dim(3) + 2)
+}
+
+// DecodeAttentionInto is DecodeAttention with the CUDA kernel's result and
+// partial sums in the caller's buffers (nil: new tensors): out contiguous of
+// q's shape and dtype, part at least DecodeAttentionScratch F32 values. Use
+// the returned tensor: the composed path makes its own.
+func DecodeAttentionInto(outBuf, part, q, kBuf, vBuf, pos *tensor.Tensor, scale float64, window int) (*tensor.Tensor, error) {
 	if q.Rank() != 4 || q.Dim(2) != 1 || kBuf.Rank() != 4 || !kBuf.Shape().Equal(vBuf.Shape()) {
 		return nil, fmt.Errorf("DecodeAttention: want q (B, NH, 1, HD) and buffers (B, KH, cap, HD), got %v / %v", q.Shape(), kBuf.Shape())
 	}
@@ -98,11 +112,18 @@ func DecodeAttention(q, kBuf, vBuf, pos *tensor.Tensor, scale float64, window in
 	}
 	g := NH / KH
 	if kern, lerr := registry.Lookup(registry.Key{Op: "decode_attn", Dev: q.Device().Kind(), DType: q.DType()}); lerr == nil && decodeAttnKernelOK(HD, g) {
-		out, err := tensor.Empty(q.DType(), []int{B, NH, 1, HD}, q.Device())
-		if err != nil {
-			return nil, err
+		out := outBuf
+		if out == nil {
+			if out, err = tensor.Empty(q.DType(), []int{B, NH, 1, HD}, q.Device()); err != nil {
+				return nil, err
+			}
+		} else if out.DType() != q.DType() || !out.IsContiguous() || !out.Shape().Equal(q.Shape()) || out.Storage() == q.Storage() {
+			return nil, fmt.Errorf("DecodeAttentionInto: out %v %v for q %v %v", out.DType(), out.Shape(), q.DType(), q.Shape())
 		}
-		if err := kern(&registry.Context{Inputs: []*tensor.Tensor{q, kBuf, vBuf, pos}, Output: out, Attrs: map[string]any{"scale": scale, "window": window}}); err != nil {
+		if part != nil && (part.DType() != dtype.F32 || !part.IsContiguous() || part.NumElements() < DecodeAttentionScratch(q, capacity)) {
+			return nil, fmt.Errorf("DecodeAttentionInto: part %v %v, want %d F32 values", part.DType(), part.Shape(), DecodeAttentionScratch(q, capacity))
+		}
+		if err := kern(&registry.Context{Inputs: []*tensor.Tensor{q, kBuf, vBuf, pos}, Output: out, Attrs: map[string]any{"scale": scale, "window": window, "part": part}}); err != nil {
 			return nil, err
 		}
 		return out, nil
