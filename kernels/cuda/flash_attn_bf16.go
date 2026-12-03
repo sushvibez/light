@@ -3,7 +3,10 @@
 package cuda
 
 import (
+	_ "embed"
 	"fmt"
+	"os"
+	"sync"
 	"unsafe"
 
 	"light/device"
@@ -12,7 +15,11 @@ import (
 	"light/internal/registry"
 )
 
+//go:embed ptx/flash_attn_hopper.ptx
+var flashHopperPTX []byte
+
 func init() {
+	modules = append(modules, &lazyModule{name: "flash_attn_hopper", data: flashHopperPTX})
 	registry.Register(registry.Key{Op: "flash_attention_bf16", Dev: device.KindCUDA, DType: dtype.BF16}, flashAttnBF16CUDA)
 	registry.Register(registry.Key{Op: "flash_attention_bf16", Dev: device.KindCUDA, DType: dtype.F16}, flashAttnBF16CUDA)
 }
@@ -66,6 +73,10 @@ func flashAttnBF16CUDA(ctx *registry.Context) error {
 	if q.DType() == dtype.F16 || D == 128 {
 		threads = flashMT2Threads // 4 warps x 32 rows
 	}
+	hopper := D == 128 && q.DType() == dtype.BF16 && useFlashHopper(out.Device().Ordinal())
+	if hopper {
+		name = "flash_attn_hopper_d128" // the same 128 rows and threads a block
+	}
 	fn, err := GetKernel(name)
 	if err != nil {
 		return err
@@ -79,5 +90,42 @@ func flashAttnBF16CUDA(ctx *registry.Context) error {
 	if gridX == 0 {
 		return nil
 	}
-	return cudart.LaunchKernel(fn, gridX, uint32(BH), 1, threads, 1, 1, 0, 0, args)
+	smem := uint32(0)
+	if hopper {
+		var aerr error
+		flashHopperAttr.Do(func() { aerr = fn.SetMaxDynamicSharedMemory(flashHopperSmem) })
+		if aerr != nil {
+			return aerr
+		}
+		smem = flashHopperSmem
+	}
+	return cudart.LaunchKernel(fn, gridX, uint32(BH), 1, threads, 1, 1, smem, 0, args)
+}
+
+// flashHopperSmem is flash_attn_hopper_d128's dynamic shared memory: 128
+// query rows and two buffers of 64 key and 64 value rows, (128 + 8) BF16 each.
+const flashHopperSmem = (128 + 2*2*64) * (128 + 8) * 2
+
+var (
+	flashHopperAttr sync.Once
+	flashHopperGPU  sync.Map // device ordinal -> bool
+)
+
+// useFlashHopper reports whether GPU ord runs the head-dim-128 kernel of
+// flash_attn_hopper.cu: compute capability 9.0 (H100 / H200), the only one it
+// was measured on. LIGHT_FLASH_HOPPER=0 / 1 overrides it (to compare).
+func useFlashHopper(ord int) bool {
+	if v, ok := flashHopperGPU.Load(ord); ok {
+		return v.(bool)
+	}
+	p, err := cudart.GetDeviceProperties(ord)
+	on := err == nil && p.ComputeMajor == 9
+	switch os.Getenv("LIGHT_FLASH_HOPPER") {
+	case "0":
+		on = false
+	case "1":
+		on = true
+	}
+	flashHopperGPU.Store(ord, on)
+	return on
 }
