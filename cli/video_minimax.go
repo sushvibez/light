@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,12 +33,15 @@ type minimaxH3Flags struct {
 	resident, slots             *int
 	hostAdaLN                   *bool
 	ffRows                      *int
+	loras                       *stringList
+	sched                       *string
+	vshift, ashift              *float64
 	refs                        *stringList
 }
 
 func newMiniMaxH3Flags() *minimaxH3Flags {
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
-	f := &minimaxH3Flags{fs: fs, refs: &stringList{},
+	f := &minimaxH3Flags{fs: fs, refs: &stringList{}, loras: &stringList{},
 		dev:       fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)"),
 		encDev:    fs.String("encoder-device", "", "Qwen3-VL-32B conditioner device (default: -device)"),
 		out:       fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov with the stereo soundtrack (ffmpeg on PATH); .avi or .gif get a .wav beside them"),
@@ -47,7 +51,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		width:     fs.Int("width", 0, "width in pixels, a multiple of 32 (default: 768 short edge, at most 768x1344 pixels, the keyframe's aspect or 16:9)"),
 		height:    fs.Int("height", 0, "height in pixels, a multiple of 32"),
 		frames:    fs.Int("frames", 124, "frames at 24 fps, rounded up to 17n + 5; MiniMax-H3 makes 5 to 15 s (120 .. 360)"),
-		steps:     fs.Int("steps", 50, "sigma grid points, the terminal 0 included (steps - 1 transformer forwards)"),
+		steps:     fs.Int("steps", 50, "sigma grid points, the terminal 0 included (steps - 1 transformer forwards); a few-step -lora sets its own count unless this is given"),
 		seed:      fs.Uint64("seed", 0, "noise seed"),
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
 		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time)"),
@@ -57,6 +61,10 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
 		ffRows:    fs.Int("ff-rows", 0, "rows of the sequence the DiT's feed-forward runs at a time, with the same result in less working memory (0: sliced when the buffers would take over 1/8 of the GPU's memory; -1: never)"),
 	}
+	f.sched = fs.String("schedule", "", "sigma schedule: uniform (the model's), simple (ComfyUI's) or pi (pi-H3's) (default: the few-step -lora's, else uniform)")
+	f.vshift = fs.Float64("video-shift", 0, "video sigma shift (0: the few-step -lora's, else 12)")
+	f.ashift = fs.Float64("audio-shift", 0, "audio sigma shift (0: the few-step -lora's, else 3)")
+	fs.Var(f.loras, "lora", "LoRA adapter for the DiT, <file.safetensors or Hub org/repo/file>[:strength] (default strength 1; repeatable); applied as a side path, whatever the weight format. A few-step adapter sets steps, schedule and shifts: larryvrh/MiniMax-H3-Turbo-Lora (4 or 6 steps), Pika-Labs/Pika-H3-Flex-Turbo-LoRA (2, 4, 8), Lakonik/pi-H3/pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors (2, 4; not the dwd ones). The last two are under the MiniMax H3 Community License")
 	fs.Var(f.refs, "ref", "ref2va reference, in the order the model reads them (repeatable): an image (subject / style / scene; up to 9) or a .wav (voice / music; up to 3, with at least one image); runs transformer_ref")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
@@ -165,19 +173,38 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if len(refs) > 0 && (first != nil || last != nil) {
 		return errors.New("-ref (ref2va) does not mix with -image / -last-image (fl2va)")
 	}
+	if *f.sched != "" && !slices.Contains(diffusion.MiniMaxH3Schedules, *f.sched) {
+		return fmt.Errorf("-schedule %q: one of %s", *f.sched, strings.Join(diffusion.MiniMaxH3Schedules, ", "))
+	}
+	if *f.vshift < 0 || *f.ashift < 0 {
+		return errors.New("-video-shift / -audio-shift: want a positive shift")
+	}
+	stepsSet := false
+	f.fs.Visit(func(g *flag.Flag) { stepsSet = stepsSet || g.Name == "steps" })
+	if stepsSet && *f.steps < 2 {
+		return fmt.Errorf("-steps %d: at least 2 (one transformer forward)", *f.steps)
+	}
 	fmt.Fprintln(os.Stderr, "MiniMax H3 Community License: not licensed for use in the EU, UK, South Korea or the US.")
+	loras, err := parseLoRAs(*f.loras)
+	if err != nil {
+		return err
+	}
 	t0 := time.Now()
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, KeepFP8: true,
 		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
-		FFRows: *f.ffRows, Ref: len(refs) > 0})
+		FFRows: *f.ffRows, Loras: loras, Ref: len(refs) > 0})
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "loaded in %s\n", time.Since(t0).Round(time.Millisecond))
+	smp, err := f.sampling(p, stepsSet)
+	if err != nil {
+		return err
+	}
 	t1 := time.Now()
 	r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: prompt, Image: first, LastImage: last, Width: *f.width,
-		Height: *f.height, Frames: frames, Steps: *f.steps, Seed: *f.seed, References: refs,
+		Height: *f.height, Frames: frames, Sampling: smp, Seed: *f.seed, References: refs,
 		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
 	if err != nil {
 		return err
@@ -185,6 +212,55 @@ func cmdVideoMiniMaxH3(args []string) error {
 	fmt.Fprintf(os.Stderr, "\ngenerated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
 		float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
 	return writeMiniMaxH3(*f.out, r)
+}
+
+// sampling is the schedule of the run, p's few-step adapter's or the base
+// model's with the flags given on top, printed with its sigmas when an
+// adapter or a flag is involved.
+func (f *minimaxH3Flags) sampling(p *diffusion.MiniMaxH3, stepsSet bool) (*diffusion.MiniMaxH3Sampling, error) {
+	s := diffusion.MiniMaxH3Sampling{Schedule: "uniform", Forwards: *f.steps - 1, VideoShift: p.VideoShift, AudioShift: p.AudioShift}
+	from := "the base model's"
+	if p.Sampling != nil {
+		s = *p.Sampling
+		from = s.Name
+	} else if len(*f.loras) > 0 && !stepsSet {
+		fmt.Fprintln(os.Stderr, "-lora: no sampling preset is known for it; -steps, -schedule and -video-shift set one")
+	}
+	preset := s
+	if stepsSet {
+		s.Forwards = *f.steps - 1
+	}
+	if *f.sched != "" && *f.sched != s.Schedule {
+		if *f.sched == "pi" {
+			s.MaxT, s.FinalStep = 1, 0.5 // pi-H3 1.5's
+		}
+		s.Schedule = *f.sched
+	}
+	if *f.vshift > 0 {
+		s.VideoShift = *f.vshift
+	}
+	if *f.ashift > 0 {
+		s.AudioShift = *f.ashift
+	}
+	if s != preset {
+		from += ", changed by flags"
+	}
+	v, err := s.Sigmas(s.VideoShift)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.Sigmas(s.AudioShift); err != nil {
+		return nil, err
+	}
+	if p.Sampling != nil || s != preset {
+		fmt.Fprintf(os.Stderr, "sampling (%s): %d transformer forwards (-steps %d), %s schedule, video shift %g, audio shift %g", from,
+			s.Forwards, s.Forwards+1, s.Schedule, s.VideoShift, s.AudioShift)
+		if len(v) <= 10 {
+			fmt.Fprintf(os.Stderr, ", video sigmas %.4f", v)
+		}
+		fmt.Fprintln(os.Stderr)
+	}
+	return &s, nil
 }
 
 // writeMiniMaxH3 writes the clip; .mp4 / .mkv / .mov carry the soundtrack

@@ -95,6 +95,8 @@ type MiniMaxH3Transformer struct {
 	ropeCos, ropeSin *tensor.Tensor
 	stream           *h3Stream    // nil: every block is in Blocks
 	hostAda          *h3HostAdaLN // nil: each block has its AdaLN linear
+	loras            []h3LoRAUse  // applied adapters (minimax_h3_lora.go)
+	pi               *h3Pi        // an applied pi-H3 adapter
 }
 
 // MiniMaxH3Layout describes one packed sequence of S rows (diffusers'
@@ -630,7 +632,12 @@ func (m *MiniMaxH3Transformer) Forward(video, audio, text *tensor.Tensor, l *Min
 			return nil, nil, err
 		}
 	}
-	proj, err := m.NormOutLin.Forward(stemb)
+	var proj *tensor.Tensor
+	if m.pi != nil {
+		proj, err = m.pi.normOut(l.Timesteps)
+	} else {
+		proj, err = m.NormOutLin.Forward(stemb)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
