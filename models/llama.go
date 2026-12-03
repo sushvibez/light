@@ -1289,7 +1289,8 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 			}
 		}
 	}
-	if ctx == nil && fixedCache && kvPrior == 0 && m.wholePrefill(T, dev) {
+	flash := ctx == nil && fixedCache && kvPrior == 0 && q.DType() == dtype.BF16 && m.wholePrefill(T, dev)
+	if flash {
 		if ctx, err = m.flashAttend(q, k, v, B, T); err != nil {
 			return nil, err
 		}
@@ -1357,6 +1358,22 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 	if err != nil {
 		return nil, err
 	}
+	var mlpOut *tensor.Tensor
+	if flash {
+		// No scores bound the prompt's length here, so bound the projections.
+		mlpOut, err = m.feedForwardRows(blk, h, flashFFRows)
+	} else {
+		mlpOut, err = m.feedForward(blk, h)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m.residual(x, mlpOut)
+}
+
+// feedForward is blk's MLP (or routed-expert FFN) with its post-norm, on the
+// normed hidden states h (B, T, D).
+func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, error) {
 	if blk.MoE != nil {
 		mlpOut, err := blk.MoE.Forward(h)
 		if err != nil {
@@ -1367,7 +1384,7 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 				return nil, err
 			}
 		}
-		return m.residual(x, mlpOut)
+		return mlpOut, nil
 	}
 	if blk.GateProj == nil { // Nemotron: down(relu(up(h))²)
 		up, err := blk.UpProj.Forward(h)
@@ -1384,9 +1401,10 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 		if err != nil {
 			return nil, err
 		}
-		return m.residual(x, mlpOut)
+		return mlpOut, nil
 	}
 	var mlpIn *tensor.Tensor
+	var err error
 	if fusedRow(h, blk.GateProj, blk.UpProj) {
 		// Decode: gate and up projections, the activation and the
 		// product in one launch.
@@ -1423,7 +1441,7 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 			return nil, err
 		}
 	}
-	return m.residual(x, mlpOut)
+	return mlpOut, nil
 }
 
 // llama4QScale applies the Llama 4 query scaling to q (B, NH, T, HD) at
