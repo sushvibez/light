@@ -206,3 +206,84 @@ func TestQwenImage21Img2ImgTinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// True classifier-free guidance and a transformer folder, on the tiny
+// pipeline (CPU): the guided first-step velocity is neg + s * (cond - neg)
+// of the two unguided ones (diffusers' QwenImage21Pipeline combines them
+// so, without a norm rescale); TrueCFG 1 changes nothing; the transformer
+// loaded from Components gives the repo's image.
+func TestQwenImage21TrueCFGAndTransformerFolder(t *testing.T) {
+	tj, err := hub.Download("Qwen/Qwen-Image-2.1", "main", "processor/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	const repo = "testdata/qwenimage21-tiny-pipe"
+	dev := device.CPU()
+	const C, H, W = 8, 64, 96
+	noise := make([]float32, C*(H/16)*(W/16))
+	for i := range noise {
+		noise[i] = float32(math.Sin(float64(i)*0.37)) * 1.3
+	}
+	type out struct{ vel, img []float32 }
+	run := func(p *QwenImage21, prompt, neg string, cfg float32) out {
+		t.Helper()
+		lat, err := tensor.New(slices.Clone(noise), []int{1, C, H / 16, W / 16}, dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o out
+		res, err := p.Generate(QwenImage21Options{Prompt: prompt, Negative: neg, TrueCFG: cfg, Width: W, Height: H, Steps: 2, Latents: lat,
+			OnStep: func(step int, _, v *tensor.Tensor) {
+				if step == 0 {
+					o.vel = slices.Clone(tensor.MustSlice[float32](v))
+				}
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.img = tensor.MustSlice[float32](res.Image)
+		return o
+	}
+	maxDiff := func(a, b []float32) float64 {
+		md := 0.0
+		for i := range a {
+			md = math.Max(md, math.Abs(float64(a[i]-b[i])))
+		}
+		return md
+	}
+	p, err := LoadQwenImage21(repo, dev, QwenImage21LoadOptions{TokenizerJSON: tj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prompt, neg, s = "a red cube on a blue table", "blurry, low quality", 3.5
+	cond, uncond, guided := run(p, prompt, "", 0), run(p, neg, "", 0), run(p, prompt, neg, s)
+	want := make([]float32, len(cond.vel))
+	for i := range want {
+		want[i] = uncond.vel[i] + s*(cond.vel[i]-uncond.vel[i])
+	}
+	if d := maxDiff(guided.vel, want); d > 1e-5 {
+		t.Errorf("guided velocity differs from neg + s (cond - neg) by %.3g", d)
+	}
+	if d := maxDiff(guided.vel, cond.vel); d < 1e-4 {
+		t.Errorf("guidance %g changed the velocity by only %.3g", s, d)
+	}
+	if d := maxDiff(run(p, prompt, neg, 1).img, cond.img); d != 0 {
+		t.Errorf("TrueCFG 1 changed the image by %.3g", d)
+	}
+	// an empty negative prompt reads as " ", as diffusers
+	if d := maxDiff(run(p, prompt, "", s).img, run(p, prompt, " ", s).img); d != 0 {
+		t.Errorf("empty and blank negative prompts differ by %.3g", d)
+	}
+	q, err := LoadQwenImage21(repo, dev, QwenImage21LoadOptions{TokenizerJSON: tj, Sequential: true,
+		Components: map[string]string{"transformer": repo + "/transformer"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := maxDiff(run(q, prompt, "", 0).img, cond.img); d != 0 {
+		t.Errorf("the transformer from a folder changed the image by %.3g", d)
+	}
+	if _, err := LoadQwenImage21(repo, dev, QwenImage21LoadOptions{TokenizerJSON: tj,
+		Components: map[string]string{"transformer": repo + "/missing"}}); err == nil {
+		t.Error("a missing transformer folder loaded")
+	}
+}
