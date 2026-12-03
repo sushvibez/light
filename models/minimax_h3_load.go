@@ -2,7 +2,6 @@ package models
 
 import (
 	"fmt"
-	"strings"
 
 	"light/device"
 	"light/dtype"
@@ -84,50 +83,53 @@ func (b h3Builders) rms(name string, n int, eps float64) *nn.RMSNorm {
 	return r
 }
 
-// splitFF splits ff.net.0.proj (2·ffn, D) into its hidden and gate halves
-// (once: a streamed block finds the halves already there), each with the
-// fused weight's FP8 scale when it has one.
-func (b h3Builders) splitFF(p string) {
+// splitFF is b over the hidden and gate halves of ff.net.0.proj (2·ffn, D),
+// as p.up and p.gate, each with the fused weight's FP8 scale when it has
+// one. hf itself is only read: the streamed blocks' background loads and
+// PrecomputeAdaLN share it, and the copied halves go with the block.
+func (b h3Builders) splitFF(p string) h3Builders {
 	if *b.err != nil {
-		return
-	}
-	if _, ok := b.hf[p+".up.weight"]; ok {
-		return
+		return b
 	}
 	w, ok := b.hf[p+".net.0.proj.weight"]
 	if !ok {
 		*b.err = fmt.Errorf("minimax-h3: missing %s.net.0.proj.weight", p)
-		return
+		return b
 	}
+	halves := map[string]*tensor.Tensor{}
 	F := w.Dim(0) / 2
-	for i, n := range []string{".up.weight", ".gate.weight"} {
+	for i, n := range []string{".up", ".gate"} {
 		h, err := w.Narrow(0, i*F, F)
 		if err == nil {
 			h, err = h.Contiguous()
 		}
 		if err != nil {
 			*b.err = err
-			return
+			return b
 		}
-		b.hf[p+n] = h
+		halves[p+n+".weight"] = h
 		// A weight-only FP8 checkpoint's per-tensor scale holds for both
 		// halves.
 		for _, sk := range []string{".weight_scale", ".scale_weight"} {
 			if sc, ok := b.hf[p+".net.0.proj"+sk]; ok {
-				b.hf[p+strings.TrimSuffix(n, ".weight")+sk] = sc
+				halves[p+n+sk] = sc
 			}
 		}
 	}
-	delete(b.hf, p+".net.0.proj.weight")
-	delete(b.hf, p+".net.0.proj.weight_scale")
-	delete(b.hf, p+".net.0.proj.scale_weight")
+	if b.drop {
+		for _, sk := range []string{".weight", ".weight_scale", ".scale_weight"} {
+			delete(b.hf, p+".net.0.proj"+sk)
+		}
+	}
+	b.hf = halves
+	return b
 }
 
 // block builds block p, with its AdaLN projection when adaln.
 func (b h3Builders) block(p string, adaln bool) *h3Block {
 	cfg := b.cfg
 	D, inner := cfg.Hidden, cfg.NumHeads*cfg.HeadDim
-	b.splitFF(p + ".ff")
+	ff := b.splitFF(p + ".ff")
 	blk := &h3Block{
 		Norm1: b.rms(p+".norm1.weight", D, cfg.NormEps),
 		Norm2: b.rms(p+".norm2.weight", D, cfg.NormEps),
@@ -137,7 +139,7 @@ func (b h3Builders) block(p string, adaln bool) *h3Block {
 			NormQ: b.rms(p+".attn.norm_q.weight", cfg.HeadDim, cfg.QKNormEps),
 			NormK: b.rms(p+".attn.norm_k.weight", cfg.HeadDim, cfg.QKNormEps),
 		},
-		FF: h3FF{Up: b.lin(p+".ff.up", D, cfg.FFNDim, false, false), Gate: b.lin(p+".ff.gate", D, cfg.FFNDim, false, false),
+		FF: h3FF{Up: ff.lin(p+".ff.up", D, cfg.FFNDim, false, false), Gate: ff.lin(p+".ff.gate", D, cfg.FFNDim, false, false),
 			Down: b.lin(p+".ff.net.2", cfg.FFNDim, D, false, false)},
 	}
 	if adaln {
