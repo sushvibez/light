@@ -252,6 +252,17 @@ Light already has. Sizes are BF16 safetensors.
        on Colab CPU, greedy 400 / 400 steps equal; RTF 6.1 on 8 vCPU). Left:
        speed (BF16 / CUDA, batched sentences), a real `light voice` run with
        Whisper large-v3 + a chat model, streaming within a sentence.
+    9. **MotionBricks** (NVlabs/motionbricks, SIGGRAPH 2026): real-time motion
+       in-betweening from 4 context to 1-4 target poses at 30 Hz, for the SOMA
+       human (30 joints) or the Unitree G1 robot. ~200M parameters, 0.8 GB a
+       skeleton (`nvidia/MotionBricks`, safetensors, ungated): a root module, a
+       masked token transformer (16 layers, width 1024) and a VQ-VAE (5 heads x
+       16 codes). Code Apache-2.0, weights NVIDIA Open Model Agreement
+       (commercial use allowed; the sample clips are evaluation-only). Port the
+       three networks from tools/onnx/models, then `light motion` with BVH /
+       animated GLB out; small enough for the CPU. The editors and the
+       TensorRT / Warp runtime are out of scope. Driving AniGen rigs needs
+       retargeting, a follow-up.
 
 ## 4. Backends
 
