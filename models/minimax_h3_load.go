@@ -211,6 +211,9 @@ func LoadMiniMaxH3TransformerOpts(dir string, dev device.Device, o MiniMaxH3Tran
 			if berr != nil {
 				return nil, fmt.Errorf("minimax-h3 block %d: %w", i, berr)
 			}
+			if err := applyH3LoRAs(m.loras, blockLoRALinears(i, blk)); err != nil {
+				return nil, fmt.Errorf("minimax-h3 block %d: %w", i, err)
+			}
 			return blk, nil
 		}); err != nil {
 			return nil, err
@@ -260,6 +263,9 @@ func (m *MiniMaxH3Transformer) PrecomputeAdaLN(sets [][]float32) error {
 	if h == nil {
 		return fmt.Errorf("minimax-h3: PrecomputeAdaLN needs a transformer loaded with HostAdaLN")
 	}
+	if m.pi != nil {
+		return nil // pi-H3's projections are small: adaProj computes the rows
+	}
 	var todo [][]float32
 	seen := map[string]bool{}
 	for _, s := range sets {
@@ -304,6 +310,9 @@ func (m *MiniMaxH3Transformer) PrecomputeAdaLN(sets [][]float32) error {
 		if lerr != nil {
 			return lerr
 		}
+		if err := applyH3LoRAs(m.loras, map[string]*nn.Linear{h3BlockPrefix(i) + h3AdaSuffix: l}); err != nil {
+			return err
+		}
 		proj, err := l.Forward(stemb) // (sum of the set sizes, 18·D)
 		if err != nil {
 			return err
@@ -340,6 +349,13 @@ func (m *MiniMaxH3Transformer) ClearAdaLN() {
 // adaProj is block i's AdaLN projection (T, 18·D) for the layout's
 // timesteps: its linear on stemb, or the precomputed host rows uploaded.
 func (m *MiniMaxH3Transformer) adaProj(i int, b *h3Block, stemb *tensor.Tensor, l *MiniMaxH3Layout) (*tensor.Tensor, error) {
+	if m.pi != nil {
+		t, err := m.pi.adaRows(i, l.Timesteps)
+		if err != nil {
+			return nil, err
+		}
+		return t.To(stemb.Device())
+	}
 	if m.hostAda == nil {
 		return b.AdaLN.Forward(stemb)
 	}

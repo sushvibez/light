@@ -46,6 +46,9 @@ func resolveLoRA(src string) (string, error) {
 	}
 	repo := parts[0] + "/" + parts[1]
 	if len(parts) > 2 {
+		if !strings.HasSuffix(src, ".safetensors") { // some repos keep checkpoints of 10 GB beside their LoRA
+			return "", fmt.Errorf("name a .safetensors file of %s", repo)
+		}
 		return hub.Download(repo, "main", path.Join(parts[2:]...))
 	}
 	files, err := hub.ListFiles(repo, "main")

@@ -563,6 +563,11 @@ func (l *Linear) forwardInt4(x *tensor.Tensor) (*tensor.Tensor, error) {
 type LoRA struct {
 	AT, BT *tensor.Tensor
 	Scale  float64
+	// A16 (r, in) and B16 (out, r), BF16, replace AT / BT in an adapter made
+	// by NewLoRA16. Next is a further adapter on the same layer (AddLoRA
+	// merges F32 ones into one instead).
+	A16, B16 *tensor.Tensor
+	Next     *LoRA
 }
 
 // NewLoRA builds the adapter from A (r, in) and B (out, r), any float
@@ -597,27 +602,32 @@ func NewLoRA(a, b *tensor.Tensor, scale float64, dev device.Device) (*LoRA, erro
 	return &LoRA{AT: at, BT: bt, Scale: scale}, nil
 }
 
-// add returns y + Scale · (x Aᵀ) Bᵀ for the base output y of x.
+// add returns y + Scale · (x Aᵀ) Bᵀ for the base output y of x, over a and
+// the adapters after it.
 func (a *LoRA) add(x, y *tensor.Tensor) (*tensor.Tensor, error) {
-	in := a.AT.Dim(0)
-	if x.Dim(-1) != in || y.Dim(-1) != a.BT.Dim(1) {
-		return nil, fmt.Errorf("nn.LoRA: x %v, y %v for an adapter (%d → %d)", x.Shape(), y.Shape(), in, a.BT.Dim(1))
+	for ; a != nil; a = a.Next {
+		var err error
+		if y, err = a.addOne(x, y); err != nil {
+			return nil, err
+		}
+	}
+	return y, nil
+}
+
+func (a *LoRA) addOne(x, y *tensor.Tensor) (*tensor.Tensor, error) {
+	in, out := a.features()
+	if x.Dim(-1) != in || y.Dim(-1) != out {
+		return nil, fmt.Errorf("nn.LoRA: x %v, y %v for an adapter (%d → %d)", x.Shape(), y.Shape(), in, out)
 	}
 	flat, err := x.Contiguous()
 	if err == nil {
 		flat, err = flat.Reshape(-1, in)
 	}
-	if err == nil && flat.DType() != dtype.F32 {
-		flat, err = ops.Cast(flat, dtype.F32)
-	}
 	if err != nil {
 		return nil, err
 	}
-	h, err := ops.MatMul(flat, a.AT)
+	h, err := a.product(flat)
 	if err != nil {
-		return nil, err
-	}
-	if h, err = ops.MatMul(h, a.BT); err != nil {
 		return nil, err
 	}
 	if h, err = ops.Affine(h, a.Scale, 0); err != nil {

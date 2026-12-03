@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"light/device"
 	"light/dtype"
@@ -40,6 +41,7 @@ type FluxLoRA struct {
 	// Redundant are modules dropped because the file also has the same
 	// linear under the model's own name (sorted).
 	Redundant []string
+	mu        sync.Mutex // applied: streamed blocks load in the background
 	applied   map[string]bool
 }
 
@@ -544,6 +546,14 @@ func (m *FluxTransformer) ApplyLoRA(ad *FluxLoRA, strength float32) error {
 }
 
 func applyFluxLoRA(ad *FluxLoRA, strength float32, lins map[string]*nn.Linear, dev device.Device) error {
+	return applyLoRAWith(ad, strength, lins, func(_ *nn.Linear, a, b *tensor.Tensor, scale float64) (*nn.LoRA, error) {
+		return nn.NewLoRA(a, b, scale, dev)
+	})
+}
+
+// applyLoRAWith adds ad's modules to the linears of their names, each side
+// path built by mk.
+func applyLoRAWith(ad *FluxLoRA, strength float32, lins map[string]*nn.Linear, mk func(l *nn.Linear, a, b *tensor.Tensor, scale float64) (*nn.LoRA, error)) error {
 	for name, l := range lins {
 		mod := ad.Modules[name]
 		if mod == nil {
@@ -556,14 +566,16 @@ func applyFluxLoRA(ad *FluxLoRA, strength float32, lins map[string]*nn.Linear, d
 		if mod.Alpha != 0 {
 			scale *= mod.Alpha / float64(mod.A.Dim(0))
 		}
-		lr, err := nn.NewLoRA(mod.A, mod.B, scale, dev)
+		lr, err := mk(l, mod.A, mod.B, scale)
 		if err != nil {
 			return fmt.Errorf("lora: %s: %w", name, err)
 		}
 		if err := l.AddLoRA(lr); err != nil {
 			return fmt.Errorf("lora: %s: %w", name, err)
 		}
+		ad.mu.Lock()
 		ad.applied[name] = true
+		ad.mu.Unlock()
 	}
 	return nil
 }

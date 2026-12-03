@@ -84,12 +84,176 @@ type h3Scratch struct {
 	n       *tensor.Tensor // BF16 (S, D)
 	q, k, v *tensor.Tensor // BF16 (1, S, H, Dh)
 	m       *tensor.Tensor // BF16 (M), or q's elements
+	lora    *h3LoRAScratch // nil: no adapters
+}
+
+// h3LoRARows is how many rows an adapter's side path runs at a time: its
+// product is as wide as the layer's, so this bounds it to 117 MB.
+const h3LoRARows = 2048
+
+// h3LoRAScratch are the buffers of the adapters' side paths.
+type h3LoRAScratch struct {
+	low   *tensor.Tensor // F32 (h3LoRARows, rank)
+	low16 *tensor.Tensor // the same in BF16
+	out   *tensor.Tensor // F32 (h3LoRARows, the widest layer)
+	idx   *tensor.Tensor // I64 zeros: every row's gate is row 0
+	gates map[h3GateKey]*tensor.Tensor
+}
+
+type h3GateKey struct {
+	scale float64
+	cols  int
+}
+
+func (m *MiniMaxH3Transformer) newLoRAScratch(x *tensor.Tensor) (*h3LoRAScratch, error) {
+	rank := 0
+	for _, u := range m.loras {
+		for _, mod := range u.ad.Modules {
+			rank = max(rank, mod.A.Dim(0))
+		}
+	}
+	if rank == 0 {
+		return nil, nil
+	}
+	c, dev := m.Cfg, x.Device()
+	rows := min(h3LoRARows, x.Dim(0))
+	wide := max(c.FFNDim, c.NumHeads*c.HeadDim, c.Hidden)
+	s := &h3LoRAScratch{gates: map[h3GateKey]*tensor.Tensor{}}
+	var err error
+	if s.low, err = tensor.Empty(dtype.F32, []int{rows * rank}, dev); err != nil {
+		return nil, err
+	}
+	if s.low16, err = tensor.Empty(dtype.BF16, []int{rows * rank}, dev); err != nil {
+		return nil, err
+	}
+	if s.out, err = tensor.Empty(dtype.F32, []int{rows * wide}, dev); err != nil {
+		return nil, err
+	}
+	s.idx, err = tensor.Zeros(dtype.I64, []int{rows * max(h3Split(c.FFNDim), h3Split(c.NumHeads*c.HeadDim), h3Split(c.Hidden))}, dev)
+	return s, err
+}
+
+// h3Split is how many pieces a row of n values is cut into for H3ResRMS,
+// which takes at most H3FusedMaxDim.
+func h3Split(n int) int {
+	k := 1
+	for n/k > ops.H3FusedMaxDim || n%k != 0 {
+		k++
+	}
+	return k
+}
+
+// gate is a (1, cols) F32 table of scale.
+func (s *h3LoRAScratch) gate(scale float64, cols int) (*tensor.Tensor, error) {
+	k := h3GateKey{scale, cols}
+	if t := s.gates[k]; t != nil {
+		return t, nil
+	}
+	v := make([]float32, cols)
+	for i := range v {
+		v[i] = float32(scale)
+	}
+	t, err := tensor.New(v, []int{1, cols}, s.idx.Device())
+	if err == nil {
+		s.gates[k] = t
+	}
+	return t, err
+}
+
+// gemm is x (R, in) times l with its adapters, F32 in a (h3Gemm).
+func (s *h3Scratch) gemm(l *nn.Linear, x *tensor.Tensor, skip int) (*tensor.Tensor, error) {
+	y, err := h3Gemm(l, x, s.a, skip)
+	if err != nil {
+		return nil, err
+	}
+	for a := l.LoRA; a != nil; a = a.Next {
+		if err := s.addLoRA(a, x, skip); err != nil {
+			return nil, err
+		}
+	}
+	return y, nil
+}
+
+// addLoRA adds scale · (x Aᵀ) Bᵀ to the product in a after its first skip
+// rows: BF16 GEMMs with F32 outputs, and H3ResRMS's gated residual for the
+// sum, over the rows cut into pieces it takes (every gate the scale).
+func (s *h3Scratch) addLoRA(a *nn.LoRA, x *tensor.Tensor, skip int) error {
+	ls := s.lora
+	if ls == nil {
+		return fmt.Errorf("minimax-h3: an adapter without its buffers")
+	}
+	at, err := a.A16.Transpose(0, 1)
+	if err != nil {
+		return err
+	}
+	bt, err := a.B16.Transpose(0, 1)
+	if err != nil {
+		return err
+	}
+	r, out := a.A16.Dim(0), a.B16.Dim(0)
+	k := h3Split(out)
+	cols := out / k
+	g, err := ls.gate(a.Scale, cols)
+	if err != nil {
+		return err
+	}
+	for i := 0; i < x.Dim(0); i += h3LoRARows {
+		n := min(h3LoRARows, x.Dim(0)-i)
+		in, err := x.Narrow(0, i, n)
+		if err != nil {
+			return err
+		}
+		low, err := h3View(ls.low, n, r)
+		if err != nil {
+			return err
+		}
+		if err := ops.MatMulMixedF32OutInto(low, in, at); err != nil {
+			return err
+		}
+		low16, err := h3View(ls.low16, n, r)
+		if err != nil {
+			return err
+		}
+		if err := ops.CastInto(low16, low); err != nil {
+			return err
+		}
+		d, err := h3View(ls.out, n, out)
+		if err != nil {
+			return err
+		}
+		if err := ops.MatMulMixedF32OutInto(d, low16, bt); err != nil {
+			return err
+		}
+		if d, err = d.Reshape(n*k, cols); err != nil {
+			return err
+		}
+		y, err := h3View(s.a, (skip+i+n)*k, cols)
+		if err != nil {
+			return err
+		}
+		if y, err = y.Narrow(0, (skip+i)*k, n*k); err != nil {
+			return err
+		}
+		idx, err := ls.idx.Narrow(0, 0, n*k)
+		if err != nil {
+			return err
+		}
+		if err := ops.H3ResRMS(y, d, ops.H3Mod{Table: g, Idx: idx}, 0, nil, nil, ops.H3Mod{}, 0, 0, 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // h3FusedLinear reports whether l runs on the fused path.
 func h3FusedLinear(l *nn.Linear) bool {
-	if l == nil || l.W == nil || l.W4 != nil || l.LoRA != nil || l.B != nil || l.WBlockScale != nil || !l.Mixed16 {
+	if l == nil || l.W == nil || l.W4 != nil || l.B != nil || l.WBlockScale != nil || !l.Mixed16 {
 		return false
+	}
+	for a := l.LoRA; a != nil; a = a.Next { // h3Scratch.addLoRA runs 16-bit factors only
+		if a.A16 == nil {
+			return false
+		}
 	}
 	return l.W.DType() == dtype.BF16 || (l.W.DType() == dtype.F8E4M3 && l.F8WeightOnly)
 }
@@ -145,6 +309,9 @@ func (m *MiniMaxH3Transformer) newScratch(x *tensor.Tensor) (*h3Scratch, error) 
 	if err != nil {
 		return nil, err
 	}
+	if s.lora, err = m.newLoRAScratch(x); err != nil {
+		return nil, err
+	}
 	if s.M > 0 {
 		s.m, err = tensor.Empty(dtype.BF16, []int{s.M}, x.Device())
 	} else {
@@ -197,7 +364,7 @@ func (m *MiniMaxH3Transformer) fusedBlock(b *h3Block, x *tensor.Tensor, mod ops.
 		n   *nn.RMSNorm
 		out *tensor.Tensor
 	}{{b.Attn.Q, b.Attn.NormQ, s.q}, {b.Attn.K, b.Attn.NormK, s.k}, {b.Attn.V, nil, s.v}} {
-		y, err := h3Gemm(p.l, s.n, s.a, 0)
+		y, err := s.gemm(p.l, s.n, 0)
 		if err != nil {
 			return err
 		}
@@ -224,7 +391,7 @@ func (m *MiniMaxH3Transformer) fusedBlock(b *h3Block, x *tensor.Tensor, mod ops.
 	if err != nil {
 		return err
 	}
-	y, err := h3Gemm(b.Attn.Out, in, s.a, 0)
+	y, err := s.gemm(b.Attn.Out, in, 0)
 	if err != nil {
 		return err
 	}
@@ -246,11 +413,11 @@ func fusedFF(b *h3Block, x *tensor.Tensor, mod ops.H3Mod, s *h3Scratch, r, n int
 	if err != nil {
 		return err
 	}
-	u, err := h3Gemm(b.FF.Up, in, s.a, 0)
+	u, err := s.gemm(b.FF.Up, in, 0)
 	if err != nil {
 		return err
 	}
-	g, err := h3Gemm(b.FF.Gate, in, s.a, n)
+	g, err := s.gemm(b.FF.Gate, in, n)
 	if err != nil {
 		return err
 	}
@@ -261,7 +428,7 @@ func fusedFF(b *h3Block, x *tensor.Tensor, mod ops.H3Mod, s *h3Scratch, r, n int
 	if err := ops.SiLUMulBF16Into(p, g, u); err != nil {
 		return err
 	}
-	y, err := h3Gemm(b.FF.Down, p, s.a, 0) // over u, which is used up
+	y, err := s.gemm(b.FF.Down, p, 0) // over u, which is used up
 	if err != nil {
 		return err
 	}

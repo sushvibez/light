@@ -58,6 +58,8 @@ type MiniMaxH3 struct {
 	AudioEncoder *models.MiniMaxH3AudioEncoder
 	// VideoShift / AudioShift are the schedulers' sigma shifts (12, 3).
 	VideoShift, AudioShift float64
+	// Sampling is the schedule of the few-step adapter loaded (nil: none).
+	Sampling *MiniMaxH3Sampling
 	// TextLayer is the conditioner hidden state read (50).
 	TextLayer int
 	dir       string
@@ -87,6 +89,13 @@ type MiniMaxH3LoadOptions struct {
 	// FFRows is how many rows the DiT's feed-forward runs at a time
 	// (models.MiniMaxH3Transformer.FFRows; 0 picks it, negative: all).
 	FFRows int
+	// Loras are adapters for the DiT (models.LoadMiniMaxH3LoRA), applied as
+	// side paths; a few-step one sets the pipeline's Sampling. PiBase is the
+	// file of pi-H3's base weights (empty: downloaded, 19 MB; see
+	// models.LoadMiniMaxH3PiBase). A pi-H3 adapter replaces the AdaLN
+	// projections, so it implies HostAdaLN.
+	Loras  []FluxLoRA
+	PiBase string
 	// Ref loads transformer_ref (ref2va: generation from references)
 	// instead of transformer (or Transformer when set).
 	Ref bool
@@ -104,12 +113,17 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 	if o.Transformer != "" {
 		skip["transformer"], skip["transformer_ref"] = o.Transformer, o.Transformer
 	}
+	ads, err := loadH3Adapters(o) // first: a wrong file should not cost the model load
+	if err != nil {
+		return nil, err
+	}
 	dir, err := snapshotExcept(repo, skip)
 	if err != nil {
 		return nil, err
 	}
 	sub := func(s string) string { return filepath.Join(dir, s) }
 	p := &MiniMaxH3{Dev: dev, encDev: dev, dir: dir, opts: o, VideoShift: 12, AudioShift: 3, TextLayer: 50}
+	p.Sampling = ads.sampling
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
 	}
@@ -164,10 +178,13 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 			tdir = o.Transformer
 		}
 		if p.Transformer, err = models.LoadMiniMaxH3TransformerOpts(tdir, dev, models.MiniMaxH3TransformerLoadOptions{
-			KeepFP8: o.KeepFP8, Stream: o.StreamBlocks, Resident: o.Resident, Slots: o.Slots, HostAdaLN: o.HostAdaLN}); err != nil {
+			KeepFP8: o.KeepFP8, Stream: o.StreamBlocks, Resident: o.Resident, Slots: o.Slots, HostAdaLN: o.HostAdaLN || ads.pi()}); err != nil {
 			return fmt.Errorf("minimax-h3 transformer: %w", err)
 		}
 		p.Transformer.FFRows = o.FFRows
+		if err := ads.apply(p.Transformer, o.Loras); err != nil {
+			return err
+		}
 		if p.VAE, err = models.LoadMiniMaxH3VAE(sub("vae"), dev); err != nil {
 			return fmt.Errorf("minimax-h3 vae: %w", err)
 		}
@@ -195,9 +212,12 @@ type MiniMaxH3Options struct {
 	// Frames at 24 fps, rounded up to 17n + 5 (default 124, 5.2 s).
 	Frames int
 	// Steps is the number of sigma grid points, the terminal 0 included:
-	// Steps − 1 transformer forwards (default 50).
+	// Steps − 1 transformer forwards (default: a few-step adapter's, else 50).
 	Steps int
-	Seed  uint64
+	// Sampling replaces the schedule (nil: the pipeline's Sampling, else the
+	// base model's); Steps, when set, still gives the count.
+	Sampling *MiniMaxH3Sampling
+	Seed     uint64
 	// Explicit noise, to match a reference run: CondNoise[i] per keyframe
 	// (its latent shape), PostNoise[i] the keyframe posterior's draw,
 	// VideoNoise (1, 24, f, h, w), AudioNoise (2·n, 32) rows.
@@ -817,11 +837,28 @@ func minimaxEulerStep(x, v *tensor.Tensor, t, sigma, next float32) (*tensor.Tens
 	return ops.Add(a, d)
 }
 
+// sampling is o's schedule with the defaults filled in.
+func (p *MiniMaxH3) sampling(o MiniMaxH3Options) MiniMaxH3Sampling {
+	s := MiniMaxH3Sampling{Forwards: 49}
+	if o.Sampling != nil {
+		s = *o.Sampling
+	} else if p.Sampling != nil {
+		s = *p.Sampling
+	}
+	if o.Steps > 0 {
+		s.Forwards = max(o.Steps-1, 1)
+	}
+	if s.VideoShift == 0 {
+		s.VideoShift = p.VideoShift
+	}
+	if s.AudioShift == 0 {
+		s.AudioShift = p.AudioShift
+	}
+	return s
+}
+
 // Generate runs t2va (no keyframes) or fl2va.
 func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
-	if o.Steps == 0 {
-		o.Steps = 50
-	}
 	if o.Frames == 0 {
 		o.Frames = 124
 	}
@@ -950,8 +987,15 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 			return nil, err
 		}
 	}
-	sig := MiniMaxH3Sigmas(o.Steps, p.VideoShift)
-	asig := MiniMaxH3Sigmas(o.Steps, p.AudioShift)
+	smp := p.sampling(o)
+	sig, err := smp.Sigmas(smp.VideoShift)
+	if err != nil {
+		return nil, err
+	}
+	asig, err := smp.Sigmas(smp.AudioShift)
+	if err != nil {
+		return nil, err
+	}
 	if len(sig) != len(asig) {
 		return nil, fmt.Errorf("minimax-h3: %d video and %d audio sigmas", len(sig), len(asig))
 	}
