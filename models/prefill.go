@@ -9,6 +9,7 @@ import (
 	"light/autograd"
 	"light/device"
 	"light/dtype"
+	"light/internal/cudart"
 	"light/ops"
 	"light/tensor"
 )
@@ -23,8 +24,22 @@ import (
 
 // prefillScoreBudget is the most attention scores (heads · T · S) one layer
 // materialises during Prefill: 2 GB in BF16, and within the int32 element
-// counts GPU kernels are launched with.
+// counts GPU kernels are launched with. The scaled, masked and softmaxed
+// copies live beside them, so a CUDA card under 32 GB gets 1/32 of its bytes
+// (16 GB: 2^29 scores, 1 GB in BF16).
 const prefillScoreBudget = 1 << 30
+
+func scoreBudget(dev device.Device) int {
+	if device.IsCUDA(dev) {
+		if _, total, err := cudart.MemInfo(); err == nil && total > 0 {
+			return budgetFor(int(total))
+		}
+	}
+	return prefillScoreBudget
+}
+
+// budgetFor is the score budget of a card with total bytes of memory.
+func budgetFor(total int) int { return max(1<<27, min(prefillScoreBudget, total/32)) }
 
 // prefillChunkEnv is $LIGHT_PREFILL_CHUNK, a fixed chunk length in tokens
 // (0: automatic; past the prompt length: one forward).
@@ -35,17 +50,17 @@ func prefillChunkEnv() int {
 
 // PrefillChunk is the number of tokens the next forward of a prefill takes
 // with prior positions cached and left to go: all of them when their
-// heads · T · S scores fit the budget, else a power of two (so the buffers
+// heads · T · S scores fit budget, else a power of two (so the buffers
 // of successive chunks share allocator size classes) of at least 64.
-func PrefillChunk(heads, prior, left int) int {
+func PrefillChunk(heads, prior, left, budget int) int {
 	if n := prefillChunkEnv(); n > 0 {
 		return min(n, left)
 	}
-	if heads*left*(prior+left) <= prefillScoreBudget {
+	if heads*left*(prior+left) <= budget {
 		return left
 	}
 	n := 4096
-	for n > 64 && heads*n*(prior+n) > prefillScoreBudget {
+	for n > 64 && heads*n*(prior+n) > budget {
 		n /= 2
 	}
 	return min(n, left)
@@ -72,7 +87,7 @@ func Prefill(m CausalLM, prompt []int64, cache *KVCache, dev device.Device) (*te
 	if len(prompt) == 0 {
 		return nil, fmt.Errorf("models.Prefill: empty prompt")
 	}
-	heads := 0
+	heads, budget := 0, scoreBudget(dev)
 	lp, ok := m.(longPrefiller)
 	if ok {
 		heads = lp.prefillHeads()
@@ -83,7 +98,7 @@ func Prefill(m CausalLM, prompt []int64, cache *KVCache, dev device.Device) (*te
 	for off := 0; off < len(prompt); {
 		n := len(prompt) - off
 		if heads > 0 && !(off == 0 && lp.wholePrefill(n, dev)) {
-			n = PrefillChunk(heads, off, n)
+			n = PrefillChunk(heads, off, n, budget)
 		}
 		x, err := tensor.New(prompt[off:off+n], []int{1, n}, dev)
 		if err != nil {
