@@ -423,3 +423,57 @@ func TestMiniMaxH3LoRAPublishedNames(t *testing.T) {
 		}
 	}
 }
+
+// The fused path on a CUDA device with its real kernels (skipped without
+// one): row slices equal the whole sequence but for the GEMMs' rounding, and
+// an adapter on each kind of layer has the effect it has on the F32 weights.
+func TestMiniMaxH3FusedCUDA(t *testing.T) {
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Skip("no CUDA")
+	}
+	for _, fp8 := range []bool{false, true} {
+		dir := h3WideDir(t, fp8)
+		exact, err := LoadMiniMaxH3Transformer(dir, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := h3LoadWideOn(t, dir, dev, MiniMaxH3TransformerLoadOptions{KeepFP8: fp8, Stream: true, Resident: 1, HostAdaLN: true})
+		for _, kind := range []string{"", "attn.to_q", "attn.to_k", "attn.to_v", "attn.to_out.0", "ff.net.0.proj", "ff.net.2", "adaln_proj.linear"} {
+			ad := h3WideLoRA(t, kind)
+			var d [2][]float32
+			for i, mm := range []*MiniMaxH3Transformer{m, exact} {
+				mm.FFRows = -1
+				b := h3RunWide(t, mm)
+				if err := mm.ApplyLoRA(ad, 1, nil); err != nil {
+					t.Fatal(err)
+				}
+				d[i] = h3RunWide(t, mm)
+				if i == 0 {
+					x, err := tensor.Zeros(dtype.F32, []int{300, mm.Cfg.Hidden}, dev)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !mm.fusedOK(x) {
+						t.Errorf("fp8 %v, %q: the fused path does not run", fp8, kind)
+					}
+					mm.FFRows = 64
+					r := h3RelL2(h3RunWide(t, mm), d[i])
+					t.Logf("fp8 %v, %q: slices of 64 rows vs whole, relative L2 %.3g", fp8, kind, r)
+					if r > 1e-3 {
+						t.Errorf("fp8 %v, %q: slices differ from the whole by %.3g", fp8, kind, r)
+					}
+				}
+				mm.ClearLoRAs()
+				for j := range b {
+					d[i][j] -= b[j]
+				}
+			}
+			r := h3RelL2(d[0], d[1])
+			t.Logf("fp8 %v, adapter on %q: effect within %.2g of the F32 model's", fp8, kind, r)
+			if r > 0.05 {
+				t.Errorf("fp8 %v, adapter on %q: effect differs by %.3g (1 = ignored)", fp8, kind, r)
+			}
+		}
+	}
+}
