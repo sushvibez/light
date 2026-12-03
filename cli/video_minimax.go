@@ -60,7 +60,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: no streaming)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
 		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
-		ffRows:    fs.Int("ff-rows", 0, "rows of the sequence the DiT's feed-forward runs at a time, with the same result in less working memory (0: sliced when the buffers would take over 1/8 of the GPU's memory; -1: never)"),
+		ffRows:    fs.Int("ff-rows", 0, "rows of the sequence the DiT's feed-forward runs at a time: less working memory, the same result up to rounding (0: sliced when the buffers would take over 1/8 of the GPU's memory; -1: never)"),
 	}
 	f.sched = fs.String("schedule", "", "sigma schedule: uniform (the model's), simple (ComfyUI's) or pi (pi-H3's) (default: the few-step -lora's, else uniform)")
 	f.vshift = fs.Float64("video-shift", 0, "video sigma shift (0: the few-step -lora's, else 12)")

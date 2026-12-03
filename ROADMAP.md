@@ -243,8 +243,9 @@ Light already has. Sizes are BF16 safetensors.
        FP8 blocks + streamed blocks + host-precomputed AdaLN rows done
        2026-12-01 (tiny-verified); FP8 converter (make_minimax_h3_fp8_real.py) 2026-12-01. Left: a real run on a host outside
        those (memory / speed numbers), ref2va + the audio encoder.
-       2026-12-03: few-step LoRAs, feed-forward slices, -ref-size; left: both
-       on a GPU (TestMiniMaxH3FusedCUDA, peak memory) and the LoRAs' quality.
+       2026-12-03: few-step LoRAs, feed-forward slices, -ref-size, staged
+       loading, all run on real weights; left: a run on a 16 GB card, why
+       slices differ from the whole pass on real weights (rounding?).
     8. Indic Parler-TTS (AI4Bharat, Apache-2.0, ~20 Indian languages) behind
        `light tts -repo`, then a voice-chat loop: streamed STT (Whisper /
        Qwen3-ASR) → chat LLM → TTS sentence by sentence; `/v1/audio/speech`
