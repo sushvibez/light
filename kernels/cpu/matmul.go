@@ -220,13 +220,13 @@ func matmulMixedKernel(ctx *registry.Context) error {
 	var store func(i int, v float32)
 	switch out.DType() {
 	case dtype.F32:
-		o := asSlice[float32](out)
+		o := asSlice[float32](out)[out.Offset():]
 		store = func(i int, v float32) { o[i] = v }
 	case dtype.BF16:
-		o := asSlice[uint16](out)
+		o := asSlice[uint16](out)[out.Offset():]
 		store = func(i int, v float32) { o[i] = uint16(dtype.BF16FromF32(v)) }
 	case dtype.F16:
-		o := asSlice[uint16](out)
+		o := asSlice[uint16](out)[out.Offset():]
 		store = func(i int, v float32) { o[i] = uint16(dtype.HalfFromF32(v)) }
 	default:
 		return fmt.Errorf("cpu matmul_mixed: unsupported output dtype %v", out.DType())

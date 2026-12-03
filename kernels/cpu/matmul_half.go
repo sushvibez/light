@@ -66,14 +66,14 @@ func matmulHalfFast(a, b, out *tensor.Tensor, roundA bool) bool {
 	})
 	switch out.DType() {
 	case dtype.F32:
-		copy(asSlice[float32](out), y)
+		copy(asSlice[float32](out)[out.Offset():], y)
 	case dtype.BF16:
-		o := asSlice[uint16](out)
+		o := asSlice[uint16](out)[out.Offset():]
 		for i, v := range y {
 			o[i] = uint16(dtype.BF16FromF32(v))
 		}
 	case dtype.F16:
-		o := asSlice[uint16](out)
+		o := asSlice[uint16](out)[out.Offset():]
 		for i, v := range y {
 			o[i] = uint16(dtype.HalfFromF32(v))
 		}

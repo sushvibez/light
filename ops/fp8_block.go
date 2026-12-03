@@ -186,39 +186,52 @@ func MatMulF8PerTensor(x, w *tensor.Tensor, wScale float32, mixed16 bool) (*tens
 // accumulation and output (MatMulMixedF32Out; CUDA), for callers that add
 // the bias and more in a fused kernel after the GEMM.
 func MatMulF8PerTensorMixedF32Out(x, w *tensor.Tensor, wScale float32) (*tensor.Tensor, error) {
+	if x.Rank() != 2 || w.Rank() != 2 {
+		return nil, fmt.Errorf("ops.MatMulF8PerTensorMixedF32Out: x %v, w %v", x.Shape(), w.Shape())
+	}
+	out, err := tensor.Empty(dtype.F32, []int{x.Dim(0), w.Dim(0)}, x.Device())
+	if err != nil {
+		return nil, err
+	}
+	return out, MatMulF8PerTensorMixedF32OutInto(out, x, w, wScale)
+}
+
+// MatMulF8PerTensorMixedF32OutInto is MatMulF8PerTensorMixedF32Out into out
+// (M, N) F32, under MatMulMixedF32OutInto's rules for slices.
+func MatMulF8PerTensorMixedF32OutInto(out, x, w *tensor.Tensor, wScale float32) error {
 	if x.Rank() != 2 || w.Rank() != 2 || x.Dim(1) != w.Dim(1) || w.DType() != dtype.F8E4M3 || x.DType() != dtype.BF16 {
-		return nil, fmt.Errorf("ops.MatMulF8PerTensorMixedF32Out: x %v %v, w %v %v", x.DType(), x.Shape(), w.DType(), w.Shape())
+		return fmt.Errorf("ops.MatMulF8PerTensorMixedF32Out: x %v %v, w %v %v", x.DType(), x.Shape(), w.DType(), w.Shape())
 	}
 	if wScale == 0 {
 		wScale = 1
 	}
 	s, err := f8ScaleTensor(w.Device(), wScale)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	N, K := w.Dim(0), w.Dim(1)
-	gemm := func(dq *tensor.Tensor) (*tensor.Tensor, error) {
+	gemm := func(dq *tensor.Tensor) error {
 		wT, err := dq.Transpose(0, 1)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return MatMulMixedF32Out(x, wT)
+		return MatMulMixedF32OutInto(out, x, wT)
 	}
 	if k := fusedDequantKernel(w, K, dtype.BF16); k != nil {
 		fp8ScratchMu.Lock()
 		defer fp8ScratchMu.Unlock()
 		dq, err := fp8ScratchView(w, dtype.BF16)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := dequantizeF8BlockInto(k, w, s, N, K, dq); err != nil {
-			return nil, err
+			return err
 		}
 		return gemm(dq)
 	}
 	dq, err := DequantizeF8Block(w, s, N, K, dtype.BF16)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	return gemm(dq)
 }

@@ -85,12 +85,16 @@ type MiniMaxH3Transformer struct {
 	NormOut               *nn.RMSNorm
 	NormOutLin            *nn.Linear // time_embed_dim → 2 · hidden: shift, scale
 	ProjOut, AudioProjOut *nn.Linear // F32 in the checkpoint
-	mixed                 bool       // 16-bit compute on CUDA (BF16 attention)
-	ropeKey               *MiniMaxH3Layout
-	ropeDev               device.Device
-	ropeCos, ropeSin      *tensor.Tensor
-	stream                *h3Stream    // nil: every block is in Blocks
-	hostAda               *h3HostAdaLN // nil: each block has its AdaLN linear
+	// FFRows is how many rows the feed-forward runs at a time, whose
+	// activations are the widest (the output is the same): 0 picks it
+	// (ffRowsFused, ffRowsDefault), negative is the whole sequence.
+	FFRows           int
+	mixed            bool // 16-bit compute on CUDA (BF16 attention)
+	ropeKey          *MiniMaxH3Layout
+	ropeDev          device.Device
+	ropeCos, ropeSin *tensor.Tensor
+	stream           *h3Stream    // nil: every block is in Blocks
+	hostAda          *h3HostAdaLN // nil: each block has its AdaLN linear
 }
 
 // MiniMaxH3Layout describes one packed sequence of S rows (diffusers'
@@ -371,7 +375,43 @@ func h3Attend(q, k, v *tensor.Tensor, bf16 bool) (*tensor.Tensor, error) {
 	return o.Reshape(B, S, H*Dh)
 }
 
+// h3FFSliceBytes bounds one F32 activation (rows, ffn) of the unfused
+// feed-forward, which has up to four of them live: 9216 rows for the real
+// model. The whole sequence's would be 2.2 GB each at 1344x768x124, more
+// than many WebGPU adapters bind as one buffer.
+const h3FFSliceBytes = 512 << 20
+
+// ffRowsDefault is the unfused path's slice when FFRows is 0.
+func ffRowsDefault(ffn int) int { return max(h3FFSliceBytes/(4*ffn)/1024, 1) * 1024 }
+
+// feedForward is Down(Up(x) · silu(Gate(x))) over x (S, D), in row slices.
 func (m *MiniMaxH3Transformer) feedForward(f *h3FF, x *tensor.Tensor) (*tensor.Tensor, error) {
+	S, rows := x.Dim(0), m.FFRows
+	if rows == 0 {
+		rows = ffRowsDefault(m.Cfg.FFNDim)
+	}
+	if rows < 0 || rows >= S {
+		return feedForwardRows(f, x)
+	}
+	var parts []*tensor.Tensor
+	for r := 0; r < S; r += rows {
+		in, err := x.Narrow(0, r, min(rows, S-r))
+		if err == nil {
+			in, err = in.Contiguous()
+		}
+		if err != nil {
+			return nil, err
+		}
+		y, err := feedForwardRows(f, in)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, y)
+	}
+	return ops.Concat(parts, 0)
+}
+
+func feedForwardRows(f *h3FF, x *tensor.Tensor) (*tensor.Tensor, error) {
 	u, err := f.Up.Forward(x)
 	if err != nil {
 		return nil, err

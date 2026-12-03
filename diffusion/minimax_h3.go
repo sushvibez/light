@@ -84,6 +84,9 @@ type MiniMaxH3LoadOptions struct {
 	// host with their rows precomputed per schedule (HostAdaLN).
 	KeepFP8, StreamBlocks, HostAdaLN bool
 	Resident, Slots                  int
+	// FFRows is how many rows the DiT's feed-forward runs at a time
+	// (models.MiniMaxH3Transformer.FFRows; 0 picks it, negative: all).
+	FFRows int
 	// Ref loads transformer_ref (ref2va: generation from references)
 	// instead of transformer (or Transformer when set).
 	Ref bool
@@ -164,6 +167,7 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 			KeepFP8: o.KeepFP8, Stream: o.StreamBlocks, Resident: o.Resident, Slots: o.Slots, HostAdaLN: o.HostAdaLN}); err != nil {
 			return fmt.Errorf("minimax-h3 transformer: %w", err)
 		}
+		p.Transformer.FFRows = o.FFRows
 		if p.VAE, err = models.LoadMiniMaxH3VAE(sub("vae"), dev); err != nil {
 			return fmt.Errorf("minimax-h3 vae: %w", err)
 		}

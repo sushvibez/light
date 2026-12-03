@@ -17,11 +17,12 @@ import (
 // allocator, whose blocks come back only at a collection.
 
 // H3FusedOK reports whether the fused MiniMax-H3 kernels run on x's device.
-func H3FusedOK(x *tensor.Tensor) bool {
-	if x == nil || !device.IsCUDA(x.Device()) {
-		return false
-	}
-	_, err := registry.Lookup(registry.Key{Op: "h3_qk", Dev: x.Device().Kind(), DType: dtype.BF16})
+func H3FusedOK(x *tensor.Tensor) bool { return x != nil && H3FusedOn(x.Device()) }
+
+// H3FusedOn reports whether the fused MiniMax-H3 kernels are registered for
+// dev: CUDA (a test registers reference kernels for the CPU).
+func H3FusedOn(dev device.Device) bool {
+	_, err := registry.Lookup(registry.Key{Op: "h3_qk", Dev: dev.Kind(), DType: dtype.BF16})
 	return err == nil
 }
 
@@ -111,17 +112,23 @@ func H3QKInto(out, y, w, cos, sin *tensor.Tensor, eps float64) error {
 		Attrs: map[string]any{"heads": y.Dim(1) / 128, "r": R, "eps": eps}})
 }
 
+// packed reports whether t is n contiguous elements of dt, at any offset.
+func packed(t *tensor.Tensor, dt dtype.DType, n int) bool {
+	return t.DType() == dt && t.IsContiguous() && t.NumElements() == n
+}
+
 // plain reports whether t can be handed to a kernel that reads or writes
 // its storage from the start: contiguous, offset 0.
 func plain(t *tensor.Tensor, dt dtype.DType, n int) bool {
 	return t.DType() == dt && t.IsContiguous() && t.Offset() == 0 && t.NumElements() == n
 }
 
-// MatMulMixedF32OutInto is MatMulMixedF32Out into out (M, N) F32.
+// MatMulMixedF32OutInto is MatMulMixedF32Out into out (M, N) F32; a and out
+// may be row slices of larger tensors (out with BF16 operands only).
 func MatMulMixedF32OutInto(out, a, b *tensor.Tensor) error {
 	if a.Rank() != 2 || b.Rank() != 2 || a.Dim(1) != b.Dim(0) || a.DType() != b.DType() ||
 		(a.DType() != dtype.BF16 && a.DType() != dtype.F16) || out.Rank() != 2 || out.Dim(0) != a.Dim(0) || out.Dim(1) != b.Dim(1) ||
-		!plain(out, dtype.F32, a.Dim(0)*b.Dim(1)) {
+		!packed(out, dtype.F32, a.Dim(0)*b.Dim(1)) || (a.DType() == dtype.F16 && out.Offset() != 0) {
 		return fmt.Errorf("MatMulMixedF32OutInto: %v %v x %v %v into %v %v", a.DType(), a.Shape(), b.DType(), b.Shape(), out.DType(), out.Shape())
 	}
 	k, err := registry.Lookup(registry.Key{Op: "matmul_mixed", Dev: a.Device().Kind(), DType: dtype.F32})
@@ -143,10 +150,12 @@ func CastInto(out, x *tensor.Tensor) error {
 	return k(&registry.Context{Inputs: []*tensor.Tensor{x}, Output: out})
 }
 
-// SiLUMulBF16Into is SiLUMulBF16 into out (CUDA).
+// SiLUMulBF16Into is SiLUMulBF16 into out (CUDA); g, u and out may be
+// slices of larger tensors at offsets of multiples of 4 elements.
 func SiLUMulBF16Into(out, g, u *tensor.Tensor) error {
 	n := g.NumElements()
-	if !plain(g, dtype.F32, n) || !plain(u, dtype.F32, n) || !plain(out, dtype.BF16, n) {
+	if !packed(g, dtype.F32, n) || !packed(u, dtype.F32, n) || !packed(out, dtype.BF16, n) ||
+		g.Offset()%4 != 0 || u.Offset()%4 != 0 || out.Offset()%4 != 0 {
 		return fmt.Errorf("SiLUMulBF16Into: %v %v, %v %v into %v %v", g.DType(), g.Shape(), u.DType(), u.Shape(), out.DType(), out.Shape())
 	}
 	k, err := registry.Lookup(registry.Key{Op: "silu_mul_bf16", Dev: g.Device().Kind(), DType: dtype.F32})

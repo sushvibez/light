@@ -100,7 +100,7 @@ func matmulMixedF32BF16W(ctx *registry.Context) error {
 		}
 		return gemmEx2D(aF16, b, out, cudart.DataF16, cudart.DataF16, cudart.DataF32)
 	}
-	if !a.IsContiguous() || a.Offset() != 0 {
+	if !a.IsContiguous() || (a.Offset() != 0 && a.DType() != dtype.BF16) { // the cast below reads from the start
 		var err error
 		a, err = a.Contiguous()
 		if err != nil {
@@ -134,9 +134,9 @@ func matmulMixedF32BF16W(ctx *registry.Context) error {
 	// the matmul is a bare 2-D GEMM and we contiguify b first.
 	if b.Offset() == 0 && b.Strides().Get(0) == 1 && b.Strides().Get(1) == k {
 		if err := cudart.GemmExBF16RowMajorTransB(h, m, n, k,
-			aBF16.Storage().CUDAPtr(),
+			devPtr(aBF16), // a and out may be row slices (ops.MatMulMixedF32OutInto)
 			b.Storage().CUDAPtr(),
-			out.Storage().CUDAPtr()); err != nil {
+			devPtr(out)); err != nil {
 			return err
 		}
 		return nil
