@@ -173,7 +173,7 @@ def general_section(res):
                          *(pct(sum(r["finish"] == "length" for r in x) / len(x)) for x in (g, i))])
     if frow:
         out += ["### How answers were read, percent\n", "A high share of unreadable answers means the score measures format as much as ability.\n",
-                table(["model", "GSM8K: \"The answer is N\"", "GSM8K: no number", "MMLU: no clear letter", "GSM8K: cut off at 512 tokens", "IFEval: cut off at 1,024"], frow)]
+                table(["model", "GSM8K: \"The answer is N\"", "GSM8K: no number", "MMLU: no clear letter", "GSM8K: cut off at 1,024 tokens", "IFEval: cut off at 1,024"], frow)]
     return "\n".join(out)
 
 

@@ -20,7 +20,7 @@ GSM8K_N, MMLU_N = 700, 1500
 
 def gsm8k_items(n=GSM8K_N):
     qs = random.Random("gsm8k").sample(data.gsm8k(), n)
-    return [{"id": f"gsm8k/{q['i']}", "task": "gsm8k", "length": 0, "max_tokens": 512, "meta": {"gold": q["gold"]},
+    return [{"id": f"gsm8k/{q['i']}", "task": "gsm8k", "length": 0, "max_tokens": 1024, "meta": {"gold": q["gold"]},
              "text": q["question"] + "\n\nSolve the problem step by step. Then write the result on the last line in the form "
                      "\"The answer is N\", where N is a number."} for q in qs]
 

@@ -194,13 +194,16 @@ def run_speed(run, m):
 
 # ---- Time estimates --------------------------------------------------------
 
-OUT_TOKENS = {"gsm8k": 220, "mmlu": 5, "ifeval": 400, "sample": 350, "needle": 15, "needles": 50, "variables": 40, "common_words": 45, "association": 10}
+OUT_TOKENS = {"gsm8k": 350, "mmlu": 15, "ifeval": 300, "sample": 350, "needle": 8, "needles": 30, "variables": 25, "common_words": 60, "association": 6}
 
 
 def guess(m, mode, n_prompt, n_out):
-    """Seconds one answer takes on a 24 to 32 GB card: an estimate from operation counts, corrected by what has been measured."""
+    """Seconds one answer takes on an RTX 5090, fitted to its speed phase; the
+    run scales it by what it measures. A card with a quarter of the memory
+    bandwidth (RTX 5060 Ti) takes about 2.7 times as long on short questions
+    and 4 to 4.5 times on long contexts."""
     pairs = m.full_layers * m.cfg["num_attention_heads"] * n_prompt * n_prompt / 2
-    return n_prompt / 8000 + pairs * (3e-12 if mode == "flash" else 1.8e-11) + n_out / 150
+    return 0.04 + n_prompt / 40000 + pairs * (1.6e-12 if mode == "flash" else 2.4e-11 * max(1, m.head_dim / 128)) + n_out / 390
 
 
 class Clock:
@@ -466,7 +469,7 @@ def print_plan(run, models, phases, gpu_gb):
         s = run.estimate(p, models)
         total += s
         print(f"{p:8} about {dur(s)}")
-    print(f"in all   about {dur(total)} (from operation counts; the run corrects it as it measures)")
+    print(f"in all   about {dur(total)} on an RTX 5090, 3 to 4 times that on an RTX 5060 Ti (the run corrects it as it measures)")
 
 
 def main():
