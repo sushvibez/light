@@ -97,7 +97,12 @@ type MiniMaxH3Transformer struct {
 	hostAda          *h3HostAdaLN // nil: each block has its AdaLN linear
 	loras            []h3LoRAUse  // applied adapters (minimax_h3_lora.go)
 	pi               *h3Pi        // an applied pi-H3 adapter
+	scratch          *h3Scratch   // the fused path's buffers, kept between steps
 }
+
+// DropBuffers frees the working buffers Forward keeps for the next step
+// (2.9 GiB at 1344x768x124); the next Forward makes new ones.
+func (m *MiniMaxH3Transformer) DropBuffers() { m.scratch = nil }
 
 // MiniMaxH3Layout describes one packed sequence of S rows (diffusers'
 // structural transformer arguments, batch 1): the distinct timesteps (t in

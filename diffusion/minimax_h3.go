@@ -65,6 +65,12 @@ type MiniMaxH3 struct {
 	dir       string
 	encDev    device.Device
 	opts      MiniMaxH3LoadOptions
+	// The stages' configs and loaders; under Sequential a stage is nil
+	// outside its phase.
+	tcfg                                 models.MiniMaxH3Config
+	vcfg                                 *models.MiniMaxH3VAE // Cfg only
+	acfg                                 models.MiniMaxH3AudioConfig
+	loadEnc, loadDiT, loadVAE, loadAudio func() error
 }
 
 // MiniMaxH3LoadOptions adjust LoadMiniMaxH3.
@@ -96,6 +102,11 @@ type MiniMaxH3LoadOptions struct {
 	// projections, so it implies HostAdaLN.
 	Loras  []FluxLoRA
 	PiBase string
+	// Sequential loads each stage when it runs and frees it after: the
+	// conditioner, the DiT, then the VAEs (5.4 GB that would otherwise sit on
+	// the device through the denoising, as the DiT would through the
+	// decoding). A second Generate loads them again.
+	Sequential bool
 	// Ref loads transformer_ref (ref2va: generation from references)
 	// instead of transformer (or Transformer when set).
 	Ref bool
@@ -164,37 +175,65 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 		}
 		return f()
 	}
-	err = load16(func() (err error) {
-		p.TextEncoder, err = models.LoadCausalLMFromHFOpts(sub("text_encoder"), p.encDev, dtype.F32,
-			models.CausalLMOptions{Layers: p.TextLayer, Stream: o.StreamEncoder})
-		if err != nil {
-			return fmt.Errorf("minimax-h3 text_encoder: %w", err)
-		}
-		tdir := sub("transformer")
-		if o.Ref {
-			tdir = sub("transformer_ref")
-		}
-		if o.Transformer != "" {
-			tdir = o.Transformer
-		}
-		if p.Transformer, err = models.LoadMiniMaxH3TransformerOpts(tdir, dev, models.MiniMaxH3TransformerLoadOptions{
-			KeepFP8: o.KeepFP8, Stream: o.StreamBlocks, Resident: o.Resident, Slots: o.Slots, HostAdaLN: o.HostAdaLN || ads.pi()}); err != nil {
-			return fmt.Errorf("minimax-h3 transformer: %w", err)
-		}
-		p.Transformer.FFRows = o.FFRows
-		if err := ads.apply(p.Transformer, o.Loras); err != nil {
-			return err
-		}
-		if p.VAE, err = models.LoadMiniMaxH3VAE(sub("vae"), dev); err != nil {
-			return fmt.Errorf("minimax-h3 vae: %w", err)
+	tdir := sub("transformer")
+	if o.Ref {
+		tdir = sub("transformer_ref")
+	}
+	if o.Transformer != "" {
+		tdir = o.Transformer
+	}
+	if p.tcfg, err = models.ReadMiniMaxH3Config(tdir); err != nil {
+		return nil, fmt.Errorf("minimax-h3 transformer: %w", err)
+	}
+	vcfg, err := models.ReadMiniMaxH3VAEConfig(sub("vae"))
+	if err != nil {
+		return nil, fmt.Errorf("minimax-h3 vae: %w", err)
+	}
+	p.vcfg = &models.MiniMaxH3VAE{Cfg: vcfg}
+	acfg, err := models.ReadMiniMaxH3AudioConfig(sub("audio_vae"))
+	if err != nil {
+		return nil, fmt.Errorf("minimax-h3 audio_vae: %w", err)
+	}
+	p.acfg = acfg
+	p.loadEnc = func() error {
+		return load16(func() (err error) {
+			if p.TextEncoder, err = models.LoadCausalLMFromHFOpts(sub("text_encoder"), p.encDev, dtype.F32,
+				models.CausalLMOptions{Layers: p.TextLayer, Stream: o.StreamEncoder}); err != nil {
+				return fmt.Errorf("minimax-h3 text_encoder: %w", err)
+			}
+			return nil
+		})
+	}
+	p.loadDiT = func() error {
+		return load16(func() (err error) {
+			if p.Transformer, err = models.LoadMiniMaxH3TransformerOpts(tdir, dev, models.MiniMaxH3TransformerLoadOptions{
+				KeepFP8: o.KeepFP8, Stream: o.StreamBlocks, Resident: o.Resident, Slots: o.Slots, HostAdaLN: o.HostAdaLN || ads.pi()}); err != nil {
+				return fmt.Errorf("minimax-h3 transformer: %w", err)
+			}
+			p.Transformer.FFRows = o.FFRows
+			return ads.apply(p.Transformer, o.Loras)
+		})
+	}
+	p.loadVAE = func() error {
+		return load16(func() (err error) {
+			if p.VAE, err = models.LoadMiniMaxH3VAE(sub("vae"), dev); err != nil {
+				return fmt.Errorf("minimax-h3 vae: %w", err)
+			}
+			return nil
+		})
+	}
+	p.loadAudio = func() (err error) {
+		if p.AudioVAE, err = models.LoadMiniMaxH3AudioVAE(sub("audio_vae"), dev); err != nil {
+			return fmt.Errorf("minimax-h3 audio_vae: %w", err)
 		}
 		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
-	if p.AudioVAE, err = models.LoadMiniMaxH3AudioVAE(sub("audio_vae"), dev); err != nil {
-		return nil, fmt.Errorf("minimax-h3 audio_vae: %w", err)
+	if !o.Sequential {
+		for _, load := range []func() error{p.loadEnc, p.loadDiT, p.loadVAE, p.loadAudio} {
+			if err := load(); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return p, nil
 }
@@ -886,7 +925,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 			return nil, err
 		}
 	}
-	unit := p.VAE.SpatialRatio() * p.Transformer.Cfg.PatchSize[2]
+	unit := p.vcfg.SpatialRatio() * p.tcfg.PatchSize[2]
 	if o.Width%unit != 0 || o.Height%unit != 0 {
 		return nil, fmt.Errorf("minimax-h3: width and height must be multiples of %d", unit)
 	}
@@ -899,12 +938,13 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	if len(o.References) > 0 && !p.opts.Ref {
 		return nil, fmt.Errorf("minimax-h3: references need the transformer_ref checkpoint (MiniMaxH3LoadOptions.Ref)")
 	}
-	tpc := p.VAE.TokensPerChunk()
-	nlat := (o.Frames-5)/p.VAE.Cfg.ClipLength*tpc + 2
+	tpc := p.vcfg.TokensPerChunk()
+	nlat := (o.Frames-5)/p.vcfg.Cfg.ClipLength*tpc + 2
 	naud := int(math.RoundToEven(float64(o.Frames) / MiniMaxH3FPS * minimaxH3AudioRate))
-	lh, lw := o.Height/p.VAE.SpatialRatio(), o.Width/p.VAE.SpatialRatio()
-	C, Ca := p.Transformer.Cfg.InChannels, p.Transformer.Cfg.AudioChannels
+	lh, lw := o.Height/p.vcfg.SpatialRatio(), o.Width/p.vcfg.SpatialRatio()
+	C, Ca := p.tcfg.InChannels, p.tcfg.AudioChannels
 
+	pt := newPhaseTimer() // LIGHT_TIMINGS=1: time and device memory per phase
 	items, conds := keyframeItems(keyframes), keyframes
 	var refs *h3Refs
 	if len(o.References) > 0 {
@@ -913,17 +953,27 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		}
 		items, conds = refs.items, refs.images
 	}
+	if p.TextEncoder == nil {
+		if err := p.loadEnc(); err != nil {
+			return nil, err
+		}
+	}
 	embeds, ids, tags, err := p.encodeText(o.Prompt, items)
 	if err != nil {
 		return nil, err
 	}
+	if p.opts.Sequential {
+		p.TextEncoder, p.Vision, p.AudioEncoder = nil, nil, nil
+		releaseMemory()
+	}
+	pt.mark("encode", embeds)
 	var l *models.MiniMaxH3Layout
 	var ncond, ncondA int
-	ph, pw := p.Transformer.Cfg.PatchSize[1], p.Transformer.Cfg.PatchSize[2]
+	ph, pw := p.tcfg.PatchSize[1], p.tcfg.PatchSize[2]
 	if refs == nil {
 		l, ncond, err = MiniMaxH3PackLayout(tags, nlat, lh, lw, naud, ph, pw, anchors)
 	} else {
-		l, ncond, ncondA, err = MiniMaxH3PackRef2VA(tags, refs.blocks(p.VAE.SpatialRatio()), nlat, lh, lw, naud, ph, pw)
+		l, ncond, ncondA, err = MiniMaxH3PackRef2VA(tags, refs.blocks(p.vcfg.SpatialRatio()), nlat, lh, lw, naud, ph, pw)
 	}
 	if err != nil {
 		return nil, err
@@ -937,6 +987,11 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		return t.To(p.Dev)
 	}
 	var rows []*tensor.Tensor
+	if len(conds) > 0 && p.VAE == nil {
+		if err := p.loadVAE(); err != nil {
+			return nil, err
+		}
+	}
 	for i, kf := range conds {
 		var pn, cn *tensor.Tensor
 		if i < len(o.PostNoise) {
@@ -1004,6 +1059,16 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		tv, ta = 1-sig[i], 1-asig[i]
 		return tv, ta, float32(math.Max(float64(tv), minimaxH3NoiseAug))
 	}
+	if p.opts.Sequential && p.VAE != nil {
+		p.VAE = nil
+		releaseMemory()
+	}
+	if p.Transformer == nil {
+		if err := p.loadDiT(); err != nil {
+			return nil, err
+		}
+		pt.mark("load transformer", nil)
+	}
 	if p.Transformer.HostAdaLN() {
 		// The AdaLN rows of the whole schedule, once, on the host.
 		var sets [][]float32
@@ -1016,10 +1081,12 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		if err := p.Transformer.PrecomputeAdaLN(sets); err != nil {
 			return nil, err
 		}
+		pt.mark("host adaln", nil)
 	}
 	for i := 0; i+1 < len(sig); i++ {
 		tv, ta, tc := stepTimes(i)
 		minimaxRowTimesteps(l, ncond, ncondA, tv, ta, tc)
+		endProfile := stepProfile(i, p.Dev)
 		xv := gen
 		if cond != nil {
 			if xv, err = ops.Concat([]*tensor.Tensor{cond, gen}, 0); err != nil {
@@ -1058,14 +1125,27 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		if xa, err = minimaxEulerStep(xa, va, ta, asig[i], asig[i+1]); err != nil {
 			return nil, err
 		}
+		endProfile()
+		pt.mark(fmt.Sprintf("step %d", i), gen)
 		if o.OnStep != nil {
 			o.OnStep(i, len(sig)-1)
 		}
 	}
 	res := &MiniMaxH3Result{Embeds: embeds, IDs: ids, Tags: tags, Sigmas: sig, FPS: MiniMaxH3FPS,
-		SampleRate: p.AudioVAE.Cfg.SamplingRate}
+		SampleRate: p.acfg.SamplingRate}
 	if res.Latents, err = minimaxUnpatchify(gen, C, nlat, lh, lw); err != nil {
 		return nil, err
+	}
+	p.Transformer.DropBuffers()
+	if p.opts.Sequential {
+		p.Transformer = nil
+		releaseMemory()
+	}
+	if p.VAE == nil {
+		if err := p.loadVAE(); err != nil {
+			return nil, err
+		}
+		pt.mark("load vae", nil)
 	}
 	z, err := channelAffine(res.Latents, p.VAE.Cfg.LatentsStd, p.VAE.Cfg.LatentsMean)
 	if err != nil {
@@ -1083,6 +1163,16 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	}
 	if res.Video, err = vid.To(device.CPU()); err != nil {
 		return nil, err
+	}
+	pt.mark("decode video", nil)
+	if p.opts.Sequential {
+		p.VAE = nil
+		releaseMemory()
+	}
+	if p.AudioVAE == nil {
+		if err := p.loadAudio(); err != nil {
+			return nil, err
+		}
 	}
 	al, err := xa.Reshape(2, naud, Ca)
 	if err != nil {
@@ -1106,5 +1196,9 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	if res.Audio, err = wav.To(device.CPU()); err != nil {
 		return nil, err
 	}
+	if p.opts.Sequential {
+		p.AudioVAE = nil
+	}
+	pt.mark("decode audio", nil)
 	return res, nil
 }

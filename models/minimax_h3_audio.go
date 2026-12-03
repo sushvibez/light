@@ -63,7 +63,7 @@ type MiniMaxH3AudioVAE struct {
 // LoadMiniMaxH3AudioVAE loads the decoder of a diffusers
 // AutoencoderKLMiniMaxH3Audio folder on dev (F32).
 func LoadMiniMaxH3AudioVAE(dir string, dev device.Device) (*MiniMaxH3AudioVAE, error) {
-	cfg, err := readMiniMaxH3AudioConfig(dir)
+	cfg, err := ReadMiniMaxH3AudioConfig(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -74,9 +74,9 @@ func LoadMiniMaxH3AudioVAE(dir string, dev device.Device) (*MiniMaxH3AudioVAE, e
 	return loadMiniMaxH3AudioDecoder(cfg, hf, dev)
 }
 
-// readMiniMaxH3AudioConfig reads an audio_vae folder's config.json over
+// ReadMiniMaxH3AudioConfig reads an audio_vae folder's config.json over
 // the released defaults.
-func readMiniMaxH3AudioConfig(dir string) (MiniMaxH3AudioConfig, error) {
+func ReadMiniMaxH3AudioConfig(dir string) (MiniMaxH3AudioConfig, error) {
 	cfg := MiniMaxH3AudioConfig{EncoderDim: 64, EncoderRates: []int{2, 4, 4, 5, 5}, NumAttentionHeads: 8, LatentDim: 2048, LatentChannels: 32, DecoderDim: 1024, DecoderRates: []int{5, 5, 2, 2, 2, 2, 2},
 		DecoderKernels: []int{9, 9, 4, 4, 4, 4, 4}, ResKernels: []int{3, 7, 11}, ResDilations: [][]int{{1, 3, 5}, {1, 3, 5}, {1, 3, 5}},
 		SamplingRate: 32000}

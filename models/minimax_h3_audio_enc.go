@@ -51,7 +51,7 @@ type MiniMaxH3AudioEncoder struct {
 // LoadMiniMaxH3AudioEncoder loads the encoder of a diffusers
 // AutoencoderKLMiniMaxH3Audio folder on dev (F32).
 func LoadMiniMaxH3AudioEncoder(dir string, dev device.Device) (*MiniMaxH3AudioEncoder, error) {
-	cfg, err := readMiniMaxH3AudioConfig(dir)
+	cfg, err := ReadMiniMaxH3AudioConfig(dir)
 	if err != nil {
 		return nil, err
 	}
