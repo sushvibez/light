@@ -21,8 +21,8 @@ template (rendered here, sent to `light serve` as token ids) and no thinking:
 Llama has no such mode, thousands of thinking tokens per question would not
 fit the time, and small Qwen models tend to loop when they think greedily.
 
-Light prefills long prompts in chunks (mode "default") or, where
-LIGHT_FLASH_PREFILL=1 applies, through its flash-attention kernel ("flash").
+Light prefills long prompts through its flash-attention kernel where it applies
+(mode "flash"), else in chunks (mode "default", LIGHT_FLASH_PREFILL=0).
 The quality phases use flash where the trust check passed it. A context length
 that does not fit the GPU is recorded and skipped, as is one past the model's
 trained context.
@@ -102,7 +102,7 @@ def run_trust(run, m):
         server = None
         for p in prompts:
             if mode == "flash" and len(p["ids"]) < 1024:
-                continue  # below LIGHT_FLASH_PREFILL's threshold: the default path
+                continue  # below the flash prefill's threshold: the default path
             try:
                 server = server or run.server(m, mode)
                 a = server.complete(p["ids"], p["max_tokens"])
@@ -453,11 +453,11 @@ def print_plan(run, models, phases, gpu_gb):
                     cols.append(f"{L // K}K -")
                     continue
                 # Weights, KV cache, CUDA context and the prefill's activations (four copies of a chunk's
-                # scores; with flash the whole prompt's MLP and head-repeated keys), plus allocator slack.
+                # scores; with flash the head-repeated keys), plus allocator slack.
                 budget = min(2.0, 2 * (gpu_gb or 32) / 32)
                 heads = m.cfg["num_attention_heads"]
                 scores = 4 * min(budget, heads * L * L * 2 / 2**30)
-                mlp = 4 * m.cfg["intermediate_size"] * (L if mode == "flash" else min(L, 4096)) * 2 / 2**30
+                mlp = 4 * m.cfg["intermediate_size"] * min(L, 4096) * 2 / 2**30
                 qkv = 5 * heads * m.head_dim * L * 2 / 2**30 if mode == "flash" else 0
                 need = 0.8 + m.weights_gb + m.state_gb(L) + max(scores if mode == "default" else qkv, mlp) + 1
                 cols.append(f"{L // K}K {need:.0f}{'!' if gpu_gb and need > gpu_gb else ''}")

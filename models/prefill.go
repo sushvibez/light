@@ -158,19 +158,63 @@ func (m *Llama) prefillHeads() int {
 	return m.Cfg.NumHeads
 }
 
-// flashPrefillMin is the prompt length from which LIGHT_FLASH_PREFILL=1
-// replaces materialised scores.
-const flashPrefillMin = 1024
+// flashPrefillMin is the prompt length from which flash attention replaces
+// materialised scores, and flashFFRows the rows its feed-forward runs at a
+// time.
+const (
+	flashPrefillMin = 1024
+	flashFFRows     = 4096
+)
 
-// wholePrefill: with LIGHT_FLASH_PREFILL=1 a long prompt's causal attention
-// runs through ops.FlashAttentionBF16 (CUDA, BF16 weights, head dim 64 or
-// 128, the plain 1/√d scale), which holds no scores, so the prompt needs no
-// chunks. Opt-in until a GPU run has compared it with the chunked path.
+// wholePrefill: a long prompt's causal attention runs through
+// ops.FlashAttentionBF16 (BF16 weights, head dim 64 or 128, the plain 1/√d
+// scale), which holds no scores, so the prompt needs no chunks: 14x faster
+// than chunks at 128k tokens (Llama-3.2-1B, RTX 5090). LIGHT_FLASH_PREFILL=0
+// or a LIGHT_PREFILL_CHUNK turns it off.
 func (m *Llama) wholePrefill(T int, dev device.Device) bool {
 	HD := m.Cfg.HeadDim
-	return T >= flashPrefillMin && device.IsCUDA(dev) && os.Getenv("LIGHT_FLASH_PREFILL") == "1" && prefillChunkEnv() == 0 &&
-		m.Cfg.WeightDType == dtype.BF16 && (HD == 64 || HD == 128) && m.Cfg.SlidingWindow == 0 && m.prefillHeads() > 0 &&
-		math.Abs(float64(m.scaleVal)*math.Sqrt(float64(HD))-1) < 0.004
+	if T < flashPrefillMin || !device.IsCUDA(dev) || os.Getenv("LIGHT_FLASH_PREFILL") == "0" || prefillChunkEnv() != 0 ||
+		m.Cfg.WeightDType != dtype.BF16 || (HD != 64 && HD != 128) || m.Cfg.SlidingWindow != 0 || m.prefillHeads() == 0 ||
+		math.Abs(float64(m.scaleVal)*math.Sqrt(float64(HD))-1) >= 0.004 {
+		return false
+	}
+	major, _, err := device.CUDAComputeCapability(dev.Ordinal())
+	if err != nil {
+		return false
+	}
+	_, total, err := device.CUDAMemInfo(dev.Ordinal())
+	return err == nil && flashFits(T, m.Cfg.NumHeads*HD, major, int(total))
+}
+
+// flashFits reports whether a card of compute capability major.x with total
+// bytes of memory takes a T-token flash prefill: the kernel is built for 8.0
+// (BF16 tensor cores: Ampere and newer), and the queries, the keys and values
+// repeated per query head and the output, about 8 BF16 tensors of T · width,
+// may use a third of the card.
+func flashFits(T, width, major, total int) bool {
+	return major >= 8 && 8*2*T*width <= total/3
+}
+
+// feedForwardRows is feedForward over at most rows positions at a time: the
+// gate and up projections of a whole long prompt would be several times the
+// size of its hidden states.
+func (m *Llama) feedForwardRows(blk *llamaBlock, h *tensor.Tensor, rows int) (*tensor.Tensor, error) {
+	T := h.Dim(1)
+	if T <= rows {
+		return m.feedForward(blk, h)
+	}
+	var parts []*tensor.Tensor
+	for off := 0; off < T; off += rows {
+		part, err := narrowContig(h, 1, off, min(rows, T-off))
+		if err != nil {
+			return nil, err
+		}
+		if part, err = m.feedForward(blk, part); err != nil {
+			return nil, err
+		}
+		parts = append(parts, part)
+	}
+	return ops.Concat(parts, 1)
 }
 
 // flashAttend is attend for a whole-prompt prefill: causal attention of q

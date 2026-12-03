@@ -54,7 +54,7 @@ class Model:
 
     @property
     def flash(self):
-        """Whether LIGHT_FLASH_PREFILL=1 applies (models/prefill.go, Llama.wholePrefill)."""
+        """Whether Light's flash prefill applies (models/prefill.go, Llama.wholePrefill)."""
         return self.cfg["model_type"] in ("llama", "qwen2", "qwen3") and self.head_dim in (64, 128) and not self.cfg.get("use_sliding_window")
 
     @functools.cached_property
@@ -205,7 +205,8 @@ class ServerError(Exception):
 
 
 MEMORY = re.compile(r"out of memory|memory.?allocation|not enough memory|cannot allocate|bad_alloc", re.I)
-MODES = {"default": {}, "flash": {"LIGHT_FLASH_PREFILL": "1"}}
+# "default" is the chunked prefill, Light's default until flash became it.
+MODES = {"default": {"LIGHT_FLASH_PREFILL": "0"}, "flash": {"LIGHT_FLASH_PREFILL": "1"}}
 
 
 class Server:
