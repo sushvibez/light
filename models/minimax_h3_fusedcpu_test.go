@@ -307,9 +307,14 @@ func h3WideInputs(t *testing.T) (v, a, x *tensor.Tensor, l *MiniMaxH3Layout) {
 // h3LoadWide loads dir at BF16 storage with 16-bit compute, as `-bf16` does.
 func h3LoadWide(t *testing.T, dir string, o MiniMaxH3TransformerLoadOptions) *MiniMaxH3Transformer {
 	t.Helper()
+	return h3LoadWideOn(t, dir, device.CPU(), o)
+}
+
+func h3LoadWideOn(t *testing.T, dir string, dev device.Device, o MiniMaxH3TransformerLoadOptions) *MiniMaxH3Transformer {
+	t.Helper()
 	var m *MiniMaxH3Transformer
 	if err := nn.WithWeightStorage16Mixed(dtype.BF16, func() (err error) {
-		m, err = LoadMiniMaxH3TransformerOpts(dir, device.CPU(), o)
+		m, err = LoadMiniMaxH3TransformerOpts(dir, dev, o)
 		return
 	}); err != nil {
 		t.Fatal(err)
@@ -323,6 +328,12 @@ func h3RunWide(t *testing.T, m *MiniMaxH3Transformer) []float32 {
 	v, a, x, l := h3WideInputs(t)
 	if m.HostAdaLN() {
 		if err := m.PrecomputeAdaLN([][]float32{l.Timesteps}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []**tensor.Tensor{&v, &a, &x} {
+		var err error
+		if *p, err = (*p).To(m.ProjIn.W.Device()); err != nil {
 			t.Fatal(err)
 		}
 	}
