@@ -322,7 +322,7 @@ class Reference(unittest.TestCase):
 
 
 class FakeModel:
-    name, trained, overhead, full_layers, cfg = "fake", 64 * 1024, 10, 2, {"num_attention_heads": 2}
+    name, trained, overhead, full_layers, head_dim, cfg = "fake", 64 * 1024, 10, 2, 64, {"num_attention_heads": 2}
 
     def render(self, text):
         return [1] * 100
