@@ -12,14 +12,14 @@ func TestPrefillChunk(t *testing.T) {
 	t.Setenv("LIGHT_PREFILL_CHUNK", "")
 	// Short prompts run whole; long ones stay within the score budget, in
 	// powers of two but for the last chunk.
-	if n := PrefillChunk(32, 0, 5000); n != 5000 {
+	if n := PrefillChunk(32, 0, 5000, prefillScoreBudget); n != 5000 {
 		t.Errorf("5000 tokens, 32 heads: first chunk %d, want all", n)
 	}
 	for _, heads := range []int{8, 16, 32} {
 		for _, total := range []int{16 << 10, 130560, 262144} {
 			off, chunks := 0, 0
 			for off < total {
-				n := PrefillChunk(heads, off, total-off)
+				n := PrefillChunk(heads, off, total-off, prefillScoreBudget)
 				if n < 1 || (heads*n*(off+n) > prefillScoreBudget && n > 64) {
 					t.Fatalf("%d heads, %d of %d: chunk %d", heads, off, total, n)
 				}
@@ -32,8 +32,11 @@ func TestPrefillChunk(t *testing.T) {
 			t.Logf("%d heads, %d tokens: %d chunks", heads, total, chunks)
 		}
 	}
+	if b := budgetFor(16 << 30); b != 1<<29 || budgetFor(80<<30) != prefillScoreBudget || PrefillChunk(32, 0, 5000, b) != 4096 {
+		t.Errorf("16 GB card: budget %d, first of 5000 tokens %d", b, PrefillChunk(32, 0, 5000, b))
+	}
 	t.Setenv("LIGHT_PREFILL_CHUNK", "100")
-	if n := PrefillChunk(32, 0, 5000); n != 100 {
+	if n := PrefillChunk(32, 0, 5000, prefillScoreBudget); n != 100 {
 		t.Errorf("LIGHT_PREFILL_CHUNK=100: chunk %d", n)
 	}
 }
