@@ -28,6 +28,13 @@ func SnapshotWithProgress(repo string, progress DownloadProgress) (string, error
 	return snapshot(repo, progress, nil)
 }
 
+// SnapshotExcept is SnapshotWithProgress without the weights of the
+// components in skip: what a caller fetches ahead of a load that takes
+// those components from converted folders.
+func SnapshotExcept(repo string, progress DownloadProgress, skip map[string]string) (string, error) {
+	return snapshot(repo, progress, skip)
+}
+
 // snapshotExcept is Snapshot without the weights of the components in
 // skip (their config files still come), for components loaded from
 // elsewhere (a separately converted FP8 transformer folder).
