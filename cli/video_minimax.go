@@ -36,6 +36,7 @@ type minimaxH3Flags struct {
 	loras                       *stringList
 	sched                       *string
 	vshift, ashift              *float64
+	refSize                     *int
 	refs                        *stringList
 }
 
@@ -66,6 +67,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 	f.ashift = fs.Float64("audio-shift", 0, "audio sigma shift (0: the few-step -lora's, else 3)")
 	fs.Var(f.loras, "lora", "LoRA adapter for the DiT, <file.safetensors or Hub org/repo/file>[:strength] (default strength 1; repeatable); applied as a side path, whatever the weight format. A few-step adapter sets steps, schedule and shifts: larryvrh/MiniMax-H3-Turbo-Lora (4 or 6 steps), Pika-Labs/Pika-H3-Flex-Turbo-LoRA (2, 4, 8), Lakonik/pi-H3/pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors (2, 4; not the dwd ones). The last two are under the MiniMax H3 Community License")
 	fs.Var(f.refs, "ref", "ref2va reference, in the order the model reads them (repeatable): an image (subject / style / scene; up to 9) or a .wav (voice / music; up to 3, with at least one image); runs transformer_ref")
+	f.refSize = fs.Int("ref-size", diffusion.MiniMaxH3RefShortEdge, "short edge in pixels that -ref images are resized to (multiples of 32): smaller is faster and takes less memory, with less detail to follow. A 16:9 image adds about 14600 rows to the sequence at 2048, 3600 at 1024 and 2000 at 768; a 5 s clip at 1344x768 is 37700")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
 		fs.PrintDefaults()
@@ -173,6 +175,11 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if len(refs) > 0 && (first != nil || last != nil) {
 		return errors.New("-ref (ref2va) does not mix with -image / -last-image (fl2va)")
 	}
+	if len(refs) > 0 {
+		if err := printMiniMaxH3RefCost(refs, *f.refSize, *f.width, *f.height, frames); err != nil {
+			return err
+		}
+	}
 	if *f.sched != "" && !slices.Contains(diffusion.MiniMaxH3Schedules, *f.sched) {
 		return fmt.Errorf("-schedule %q: one of %s", *f.sched, strings.Join(diffusion.MiniMaxH3Schedules, ", "))
 	}
@@ -204,7 +211,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	}
 	t1 := time.Now()
 	r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: prompt, Image: first, LastImage: last, Width: *f.width,
-		Height: *f.height, Frames: frames, Sampling: smp, Seed: *f.seed, References: refs,
+		Height: *f.height, Frames: frames, Sampling: smp, Seed: *f.seed, References: refs, RefShortEdge: *f.refSize,
 		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
 	if err != nil {
 		return err
@@ -212,6 +219,52 @@ func cmdVideoMiniMaxH3(args []string) error {
 	fmt.Fprintf(os.Stderr, "\ngenerated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
 		float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
 	return writeMiniMaxH3(*f.out, r)
+}
+
+// printMiniMaxH3RefCost shows what the reference images add to the
+// sequence at their short edge, and at half of it: the attention's work
+// grows with the square of the rows, the memory with the rows.
+func printMiniMaxH3RefCost(refs []diffusion.MiniMaxH3Reference, short, w, h, frames int) error {
+	if short < 32 {
+		return fmt.Errorf("-ref-size %d: at least 32", short)
+	}
+	clip, err := diffusion.MiniMaxH3ClipRows(w, h, frames)
+	if err != nil {
+		return err
+	}
+	total := func(short int, show bool) (int, error) {
+		sum := 0
+		for i, r := range refs {
+			if r.Image == nil {
+				continue
+			}
+			b := r.Image.Bounds()
+			tw, th, n, err := diffusion.MiniMaxH3RefRows(b.Dx(), b.Dy(), short)
+			if err != nil {
+				return 0, fmt.Errorf("-ref %d: %w", i+1, err)
+			}
+			if show {
+				fmt.Fprintf(os.Stderr, "reference %d: %dx%d -> %dx%d, %d rows\n", i+1, b.Dx(), b.Dy(), tw, th, n)
+			}
+			sum += n
+		}
+		return sum, nil
+	}
+	n, err := total(short, true)
+	if err != nil {
+		return err
+	}
+	work := func(n int) float64 { return float64(clip+n) * float64(clip+n) / (float64(clip) * float64(clip)) }
+	fmt.Fprintf(os.Stderr, "sequence: %d rows for the clip + %d for the image references (attention work x%.1f)", clip, n, work(n))
+	if half := short / 64 * 32; half >= 256 {
+		m, err := total(half, false)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "; with -ref-size %d: + %d (x%.1f)", half, m, work(m))
+	}
+	fmt.Fprintln(os.Stderr)
+	return nil
 }
 
 // sampling is the schedule of the run, p's few-step adapter's or the base

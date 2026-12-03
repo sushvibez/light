@@ -229,7 +229,8 @@ type MiniMaxH3Options struct {
 	// and the rotary clock follow it); not with keyframes.
 	References []MiniMaxH3Reference
 	// RefShortEdge is the short edge image references are resized to
-	// (multiples of 32; default 2048, the released checkpoint's).
+	// (rounded to multiples of 32; default MiniMaxH3RefShortEdge; see
+	// MiniMaxH3RefRows for what a size costs).
 	RefShortEdge int
 	// OnStep, when set, sees each step's index.
 	OnStep func(step, steps int)

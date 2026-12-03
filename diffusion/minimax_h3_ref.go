@@ -63,16 +63,61 @@ func (r *h3Refs) blocks(ratio int) []h3RefBlock {
 // (half to even) to multiples of 32, at least 32.
 func minimaxRefImage(img image.Image, short int) (image.Image, error) {
 	rgb, w, h := models.ImageRGB(img)
-	if w <= 0 || h <= 0 || w > 4*h || h > 4*w {
-		return nil, fmt.Errorf("minimax-h3: a reference image must be within 1:4 and 4:1, got %dx%d", w, h)
+	tw, th, err := minimaxRefSize(w, h, short)
+	if err != nil {
+		return nil, err
 	}
-	scale := float64(short) / float64(min(w, h))
-	th := max(32, int(math.RoundToEven(float64(h)*scale/32))*32)
-	tw := max(32, int(math.RoundToEven(float64(w)*scale/32))*32)
 	if tw != w || th != h {
 		rgb = models.ResizeRGBLanczos(rgb, w, h, tw, th)
 	}
 	return rgbImage(rgb, tw, th), nil
+}
+
+func minimaxRefSize(w, h, short int) (tw, th int, err error) {
+	if w <= 0 || h <= 0 || w > 4*h || h > 4*w {
+		return 0, 0, fmt.Errorf("minimax-h3: a reference image must be within 1:4 and 4:1, got %dx%d", w, h)
+	}
+	if short < 32 {
+		return 0, 0, fmt.Errorf("minimax-h3: a reference short edge of %d (at least 32)", short)
+	}
+	scale := float64(short) / float64(min(w, h))
+	th = max(32, int(math.RoundToEven(float64(h)*scale/32))*32)
+	tw = max(32, int(math.RoundToEven(float64(w)*scale/32))*32)
+	return tw, th, nil
+}
+
+// MiniMaxH3RefShortEdge is the released checkpoint's reference size.
+const MiniMaxH3RefShortEdge = 2048
+
+// MiniMaxH3RefRows is what an image reference of w x h pixels costs at a
+// short edge (0: MiniMaxH3RefShortEdge): the size it is resized to and the
+// rows it adds to the DiT's sequence, its latent patches and its vision
+// tokens in the conditioner's part (each also in the conditioner's own
+// sequence), for the released model's 16x VAE, 2x2 patches and Qwen3-VL
+// processor.
+func MiniMaxH3RefRows(w, h, short int) (tw, th, rows int, err error) {
+	if short == 0 {
+		short = MiniMaxH3RefShortEdge
+	}
+	if tw, th, err = minimaxRefSize(w, h, short); err != nil {
+		return 0, 0, 0, err
+	}
+	n, err := models.Qwen35ImageTokens(tw, th, models.Qwen35ImageConfig{PatchSize: 16, MergeSize: 2, MinPixels: 65536, MaxPixels: 16777216})
+	return tw, th, (tw/32)*(th/32) + n + 2, err // + vision start / end
+}
+
+// MiniMaxH3ClipRows is the generated clip's part of the sequence for w x h
+// pixels (0: the default 16:9 canvas) and frames, the released model's
+// geometry: video latent patches and stereo audio latents.
+func MiniMaxH3ClipRows(w, h, frames int) (int, error) {
+	if w == 0 || h == 0 {
+		var err error
+		if w, h, err = MiniMaxH3Canvas(16, 9); err != nil {
+			return 0, err
+		}
+	}
+	frames = MiniMaxH3AlignFrames(frames)
+	return ((frames-5)/17*5+2)*(w/32)*(h/32) + 2*int(math.RoundToEven(float64(frames)/MiniMaxH3FPS*minimaxH3AudioRate)), nil
 }
 
 // prepareReferences normalizes the references (images to their short
@@ -80,7 +125,7 @@ func minimaxRefImage(img image.Image, short int) (image.Image, error) {
 // channel-major rows) and builds the presentation's items.
 func (p *MiniMaxH3) prepareReferences(refs []MiniMaxH3Reference, frames, short int) (*h3Refs, error) {
 	if short == 0 {
-		short = 2048
+		short = MiniMaxH3RefShortEdge
 	}
 	r := &h3Refs{}
 	nimg, naud := 0, 0
