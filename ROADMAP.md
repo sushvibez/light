@@ -357,7 +357,7 @@ Qwen3.6 / 3.8), Muse Glimmer 30B, Mellum 2.1, EmbeddingGemma 2, Qwen3-ASR.
 
 | Model | Month | Size | What it needs from us | License | Fits 16 GB |
 |-------|-------|------|-----------------------|---------|------------|
-| **Qwen4-35B-A3B** (`Qwen/Qwen4-35B-A3B`, +FP8), **Qwen3.8-Flash-Next** (`qwen4_exp`) | Dec / Aug | 35B-A3B + 20B n-gram embedding + 2B MTP | Qwen3.5 MoE's Gated DeltaNet and experts (implemented) plus an indexer-based sparse attention (budget 2,048 tokens), 4-branch hyper-connections, n-gram per-layer embedding, its own tokenizer; references: transformers `qwen4_exp`, `qwen4_moe` (5.26+) | Apache-2.0 / other | Q4 with expert streaming |
+| **Qwen4-35B-A3B**, **Qwen3.8-Flash-Next**: real weights | Dec / Aug | 35B-A3B + 20B n-gram embedding + 2B MTP | done on tiny models (STATUS); to do: CUDA tests, the FP8 repo vs transformers, speed and memory with streamed experts, a 4-bit form of the experts, tools | Apache-2.0 / other | FP8, streamed (computed) |
 | **Qwen3.8-27B** (`Qwen/Qwen3.8-27B`, +FP8) | Aug | 27B dense (+1B ViT) | Same hybrid stack as Qwen3.5 (implemented); checkpoint validation, MRoPE + vision tower for images, MTP head | Apache-2.0 | Q4 only |
 | **Jais 3** (`inception42/Jais-3-*`) | Oct | 0.9B / 3.7B / 7B / 32B, 36B-A4B MoE | custom `k2_horizon` arch, `trust_remote_code` *[arch unverified]* | Apache-2.0 | 0.9B–7B BF16 |
 | **Apertus 1.5** (`swiss-ai/Apertus-v1.5-8B`) | Jul | 8B / 70B | xIELU activation, 262K ctx *[1.5 details unverified]* | Apache-2.0 (gated) | 8B BF16 |

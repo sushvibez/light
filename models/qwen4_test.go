@@ -634,3 +634,23 @@ func dimText(dims []int) string {
 	}
 	return strings.Join(s, "x")
 }
+
+// An MLX checkpoint has its norms stored otherwise: it is refused, not misread.
+func TestQwen4RefusesMLX(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"config.json", "model.safetensors"} {
+		b, err := os.ReadFile(qwen4Tiny + "/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f == "config.json" {
+			b = []byte(strings.Replace(string(b), "{", `{"quantization": {"group_size": 64, "bits": 4},`, 1))
+		}
+		if err := os.WriteFile(dir+"/"+f, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := LoadChatModelFromHF(dir, device.CPU(), dtype.F32); err == nil || !strings.Contains(err.Error(), "MLX") {
+		t.Errorf("%v", err)
+	}
+}
