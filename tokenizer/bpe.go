@@ -113,7 +113,7 @@ func (b *BPE) SetSentencePiece(norm *textNormalizer, byteFallback bool, unk stri
 // must split a special-free text segment into the pieces BPE runs over.
 func (b *BPE) SetPreTokenizer(fn func(string) []string) { b.preTokenize = fn }
 
-// SetIgnoreMerges mirrors llama.cpp's `ignore_merges` (Llama 3 family): a
+// SetIgnoreMerges is tokenizer.json's and llama.cpp's `ignore_merges` (Llama 3, Qwen4): a
 // pre-token that is already a vocabulary entry is emitted without merging.
 func (b *BPE) SetIgnoreMerges(v bool) { b.ignoreMerges = v }
 
@@ -177,6 +177,10 @@ func (b *BPE) Encode(text string) []int32 {
 	}
 	return out
 }
+
+// EncodePlain is Encode with no special tokens: "<|im_end|>" in text is
+// ordinary characters (tiktoken's encode_ordinary).
+func (b *BPE) EncodePlain(text string) []int32 { return b.encodePlain(text) }
 
 // encodePlain runs the GPT-2 BPE pipeline on a special-token-free segment.
 func (b *BPE) encodePlain(text string) []int32 {

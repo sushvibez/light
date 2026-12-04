@@ -30,12 +30,16 @@ func prefetchSpec(ctx context.Context, spec Spec) error {
 	if st, err := os.Stat(spec.Repo); err == nil && st.IsDir() {
 		return nil // a local checkpoint directory: nothing to fetch
 	}
-	files := []string{"config.json"}
-	if spec.TokenizerPath == "" {
-		files = append(files, "tokenizer.json")
-	}
-	files = append(files, "tokenizer_config.json", "generation_config.json")
+	files := []string{"config.json", "tokenizer.json", "tokenizer_config.json", "generation_config.json"}
 	for _, f := range files {
+		if f == "tokenizer.json" {
+			if spec.TokenizerPath != "" {
+				continue
+			}
+			if mt, err := models.HFModelType(spec.Repo); err == nil && isQwen4(mt) {
+				f = qwen4Tokenizer
+			}
+		}
 		_, _ = hub.DownloadContext(ctx, spec.Repo, "main", f)
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("engine: load %s: fetching %s: %w", spec.ID, f, err)

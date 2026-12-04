@@ -30,7 +30,11 @@ type Template struct {
 	Render func(msgs []Message) string
 	// Stop lists extra end-of-turn strings whose ids are added to EOS.
 	Stop []string
-	// Source is "jinja" or "builtin".
+	// Encode, when set, gives the prompt's token ids directly, under the
+	// request's thinking settings (Qwen4: one tokenization of Render's text
+	// would take control tokens written by a user for real ones).
+	Encode func(msgs []Message, o GenOpts) ([]int32, error)
+	// Source is "jinja", "builtin" or "qwen4".
 	Source string
 	// Jinja is the model's compiled chat template when Source is "jinja".
 	Jinja *chattemplate.Template

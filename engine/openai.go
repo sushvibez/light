@@ -131,6 +131,12 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 		if on := req.TemplateKwargs.EnableThinking; on != nil {
 			opts.NoThink = !*on
 		}
+		if opts.Effort = req.TemplateKwargs.Effort; opts.Effort == "" {
+			opts.Effort = req.Effort
+		}
+		if opts.Effort == "none" { // OpenAI's name
+			opts.Effort = "off"
+		}
 		if msg := validateGenOpts(req, lim); msg != "" {
 			httpErr(w, 400, msg)
 			return
@@ -148,6 +154,10 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 		created := time.Now().Unix()
 		if !req.Stream {
 			text, st, err := lease.Generate(r.Context(), req.Messages, opts, nil)
+			if errors.Is(err, ErrOptions) {
+				httpErr(w, 400, err.Error())
+				return
+			}
 			if err != nil {
 				httpErr(w, 500, err.Error())
 				return
@@ -567,9 +577,12 @@ type chatRequest struct {
 	Temperature *float64  `json:"temperature"`
 	TopP        *float64  `json:"top_p"`
 	Seed        *int64    `json:"seed"`
-	// TemplateKwargs is vLLM's and SGLang's field; only enable_thinking is read.
+	Effort      string    `json:"reasoning_effort"`
+	// TemplateKwargs is vLLM's and SGLang's field; only enable_thinking and
+	// reasoning_effort are read.
 	TemplateKwargs struct {
-		EnableThinking *bool `json:"enable_thinking"`
+		EnableThinking *bool  `json:"enable_thinking"`
+		Effort         string `json:"reasoning_effort"`
 	} `json:"chat_template_kwargs"`
 }
 

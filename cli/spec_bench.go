@@ -63,7 +63,10 @@ func benchSpec(w io.Writer, e engine.Entry, dv string, settings []string, tokens
 	total := make([]specRun, len(all))
 	bad := 0
 	for i, p := range specPrompts {
-		ids := m.Tok.Encode(m.Prompt([]engine.Message{{Role: "user", Content: p.text}}))
+		ids, err := m.PromptIDs([]engine.Message{{Role: "user", Content: p.text}}, engine.GenOpts{})
+		if err != nil {
+			return err
+		}
 		if i == 0 { // one-off costs: kernels, the head's weights
 			for _, s := range all {
 				r, err := run(ids, s, min(tokens, 24))

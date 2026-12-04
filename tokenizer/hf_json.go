@@ -22,6 +22,7 @@ type hfTokenizerJSON struct {
 		// Unigram
 		UnkID        *int32 `json:"unk_id"`
 		ByteFallback bool   `json:"byte_fallback"`
+		IgnoreMerges bool   `json:"ignore_merges"` // BPE: see BPE.SetIgnoreMerges
 		FuseUnk      *bool  `json:"fuse_unk"`
 	} `json:"model"`
 	Normalizer    json.RawMessage `json:"normalizer"`
@@ -194,6 +195,7 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 		bpe.spmStripLeading = cfg.decoderStripsLeadingSpace()
 		return bpe, nil
 	}
+	bpe.SetIgnoreMerges(cfg.Model.IgnoreMerges)
 	// Byte-level BPE: honour the model's own Split regexes (Qwen2 splits
 	// digits singly and glues a punctuation mark to a following word, Llama 3
 	// groups digits in threes; the GPT-2 pattern does neither). A bare
