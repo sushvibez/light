@@ -240,6 +240,7 @@ are listed in ROADMAP.md.
 - [x] TransformerBlock (pre-norm)
 - [x] BF16 inference path (weights, activations, KV cache, scores, LM head; norms stay F32; BF16 Linear + bias rounds once)
 - [x] Speculative decoding (`models.SpecGreedy` with an MTP draft head; output equals greedy) — 2026-11-08
+- [x] Qwen3.5 / 3.8 MTP head and speculative decoding (`models.Qwen35.Speculate`; `-spec off|auto|1|2|3` on `run` and `serve`, `/set spec`, `light bench -spec`), off by default; head = reference on tiny checkpoints, F32 output equals plain decoding on Qwen3.5-0.8B (CPU); CUDA not run yet — 2026-12-04
 - [x] Block-diffusion decoding (`Llama.ForwardDiffusion`, `GenerateDiffusion`)
 - [x] MoE expert streaming (`nn.ExpertStream`, `LIGHT_EXPERT_SLOTS`): only N experts per layer resident, read from the mmapped checkpoint on demand (LRU), token-chunked prefill, next-layer router prediction + background prefetch; Qwen2 / Qwen3-MoE loaders; GLM-5.3, DeepSeek-V4.1, Kimi K3.1 through `nn.ExpertCache` (per-expert weights, same knob; tiny streamed = resident bitwise, 2026-11-16). 4-bit MLX experts stream into packed 4-bit slots (`NewExpertStreamQ4`, ops.MoEInt4), mispredicted prefetches dropped — 2026-11-16. Qwen3-30B-A3B (61 GB BF16) on a 50 GB Colab CPU with 16 of 128 experts per layer resident: coherent greedy text, 90 % of prefetched experts used, 13.3 s/token (disk-bound) — 2026-11-15
 - [x] Energy-based decoding (Energraft: candidate refinement through autograd with frozen linears) — 2026-11-15

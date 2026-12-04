@@ -58,12 +58,16 @@ GPTQ / AWQ) is complete as of 2026-11-08 except for the items below.
   V3 sigmoid routing on CUDA; MiniMax chunked lightning attention on CUDA;
   MiMo MTP speculative decoding speed and acceptance rate
   (`TestGenerateMiMoSpeculativeBF16`); a full engine generation with the
-  Muse Glimmer 30B GGUF; 4-bit MoE experts on CUDA.
+  Muse Glimmer 30B GGUF; 4-bit MoE experts on CUDA; Qwen3.5 speculative
+  decoding (`light bench -spec auto,1,2,3 -devices gpu -tokens 256
+  Qwen/Qwen3.5-0.8B`, then 2B / 4B), which decides whether `-spec auto`
+  becomes the default.
 - **Qwen3 dense**: standalone checkpoint (Qwen3-0.6B / 1.7B / 4B) logit check.
 - **GLM `glm`** (THUDM/glm-4-9b-chat-hf) on real weights (glm4 is verified,
   `glm` only on the tiny model).
-- **Qwen3.8-27B** checkpoint (same architecture as Qwen3.5) and the MTP head
-  of Qwen3.5 / 3.8 (`mtp.*` is skipped today) for speculative decoding.
+- **Qwen3.8-27B** checkpoint (same architecture as Qwen3.5). Its MTP head
+  loads like Qwen3.5's; speculative decoding for image prompts and on WebGPU
+  is not done.
 - **DeepSeek-V3** MTP layer (not loaded); full-size V2 / V3 are out of reach
   for a real-weight run.
 - Muse Glimmer DFlash block-diffusion drafter.
