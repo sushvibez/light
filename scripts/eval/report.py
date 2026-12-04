@@ -104,7 +104,7 @@ def speed_section(res):
     lengths = sorted(lengths)
     modes = ["default", "flash", "transformers"]
     out = ["## Speed and memory\n",
-           "Batch 1, the same book text, median of the repeats after a warm-up. *default* (in chunks) and *flash* (what Light uses where it can, for Qwen3.5 only with LIGHT_FLASH_PREFILL=1) are its two prefill paths, *transformers* runs its own SDPA attention. "
+           "Batch 1, the same book text, median of the repeats after a warm-up. *default* (in chunks) and *flash* (what Light uses where it can) are its two prefill paths, *transformers* runs its own SDPA attention. "
            "Where they differ for one model, the difference is the implementation, not the architecture; compare models on the same path, and read Qwen3.5 against its *transformers* row with the next sentence in mind. "
            "transformers runs Qwen3.5's linear layers in plain PyTorch unless the optional flash-linear-attention package is installed.\n"]
 

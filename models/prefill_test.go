@@ -315,7 +315,7 @@ func TestFlashPrefillCPUKernel(t *testing.T) {
 	}
 }
 
-// What the flash prefill is chosen for: Llama by default, Qwen3.5 on request.
+// What the flash prefill is chosen for.
 func TestFlashPrefillGates(t *testing.T) {
 	card := flashCard
 	defer func() { flashCard = card }()
@@ -337,9 +337,9 @@ func TestFlashPrefillGates(t *testing.T) {
 		want         bool
 	}{
 		{"", "", l, 1024, true}, {"1", "", l, 1024, true}, {"0", "", l, 1024, false}, {"", "512", l, 1024, false}, {"", "", l, 1023, false},
-		{"", "", q, 1024, false}, {"1", "", q, 1024, true}, {"0", "", q, 1024, false}, {"1", "512", q, 1024, false}, {"1", "", q, 1023, false},
-		{"1", "", q, 1 << 20, false}, // past a third of the card
-		{"1", "", &q2, 1024, false}, {"1", "", &q3, 1024, false}, {"1", "", &q4, 1024, false}, {"1", "", &q5, 1024, false},
+		{"", "", q, 1024, true}, {"1", "", q, 1024, true}, {"0", "", q, 1024, false}, {"", "512", q, 1024, false}, {"", "", q, 1023, false},
+		{"", "", q, 1 << 20, false}, // past a third of the card
+		{"", "", &q2, 1024, false}, {"", "", &q3, 1024, false}, {"", "", &q4, 1024, false}, {"", "", &q5, 1024, false},
 	} {
 		t.Setenv("LIGHT_FLASH_PREFILL", c.flash)
 		t.Setenv("LIGHT_PREFILL_CHUNK", c.chunk)
