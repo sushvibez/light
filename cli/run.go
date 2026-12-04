@@ -15,6 +15,9 @@ import (
 	"light/engine"
 )
 
+// specUsage documents -spec of run and serve.
+const specUsage = "speculative decoding with the checkpoint's own draft head (Qwen3.5, Qwen3.8): off, auto, or 1 to 3 drafts per step; needs memory for the head (41 MB for 0.8B, 849 MB for 27B) (default: off; MiMo has its own, on for -temp 0)"
+
 // modelFlags are the load options shared by run and serve.
 type modelFlags struct{ device, dtype string }
 
@@ -54,6 +57,7 @@ func cmdRun(args []string) error {
 	seed := fs.Uint64("seed", 0, "sampling seed (0: random)")
 	system := fs.String("system", "", "system prompt")
 	noThink := fs.Bool("no-think", false, "answer without reasoning first (models whose chat template has the switch: Qwen3, Nemotron 3, ...)")
+	spec := fs.String("spec", "", specUsage)
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	var imagePaths stringList
 	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen3-VL, Gemma 4, Ministral 3)")
@@ -95,6 +99,9 @@ func cmdRun(args []string) error {
 	oneShot := prompt != ""
 
 	rt := engine.NewRuntime()
+	if err := rt.SetSpeculate(*spec); err != nil {
+		return err
+	}
 	opts := engine.GenOpts{MaxTokens: *maxTok, Temperature: float32(*temp), TopP: float32(*topP), TopK: *topK, Seed: *seed, NoThink: *noThink}
 	if oneShot {
 		m, err := loadMeasured(rt, mf.spec(e))
@@ -179,6 +186,9 @@ func (c *chat) reply(msgs []engine.Message) (string, error) {
 		line := fmt.Sprintf("[%d prompt tokens in %.0f ms; %d tokens at %.1f tok/s; stop: %s", st.PromptTokens, st.PrefillMS, st.Tokens, st.TokPerSec, st.Stop)
 		if st.Drafted > 0 {
 			line += fmt.Sprintf("; %d / %d drafts accepted", st.Accepted, st.Drafted)
+			if st.DraftsOff {
+				line += ", then plain decoding (faster here)"
+			}
 		}
 		fmt.Fprintln(os.Stderr, line+"]")
 	}
