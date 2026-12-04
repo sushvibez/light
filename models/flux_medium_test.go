@@ -45,7 +45,11 @@ func TestFluxMediumGeometryMatchesDiffusers(t *testing.T) {
 	// (16, 56, 56) must survive the streamed loader too.
 	noaxes := filepath.Join(t.TempDir(), "noaxes")
 	os.MkdirAll(noaxes, 0o755)
-	os.Symlink(filepath.Join(mustAbs(t, dir), "diffusion_pytorch_model.safetensors"), filepath.Join(noaxes, "diffusion_pytorch_model.safetensors"))
+	weights, err := os.ReadFile(filepath.Join(dir, "diffusion_pytorch_model.safetensors"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(noaxes, "diffusion_pytorch_model.safetensors"), weights, 0o644) // a symlink needs a privilege on Windows
 	cfgRaw, _ := os.ReadFile(filepath.Join(dir, "config.json"))
 	var cfgMap map[string]any
 	json.Unmarshal(cfgRaw, &cfgMap)
@@ -108,12 +112,4 @@ func TestFluxMediumGeometryMatchesDiffusers(t *testing.T) {
 			})
 		}
 	}
-}
-
-func mustAbs(t *testing.T, p string) string {
-	a, err := filepath.Abs(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return a
 }
