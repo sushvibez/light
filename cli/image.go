@@ -591,7 +591,7 @@ func cmdImage(args []string) error {
 		}
 		p, err := diffusion.LoadMiniMaxH3Image(repo, d, diffusion.MiniMaxH3ImageLoadOptions{Storage16: s16, EncoderDevice: ed, StreamEncoder: *streamEnc,
 			Sequential: !*keep, KeepFP8: fp8, Stream: *stream, FitDevice: !*stream, Components: comp,
-			Notes: func(s string) { fmt.Fprintln(msg, s) }})
+			AdaLNCache: diffusion.H3AdaLNCacheDir(), Notes: func(s string) { fmt.Fprintln(msg, s) }})
 		if err != nil {
 			return err
 		}

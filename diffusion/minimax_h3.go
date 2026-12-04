@@ -69,10 +69,12 @@ type MiniMaxH3 struct {
 	opts      MiniMaxH3LoadOptions
 	// The stages' configs and loaders; under Sequential a stage is nil
 	// outside its phase.
-	tcfg                                 models.MiniMaxH3Config
-	vcfg                                 *models.MiniMaxH3VAE // Cfg only
-	acfg                                 models.MiniMaxH3AudioConfig
-	loadEnc, loadDiT, loadVAE, loadAudio func() error
+	tcfg                        models.MiniMaxH3Config
+	vcfg                        *models.MiniMaxH3VAE // Cfg only
+	acfg                        models.MiniMaxH3AudioConfig
+	loadEnc, loadVAE, loadAudio func() error
+	loadDiT                     func(S int) error // S: rows of the sequence (0: not known)
+	tdir                        string
 }
 
 // MiniMaxH3LoadOptions adjust LoadMiniMaxH3.
@@ -98,6 +100,15 @@ type MiniMaxH3LoadOptions struct {
 	// host with their rows precomputed per schedule (HostAdaLN).
 	KeepFP8, StreamBlocks, HostAdaLN bool
 	Resident, Slots                  int
+	// FitDevice, on CUDA with Sequential, sets StreamBlocks and Resident from
+	// the memory free when the DiT loads, HostAdaLN when the whole DiT does
+	// not fit, and StreamEncoder when the conditioner does not.
+	FitDevice bool
+	// AdaLNCache is a folder for HostAdaLN's rows, reused by later runs of
+	// the same DiT, adapters and schedule (H3AdaLNCacheDir; empty: none).
+	AdaLNCache string
+	// Notes, when set, hears how the models were placed.
+	Notes func(string)
 	// FFRows is how many rows the DiT's feed-forward runs at a time
 	// (models.MiniMaxH3Transformer.FFRows; 0 picks it, negative: all).
 	FFRows int
@@ -214,19 +225,57 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 	if !o.Storage16 && h3FP8Folder(p.encDir) {
 		enc16 = func(f func() error) error { return nn.WithWeightStorage16(dtype.BF16, f) } // keeps the 8-bit linears
 	}
+	p.tdir = tdir
+	fit := o.FitDevice && o.Sequential
+	note := func(format string, args ...any) {
+		if o.Notes != nil {
+			o.Notes(fmt.Sprintf(format, args...))
+		}
+	}
 	p.loadEnc = func() error {
+		stream := o.StreamEncoder
+		if fit && !stream && device.IsCUDA(p.encDev) {
+			sz, err := pipelineSizes(p.encDir, p.TextLayer, tdir, o.Storage16 || h3FP8Folder(p.encDir), true)
+			if err != nil {
+				return err
+			}
+			if stream = sz.Encoder+h3EncoderWork > deviceFree(); stream {
+				note("text encoder: %.1f GB do not fit the device, its layers are streamed", float64(sz.Encoder)/1e9)
+			}
+		}
 		return enc16(func() (err error) {
 			if p.TextEncoder, err = models.LoadCausalLMFromHFOpts(p.encDir, p.encDev, dtype.F32,
-				models.CausalLMOptions{Layers: p.TextLayer, Stream: o.StreamEncoder}); err != nil {
+				models.CausalLMOptions{Layers: p.TextLayer, Stream: stream}); err != nil {
 				return fmt.Errorf("minimax-h3 text_encoder: %w", err)
 			}
 			return nil
 		})
 	}
-	p.loadDiT = func() error {
+	p.loadDiT = func(S int) error {
+		pl, host := h3Placement{stream: o.StreamBlocks, resident: o.Resident}, o.HostAdaLN || ads.pi()
+		if fit && S > 0 && !pl.stream && device.IsCUDA(dev) {
+			extra := int64(h3VideoSpare)
+			for _, l := range o.Loras {
+				if st, err := os.Stat(l.Path); err == nil {
+					extra += st.Size()
+				}
+			}
+			var err error
+			if !host { // the AdaLN projections too, if all of it fits
+				if pl, err = fitH3Folder(tdir, p.tcfg, S, o.Slots, o.Storage16, o.KeepFP8, true, extra, nil); err != nil {
+					return err
+				}
+				host = pl.stream
+			}
+			if host {
+				if pl, err = fitH3Folder(tdir, p.tcfg, S, o.Slots, o.Storage16, o.KeepFP8, false, extra, note); err != nil {
+					return err
+				}
+			}
+		}
 		return load16(func() (err error) {
 			if p.Transformer, err = models.LoadMiniMaxH3TransformerOpts(tdir, dev, models.MiniMaxH3TransformerLoadOptions{
-				KeepFP8: o.KeepFP8, Stream: o.StreamBlocks, Resident: o.Resident, Slots: o.Slots, HostAdaLN: o.HostAdaLN || ads.pi()}); err != nil {
+				KeepFP8: o.KeepFP8, Stream: pl.stream, Resident: pl.resident, Slots: o.Slots, HostAdaLN: host}); err != nil {
 				return fmt.Errorf("minimax-h3 transformer: %w", err)
 			}
 			p.Transformer.FFRows = o.FFRows
@@ -248,7 +297,7 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 		return nil
 	}
 	if !o.Sequential {
-		for _, load := range []func() error{p.loadEnc, p.loadDiT, p.loadVAE, p.loadAudio} {
+		for _, load := range []func() error{p.loadEnc, func() error { return p.loadDiT(0) }, p.loadVAE, p.loadAudio} {
 			if err := load(); err != nil {
 				return nil, err
 			}
@@ -1134,7 +1183,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		releaseMemory()
 	}
 	if p.Transformer == nil {
-		if err := p.loadDiT(); err != nil {
+		if err := p.loadDiT(l.S()); err != nil {
 			return nil, err
 		}
 		pt.mark("load transformer", nil)
@@ -1148,7 +1197,8 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 			minimaxRowTimesteps(&tmp, ncond, ncondA, tv, ta, tc)
 			sets = append(sets, tmp.Timesteps)
 		}
-		if err := p.Transformer.PrecomputeAdaLN(sets); err != nil {
+		storage := fmt.Sprintf("%v %v %v %v", p.Dev.Kind(), p.opts.Storage16, p.opts.Mixed16, p.opts.KeepFP8)
+		if err := h3AdaLNRows(p.Transformer, p.opts.AdaLNCache, p.tdir, p.opts.Loras, storage, sets); err != nil {
 			return nil, err
 		}
 		pt.mark("host adaln", nil)

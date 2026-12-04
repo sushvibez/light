@@ -74,6 +74,8 @@ type MiniMaxH3ImageLoadOptions struct {
 	Resident, Slots   int
 	// Components replaces the "transformer" and "text_encoder" folders.
 	Components map[string]string
+	// AdaLNCache is MiniMaxH3LoadOptions.AdaLNCache.
+	AdaLNCache string
 	// Notes, when set, hears how the DiT was placed.
 	Notes func(string)
 }
@@ -353,11 +355,23 @@ func (p *MiniMaxH3Image) placement(S int) (h3Placement, error) {
 	if !o.FitDevice || !device.IsCUDA(p.Dev) {
 		return pl, nil
 	}
+	return fitH3Folder(p.sub("transformer"), p.tcfg, S, o.Slots, o.Storage16, o.KeepFP8, false, 0, p.note)
+}
+
+// h3VideoSpare is left free beside a video's estimated needs: streamed blocks
+// and adapters' buffers that wait for a collection.
+const h3VideoSpare = 2 << 30
+
+// fitH3Folder places the DiT in dir in the CUDA memory that is free now, for
+// a sequence of S rows and extra other bytes; adaln: with its AdaLN
+// projections on the device.
+func fitH3Folder(dir string, cfg models.MiniMaxH3Config, S, slots int, s16, keep8, adaln bool, extra int64, note func(string, ...any)) (h3Placement, error) {
+	var pl h3Placement
 	var block, rest int64
-	if err := eachTensor(p.sub("transformer"), func(name, dt string, n int64, rank int) {
-		b := deviceBytes(dt, n, rank, o.Storage16, o.KeepFP8)
+	if err := eachTensor(dir, func(name, dt string, n int64, rank int) {
+		b := deviceBytes(dt, n, rank, s16, keep8)
 		switch {
-		case strings.Contains(name, ".adaln_proj."): // on the host
+		case !adaln && strings.Contains(name, ".adaln_proj."): // on the host
 		case strings.HasPrefix(name, "transformer_blocks.0."):
 			block += b
 		case !strings.HasPrefix(name, "transformer_blocks."):
@@ -366,15 +380,14 @@ func (p *MiniMaxH3Image) placement(S int) (h3Placement, error) {
 	}); err != nil {
 		return pl, err
 	}
-	slots := o.Slots
 	if slots <= 0 {
 		slots = 2
 	}
-	_, total, _ := device.CUDAMemInfo(p.Dev.Ordinal())
-	pl = fitMiniMaxH3(deviceFree(), rest, h3Work(p.tcfg, S, int64(total)), block, p.tcfg.NumLayers, slots)
-	if pl.stream {
-		n := p.tcfg.NumLayers - pl.resident
-		p.note("transformer: %d of %d blocks stay on the device, %d are streamed each step (%.1f GB)", pl.resident, p.tcfg.NumLayers, n,
+	_, total, _ := device.CUDAMemInfo(0)
+	pl = fitMiniMaxH3(deviceFree(), rest+extra, h3Work(cfg, S, int64(total)), block, cfg.NumLayers, slots)
+	if pl.stream && note != nil {
+		n := cfg.NumLayers - pl.resident
+		note("transformer: %d of %d blocks stay on the device, %d are streamed each step (%.1f GB)", pl.resident, cfg.NumLayers, n,
 			float64(n)*float64(block)/1e9)
 	}
 	return pl, nil
@@ -517,7 +530,8 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 		minimaxRowTimesteps(l, nref, 0, 1-p.Sigmas[i], 0, minimaxH3NoiseAug)
 		sets = append(sets, l.Timesteps)
 	}
-	if err := p.Transformer.PrecomputeAdaLN(sets); err != nil {
+	storage := fmt.Sprintf("%v %v %v", p.Dev.Kind(), p.opts.Storage16, p.opts.KeepFP8)
+	if err := h3AdaLNRows(p.Transformer, p.opts.AdaLNCache, p.sub("transformer"), nil, storage, sets); err != nil {
 		return nil, err
 	}
 	pt.mark("host adaln", nil)

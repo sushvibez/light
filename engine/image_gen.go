@@ -450,7 +450,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 			return nil, fmt.Errorf("%s: MiniMax-H3-Image takes no guidance", o.Repo)
 		}
 		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
-		p, err := diffusion.LoadMiniMaxH3Image(o.Repo, d, diffusion.MiniMaxH3ImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
+		p, err := diffusion.LoadMiniMaxH3Image(o.Repo, d, diffusion.MiniMaxH3ImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true, AdaLNCache: diffusion.H3AdaLNCacheDir(),
 			KeepFP8: s16, FitDevice: true, Components: comp})
 		if err != nil {
 			return nil, err
