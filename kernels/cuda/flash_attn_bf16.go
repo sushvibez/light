@@ -25,15 +25,18 @@ func init() {
 }
 
 const (
-	flashBF16TileQ   = 128 // query rows per block: 8 warps x 16 (BF16, head dim 64), 4 x 32 (head dim 128, F16)
+	flashBF16TileQ   = 128 // query rows per block: 8 warps x 16 (BF16, head dims 64 and 256), 4 x 32 (head dim 128, F16)
 	flashBF16Threads = 256
 	flashMT2Threads  = 128
+	// flash_attn_bf16_d256's dynamic shared memory: two buffers of 32 key and
+	// 32 value rows, (256 + 8) BF16 each.
+	flashD256Smem = 2 * 2 * 32 * (256 + 8) * 2
 )
 
-// flashAttnBF16CUDA launches flash_attn_bf16_d128 (BF16 tensor cores,
+// flashAttnBF16CUDA launches the head dim's flash_attn_bf16 kernel (tensor cores,
 // FlashAttention-2 tiling; kernels/cuda/src/flash_attn_bf16.cu).
 //
-//	Inputs[0..2]: q, k, v contiguous BF16 (or F16), (BH, S, 128), or (B, S, H, 128)
+//	Inputs[0..2]: q, k, v contiguous BF16 (or F16), (BH, S, D), or (B, S, H, D)
 //	              with "seq_major"; k, v may have Sk != S rows (F16)
 //	Output:       F32 (F16 for F16 inputs), same layout
 //	Attrs:        "scale" float64, "causal" bool, "seq_major" bool, "heads" int
@@ -48,8 +51,8 @@ func flashAttnBF16CUDA(ctx *registry.Context) error {
 		H, seqMajor = int32(q.Dim(2)), 1
 		BH, S = q.Dim(0)*q.Dim(2), int32(q.Dim(1))
 	}
-	if D != 64 && D != 128 {
-		return fmt.Errorf("cuda flash_attention_bf16: head dim %d, want 64 or 128", D)
+	if D != 64 && D != 128 && (D != 256 || q.DType() != dtype.BF16) {
+		return fmt.Errorf("cuda flash_attention_bf16: %v head dim %d, want 64, 128 or (BF16) 256", q.DType(), D)
 	}
 	if !(q.DType() == dtype.BF16 && out.DType() == dtype.F32) && !(q.DType() == dtype.F16 && out.DType() == dtype.F16) {
 		return fmt.Errorf("cuda flash_attention_bf16: want BF16 q, k, v with F32 out or F16 with F16, got %v, %v", q.DType(), out.DType())
@@ -90,14 +93,18 @@ func flashAttnBF16CUDA(ctx *registry.Context) error {
 	if gridX == 0 {
 		return nil
 	}
-	smem := uint32(0)
+	smem, attr := uint32(0), (*sync.Once)(nil)
 	if hopper {
+		smem, attr = flashHopperSmem, &flashHopperAttr
+	} else if D == 256 {
+		smem, attr = flashD256Smem, &flashD256Attr
+	}
+	if attr != nil {
 		var aerr error
-		flashHopperAttr.Do(func() { aerr = fn.SetMaxDynamicSharedMemory(flashHopperSmem) })
+		attr.Do(func() { aerr = fn.SetMaxDynamicSharedMemory(int(smem)) })
 		if aerr != nil {
 			return aerr
 		}
-		smem = flashHopperSmem
 	}
 	return cudart.LaunchKernel(fn, gridX, uint32(BH), 1, threads, 1, 1, smem, 0, args)
 }
@@ -107,8 +114,8 @@ func flashAttnBF16CUDA(ctx *registry.Context) error {
 const flashHopperSmem = (128 + 2*2*64) * (128 + 8) * 2
 
 var (
-	flashHopperAttr sync.Once
-	flashHopperGPU  sync.Map // device ordinal -> bool
+	flashHopperAttr, flashD256Attr sync.Once
+	flashHopperGPU                 sync.Map // device ordinal -> bool
 )
 
 // useFlashHopper reports whether GPU ord runs the head-dim-128 kernel of

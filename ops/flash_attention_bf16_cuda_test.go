@@ -3,6 +3,7 @@
 package ops_test
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -24,7 +25,8 @@ func TestFlashAttentionBF16MatchesReference(t *testing.T) {
 		B, NH, S, D int
 		causal      bool
 	}{{1, 2, 64, 128, false}, {2, 3, 200, 128, false}, {1, 2, 333, 128, true}, {1, 1, 1, 128, false}, {1, 4, 1031, 128, false},
-		{1, 2, 64, 64, false}, {2, 3, 200, 64, false}, {1, 2, 333, 64, true}, {1, 4, 1031, 64, false}} {
+		{1, 2, 64, 64, false}, {2, 3, 200, 64, false}, {1, 2, 333, 64, true}, {1, 4, 1031, 64, false},
+		{1, 2, 1, 256, true}, {1, 2, 31, 256, true}, {1, 2, 128, 256, true}, {2, 3, 333, 256, true}, {1, 4, 1031, 256, true}, {2, 3, 200, 256, false}} {
 		D := c.D
 		n := c.B * c.NH * c.S * D
 		mk := func(scale float32) ([]float64, *tensor.Tensor) {
@@ -126,6 +128,34 @@ func BenchmarkFlashAttentionBF16(b *testing.B) {
 	}
 }
 
+// BenchmarkFlashAttentionBF16Causal is a prompt's attention at each head dim:
+// 8 heads over 16,384 tokens, half of the products masked.
+func BenchmarkFlashAttentionBF16Causal(b *testing.B) {
+	gpu := gpuOrSkip(b)
+	rng := rand.New(rand.NewPCG(1, 1))
+	const H, S = 8, 16384
+	for _, D := range []int{64, 128, 256} {
+		var x [3]*tensor.Tensor
+		for i := range x {
+			g, err := randTensorB(b, rng, []int{1, H, S, D}, dtype.BF16).To(gpu)
+			if err != nil {
+				b.Fatal(err)
+			}
+			x[i] = g
+		}
+		b.Run(fmt.Sprintf("D%d", D), func(b *testing.B) {
+			for b.Loop() {
+				o, err := ops.FlashAttentionBF16(x[0], x[1], x[2], true)
+				if err != nil {
+					b.Fatal(err)
+				}
+				syncGPU(b, o)
+			}
+			b.ReportMetric(2*H*S*S*float64(D)*float64(b.N)/b.Elapsed().Seconds()/1e12, "TFLOPS")
+		})
+	}
+}
+
 func randTensorB(b *testing.B, rng *rand.Rand, dims []int, dt dtype.DType) *tensor.Tensor {
 	n := 1
 	for _, d := range dims {
@@ -166,7 +196,14 @@ func syncGPU(b *testing.B, x *tensor.Tensor) {
 func TestFlashAttentionBF16SeqMajorMatchesHeadMajor(t *testing.T) {
 	gpu := gpuOrSkip(t)
 	rng := rand.New(rand.NewPCG(9, 10))
-	B, S, NH, D := 2, 177, 3, 128
+	for _, D := range []int{128, 256} {
+		testSeqMajorMatchesHeadMajor(t, gpu, rng, D)
+	}
+}
+
+func testSeqMajorMatchesHeadMajor(t *testing.T, gpu device.Device, rng *rand.Rand, D int) {
+	t.Helper()
+	B, S, NH := 2, 177, 3
 	var sm, hm [3]*tensor.Tensor
 	for i := range sm {
 		x := randTensor(t, rng, []int{B, S, NH, D}, 1.5, device.CPU(), dtype.BF16)
@@ -194,7 +231,7 @@ func TestFlashAttentionBF16SeqMajorMatchesHeadMajor(t *testing.T) {
 		got, want := f32(t, a), f32(t, b)
 		for i := range got {
 			if got[i] != want[i] {
-				t.Fatalf("causal=%v: element %d: %g, head-major %g", causal, i, got[i], want[i])
+				t.Fatalf("D=%d causal=%v: element %d: %g, head-major %g", D, causal, i, got[i], want[i])
 			}
 		}
 	}
