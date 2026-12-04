@@ -160,6 +160,11 @@ func registerH3CPUKernels() {
 			if mask, err = nn.CausalMask(q.Dim(1), q.Device()); err != nil {
 				return err
 			}
+			if prior, _ := ctx.Attrs["prior"].(int); prior > 0 {
+				if mask, err = chunkMask(mask, prior); err != nil {
+					return err
+				}
+			}
 		}
 		o, err := nn.SDPA(p[0], p[1], p[2], mask)
 		if err == nil && seqMajor {

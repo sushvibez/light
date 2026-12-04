@@ -43,6 +43,8 @@ MODELS = [
     ("smollm2", "HuggingFaceTB/SmolLM2-360M-Instruct"),
     ("smollm3", "HuggingFaceTB/SmolLM3-3B"),
     ("deepseek-r1-distill", "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B"),
+    ("nemotron3-nano", "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"),
+    ("nemotron-nano2", "nvidia/NVIDIA-Nemotron-Nano-9B-v2"),
 ]
 
 FILES = ["tokenizer_config.json", "chat_template.jinja", "special_tokens_map.json", "tokenizer.json"]
