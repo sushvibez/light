@@ -444,9 +444,6 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		if o.Guidance != 0 {
 			return nil, fmt.Errorf("%s: MiniMax-H3-Image takes no guidance", o.Repo)
 		}
-		if len(o.Refs) > 0 {
-			return nil, fmt.Errorf("%s: no reference images yet", o.Repo)
-		}
 		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
 		p, err := diffusion.LoadMiniMaxH3Image(o.Repo, d, diffusion.MiniMaxH3ImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
 			KeepFP8: s16, FitDevice: true, Components: comp})
@@ -458,7 +455,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 			weightsOf("text_encoder", comp["text_encoder"], "", s16, true)}
 		loadS = time.Since(t0).Seconds()
 		phase("generate")
-		res, err := p.Generate(diffusion.MiniMaxH3ImageOptions{Prompt: o.Prompt, Width: o.Width, Height: o.Height, Steps: o.Steps, Seed: o.Seed,
+		res, err := p.Generate(diffusion.MiniMaxH3ImageOptions{Prompt: o.Prompt, Images: o.Refs, Width: o.Width, Height: o.Height, Steps: o.Steps, Seed: o.Seed,
 			OnStep: stepProgress(o, p.DefaultSteps())})
 		if err != nil {
 			return nil, err

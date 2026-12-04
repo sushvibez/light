@@ -235,14 +235,21 @@ func TestMiniMaxH3ImagePipeline(t *testing.T) {
 	}
 }
 
+// h3ImageFP8 is the tiny DiT as light convert casts it.
+func h3ImageFP8(t *testing.T) string {
+	t.Helper()
+	tr := filepath.Join(t.TempDir(), "fp8")
+	if _, err := convert.FP8(convert.Options{Source: h3ImageTD + "pipe", Out: tr}); err != nil {
+		t.Fatal(err)
+	}
+	return tr
+}
+
 // The DiT cast to FP8 by light convert's code, kept at 8 bits, resident and
 // streamed, against diffusers with the same rounded weights.
 func TestMiniMaxH3ImageFP8(t *testing.T) {
 	ref := loadH3ImageRef(t)
-	tr := filepath.Join(t.TempDir(), "fp8")
-	if _, err := convert.FP8(convert.Options{Source: h3ImageTD + "pipe/transformer_diffusers", Out: tr}); err != nil {
-		t.Fatal(err)
-	}
+	tr := h3ImageFP8(t)
 	for _, dev := range fp8PipeDevices() {
 		for _, stream := range []bool{false, true} {
 			p, err := LoadMiniMaxH3Image(h3ImageTD+"pipe", dev, MiniMaxH3ImageLoadOptions{Sequential: true, Storage16: true, KeepFP8: true,

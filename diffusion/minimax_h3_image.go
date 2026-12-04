@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -52,8 +53,10 @@ type MiniMaxH3Image struct {
 	vcfg   *models.MiniMaxH3VAE // Cfg only
 	adaln  map[string][]*tensor.Tensor
 
+	bounds   h3ImageBounds
 	streamed bool
 	promptMemo
+	tags []int // of the remembered prompt
 }
 
 // MiniMaxH3ImageLoadOptions adjust LoadMiniMaxH3Image.
@@ -77,8 +80,13 @@ type MiniMaxH3ImageLoadOptions struct {
 
 // MiniMaxH3ImageOptions control one image.
 type MiniMaxH3ImageOptions struct {
-	Prompt        string
-	Width, Height int // default 2048 x 2048
+	Prompt string
+	// Images are an edit's references, "Picture 1", "Picture 2", ... to the
+	// model. Each adds rows to the sequence: 1024 to 4096 for a square one.
+	Images []image.Image
+	// Width, Height default to 2048 x 2048, or with Images to the first one's
+	// shape at that area.
+	Width, Height int
 	// MinArea is the fewest pixels generated (default 2048 x 2048, which the
 	// model is trained for): a smaller image is made at that area and
 	// resized down.
@@ -86,6 +94,9 @@ type MiniMaxH3ImageOptions struct {
 	Steps   int // 0 or the schedule's 6
 	Seed    uint64
 	Latents *tensor.Tensor // (1, C, H/16, W/16) of the generated canvas, to match a reference run
+	// PostNoise and RefNoise are the draws of each reference's posterior and
+	// of its noise, (1, C, h, w), to match a reference run.
+	PostNoise, RefNoise []*tensor.Tensor
 	// OnStep, when set, sees each step's latent rows and velocity.
 	OnStep func(step int, x, v *tensor.Tensor)
 }
@@ -96,6 +107,8 @@ type MiniMaxH3ImageResult struct {
 	Latents *tensor.Tensor // (1, C, h, w), normalised
 	Embeds  *tensor.Tensor
 	IDs     []int64
+	Tags    []int            // of the text rows
+	Refs    []*tensor.Tensor // the references' latents (1, C, 1, h, w), normalised, before noise
 }
 
 func (p *MiniMaxH3Image) sub(s string) string {
@@ -204,9 +217,10 @@ func LoadMiniMaxH3Image(repo string, dev device.Device, o MiniMaxH3ImageLoadOpti
 		Class string `json:"_class_name"`
 		Layer int    `json:"light_text_encoder_layer"`
 	}
-	var mod struct {
+	mod := struct {
 		Sigmas []float32 `json:"sample_sigmas"`
-	}
+		h3ImageBounds
+	}{h3ImageBounds: minimaxH3ImageBounds}
 	for _, f := range []struct {
 		name string
 		dst  any
@@ -225,7 +239,7 @@ func LoadMiniMaxH3Image(repo string, dev device.Device, o MiniMaxH3ImageLoadOpti
 	if idx.Layer > 0 {
 		p.TextLayer = idx.Layer
 	}
-	p.Sigmas = mod.Sigmas
+	p.Sigmas, p.bounds = mod.Sigmas, mod.h3ImageBounds
 	if p.Tok, err = tokenizer.Load(filepath.Join(p.sub("tokenizer"), "tokenizer.json")); err != nil {
 		return nil, fmt.Errorf("minimax-h3-image tokenizer: %w", err)
 	}
@@ -412,8 +426,14 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	if o.Steps != 0 && o.Steps != p.DefaultSteps() {
 		return nil, fmt.Errorf("minimax-h3-image: %d steps: the model has one output head for each of its %d steps", o.Steps, p.DefaultSteps())
 	}
-	if o.Width == 0 && o.Height == 0 {
+	if (o.Width == 0) != (o.Height == 0) {
+		return nil, errors.New("minimax-h3-image: give both a width and a height, or neither")
+	}
+	if o.Width == 0 {
 		o.Width, o.Height = 2048, 2048
+		if len(o.Images) > 0 {
+			o.Width, o.Height = MiniMaxH3ImageEditSize(o.Images[0])
+		}
 	}
 	if o.MinArea == 0 {
 		o.MinArea = 2048 * 2048
@@ -431,9 +451,31 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
 	pt := newPhaseTimer()
 
-	embeds, ids, tags, err := p.conditioning(o.Prompt, pt)
+	refs, err := p.references(o.Images)
 	if err != nil {
 		return nil, err
+	}
+	embeds, ids, tags, err := p.conditioning(o.Prompt, refs, pt)
+	if err != nil {
+		return nil, err
+	}
+	var blocks []h3RefBlock
+	var lats []*tensor.Tensor
+	if len(refs.vae) > 0 {
+		if err := p.loadVAE(); err != nil {
+			return nil, err
+		}
+		if lats, err = p.encodeReferences(refs.vae, o.PostNoise, rng); err != nil {
+			return nil, err
+		}
+		for _, z := range lats {
+			blocks = append(blocks, h3RefBlock{Kind: "image", F: 1, H: z.Dim(3), W: z.Dim(4)})
+		}
+		if p.opts.Sequential {
+			p.VAE = nil
+			releaseMemory()
+		}
+		pt.mark("vae encode", nil)
 	}
 	x := o.Latents
 	if x == nil {
@@ -452,7 +494,13 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	if err != nil {
 		return nil, err
 	}
-	l, _, _, err := MiniMaxH3PackRef2VA(tags, nil, 1, lh, lw, 0, ph, pw)
+	var cond *tensor.Tensor // the references' rows, which no step changes
+	if len(lats) > 0 {
+		if cond, err = p.referenceRows(lats, o.RefNoise, rng); err != nil {
+			return nil, err
+		}
+	}
+	l, nref, _, err := MiniMaxH3PackRef2VA(tags, blocks, 1, lh, lw, 0, ph, pw)
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +514,7 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	steps := p.DefaultSteps()
 	var sets [][]float32
 	for i := range steps {
-		minimaxRowTimesteps(l, 0, 0, 1-p.Sigmas[i], 0, minimaxH3NoiseAug)
+		minimaxRowTimesteps(l, nref, 0, 1-p.Sigmas[i], 0, minimaxH3NoiseAug)
 		sets = append(sets, l.Timesteps)
 	}
 	if err := p.Transformer.PrecomputeAdaLN(sets); err != nil {
@@ -474,13 +522,22 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	}
 	pt.mark("host adaln", nil)
 	for i := range steps {
-		minimaxRowTimesteps(l, 0, 0, 1-p.Sigmas[i], 0, minimaxH3NoiseAug)
+		minimaxRowTimesteps(l, nref, 0, 1-p.Sigmas[i], 0, minimaxH3NoiseAug)
 		endProfile := stepProfile(i, p.Dev)
-		v, err := p.Transformer.ForwardImage(gen, embeds, l, i)
+		rows := gen
+		if cond != nil {
+			if rows, err = ops.Concat([]*tensor.Tensor{cond, gen}, 0); err != nil {
+				return nil, err
+			}
+		}
+		v, err := p.Transformer.ForwardImage(rows, embeds, l, i)
 		if err != nil {
 			return nil, fmt.Errorf("minimax-h3-image step %d: %w", i, err)
 		}
 		if v, err = v.Reshape(v.Dim(1), v.Dim(2)); err != nil {
+			return nil, err
+		}
+		if v, err = v.Narrow(0, nref, v.Dim(0)-nref); err != nil {
 			return nil, err
 		}
 		d, err := ops.Affine(v, float64(p.Sigmas[i]-p.Sigmas[i+1]), 0)
@@ -502,7 +559,7 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	}
 	releaseMemory()
 
-	res := &MiniMaxH3ImageResult{Embeds: embeds, IDs: ids}
+	res := &MiniMaxH3ImageResult{Embeds: embeds, IDs: ids, Tags: tags, Refs: lats}
 	if x, err = minimaxUnpatchify(gen, C, 1, lh, lw); err != nil {
 		return nil, err
 	}
@@ -529,10 +586,12 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	return res, err
 }
 
-// conditioning is the prompt's states, the last image's when it is the same.
-func (p *MiniMaxH3Image) conditioning(prompt string, pt *phaseTimer) (*tensor.Tensor, []int64, []int, error) {
-	if c, ok := p.reuse(prompt, false); ok {
-		return c.embeds, c.ids, h3TextTags(len(c.ids)), nil
+// conditioning is the states of the references and the prompt, the last
+// image's when they are the same.
+func (p *MiniMaxH3Image) conditioning(prompt string, refs *h3ImageRefs, pt *phaseTimer) (*tensor.Tensor, []int64, []int, error) {
+	key := refs.key + " " + prompt
+	if c, ok := p.reuse(key, false); ok {
+		return c.embeds, c.ids, p.tags, nil
 	}
 	if p.TextEncoder == nil {
 		if err := p.loadEncoder(); err != nil {
@@ -543,13 +602,14 @@ func (p *MiniMaxH3Image) conditioning(prompt string, pt *phaseTimer) (*tensor.Te
 	e := h3TextEncoder{tok: p.Tok, llm: p.TextEncoder, vision: p.Vision, visionDir: p.sub("text_encoder"),
 		encDev: p.encDev, dev: p.Dev, layer: p.TextLayer, maxLen: minimaxH3ImageTokens}
 	p.encodes++
-	embeds, ids, tags, err := e.encode(prompt, nil)
+	embeds, ids, tags, err := e.encode(prompt, refs.items)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	p.prompt = promptCache{key: prompt, embeds: embeds, ids: ids}
+	p.Vision = e.vision
+	p.prompt, p.tags = promptCache{key: key, embeds: embeds, ids: ids}, tags
 	if p.opts.Sequential {
-		p.TextEncoder = nil
+		p.TextEncoder, p.Vision, e = nil, nil, h3TextEncoder{}
 		releaseMemory()
 	}
 	pt.mark("encode", embeds)
@@ -558,14 +618,6 @@ func (p *MiniMaxH3Image) conditioning(prompt string, pt *phaseTimer) (*tensor.Te
 
 // minimaxH3ImageTokens is the prompt's window.
 const minimaxH3ImageTokens = 4096
-
-func h3TextTags(n int) []int {
-	tags := make([]int, n)
-	for i := range tags {
-		tags[i] = models.MiniMaxH3TagText
-	}
-	return tags
-}
 
 // h3ImagePixels undoes the ImageNet normalisation, truncates to 8 bits as
 // the reference does, and resizes to w x h (Pillow's Lanczos).
