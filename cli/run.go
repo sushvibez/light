@@ -57,10 +57,11 @@ func cmdRun(args []string) error {
 	seed := fs.Uint64("seed", 0, "sampling seed (0: random)")
 	system := fs.String("system", "", "system prompt")
 	noThink := fs.Bool("no-think", false, "answer without reasoning first (models whose chat template has the switch: Qwen3, Nemotron 3, ...)")
+	effort := fs.String("effort", "", "how much to reason, for models with levels (Qwen4: xhigh, high, low, off)")
 	spec := fs.String("spec", "", specUsage)
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	var imagePaths stringList
-	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen3-VL, Gemma 4, Ministral 3)")
+	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
 		fs.PrintDefaults()
@@ -102,7 +103,7 @@ func cmdRun(args []string) error {
 	if err := rt.SetSpeculate(*spec); err != nil {
 		return err
 	}
-	opts := engine.GenOpts{MaxTokens: *maxTok, Temperature: float32(*temp), TopP: float32(*topP), TopK: *topK, Seed: *seed, NoThink: *noThink}
+	opts := engine.GenOpts{MaxTokens: *maxTok, Temperature: float32(*temp), TopP: float32(*topP), TopK: *topK, Seed: *seed, NoThink: *noThink, Effort: *effort}
 	if oneShot {
 		m, err := loadMeasured(rt, mf.spec(e))
 		if err != nil {

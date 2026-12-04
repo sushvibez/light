@@ -127,7 +127,7 @@ func hasImages(msgs []Message) bool {
 // forward function for the generation loop (prefill, then decode steps at
 // cache length + delta).
 func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (func([]int64) ([]float32, error), []int64, error) {
-	if m.Template.Source != "jinja" {
+	if m.Template.Source == "builtin" {
 		return nil, nil, errors.New("engine: images need the checkpoint's chat template")
 	}
 	if l, ok := m.LM.(*models.Llama); ok && l.IsQwen3VL() {

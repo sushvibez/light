@@ -46,7 +46,7 @@ func init() {
 		{"rm", "<name>", "delete a model from disk", (*shell).cmdRm},
 		{"clear", "", "forget the conversation", (*shell).cmdClear},
 		{"system", "[text]", "set the system prompt (and clear); no text shows it", (*shell).cmdSystem},
-		{"set", "[key value]", "settings: temp, top-p, top-k, max-tokens, seed, think (on|off), spec (off|auto|1-3), device (gpu|webgpu|cpu), dtype", (*shell).cmdSet},
+		{"set", "[key value]", "settings: temp, top-p, top-k, max-tokens, seed, think (on|off, or a level: xhigh|high|medium|low), spec (off|auto|1-3), device (gpu|webgpu|cpu), dtype", (*shell).cmdSet},
 		{"verbose", "", "toggle timing after each reply", (*shell).cmdVerbose},
 		{"perf", "[model]", "this host's measured RAM / GPU memory / prefill / decode per model and device", func(s *shell, a []string) error {
 			return printPerf(os.Stderr, strings.Join(a, " "))
@@ -300,11 +300,21 @@ func (s *shell) cmdVerbose([]string) error {
 	return nil
 }
 
+func thinkLabel(o engine.GenOpts) string {
+	switch {
+	case o.NoThink:
+		return "off"
+	case o.Effort != "":
+		return o.Effort
+	}
+	return "on"
+}
+
 func (s *shell) cmdSet(args []string) error {
 	o := &s.opts
 	if len(args) == 0 {
 		fmt.Fprintf(os.Stderr, "temp %g  top-p %g  top-k %d  max-tokens %d  seed %d  think %s  spec %s  device %s  dtype %s\n",
-			o.Temperature, o.TopP, o.TopK, o.MaxTokens, o.Seed, map[bool]string{false: "on", true: "off"}[o.NoThink], specLabel(s.rt.Speculate()), orAuto(s.mf.device), orAuto(s.mf.dtype))
+			o.Temperature, o.TopP, o.TopK, o.MaxTokens, o.Seed, thinkLabel(*o), specLabel(s.rt.Speculate()), orAuto(s.mf.device), orAuto(s.mf.dtype))
 		return nil
 	}
 	if len(args) != 2 {
@@ -346,10 +356,14 @@ func (s *shell) cmdSet(args []string) error {
 		}
 		o.Seed = n
 	case "think":
-		if v != "on" && v != "off" {
-			return errors.New("think: on or off")
+		switch v {
+		case "on", "off":
+			o.NoThink, o.Effort = v == "off", ""
+		case "xhigh", "high", "medium", "low":
+			o.NoThink, o.Effort = false, v
+		default:
+			return errors.New("think: on, off, xhigh, high, medium or low")
 		}
-		o.NoThink = v == "off"
 	case "spec":
 		if err := s.rt.SetSpeculate(v); err != nil {
 			return errors.New("spec: off, auto, or 1 to 3 drafts")

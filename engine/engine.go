@@ -19,7 +19,6 @@ import (
 
 	"light/device"
 	"light/dtype"
-	"light/hub"
 	"light/models"
 	"light/tensor"
 	"light/tokenizer"
@@ -83,6 +82,10 @@ type GenOpts struct {
 	// answer from the reasoning models whose templates read it (Qwen3,
 	// Nemotron 3, SmolLM3, ...).
 	NoThink bool `json:"no_think,omitempty"`
+	// Effort is how much to reason: Qwen4's xhigh, high (its default), low
+	// or off, or the reasoning_effort variable of the chat templates that
+	// read one ("off" there is NoThink).
+	Effort string `json:"reasoning_effort,omitempty"`
 	// Speculate decodes with the checkpoint's MTP draft head: "off", "auto"
 	// (1 to 3 drafts a round by what pays, none when plain decoding is
 	// faster) or "1" to "3" drafts. Empty is the Runtime's setting and then
@@ -113,10 +116,14 @@ type Stats struct {
 	DraftsOff bool `json:"drafts_off,omitempty"`
 }
 
-// ErrBusy is returned when a generation is already running on the model.
 var graphFallbackOnce sync.Once
 
+// ErrBusy is returned when a generation is already running on the model.
 var ErrBusy = errors.New("engine: model is busy")
+
+// ErrOptions is wrapped by the errors of requests the model's chat format
+// cannot express.
+var ErrOptions = errors.New("engine: invalid request")
 
 func pickDevice(name string) (device.Device, error) {
 	switch strings.ToLower(name) {
@@ -177,6 +184,10 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 			return nil, fmt.Errorf("engine: WebGPU loads dtype f32, bf16 / w16 or f16 (16-bit weight storage) or q8_0, got %q", spec.DType)
 		}
 	}
+	modelType := ""
+	if spec.Repo != "" {
+		modelType, _ = models.HFModelType(spec.Repo)
+	}
 	var tok *tokenizer.BPE
 	var ggufVocab *tokenizer.GGUFVocab
 	tokPath := spec.TokenizerPath
@@ -191,7 +202,7 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 		return nil, errors.New("engine: spec needs Repo, TokenizerPath or GGUF for the tokenizer")
 	default:
 		if tokPath == "" {
-			tokPath, err = hub.Download(spec.Repo, "main", "tokenizer.json")
+			tokPath, err = tokenizerFile(spec.Repo, modelType)
 			if err != nil {
 				return nil, fmt.Errorf("engine: tokenizer: %w", err)
 			}
@@ -255,7 +266,10 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 
 	m := &Model{Spec: spec, LM: lm, Tok: tok, Dev: dev, eos: map[int64]bool{}, w16: w16, store16: store16}
 	m.Template = TemplateFor(tok)
-	if ct := loadChatTemplate(spec, tok); ct != nil {
+	if isQwen4(modelType) {
+		m.Template = qwen4Template(tok)
+		qwen4Reserved(tok, lm.VocabSize())
+	} else if ct := loadChatTemplate(spec, tok); ct != nil {
 		m.Template = withJinja(m.Template, ct)
 	}
 	m.Spec.Family = m.Template.Family
@@ -292,7 +306,7 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 		}
 	}
 	switch {
-	case m.Template.Source == "jinja" && spec.GGUF == "":
+	case m.Template.Encode != nil, m.Template.Source == "jinja" && spec.GGUF == "":
 		// transformers tokenizes the rendered chat with
 		// add_special_tokens=False: BOS appears only if the template
 		// writes bos_token itself.
@@ -306,8 +320,8 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 		m.hasBOS = false
 	}
 	if spec.GGUF == "" && spec.Repo != "" {
-		mt, err := models.HFModelType(spec.Repo)
-		if err == nil && mt == "sdar" {
+		mt := modelType
+		if mt == "sdar" {
 			m.Diffusion = true
 			m.SDAR = models.DefaultSDAROpts()
 			m.SDAR.EOS = m.SDAR.EOS[:0]
@@ -315,7 +329,7 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 				m.SDAR.EOS = append(m.SDAR.EOS, id)
 			}
 		}
-		if err == nil && (mt == "llada" || mt == "Dream") {
+		if mt == "llada" || mt == "Dream" {
 			if m.MaskID, err = models.MaskTokenID(spec.Repo); err != nil {
 				return nil, err
 			}
@@ -461,9 +475,33 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 	}
 	defer m.mu.Unlock()
 
+	ids, err := m.PromptIDs(msgs, opts)
+	if err != nil {
+		return "", Stats{}, err
+	}
+	return m.generate(ctx, ids, msgs, opts, onToken)
+}
+
+// PromptIDs are the tokens of the prompt that Generate makes of msgs, images
+// as one placeholder each.
+func (m *Model) PromptIDs(msgs []Message, opts GenOpts) ([]int32, error) {
+	if m.Template.Encode != nil {
+		return m.Template.Encode(msgs, opts)
+	}
 	prompt := ""
-	if opts.NoThink && m.Template.Jinja != nil {
-		prompt, _ = renderJinja(m.Template.Jinja, msgs, map[string]any{"enable_thinking": false})
+	if ct := m.Template.Jinja; ct != nil {
+		if opts.Effort != "" && opts.Effort != "off" {
+			vars := map[string]any{"reasoning_effort": opts.Effort}
+			if opts.NoThink {
+				vars["enable_thinking"] = false
+			}
+			var err error
+			if prompt, err = renderJinja(ct, msgs, vars); err != nil {
+				return nil, fmt.Errorf("%w: reasoning effort %s: %w", ErrOptions, opts.Effort, err)
+			}
+		} else if opts.NoThink || opts.Effort == "off" {
+			prompt, _ = renderJinja(ct, msgs, map[string]any{"enable_thinking": false})
+		}
 	}
 	if prompt == "" {
 		prompt = m.Prompt(msgs)
@@ -472,7 +510,7 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 	if m.hasBOS && (len(ids) == 0 || int64(ids[0]) != m.bos) {
 		ids = append([]int32{int32(m.bos)}, ids...)
 	}
-	return m.generate(ctx, ids, msgs, opts, onToken)
+	return ids, nil
 }
 
 // GenerateTokens is Generate on a prompt already tokenized: ids are used as
