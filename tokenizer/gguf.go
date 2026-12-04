@@ -430,13 +430,17 @@ func isAllSpace(s string) bool {
 }
 
 // re2Whitespace rewrites `\s` to the Unicode White_Space set, inside and
-// outside character classes.
+// outside character classes, and possessive quantifiers (`?+`, `*+`, `++`,
+// which RE2 lacks) to plain ones: in the cl100k-style patterns that have them
+// what follows never matches what they consumed, so nothing is given back.
 func re2Whitespace(p string) string {
 	var b strings.Builder
 	inClass := false
+	quantifier := -1 // the index of the last ?, * or + that is one
 	for i := 0; i < len(p); i++ {
 		c := p[i]
 		switch {
+		case !inClass && c == '+' && i > 0 && quantifier == i-1:
 		case c == '\\' && i+1 < len(p):
 			if p[i+1] == 's' {
 				if inClass {
@@ -454,6 +458,9 @@ func re2Whitespace(p string) string {
 			b.WriteByte(c)
 		case c == ']' && inClass:
 			inClass = false
+			b.WriteByte(c)
+		case !inClass && (c == '?' || c == '*' || c == '+') && i > 0 && p[i-1] != '(':
+			quantifier = i
 			b.WriteByte(c)
 		default:
 			b.WriteByte(c)

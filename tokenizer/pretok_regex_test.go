@@ -3,6 +3,7 @@ package tokenizer
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -48,5 +49,23 @@ func TestHFSplitRegexMatchesTransformers(t *testing.T) {
 				t.Errorf("%s decode %q", c.repo, d)
 			}
 		}
+	}
+}
+
+// Ling 2's pattern (cl100k's with possessive quantifiers) splits as the plain
+// one does; `\+` followed by `+` is a literal plus repeated.
+func TestPossessiveQuantifiers(t *testing.T) {
+	const pat = `'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]++[\r\n]*|\s*[\r\n]|\s+(?!\S)|\s+`
+	split, err := newRegexChain([]string{pat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := split("Can'T (stop)  now!!\n\n\n 12")
+	want := []string{"Can", "'T", " (", "stop", ")", " ", " now", "!!\n\n\n", " ", "1", "2"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if p := re2Whitespace(`\++[+]++(?:a)*+b`); p != `\++[+]+(?:a)*b` {
+		t.Errorf("rewritten to %s", p)
 	}
 }
