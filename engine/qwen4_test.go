@@ -48,7 +48,7 @@ func loadQwen4Golden(t *testing.T) (*qwen4Golden, *tokenizer.BPE) {
 	// QWEN4_REPO: a directory of the repo's files, for its whole tokenizer.
 	p := "testdata/qwen4/tokenizer.json"
 	if dir := os.Getenv("QWEN4_REPO"); dir != "" {
-		p = filepath.Join(dir, qwen4Tokenizer)
+		p = filepath.Join(dir, Qwen4Tokenizer)
 	}
 	f, err := os.Open(p)
 	if err != nil {
@@ -177,7 +177,7 @@ func tinyQwen4(t *testing.T, src string) string {
 	if err := os.MkdirAll(filepath.Join(dir, "tokenizer-compat"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, qwen4Tokenizer), b, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, Qwen4Tokenizer), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir

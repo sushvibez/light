@@ -10,9 +10,9 @@ import (
 	"light/tokenizer"
 )
 
-// qwen4Tokenizer is where the Qwen4 repos keep a tokenizer.json, next to the
+// Qwen4Tokenizer is where the Qwen4 repos keep a tokenizer.json, next to the
 // tiktoken.model their own code reads. Both have the same vocabulary.
-const qwen4Tokenizer = "tokenizer-compat/tokenizer.json"
+const Qwen4Tokenizer = "tokenizer-compat/tokenizer.json"
 
 func isQwen4(modelType string) bool {
 	return modelType == "qwen4_moe" || modelType == "qwen4_moe_text"
@@ -21,7 +21,7 @@ func isQwen4(modelType string) bool {
 // tokenizerFile is the tokenizer.json of a repo of the given model type.
 func tokenizerFile(repo, modelType string) (string, error) {
 	if isQwen4(modelType) {
-		if p, err := hub.Download(repo, "main", qwen4Tokenizer); err == nil {
+		if p, err := hub.Download(repo, "main", Qwen4Tokenizer); err == nil {
 			return p, nil
 		}
 	}
@@ -168,6 +168,6 @@ func hasTokenizer(dir, modelType string) bool {
 	if _, err := os.Stat(dir + "/tokenizer.json"); err == nil {
 		return true
 	}
-	_, err := os.Stat(dir + "/" + qwen4Tokenizer)
+	_, err := os.Stat(dir + "/" + Qwen4Tokenizer)
 	return err == nil && isQwen4(modelType)
 }

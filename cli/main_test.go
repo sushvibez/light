@@ -84,6 +84,12 @@ func TestPlanPull(t *testing.T) {
 	if got := names(p.cache); slices.Contains(got, "consolidated.safetensors") || !slices.Contains(got, "model-00003-of-00003.safetensors") {
 		t.Errorf("mistral plan %v", got)
 	}
+	// Qwen4 has its tokenizer.json in a folder.
+	p = planPull("Qwen/Qwen4-35B-A3B-FP8", files("config.json", "model-00001-of-00002.safetensors", "tiktoken.model",
+		"tokenizer-compat/tokenizer.json", "tokenizer-compat/vocab.json"))
+	if got := names(p.cache); !slices.Equal(got, []string{"config.json", "model-00001-of-00002.safetensors", engine.Qwen4Tokenizer}) {
+		t.Errorf("qwen4 plan %v", got)
+	}
 	// One GGUF: into the GGUF directory.
 	p = planPull("org/m-GGUF", files("m-Q4_K_M.gguf", "README.md", "config.json"))
 	if got := names(p.ggufDir); !slices.Equal(got, []string{"m-Q4_K_M.gguf"}) || p.cache != nil {
