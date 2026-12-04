@@ -166,10 +166,9 @@ Light already has. Sizes are BF16 safetensors.
    video DiT (66 GB BF16; Comfy-Org repacks 16–21 GB), Qwen3-VL-32B
    encoder (15.7 GB NVFP4), video + audio VAEs. t2va / fl2va tiny-verified
    2026-12-01 (see 21.7).
-13. **Qwen-Image-2.1 / Turbo**: text-to-image done (tiny-verified; 7B DiT +
-   Qwen3-VL-8B text, 14 + 17.5 GB BF16: Colab). Next: a real run, editing
-   (condition images in the text stream, VAE encoder, Qwen3-VL vision), the
-   prefix KV cache.
+13. **Qwen-Image-2.1 / Turbo**: text-to-image, editing, FP8 and the few-step
+   schedules done (tiny-verified; 7B DiT + Qwen3-VL-8B text, 14 + 17.5 GB
+   BF16, about half at FP8). Next: a real run.
 14. Quick non-image wins: Kokoro-82M (TTS; done 2026-12-01), Qwen3-Embedding-0.6B,
    Depth-Anything-V2, RMBG-2.0 (background removal; BiRefNet is in, for Idol), Florence-2.
 15. **LTX-2.5** (queued): 76 GB DiT + 24 GB encoder; Colab only, after Wan
@@ -362,7 +361,7 @@ Qwen3.6 / 3.8), Muse Glimmer 30B, Mellum 2.1, EmbeddingGemma 2, Qwen3-ASR.
 | **WeVisOne-VL 2B/4B** (`tencent/WeVisOne-VL-2B`) | Oct | 2.4B / 4.8B | Qwen3-VL base + box-guided query decoder + mask head (detection, grounding, OCR, segmentation); needs the Qwen3-VL tower | Apache-2.0 | yes |
 | **Qwen-Image-2.1** (`Qwen/Qwen-Image-2.1`) | Sep | 7B DiT | 32 single-stream DiT layers, Qwen3-VL-8B text encoder, 64-ch VAE *[encoder/VAE from secondaries]* | Qwen Research (non-commercial) | FP8 |
 | MiniMax-H3-Image: real weights | Nov | 33B DiT | done on tiny pipelines (STATUS); to do: vs diffusers on CUDA, speed and memory on a 16 GB card | excludes EU / UK / KR / US | FP8, streamed |
-| Qwen-Image-2.1: FP8, few-step LoRAs | Nov | 7B DiT | FP8 transformer (ours and ComfyUI's scaled files), a schedule without the terminal stretch for 4 / 8-step LoRAs, editing | non-commercial | FP8 |
+| Qwen-Image-2.1: real weights | Nov | 7B DiT | done on tiny pipelines (STATUS); to do: FP8 and a 4-step LoRA vs diffusers on CUDA, speed and memory on a 16 GB card, Turbo | Qwen Research (non-commercial) | FP8 |
 | **Ming-Image-0.2-Design** (`inclusionAI/Ming-Image-0.2-Design`) | Nov | 6B DiT | Z-Image's DiT and the Qwen-Image VAE (implemented, small differences); new: the Bailing MoE V2 text encoder (34 GB, 20 layers, states of 3) and a Qwen2-1.5B connector | MIT | DiT yes, encoder streamed or FP8 |
 | **Nemotron 3 Nano 4B** (`nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`) | Mar | 4B | `nemotron_h`: Mamba-2 layers with 4 attention layers; then Nano 9B v2 and, with experts, 30B-A3B | NVIDIA open model | yes |
 | Krea 2: real weights | Jun | 12.8B DiT | done on tiny pipelines (STATUS); to do: Turbo vs diffusers on CUDA, fused block kernels | restrictive, gated | FP8 ~12.3 GB |
