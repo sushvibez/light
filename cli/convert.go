@@ -24,7 +24,7 @@ import (
 //	light convert -list
 func cmdConvert(args []string) error {
 	fs := flag.NewFlagSet("convert", flag.ContinueOnError)
-	component := fs.String("component", "transformer", "what to convert: transformer, text-encoder (FLUX.2 / FLUX 3 / Z-Image: their Qwen3 / Mistral encoders) or all")
+	component := fs.String("component", "transformer", "what to convert: transformer, text-encoder (FLUX.2 / FLUX 3 / Z-Image / Krea 2: their Qwen3 / Mistral encoders) or all")
 	out := fs.String("o", "", "output folder for one component (default: <model library>/converted/<org>--<name>-<component>-fp8, which -fp8 searches)")
 	scale := fs.String("scale", "auto", "per-tensor scales (the largest weight maps to FP8's 448): on, off (a plain cast) or auto (plain for FLUX.1 / FLUX.2 transformers, as their community FP8 files are; scaled otherwise)")
 	rev := fs.String("revision", "main", "Hub branch, tag or commit")
