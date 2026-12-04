@@ -52,6 +52,11 @@ type Qwen35Config struct {
 	TieEmbed    bool
 	WeightDType dtype.DType // F32 or BF16; activations run at the same dtype
 
+	// MTPLayers is the number of layers of the checkpoint's
+	// multi-token-prediction head (0: none); LoadMTP reads it.
+	MTPLayers       int
+	mtpOwnEmbedding bool
+
 	// lazyWeights: allocate no Linear or embedding weights (the loaders
 	// install them at their final dtype / format).
 	lazyWeights bool
@@ -128,6 +133,108 @@ type Qwen35 struct {
 	// tables (T, rotaryDim) for three-stream positions; rope uses them
 	// instead of the 1-D positions.
 	mrope *[2]*tensor.Tensor
+
+	// MTP is the draft head once LoadMTP read it.
+	MTP *Qwen35MTP
+	// spec, when set, makes a forward over a few tokens leave the cache as it
+	// was (see specPass); onHidden gets the hidden states after the final
+	// norm, every position's.
+	spec     *specPass
+	onHidden func(*tensor.Tensor)
+}
+
+// newLinear is an uninitialised projection at the activation dtype, or a
+// placeholder for a loader to fill (lazyWeights).
+func (c Qwen35Config) newLinear(in, out int, dev device.Device) (*nn.Linear, error) {
+	if c.lazyWeights {
+		return nn.NewLinearPlaceholder(in, out, false, dev)
+	}
+	return nn.NewLinearUninit(in, out, false, c.activationDType(), dev)
+}
+
+// newQwen35Block allocates one uninitialised decoder layer.
+func newQwen35Block(cfg Qwen35Config, linear bool, dev device.Device) (*qwen35Block, error) {
+	act := cfg.activationDType()
+	D, NH, KH, HD, IM := cfg.HiddenSize, cfg.NumHeads, cfg.NumKVHeads, cfg.HeadDim, cfg.IntermediateSize
+	norm := func(n int, dt dtype.DType) (*nn.RMSNorm, error) {
+		return nn.NewRMSNormWithDType(n, cfg.RmsEps, dt, dev)
+	}
+	lin := func(in, out int) (*nn.Linear, error) { return cfg.newLinear(in, out, dev) }
+	f32 := func(dims ...int) (*tensor.Tensor, error) { return tensor.Zeros(dtype.F32, dims, dev) }
+	qOut := NH * HD
+	if cfg.AttnOutputGate {
+		qOut *= 2
+	}
+	Hv, dv := cfg.LinearVHeads, cfg.LinearVDim
+	b := &qwen35Block{linear: linear}
+	var err error
+	var errs []error
+	push := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	b.InNorm, err = norm(D, act)
+	push(err)
+	b.PostNorm, err = norm(D, act)
+	push(err)
+	if b.linear {
+		b.InQKV, err = lin(D, cfg.convChannels())
+		push(err)
+		b.InZ, err = lin(D, Hv*dv)
+		push(err)
+		b.InB, err = lin(D, Hv)
+		push(err)
+		b.InA, err = lin(D, Hv)
+		push(err)
+		b.OutProj, err = lin(Hv*dv, D)
+		push(err)
+		b.ConvW, err = f32(cfg.convChannels(), cfg.ConvKernel)
+		push(err)
+		b.NegA, err = f32(Hv)
+		push(err)
+		b.DtBias, err = f32(Hv)
+		push(err)
+		b.GNorm, err = norm(dv, dtype.F32)
+		push(err)
+	} else {
+		b.QProj, err = lin(D, qOut)
+		push(err)
+		b.KProj, err = lin(D, KH*HD)
+		push(err)
+		b.VProj, err = lin(D, KH*HD)
+		push(err)
+		b.OProj, err = lin(NH*HD, D)
+		push(err)
+		b.QNorm, err = norm(HD, act)
+		push(err)
+		b.KNorm, err = norm(HD, act)
+		push(err)
+	}
+	if cfg.NumExperts > 0 {
+		E, k := cfg.NumExperts, cfg.MoETopK
+		if cfg.lazyWeights {
+			b.MoE, err = nn.NewSparseMoELazy(D, E, k, true, dev)
+		} else {
+			b.MoE, err = nn.NewSparseMoEUninit(D, cfg.MoEIntermediate, E, k, true, act, dev)
+		}
+		push(err)
+		if b.MoE != nil {
+			b.MoE.StreamSlots = cfg.ExpertSlots
+		}
+		b.SharedGate, err = lin(D, 1)
+		push(err)
+	}
+	b.Gate, err = lin(D, IM)
+	push(err)
+	b.Up, err = lin(D, IM)
+	push(err)
+	b.Down, err = lin(IM, D)
+	push(err)
+	if len(errs) > 0 {
+		return nil, errs[0]
+	}
+	return b, nil
 }
 
 // NewQwen35 allocates an uninitialised model; LoadQwen35FromHF fills it.
@@ -145,7 +252,7 @@ func NewQwen35(cfg Qwen35Config, dev device.Device) (*Qwen35, error) {
 		cfg.WeightDType = dtype.F32
 	}
 	act := cfg.activationDType()
-	D, NH, KH, HD, IM := cfg.HiddenSize, cfg.NumHeads, cfg.NumKVHeads, cfg.HeadDim, cfg.IntermediateSize
+	D, HD := cfg.HiddenSize, cfg.HeadDim
 	var emb *nn.Embedding
 	var err error
 	if !cfg.lazyWeights {
@@ -153,93 +260,13 @@ func NewQwen35(cfg Qwen35Config, dev device.Device) (*Qwen35, error) {
 			return nil, err
 		}
 	}
-	norm := func(n int, dt dtype.DType) (*nn.RMSNorm, error) {
-		return nn.NewRMSNormWithDType(n, cfg.RmsEps, dt, dev)
-	}
-	lin := func(in, out int) (*nn.Linear, error) {
-		if cfg.lazyWeights {
-			return nn.NewLinearPlaceholder(in, out, false, dev)
-		}
-		return nn.NewLinearUninit(in, out, false, act, dev)
-	}
-	f32 := func(dims ...int) (*tensor.Tensor, error) { return tensor.Zeros(dtype.F32, dims, dev) }
-	qOut := NH * HD
-	if cfg.AttnOutputGate {
-		qOut *= 2
-	}
-	Hv, dv := cfg.LinearVHeads, cfg.LinearVDim
 	blocks := make([]*qwen35Block, cfg.NumLayers)
 	for i := range blocks {
-		b := &qwen35Block{linear: cfg.LinearLayers[i]}
-		var errs []error
-		push := func(err error) {
-			if err != nil {
-				errs = append(errs, err)
-			}
+		if blocks[i], err = newQwen35Block(cfg, cfg.LinearLayers[i], dev); err != nil {
+			return nil, fmt.Errorf("qwen3.5 layer %d: %w", i, err)
 		}
-		b.InNorm, err = norm(D, act)
-		push(err)
-		b.PostNorm, err = norm(D, act)
-		push(err)
-		if b.linear {
-			b.InQKV, err = lin(D, cfg.convChannels())
-			push(err)
-			b.InZ, err = lin(D, Hv*dv)
-			push(err)
-			b.InB, err = lin(D, Hv)
-			push(err)
-			b.InA, err = lin(D, Hv)
-			push(err)
-			b.OutProj, err = lin(Hv*dv, D)
-			push(err)
-			b.ConvW, err = f32(cfg.convChannels(), cfg.ConvKernel)
-			push(err)
-			b.NegA, err = f32(Hv)
-			push(err)
-			b.DtBias, err = f32(Hv)
-			push(err)
-			b.GNorm, err = norm(dv, dtype.F32)
-			push(err)
-		} else {
-			b.QProj, err = lin(D, qOut)
-			push(err)
-			b.KProj, err = lin(D, KH*HD)
-			push(err)
-			b.VProj, err = lin(D, KH*HD)
-			push(err)
-			b.OProj, err = lin(NH*HD, D)
-			push(err)
-			b.QNorm, err = norm(HD, act)
-			push(err)
-			b.KNorm, err = norm(HD, act)
-			push(err)
-		}
-		if cfg.NumExperts > 0 {
-			E, k := cfg.NumExperts, cfg.MoETopK
-			if cfg.lazyWeights {
-				b.MoE, err = nn.NewSparseMoELazy(D, E, k, true, dev)
-			} else {
-				b.MoE, err = nn.NewSparseMoEUninit(D, cfg.MoEIntermediate, E, k, true, act, dev)
-			}
-			push(err)
-			if b.MoE != nil {
-				b.MoE.StreamSlots = cfg.ExpertSlots
-			}
-			b.SharedGate, err = lin(D, 1)
-			push(err)
-		}
-		b.Gate, err = lin(D, IM)
-		push(err)
-		b.Up, err = lin(D, IM)
-		push(err)
-		b.Down, err = lin(IM, D)
-		push(err)
-		if len(errs) > 0 {
-			return nil, fmt.Errorf("qwen3.5 layer %d: %w", i, errs[0])
-		}
-		blocks[i] = b
 	}
-	fn, err := norm(D, act)
+	fn, err := nn.NewRMSNormWithDType(D, cfg.RmsEps, act, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +274,7 @@ func NewQwen35(cfg Qwen35Config, dev device.Device) (*Qwen35, error) {
 	if cfg.TieEmbed && !cfg.lazyWeights {
 		head, err = nn.NewLinearTied(emb.Weight, false, dev)
 	} else {
-		head, err = lin(D, cfg.VocabSize)
+		head, err = cfg.newLinear(D, cfg.VocabSize, dev)
 	}
 	if err != nil {
 		return nil, err
@@ -379,6 +406,9 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 	}
 	if h, err = m.FinalNorm.Forward(h); err != nil {
 		return nil, err
+	}
+	if m.onHidden != nil {
+		m.onHidden(h)
 	}
 	if cache != nil {
 		if err := cache.advance(T); err != nil {
@@ -562,7 +592,11 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	}
 	kvPrior := 0
 	var ctx *tensor.Tensor // (B, NH, T, HD)
-	if cache != nil && T == 1 {
+	if m.spec != nil {
+		if ctx, err = m.spec.attend(cache, layer, q, k, v, m.attnScaleVal); err != nil {
+			return nil, err
+		}
+	} else if cache != nil && T == 1 {
 		// Decode step: append and attend with the position read on the
 		// device, the same launches at every position.
 		if ctx, err = cache.decodeAttend(layer, q, k, v, pos, m.attnScaleVal, 0); err != nil {
@@ -659,7 +693,8 @@ func (m *Qwen35) deltaNet(blk *qwen35Block, h *tensor.Tensor, B, T int, cache *K
 	}
 	// One token with a state already held: update it in place, so decode
 	// steps keep their state addresses (no copy-back, graph-stable).
-	inPlace := cache != nil && T == 1 && convState != nil && recState != nil && convState.IsContiguous() && convState.Offset() == 0
+	inPlace := m.spec == nil && cache != nil && T == 1 && convState != nil && recState != nil && convState.IsContiguous() && convState.Offset() == 0
+	raw := qkv
 	if inPlace {
 		qkv, err = ops.CausalConv1dDepthwiseInPlace(qkv, blk.ConvW, convState, true)
 	} else {
@@ -689,12 +724,18 @@ func (m *Qwen35) deltaNet(blk *qwen35Block, h *tensor.Tensor, B, T int, cache *K
 			return nil, err
 		}
 	}
+	mode := m.deltaMode
+	if m.spec != nil {
+		mode = ops.GatedDeltaRecurrent // a decode step's arithmetic, and one launch on CUDA
+	}
 	out, recState, err := ops.GatedDeltaRuleFused(qkv, aProj, bProj, blk.DtBias, blk.NegA, recState, Hk, dk, Hv, dv, cfg.VHeadsTiled,
-		ops.GatedDeltaOptions{Mode: m.deltaMode, QKL2Norm: true, InPlace: inPlace})
+		ops.GatedDeltaOptions{Mode: mode, QKL2Norm: true, InPlace: inPlace})
 	if err != nil {
 		return nil, err
 	}
-	if cache != nil {
+	if m.spec != nil {
+		m.spec.delta[layer] = specDelta{raw: raw, qkv: qkv, a: aProj, b: bProj, conv: convState, rec: recState}
+	} else if cache != nil {
 		// One token: the new state is copied into the buffer held, so its
 		// address is stable across decode steps.
 		if err := cache.keepState(layer, convState, recState, T == 1); err != nil {

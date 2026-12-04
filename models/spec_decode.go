@@ -7,8 +7,14 @@ import (
 	"light/tensor"
 )
 
-// SpecStats counts speculative decoding outcomes.
-type SpecStats struct{ Drafted, Accepted int }
+// SpecStats counts speculative decoding outcomes. Emitted, Rounds (verify
+// passes), Plain (single-token steps) and Off (drafting was given up) are
+// Qwen35.Speculate's.
+type SpecStats struct {
+	Drafted, Accepted      int
+	Emitted, Rounds, Plain int
+	Off                    bool
+}
 
 // SpecGreedy decodes up to maxNew tokens greedily after prompt, using the
 // model's MTP head as a one-token draft: after choosing token x it drafts d,

@@ -53,6 +53,8 @@ type qwen35HFConfig struct {
 	NumExpertsPerTok             int             `json:"num_experts_per_tok"`
 	MoEIntermediateSize          int             `json:"moe_intermediate_size"`
 	SharedExpertIntermediateSize int             `json:"shared_expert_intermediate_size"`
+	MTPNumHiddenLayers           int             `json:"mtp_num_hidden_layers"`
+	MTPUseDedicatedEmbeddings    bool            `json:"mtp_use_dedicated_embeddings"`
 	ImageTokenID                 int64           `json:"image_token_id"`
 	TextConfig                   json.RawMessage `json:"text_config"`
 	// Fine-grained FP8 checkpoints (Qwen/Qwen3.5-27B-FP8): F8E4M3 weights
@@ -177,13 +179,14 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 		LinearKDim: hf.LinearKeyHeadDim, LinearVDim: hf.LinearValueHeadDim, ConvKernel: conv,
 		RmsEps: eps, MaxPosition: hf.MaxPositionEmbedding, TieEmbed: tie,
 		fp8Block: fp8Block, MRoPESection: mropeSection, ImageTokenID: top.ImageTokenID,
+		MTPLayers: hf.MTPNumHiddenLayers, mtpOwnEmbedding: hf.MTPUseDedicatedEmbeddings,
 	}, nil
 }
 
 // LoadQwen35FromHF loads the text model of a qwen3_5 or qwen3_5_moe
 // checkpoint (Hub repo or local directory), e.g. `Qwen/Qwen3.5-0.8B`. The
 // vision tower (`model.visual.*`) and the multi-token-prediction head
-// (`mtp.*`) are not loaded. weightDT is dtype.F32 or dtype.BF16: the
+// (`mtp.*`, see LoadMTP) are not loaded. weightDT is dtype.F32 or dtype.BF16: the
 // activation dtype, and the storage dtype of every weight except those of
 // a fine-grained FP8 checkpoint (`quant_method: fp8`, e.g.
 // Qwen/Qwen3.5-27B-FP8), whose projections stay F8E4M3 with their
@@ -244,24 +247,8 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 	if prefix == "language_model.model." {
 		headMod = "language_model.lm_head"
 	}
-	// mlx-lm saves the zero-centred norms with the 1 already added.
-	normsShifted := meta["format"] == "mlx"
-	act := cfg.activationDType()
-	// toDev casts an HF tensor to dt and moves it to dev, freeing the host copy.
-	toDev := func(name string, dt dtype.DType) (*tensor.Tensor, error) {
-		src, ok := hf[name]
-		if !ok {
-			return nil, fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
-		}
-		delete(hf, name)
-		if src.DType() != dt {
-			var err error
-			if src, err = ops.Cast(src, dt); err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-		}
-		return src.To(dev)
-	}
+	r := newQwen35Reader(cfg, hf, meta, dev)
+	act := r.act
 	var emb *tensor.Tensor
 	if embMod := prefix + "embed_tokens"; mlxQuantized(hf, embMod) {
 		if cfg.mlx == nil {
@@ -311,188 +298,232 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 		}
 		m.TokenEmb.WidenF32 = emb.DType() != act
 	}
-	// setLinear installs module mod's weight: MLX-quantized (see
-	// installMLXLinear), block-scaled FP8 as stored when the checkpoint has
-	// its weight_scale_inv, else at the activation dtype.
-	setLinear := func(l *nn.Linear, mod string) error {
-		if mlxQuantized(hf, mod) {
-			if cfg.mlx == nil {
-				return fmt.Errorf("LoadQwen35FromHF: %s is quantized but config.json has no quantization", mod)
-			}
-			return installMLXLinear(l, hf, mod, cfg.mlx, nn.WeightStorageDType(act, l.InFeatures()), dev)
-		}
-		name := mod + ".weight"
-		if sName := name + "_scale_inv"; cfg.fp8Block[0] > 0 && hf[sName] != nil {
-			if hf[name] == nil || hf[name].DType() != dtype.F8E4M3 {
-				return fmt.Errorf("LoadQwen35FromHF: %s has a block scale but is not F8E4M3", name)
-			}
-			w, err := toDev(name, dtype.F8E4M3)
-			if err != nil {
-				return err
-			}
-			sc, err := toDev(sName, dtype.F32)
-			if err != nil {
-				return err
-			}
-			if err := l.SetWeight(w); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			l.WBlockScale, l.WBlock = sc, cfg.fp8Block
-			return nil
-		}
-		w, err := toDev(name, nn.WeightStorageDType(act, l.InFeatures()))
-		if err != nil {
-			return err
-		}
-		if err := l.SetWeight(w); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		return nil
-	}
-	// Zero-centred RMSNorm: store 1 + w, at the activation dtype.
-	normPlusOne := func(dst **tensor.Tensor, name string) error {
-		src, ok := hf[name]
-		if !ok {
-			return fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
-		}
-		w, err := ops.Cast(src, dtype.F32)
-		if err != nil {
-			return err
-		}
-		if !normsShifted {
-			one, err := tensor.New([]float32{1}, []int{1}, w.Device())
-			if err != nil {
-				return err
-			}
-			if w, err = ops.Add(w, one); err != nil {
-				return err
-			}
-		}
-		if act != dtype.F32 {
-			if w, err = ops.Cast(w, act); err != nil {
-				return err
-			}
-		}
-		if !w.Shape().Equal((*dst).Shape()) {
-			return fmt.Errorf("%s: shape %v, model %v", name, w.Shape(), (*dst).Shape())
-		}
-		if *dst, err = w.To(dev); err != nil {
-			return err
-		}
-		return nil
-	}
-	// F32 parameters of the linear layers: conv weight (C, 1, K) → (C, K),
-	// −exp(A_log), dt_bias, gated-norm weight.
-	f32 := func(dst **tensor.Tensor, name string, fn func(*tensor.Tensor) (*tensor.Tensor, error)) error {
-		src, ok := hf[name]
-		if !ok {
-			return fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
-		}
-		w, err := ops.Cast(src, dtype.F32)
-		if err != nil {
-			return err
-		}
-		if fn != nil {
-			if w, err = fn(w); err != nil {
-				return err
-			}
-		}
-		if w.Shape().NumElements() != (*dst).Shape().NumElements() {
-			return fmt.Errorf("%s: shape %v, model %v", name, w.Shape(), (*dst).Shape())
-		}
-		if w, err = w.Reshape((*dst).Shape().Dims()...); err != nil {
-			return err
-		}
-		*dst, err = w.To(dev)
-		return err
-	}
-	negExp := func(x *tensor.Tensor) (*tensor.Tensor, error) {
-		e, err := ops.Exp(x)
-		if err != nil {
-			return nil, err
-		}
-		return ops.Neg(e)
-	}
 	for i, b := range m.Blocks {
-		p := prefix + "layers." + strconv.Itoa(i) + "."
-		if err := normPlusOne(&b.InNorm.Weight, p+"input_layernorm.weight"); err != nil {
+		if err := r.block(b, prefix+"layers."+strconv.Itoa(i)+"."); err != nil {
 			return nil, err
-		}
-		if err := normPlusOne(&b.PostNorm.Weight, p+"post_attention_layernorm.weight"); err != nil {
-			return nil, err
-		}
-		type pair struct {
-			l    *nn.Linear
-			name string
-		}
-		mlp := p + "mlp."
-		if b.MoE != nil {
-			mlp = p + "mlp.shared_expert."
-		}
-		pairs := []pair{
-			{b.Gate, mlp + "gate_proj"},
-			{b.Up, mlp + "up_proj"},
-			{b.Down, mlp + "down_proj"},
-		}
-		if b.MoE != nil {
-			pairs = append(pairs, pair{b.MoE.Gate, p + "mlp.gate"}, pair{b.SharedGate, p + "mlp.shared_expert_gate"})
-		}
-		if b.linear {
-			la := p + "linear_attn."
-			pairs = append(pairs,
-				pair{b.InQKV, la + "in_proj_qkv"}, pair{b.InZ, la + "in_proj_z"},
-				pair{b.InB, la + "in_proj_b"}, pair{b.InA, la + "in_proj_a"},
-				pair{b.OutProj, la + "out_proj"})
-			if err := f32(&b.ConvW, la+"conv1d.weight", nil); err != nil {
-				return nil, err
-			}
-			if err := f32(&b.NegA, la+"A_log", negExp); err != nil {
-				return nil, err
-			}
-			if err := f32(&b.DtBias, la+"dt_bias", nil); err != nil {
-				return nil, err
-			}
-			if err := f32(&b.GNorm.Weight, la+"norm.weight", nil); err != nil {
-				return nil, err
-			}
-		} else {
-			sa := p + "self_attn."
-			pairs = append(pairs,
-				pair{b.QProj, sa + "q_proj"}, pair{b.KProj, sa + "k_proj"},
-				pair{b.VProj, sa + "v_proj"}, pair{b.OProj, sa + "o_proj"})
-			if err := normPlusOne(&b.QNorm.Weight, sa+"q_norm.weight"); err != nil {
-				return nil, err
-			}
-			if err := normPlusOne(&b.KNorm.Weight, sa+"k_norm.weight"); err != nil {
-				return nil, err
-			}
-		}
-		for _, pr := range pairs {
-			if err := setLinear(pr.l, pr.name); err != nil {
-				return nil, err
-			}
-		}
-		if b.MoE != nil {
-			if err := loadQwen35Experts(b.MoE, hf, p+"mlp.", cfg.mlx, cfg.fp8Block, act, dev); err != nil {
-				return nil, err
-			}
 		}
 	}
 	linkQwen35Streams(m)
-	if err := normPlusOne(&m.FinalNorm.Weight, prefix+"norm.weight"); err != nil {
+	if err := r.normPlusOne(&m.FinalNorm.Weight, prefix+"norm.weight"); err != nil {
 		return nil, err
 	}
 	if cfg.TieEmbed {
 		if err := m.LMHead.SetWeight(m.TokenEmb.Weight); err != nil {
 			return nil, err
 		}
-	} else if err := setLinear(m.LMHead, headMod); err != nil {
+	} else if err := r.setLinear(m.LMHead, headMod); err != nil {
 		return nil, err
 	}
 	if err := applyQwen35LoRA(m, repo, dev); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// qwen35Reader installs the tensors of a Hub-layout Qwen3.5 checkpoint (hf,
+// consumed as they are read) into a model on dev.
+type qwen35Reader struct {
+	cfg Qwen35Config
+	hf  map[string]*tensor.Tensor
+	act dtype.DType
+	dev device.Device
+	// normsShifted: mlx-lm saves the zero-centred norms with the 1 already
+	// added.
+	normsShifted bool
+}
+
+func newQwen35Reader(cfg Qwen35Config, hf map[string]*tensor.Tensor, meta map[string]string, dev device.Device) *qwen35Reader {
+	return &qwen35Reader{cfg: cfg, hf: hf, act: cfg.activationDType(), dev: dev, normsShifted: meta["format"] == "mlx"}
+}
+
+// toDev casts an HF tensor to dt and moves it to r.dev, freeing the host copy.
+func (r *qwen35Reader) toDev(name string, dt dtype.DType) (*tensor.Tensor, error) {
+	src, ok := r.hf[name]
+	if !ok {
+		return nil, fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
+	}
+	delete(r.hf, name)
+	if src.DType() != dt {
+		var err error
+		if src, err = ops.Cast(src, dt); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return src.To(r.dev)
+}
+
+// setLinear installs module mod's weight: MLX-quantized (see
+// installMLXLinear), block-scaled FP8 as stored when the checkpoint has
+// its weight_scale_inv, else at the activation dtype.
+func (r *qwen35Reader) setLinear(l *nn.Linear, mod string) error {
+	if mlxQuantized(r.hf, mod) {
+		if r.cfg.mlx == nil {
+			return fmt.Errorf("LoadQwen35FromHF: %s is quantized but config.json has no quantization", mod)
+		}
+		return installMLXLinear(l, r.hf, mod, r.cfg.mlx, nn.WeightStorageDType(r.act, l.InFeatures()), r.dev)
+	}
+	name := mod + ".weight"
+	if sName := name + "_scale_inv"; r.cfg.fp8Block[0] > 0 && r.hf[sName] != nil {
+		if r.hf[name] == nil || r.hf[name].DType() != dtype.F8E4M3 {
+			return fmt.Errorf("LoadQwen35FromHF: %s has a block scale but is not F8E4M3", name)
+		}
+		w, err := r.toDev(name, dtype.F8E4M3)
+		if err != nil {
+			return err
+		}
+		sc, err := r.toDev(sName, dtype.F32)
+		if err != nil {
+			return err
+		}
+		if err := l.SetWeight(w); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		l.WBlockScale, l.WBlock = sc, r.cfg.fp8Block
+		return nil
+	}
+	w, err := r.toDev(name, nn.WeightStorageDType(r.act, l.InFeatures()))
+	if err != nil {
+		return err
+	}
+	if err := l.SetWeight(w); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+// normPlusOne installs a zero-centred RMSNorm: 1 + w, at the activation dtype.
+func (r *qwen35Reader) normPlusOne(dst **tensor.Tensor, name string) error {
+	src, ok := r.hf[name]
+	if !ok {
+		return fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
+	}
+	w, err := ops.Cast(src, dtype.F32)
+	if err != nil {
+		return err
+	}
+	if !r.normsShifted {
+		one, err := tensor.New([]float32{1}, []int{1}, w.Device())
+		if err != nil {
+			return err
+		}
+		if w, err = ops.Add(w, one); err != nil {
+			return err
+		}
+	}
+	if r.act != dtype.F32 {
+		if w, err = ops.Cast(w, r.act); err != nil {
+			return err
+		}
+	}
+	if !w.Shape().Equal((*dst).Shape()) {
+		return fmt.Errorf("%s: shape %v, model %v", name, w.Shape(), (*dst).Shape())
+	}
+	if *dst, err = w.To(r.dev); err != nil {
+		return err
+	}
+	return nil
+}
+
+// f32 installs an F32 parameter of the linear layers: conv weight (C, 1, K) → (C, K),
+// −exp(A_log), dt_bias, gated-norm weight.
+func (r *qwen35Reader) f32(dst **tensor.Tensor, name string, fn func(*tensor.Tensor) (*tensor.Tensor, error)) error {
+	src, ok := r.hf[name]
+	if !ok {
+		return fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
+	}
+	w, err := ops.Cast(src, dtype.F32)
+	if err != nil {
+		return err
+	}
+	if fn != nil {
+		if w, err = fn(w); err != nil {
+			return err
+		}
+	}
+	if w.Shape().NumElements() != (*dst).Shape().NumElements() {
+		return fmt.Errorf("%s: shape %v, model %v", name, w.Shape(), (*dst).Shape())
+	}
+	if w, err = w.Reshape((*dst).Shape().Dims()...); err != nil {
+		return err
+	}
+	*dst, err = w.To(r.dev)
+	return err
+}
+
+// negExp is -exp(x).
+func negExp(x *tensor.Tensor) (*tensor.Tensor, error) {
+	e, err := ops.Exp(x)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Neg(e)
+}
+
+// block fills one decoder layer from the tensors under p ("...layers.3.").
+func (r *qwen35Reader) block(b *qwen35Block, p string) error {
+	if err := r.normPlusOne(&b.InNorm.Weight, p+"input_layernorm.weight"); err != nil {
+		return err
+	}
+	if err := r.normPlusOne(&b.PostNorm.Weight, p+"post_attention_layernorm.weight"); err != nil {
+		return err
+	}
+	type pair struct {
+		l    *nn.Linear
+		name string
+	}
+	mlp := p + "mlp."
+	if b.MoE != nil {
+		mlp = p + "mlp.shared_expert."
+	}
+	pairs := []pair{
+		{b.Gate, mlp + "gate_proj"},
+		{b.Up, mlp + "up_proj"},
+		{b.Down, mlp + "down_proj"},
+	}
+	if b.MoE != nil {
+		pairs = append(pairs, pair{b.MoE.Gate, p + "mlp.gate"}, pair{b.SharedGate, p + "mlp.shared_expert_gate"})
+	}
+	if b.linear {
+		la := p + "linear_attn."
+		pairs = append(pairs,
+			pair{b.InQKV, la + "in_proj_qkv"}, pair{b.InZ, la + "in_proj_z"},
+			pair{b.InB, la + "in_proj_b"}, pair{b.InA, la + "in_proj_a"},
+			pair{b.OutProj, la + "out_proj"})
+		if err := r.f32(&b.ConvW, la+"conv1d.weight", nil); err != nil {
+			return err
+		}
+		if err := r.f32(&b.NegA, la+"A_log", negExp); err != nil {
+			return err
+		}
+		if err := r.f32(&b.DtBias, la+"dt_bias", nil); err != nil {
+			return err
+		}
+		if err := r.f32(&b.GNorm.Weight, la+"norm.weight", nil); err != nil {
+			return err
+		}
+	} else {
+		sa := p + "self_attn."
+		pairs = append(pairs,
+			pair{b.QProj, sa + "q_proj"}, pair{b.KProj, sa + "k_proj"},
+			pair{b.VProj, sa + "v_proj"}, pair{b.OProj, sa + "o_proj"})
+		if err := r.normPlusOne(&b.QNorm.Weight, sa+"q_norm.weight"); err != nil {
+			return err
+		}
+		if err := r.normPlusOne(&b.KNorm.Weight, sa+"k_norm.weight"); err != nil {
+			return err
+		}
+	}
+	for _, pr := range pairs {
+		if err := r.setLinear(pr.l, pr.name); err != nil {
+			return err
+		}
+	}
+	if b.MoE != nil {
+		if err := loadQwen35Experts(b.MoE, r.hf, p+"mlp.", r.cfg.mlx, r.cfg.fp8Block, r.act, r.dev); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // loadQwen35Experts fills a routed-expert block under p ("…mlp."): MLX's
