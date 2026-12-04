@@ -19,7 +19,7 @@ import (
 )
 
 // QwenImage21 is diffusers' QwenImage21Pipeline (Qwen-Image 2.1), text to
-// image without guidance (true_cfg_scale 1, the default): the Qwen3-VL text
+// image, without guidance by default (true_cfg_scale 1; TrueCFG adds it): the Qwen3-VL text
 // encoder's last-layer states before its final norm (system prompt
 // dropped), the single-stream Qwen-Image 2.1 DiT, flow-matching Euler with
 // a dynamic exponential shift and a terminal stretch, and the RGBA
@@ -53,6 +53,11 @@ type QwenImage21LoadOptions struct {
 	// host memory (pinned on CUDA): each per-phase load is one fast upload
 	// per tensor (Residency HostCached; ErrHostMemory when they do not fit).
 	HostCache bool
+	// Components replaces component folders: "transformer" loads the DiT
+	// from that folder (config.json + safetensors, e.g. a fine-tune of the
+	// same architecture); the repo's own transformer weights are then not
+	// downloaded.
+	Components map[string]string
 	// Mixed16 computes the transformer at BF16 on CUDA tensor cores
 	// (nn.WithWeightStorage16Mixed: GEMMs with F32 accumulation), as
 	// diffusers runs it; needs Storage16. The text encoder stays exact; the
@@ -62,7 +67,7 @@ type QwenImage21LoadOptions struct {
 
 // LoadQwenImage21 loads a QwenImage21Pipeline folder (or Hub repo).
 func LoadQwenImage21(repo string, dev device.Device, o QwenImage21LoadOptions) (*QwenImage21, error) {
-	dir, err := Snapshot(repo)
+	dir, err := snapshotExcept(repo, map[string]string{"transformer": o.Components["transformer"]})
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +143,11 @@ func (p *QwenImage21) loadTransformer() error {
 		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
 	}
 	return load(func() (err error) {
-		if p.Transformer, err = models.LoadQwenImage21Transformer(filepath.Join(p.dir, "transformer"), p.Dev); err != nil {
+		tdir := filepath.Join(p.dir, "transformer")
+		if c := p.opts.Components["transformer"]; c != "" {
+			tdir = c
+		}
+		if p.Transformer, err = models.LoadQwenImage21Transformer(tdir, p.Dev); err != nil {
 			return fmt.Errorf("qwen-image 2.1 transformer: %w", err)
 		}
 		return applyLoadedLoras(p.Transformer, p.opts.Loras, &p.loras, models.LoadQwenImage21LoRA)
@@ -147,7 +156,13 @@ func (p *QwenImage21) loadTransformer() error {
 
 // QwenImage21Options control one generation.
 type QwenImage21Options struct {
-	Prompt        string
+	Prompt string
+	// TrueCFG above 1 is classifier-free guidance (diffusers'
+	// true_cfg_scale): a second transformer pass a step on Negative (empty
+	// reads as " "), the velocity neg + TrueCFG * (cond - neg). The model
+	// itself is meant to run without it (1, the default).
+	Negative      string
+	TrueCFG       float32
 	Width, Height int // pixels, default 1024 (multiples of 32)
 	Steps         int // default 40
 	Seed          uint64
@@ -209,6 +224,22 @@ func (p *QwenImage21) encode(prompt string) (*tensor.Tensor, []int64, error) {
 // DefaultSteps is the step count Generate uses for Steps 0.
 func (p *QwenImage21) DefaultSteps() int { return 40 }
 
+// cfgCombine is classifier-free guidance: neg + scale * (cond - neg).
+func cfgCombine(neg, cond *tensor.Tensor, scale float32) (*tensor.Tensor, error) {
+	d, err := ops.Sub(cond, neg)
+	if err != nil {
+		return nil, err
+	}
+	g, err := tensor.New([]float32{scale}, []int{1}, cond.Device())
+	if err != nil {
+		return nil, err
+	}
+	if d, err = ops.Mul(d, g); err != nil {
+		return nil, err
+	}
+	return ops.Add(neg, d)
+}
+
 // Generate runs text-to-image.
 func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error) {
 	if o.Steps == 0 {
@@ -236,6 +267,12 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	embeds, ids, err := p.encode(o.Prompt)
 	if err != nil {
 		return nil, err
+	}
+	var negEmbeds *tensor.Tensor
+	if o.TrueCFG > 1 {
+		if negEmbeds, _, err = p.encode(o.Negative); err != nil {
+			return nil, err
+		}
 	}
 	if p.inTurn() {
 		p.TextEncoder = nil
@@ -292,6 +329,16 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 			H: h, W: w, Timestep: t})
 		if err != nil {
 			return nil, fmt.Errorf("qwen-image 2.1 step %d: %w", i, err)
+		}
+		if negEmbeds != nil {
+			nv, err := p.Transformer.Forward(models.QwenImage21Inputs{Image: x, Text: negEmbeds, TextLen: negEmbeds.Dim(1),
+				H: h, W: w, Timestep: t})
+			if err != nil {
+				return nil, fmt.Errorf("qwen-image 2.1 step %d (negative): %w", i, err)
+			}
+			if v, err = cfgCombine(nv, v, o.TrueCFG); err != nil {
+				return nil, err
+			}
 		}
 		dt, _ := tensor.New([]float32{sigmas[i+1] - sigmas[i]}, []int{1}, p.Dev)
 		vel := v

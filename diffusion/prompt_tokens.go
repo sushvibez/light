@@ -234,7 +234,8 @@ func DefaultsOf(repo, class string) (PipelineDefaults, error) {
 	case "Flux3ModularPipeline":
 		d.Steps = 16
 	case "QwenImage21Pipeline":
-		d.Steps, d.Multiple = 40, 32
+		d.Steps, d.Multiple, d.Guidance, d.GuidanceUsed = 40, 32, 1, true
+		d.Note = "Guidance 1 is the model's own setting; above 1 adds classifier-free guidance against the negative prompt, at twice the time a step."
 	case "StableDiffusionPipeline":
 		d.Width, d.Height, d.Steps, d.Guidance, d.GuidanceUsed, d.Multiple = 512, 512, 50, 7.5, true, 8
 	case "StableDiffusionXLPipeline":
