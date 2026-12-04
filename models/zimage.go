@@ -32,7 +32,16 @@ type ZImageConfig struct {
 	TScale        float64 `json:"t_scale"`
 	AxesDims      []int   `json:"axes_dims"`
 	AxesLens      []int   `json:"axes_lens"`
+	// Padding is Ming-Image's alignment_padding_mode: "" or "learned" (pad
+	// tokens, as Z-Image) or "zero_masked" (pads masked out of attention).
+	Padding    string `json:"alignment_padding_mode"`
+	MultiFrame bool   `json:"multi_frame_output"`
 }
+
+// zeroMasked reports whether the padding to a multiple of 32 only shifts the
+// image's frame position: masked pads change no other token, so they are
+// left out.
+func (c ZImageConfig) zeroMasked() bool { return c.Padding == "zero_masked" }
 
 const zImageAdaLNDim = 256 // ADALN_EMBED_DIM
 const zImageSeqMultiple = 32
@@ -42,7 +51,8 @@ const zImageSeqMultiple = 32
 // linear) by unmodulated ones, then joint blocks over [image, caption] with
 // 3-axis complex RoPE, tanh-gated scale-only AdaLN and RMSNorm before and
 // after attention and the SwiGLU MLP; a scale-only AdaLN output layer.
-// Both sequences are padded to a multiple of 32 with learned pad tokens.
+// Both sequences are padded to a multiple of 32 with learned pad tokens
+// (not Ming-Image's, see ZImageConfig.Padding).
 type ZImageTransformer struct {
 	Cfg          ZImageConfig
 	XEmbed       *nn.Linear
@@ -92,6 +102,9 @@ func NewZImageTransformer(cfg ZImageConfig, dev device.Device) (*ZImageTransform
 func newZImageTransformer(cfg ZImageConfig, dev device.Device, placeholder bool) (*ZImageTransformer, error) {
 	if len(cfg.PatchSizes) != 1 || len(cfg.FPatchSizes) != 1 || cfg.FPatchSizes[0] != 1 {
 		return nil, fmt.Errorf("z-image: patch sizes %v / %v not supported (one spatial size, frame patch 1)", cfg.PatchSizes, cfg.FPatchSizes)
+	}
+	if cfg.MultiFrame || (cfg.Padding != "" && cfg.Padding != "learned" && !cfg.zeroMasked()) {
+		return nil, fmt.Errorf("z-image: alignment padding %q with multi-frame output %v (layer decomposition) is not supported", cfg.Padding, cfg.MultiFrame)
 	}
 	if cfg.SiglipFeatDim != nil {
 		return nil, fmt.Errorf("z-image: the Omni (SigLIP) variant is not supported")
@@ -149,6 +162,9 @@ func newZImageTransformer(cfg ZImageConfig, dev device.Device, placeholder bool)
 		return nil, err
 	}
 	for _, p := range []**tensor.Tensor{&m.XPad, &m.CapPad} {
+		if cfg.zeroMasked() {
+			break
+		}
 		if *p, err = tensor.Zeros(dtype.F32, []int{1, D}, dev); err != nil {
 			return nil, err
 		}
@@ -329,7 +345,17 @@ func withPadToken(e *tensor.Tensor, real int, tok *tensor.Tensor) (*tensor.Tenso
 // (only the real tokens), returning (C, H, W). The pipeline negates it
 // before the Euler step.
 func (m *ZImageTransformer) Forward(latents, caption *tensor.Tensor, tModel float32) (*tensor.Tensor, error) {
+	return m.ForwardWith(latents, caption, nil, tModel)
+}
+
+// ForwardWith is Forward with caption tokens that already have the
+// transformer's width, (L2, dim), behind the embedded ones (Ming-Image's
+// projected prompt states; a zero_masked model only; nil: none).
+func (m *ZImageTransformer) ForwardWith(latents, caption, direct *tensor.Tensor, tModel float32) (*tensor.Tensor, error) {
 	cfg := m.Cfg
+	if direct != nil && (!cfg.zeroMasked() || direct.Rank() != 2 || direct.Dim(1) != cfg.Dim) {
+		return nil, fmt.Errorf("z-image: projected caption %v for a transformer of width %d (padding %q)", direct.Shape(), cfg.Dim, cfg.Padding)
+	}
 	dev := latents.Device()
 	C, Hh, Ww, P := latents.Dim(0), latents.Dim(1), latents.Dim(2), cfg.patch()
 	ht, wt := Hh/P, Ww/P
@@ -343,7 +369,11 @@ func (m *ZImageTransformer) Forward(latents, caption *tensor.Tensor, tModel floa
 		return nil, err
 	}
 	// Caption: pad to 32, RMSNorm + linear, pad rows → cap pad token.
-	capP, capReal, err := padRows(caption)
+	pad := padRows
+	if cfg.zeroMasked() {
+		pad = func(x *tensor.Tensor) (*tensor.Tensor, int, error) { return x, x.Dim(0), nil }
+	}
+	capP, capReal, err := pad(caption)
 	if err != nil {
 		return nil, err
 	}
@@ -354,6 +384,13 @@ func (m *ZImageTransformer) Forward(latents, caption *tensor.Tensor, tModel floa
 	}
 	if ce, err = m.CapLinear.Forward(ce); err != nil {
 		return nil, err
+	}
+	if direct != nil {
+		if ce, err = ops.Concat([]*tensor.Tensor{ce, direct}, 0); err != nil {
+			return nil, err
+		}
+		Lp += direct.Dim(0)
+		capReal = Lp
 	}
 	if ce, err = ce.Reshape(1, Lp, cfg.Dim); err != nil {
 		return nil, err
@@ -375,7 +412,7 @@ func (m *ZImageTransformer) Forward(latents, caption *tensor.Tensor, tModel floa
 	if x, err = x.Reshape(ht*wt, P*P*C); err != nil {
 		return nil, err
 	}
-	xP, xReal, err := padRows(x)
+	xP, xReal, err := pad(x)
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +502,7 @@ func (m *ZImageTransformer) Forward(latents, caption *tensor.Tensor, tModel floa
 }
 
 // ropeTables returns the RoPE tables for a token layout: image tokens
-// (Lp+1, row, col) with pads at (0, 0, 0), caption tokens (1+i, 0, 0), and
+// (padded caption + 1, row, col) with pads at (0, 0, 0), caption tokens (1+i, 0, 0), and
 // their concatenation for the joint layers. The last layout's are kept.
 func (m *ZImageTransformer) ropeTables(Lp, Sp, xReal, wt int, dev device.Device) (*zImageRoPE, error) {
 	if r := m.rope; r != nil && r.lp == Lp && r.sp == Sp && r.xReal == xReal && r.wt == wt && r.dev.SameAs(dev) {
@@ -477,8 +514,9 @@ func (m *ZImageTransformer) ropeTables(Lp, Sp, xReal, wt int, dev device.Device)
 		capIDs[i*3] = float32(1 + i)
 	}
 	xIDs := make([]float32, Sp*3)
+	frame := (Lp+zImageSeqMultiple-1)/zImageSeqMultiple*zImageSeqMultiple + 1 // behind the padded caption
 	for i := range xReal {
-		xIDs[i*3], xIDs[i*3+1], xIDs[i*3+2] = float32(Lp+1), float32(i/wt), float32(i%wt)
+		xIDs[i*3], xIDs[i*3+1], xIDs[i*3+2] = float32(frame), float32(i/wt), float32(i%wt)
 	}
 	r := &zImageRoPE{lp: Lp, sp: Sp, xReal: xReal, wt: wt, dev: dev}
 	var err error
@@ -568,8 +606,10 @@ func LoadZImageTransformerOpts(dir string, dev device.Device, o ZImageTransforme
 	lin(m.TimeL2, "t_embedder.mlp.2")
 	cp(m.CapNorm.Weight, "cap_embedder.0.weight")
 	lin(m.CapLinear, "cap_embedder.1")
-	cp(m.XPad, "x_pad_token")
-	cp(m.CapPad, "cap_pad_token")
+	if !cfg.zeroMasked() {
+		cp(m.XPad, "x_pad_token")
+		cp(m.CapPad, "cap_pad_token")
+	}
 	blocks := func(bs []*zImageBlock, prefix string) {
 		for i, b := range bs {
 			p := fmt.Sprintf("%s.%d.", prefix, i)

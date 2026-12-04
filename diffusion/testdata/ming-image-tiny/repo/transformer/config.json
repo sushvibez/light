@@ -1,0 +1,33 @@
+{
+  "_class_name": "DiffusionTransformer",
+  "_diffusers_version": "0.36.0",
+  "alignment_padding_mode": "zero_masked",
+  "all_f_patch_size": [
+    1
+  ],
+  "all_patch_size": [
+    2
+  ],
+  "axes_dims": [
+    4,
+    6,
+    6
+  ],
+  "axes_lens": [
+    512,
+    64,
+    64
+  ],
+  "cap_feat_dim": 24,
+  "dim": 32,
+  "in_channels": 16,
+  "multi_frame_output": false,
+  "n_heads": 2,
+  "n_kv_heads": 2,
+  "n_layers": 2,
+  "n_refiner_layers": 1,
+  "norm_eps": 1e-05,
+  "qk_norm": true,
+  "rope_theta": 256.0,
+  "t_scale": 1000.0
+}
