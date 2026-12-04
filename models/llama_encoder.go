@@ -394,3 +394,26 @@ func HFNumLayers(repo string) (int, error) {
 	}
 	return cfg.NumLayers, nil
 }
+
+// EncodeEmbeds runs every layer on input embeddings (B, T, D) with each
+// position seeing all the others (HF with is_causal False and no mask) and
+// returns the final norm's output.
+func (m *Llama) EncodeEmbeds(h *tensor.Tensor) (*tensor.Tensor, error) {
+	if h.Rank() != 3 || h.Dim(2) != m.Cfg.HiddenSize {
+		return nil, fmt.Errorf("Llama.EncodeEmbeds: want (B, T, %d), got %v", m.Cfg.HiddenSize, h.Shape())
+	}
+	if m.stream != nil || m.keptLayers() != m.fullLayers() {
+		return nil, fmt.Errorf("Llama.EncodeEmbeds: not every layer is loaded")
+	}
+	B, T, dev := h.Dim(0), h.Dim(1), h.Device()
+	m.diffBlock = T
+	defer func() { m.diffBlock = 0 }()
+	var err error
+	for i, blk := range m.Blocks {
+		if h, err = m.runBlock(blk, h, B, T, 0, dev, nil, i); err != nil {
+			return nil, err
+		}
+		prefillGC(dev, T, i)
+	}
+	return m.FinalNorm.Forward(h)
+}
