@@ -321,6 +321,19 @@ class Reference(unittest.TestCase):
         self.assertLess((got - w @ v.repeat_interleave(2, 1)).abs().max().item(), 1e-5)
 
 
+class Flash(unittest.TestCase):
+    def test_models(self):
+        def flash(**cfg):
+            m = common.Model({"name": "m", "repo": "r"})
+            m.cfg = {"hidden_size": 1024, "num_attention_heads": 8, **cfg}
+            return m.flash
+        self.assertTrue(flash(model_type="qwen3_5_text", head_dim=256))
+        self.assertTrue(flash(model_type="llama"))
+        self.assertFalse(flash(model_type="qwen3_5_text", head_dim=16))
+        self.assertFalse(flash(model_type="llama", head_dim=256))
+        self.assertFalse(flash(model_type="qwen2", use_sliding_window=True))
+
+
 class FakeModel:
     name, trained, overhead, full_layers, head_dim, cfg = "fake", 64 * 1024, 10, 2, 64, {"num_attention_heads": 2}
 

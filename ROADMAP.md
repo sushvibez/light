@@ -302,6 +302,8 @@ Light already has. Sizes are BF16 safetensors.
   decodes Qwen2-0.5B at ~17 tok/s vs 31 tok/s F32 cuBLAS — vectorised block
   loads, MMVQ-style int8 dot with Q8 activations, and an MMQ tile path for
   prefill.
+- Qwen3.5's flash prefill (head dim 256, `LIGHT_FLASH_PREFILL=1`): check it on a GPU,
+  then make it the default.
 - WMMA tensor-core tiles for the MoE grouped GEMM.
 - Paged and varlen attention.
 - F64 einsum on the device (falls back to the host).

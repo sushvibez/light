@@ -411,11 +411,22 @@ func (m *Qwen35) runBlockMasked(blk *qwen35Block, x *tensor.Tensor, B, T, prior 
 	if err != nil {
 		return nil, err
 	}
+	// A prompt whose attention holds no scores is not split into chunks, so
+	// bound the other layers here: each F32 copy of Gated DeltaNet's q, k, v is
+	// 12 times the size of the hidden states (0.8B). Its conv and delta-rule
+	// states carry from slice to slice in the cache.
+	flash := cache != nil && prior == 0 && fullMask == nil && h.DType() == dtype.BF16 && m.wholePrefill(T, dev)
+	rows := T
+	if flash {
+		rows = flashRows
+	}
 	var o *tensor.Tensor
 	if blk.linear {
-		o, err = m.deltaNet(blk, h, B, T, cache, layer)
+		o, err = byRows(h, rows, func(h *tensor.Tensor) (*tensor.Tensor, error) {
+			return m.deltaNet(blk, h, B, h.Dim(1), cache, layer)
+		})
 	} else {
-		o, err = m.attention(blk, h, B, T, prior, pos, dev, cache, layer, fullMask)
+		o, err = m.attention(blk, h, B, T, pos, dev, cache, layer, fullMask, flash)
 	}
 	if err != nil {
 		return nil, err
@@ -426,31 +437,34 @@ func (m *Qwen35) runBlockMasked(blk *qwen35Block, x *tensor.Tensor, B, T, prior 
 	if h, err = blk.PostNorm.Forward(x); err != nil {
 		return nil, err
 	}
-	mlp, err := m.mlp(blk, h)
+	mlp, err := byRows(h, rows, func(h *tensor.Tensor) (*tensor.Tensor, error) { return m.feedForward(blk, h) })
 	if err != nil {
 		return nil, err
 	}
-	if blk.MoE != nil {
-		// Routed experts plus the gated shared expert.
-		sg, err := blk.SharedGate.Forward(h)
-		if err != nil {
-			return nil, err
-		}
-		if sg, err = ops.Sigmoid(sg); err != nil {
-			return nil, err
-		}
-		if mlp, err = ops.Mul(mlp, sg); err != nil {
-			return nil, err
-		}
-		routed, err := blk.MoE.Forward(h)
-		if err != nil {
-			return nil, err
-		}
-		if mlp, err = ops.Add(routed, mlp); err != nil {
-			return nil, err
-		}
-	}
 	return ops.Add(x, mlp)
+}
+
+// feedForward is the MLP, or the routed experts plus the gated shared expert.
+func (m *Qwen35) feedForward(blk *qwen35Block, h *tensor.Tensor) (*tensor.Tensor, error) {
+	mlp, err := m.mlp(blk, h)
+	if err != nil || blk.MoE == nil {
+		return mlp, err
+	}
+	sg, err := blk.SharedGate.Forward(h)
+	if err != nil {
+		return nil, err
+	}
+	if sg, err = ops.Sigmoid(sg); err != nil {
+		return nil, err
+	}
+	if mlp, err = ops.Mul(mlp, sg); err != nil {
+		return nil, err
+	}
+	routed, err := blk.MoE.Forward(h)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Add(routed, mlp)
 }
 
 // mlp is the SwiGLU down(silu(gate(h)) · up(h)).
@@ -482,8 +496,9 @@ func (m *Qwen35) mlp(blk *qwen35Block, h *tensor.Tensor) (*tensor.Tensor, error)
 
 // attention is gated full attention (transformers' Qwen3NextAttention):
 // q_proj yields [query | gate] per head; QK-norm; partial RoPE; causal
-// SDPA over the cached K/V; output × sigmoid(gate); o_proj.
-func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T, prior int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int, fullMask *tensor.Tensor) (*tensor.Tensor, error) {
+// SDPA over the cached K/V (flash: on an empty cache, without materialised
+// scores); output × sigmoid(gate); o_proj.
+func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int, fullMask *tensor.Tensor, flash bool) (*tensor.Tensor, error) {
 	cfg := m.Cfg
 	NH, KH, HD := cfg.NumHeads, cfg.NumKVHeads, cfg.HeadDim
 	var qg, k, v *tensor.Tensor
@@ -566,57 +581,11 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T, prior int, 
 			}
 			totalT = kvPrior + T
 		}
-		// GQA folded into the row axis (see Llama's attention): one batched
-		// matmul per KV head serves its g query heads, no repeated K / V.
-		g := NH / KH
-		if q, err = autograd.Reshape(q, B*KH, g*T, HD); err != nil {
-			return nil, err
+		if flash {
+			ctx, err = flashAttend(q, k, v)
+		} else {
+			ctx, err = m.attend(q, k, v, B, T, totalT, kvPrior, dev, fullMask)
 		}
-		if k, err = foldBatchHeads(k); err != nil {
-			return nil, err
-		}
-		if v, err = foldBatchHeads(v); err != nil {
-			return nil, err
-		}
-		kT, err := autograd.Transpose(k, 1, 2)
-		if err != nil {
-			return nil, err
-		}
-		if dev.Kind() != device.KindCUDA { // CUDA's batched GEMM reads the view in place
-			if kT, err = autograd.Contiguous(kT); err != nil {
-				return nil, err
-			}
-		}
-		scores, err := autograd.MatMul(q, kT) // (B*KH, g*T, totalT) == (B*NH, T, totalT)
-		if err != nil {
-			return nil, err
-		}
-		if scores, err = autograd.Reshape(scores, B*NH, T, totalT); err != nil {
-			return nil, err
-		}
-		if scores, err = ops.Affine(scores, m.attnScaleVal, 0); err != nil {
-			return nil, err
-		}
-		if T > 1 {
-			mask, err := fullMask, error(nil)
-			if mask == nil {
-				mask, err = m.causalMask(T, kvPrior, scores.DType(), dev)
-			}
-			if err != nil {
-				return nil, err
-			}
-			if scores, err = ops.Add(scores, mask); err != nil {
-				return nil, err
-			}
-		}
-		attn, err := ops.Softmax(scores, -1)
-		if err != nil {
-			return nil, err
-		}
-		if attn, err = autograd.Reshape(attn, B*KH, g*T, totalT); err != nil {
-			return nil, err
-		}
-		ctx, err = autograd.MatMul(attn, v) // (B*KH, g*T, HD) == (B*NH, T, HD)
 		if err != nil {
 			return nil, err
 		}
@@ -643,6 +612,64 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T, prior int, 
 		}
 	}
 	return blk.OProj.Forward(ctx)
+}
+
+// attend is causal attention through materialised scores: T queries q (B, NH,
+// T, HD) over totalT keys and values, kvPrior of them cached, as (B·NH, T, HD).
+func (m *Qwen35) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior int, dev device.Device, fullMask *tensor.Tensor) (*tensor.Tensor, error) {
+	NH, KH, HD := m.Cfg.NumHeads, m.Cfg.NumKVHeads, m.Cfg.HeadDim
+	var err error
+	// GQA folded into the row axis (see Llama's attention): one batched
+	// matmul per KV head serves its g query heads, no repeated K / V.
+	g := NH / KH
+	if q, err = autograd.Reshape(q, B*KH, g*T, HD); err != nil {
+		return nil, err
+	}
+	if k, err = foldBatchHeads(k); err != nil {
+		return nil, err
+	}
+	if v, err = foldBatchHeads(v); err != nil {
+		return nil, err
+	}
+	kT, err := autograd.Transpose(k, 1, 2)
+	if err != nil {
+		return nil, err
+	}
+	if dev.Kind() != device.KindCUDA { // CUDA's batched GEMM reads the view in place
+		if kT, err = autograd.Contiguous(kT); err != nil {
+			return nil, err
+		}
+	}
+	scores, err := autograd.MatMul(q, kT) // (B*KH, g*T, totalT) == (B*NH, T, totalT)
+	if err != nil {
+		return nil, err
+	}
+	if scores, err = autograd.Reshape(scores, B*NH, T, totalT); err != nil {
+		return nil, err
+	}
+	if scores, err = ops.Affine(scores, m.attnScaleVal, 0); err != nil {
+		return nil, err
+	}
+	if T > 1 {
+		mask, err := fullMask, error(nil)
+		if mask == nil {
+			mask, err = m.causalMask(T, kvPrior, scores.DType(), dev)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if scores, err = ops.Add(scores, mask); err != nil {
+			return nil, err
+		}
+	}
+	attn, err := ops.Softmax(scores, -1)
+	if err != nil {
+		return nil, err
+	}
+	if attn, err = autograd.Reshape(attn, B*KH, g*T, totalT); err != nil {
+		return nil, err
+	}
+	return autograd.MatMul(attn, v) // (B*KH, g*T, HD) == (B*NH, T, HD)
 }
 
 // deltaNet is the Gated DeltaNet mixer (transformers' Qwen3_5GatedDeltaNet).

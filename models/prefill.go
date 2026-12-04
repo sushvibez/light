@@ -159,31 +159,47 @@ func (m *Llama) prefillHeads() int {
 }
 
 // flashPrefillMin is the prompt length from which flash attention replaces
-// materialised scores, and flashFFRows the rows its feed-forward runs at a
-// time.
+// materialised scores, and flashRows the positions that the layers without
+// attention scores (the feed-forward, Gated DeltaNet) then run at a time.
 const (
 	flashPrefillMin = 1024
-	flashFFRows     = 4096
+	flashRows       = 4096
 )
 
-// wholePrefill: a long prompt's causal attention runs through
-// ops.FlashAttentionBF16 (BF16 weights, head dim 64 or 128, the plain 1/√d
-// scale), which holds no scores, so the prompt needs no chunks: 14x faster
-// than chunks at 128k tokens (Llama-3.2-1B, RTX 5090). LIGHT_FLASH_PREFILL=0
-// or a LIGHT_PREFILL_CHUNK turns it off.
-func (m *Llama) wholePrefill(T int, dev device.Device) bool {
-	HD := m.Cfg.HeadDim
-	if T < flashPrefillMin || !device.IsCUDA(dev) || os.Getenv("LIGHT_FLASH_PREFILL") == "0" || prefillChunkEnv() != 0 ||
-		m.Cfg.WeightDType != dtype.BF16 || (HD != 64 && HD != 128) || m.Cfg.SlidingWindow != 0 || m.prefillHeads() == 0 ||
-		math.Abs(float64(m.scaleVal)*math.Sqrt(float64(HD))-1) >= 0.004 {
-		return false
+// flashCard is the compute capability's major number and the memory of a CUDA
+// card, ok false for other devices. A variable for the tests.
+var flashCard = func(dev device.Device) (major, total int, ok bool) {
+	if !device.IsCUDA(dev) {
+		return 0, 0, false
 	}
 	major, _, err := device.CUDAComputeCapability(dev.Ordinal())
 	if err != nil {
+		return 0, 0, false
+	}
+	_, bytes, err := device.CUDAMemInfo(dev.Ordinal())
+	return major, int(bytes), err == nil
+}
+
+// flashPrefill reports whether dev takes the causal attention of a T-token
+// prompt, over heads of size headDim with scores scaled by scale, through
+// ops.FlashAttentionBF16: BF16 weights and the plain 1/√d scale. It holds no
+// scores, so the prompt needs no chunks. LIGHT_FLASH_PREFILL=0 or a
+// LIGHT_PREFILL_CHUNK turns it off.
+func flashPrefill(T int, dev device.Device, weights dtype.DType, heads, headDim int, scale float64) bool {
+	if T < flashPrefillMin || os.Getenv("LIGHT_FLASH_PREFILL") == "0" || prefillChunkEnv() != 0 ||
+		weights != dtype.BF16 || math.Abs(scale*math.Sqrt(float64(headDim))-1) >= 0.004 {
 		return false
 	}
-	_, total, err := device.CUDAMemInfo(dev.Ordinal())
-	return err == nil && flashFits(T, m.Cfg.NumHeads*HD, major, int(total))
+	major, total, ok := flashCard(dev)
+	return ok && flashFits(T, heads*headDim, major, total)
+}
+
+// wholePrefill: flash attention at head dim 64 and 128, 14x faster than
+// chunks at 128k tokens (Llama-3.2-1B, RTX 5090).
+func (m *Llama) wholePrefill(T int, dev device.Device) bool {
+	HD := m.Cfg.HeadDim
+	return (HD == 64 || HD == 128) && m.Cfg.SlidingWindow == 0 && m.prefillHeads() > 0 &&
+		flashPrefill(T, dev, m.Cfg.WeightDType, m.Cfg.NumHeads, HD, float64(m.scaleVal))
 }
 
 // flashFits reports whether a card of compute capability major.x with total
@@ -195,13 +211,13 @@ func flashFits(T, width, major, total int) bool {
 	return major >= 8 && 8*2*T*width <= total/3
 }
 
-// feedForwardRows is feedForward over at most rows positions at a time: the
-// gate and up projections of a whole long prompt would be several times the
-// size of its hidden states.
-func (m *Llama) feedForwardRows(blk *llamaBlock, h *tensor.Tensor, rows int) (*tensor.Tensor, error) {
+// byRows is f over the hidden states h (B, T, D), at most rows positions at a
+// time and in order: the projections of a whole long prompt would be several
+// times the size of its hidden states.
+func byRows(h *tensor.Tensor, rows int, f func(*tensor.Tensor) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
 	T := h.Dim(1)
 	if T <= rows {
-		return m.feedForward(blk, h)
+		return f(h)
 	}
 	var parts []*tensor.Tensor
 	for off := 0; off < T; off += rows {
@@ -209,7 +225,7 @@ func (m *Llama) feedForwardRows(blk *llamaBlock, h *tensor.Tensor, rows int) (*t
 		if err != nil {
 			return nil, err
 		}
-		if part, err = m.feedForward(blk, part); err != nil {
+		if part, err = f(part); err != nil {
 			return nil, err
 		}
 		parts = append(parts, part)
@@ -217,11 +233,12 @@ func (m *Llama) feedForwardRows(blk *llamaBlock, h *tensor.Tensor, rows int) (*t
 	return ops.Concat(parts, 1)
 }
 
-// flashAttend is attend for a whole-prompt prefill: causal attention of q
-// (B, NH, T, HD) over k, v (B, KH, T, HD) without materialised scores, at
-// q's dtype, as (B·NH, T, HD).
-func (m *Llama) flashAttend(q, k, v *tensor.Tensor, B, T int) (*tensor.Tensor, error) {
-	NH, KH, HD := m.Cfg.NumHeads, m.Cfg.NumKVHeads, m.Cfg.HeadDim
+// flashAttend is the causal attention of a whole-prompt prefill, q (B, NH, T,
+// HD) over k, v (B, KH, T, HD), without materialised scores, at q's dtype, as
+// (B·NH, T, HD).
+func flashAttend(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
+	B, NH, T, HD := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3)
+	KH := k.Dim(1)
 	var err error
 	if k, err = k.Contiguous(); err != nil { // views of the cache's capacity buffers
 		return nil, err
@@ -254,4 +271,11 @@ func (m *Qwen35) prefillHeads() int {
 	return m.Cfg.NumHeads
 }
 
-func (m *Qwen35) wholePrefill(int, device.Device) bool { return false }
+// wholePrefill: flash attention in the full-attention layers of a text prompt.
+// Opt-in (LIGHT_FLASH_PREFILL=1): no GPU run has checked this path, nor the
+// kernel at Qwen3.5's head dim, 256.
+func (m *Qwen35) wholePrefill(T int, dev device.Device) bool {
+	HD := m.Cfg.HeadDim
+	return os.Getenv("LIGHT_FLASH_PREFILL") == "1" && (HD == 64 || HD == 128 || HD == 256) && m.prefillHeads() > 0 &&
+		flashPrefill(T, dev, m.Cfg.WeightDType, m.Cfg.NumHeads, HD, m.attnScaleVal)
+}

@@ -139,19 +139,30 @@ func registerH3CPUKernels() {
 		return nil
 	})
 	registry.Register(registry.Key{Op: "flash_attention_bf16", Dev: cpu, DType: dtype.BF16}, func(ctx *registry.Context) error {
+		h3FlashCalls++
 		q := ctx.Inputs[0]
+		seqMajor, _ := ctx.Attrs["seq_major"].(bool)
 		var p [3]*tensor.Tensor
-		for i, x := range ctx.Inputs { // (1, S, H, Dh) → F32 (1, H, S, Dh)
+		for i, x := range ctx.Inputs { // (1, S, H, Dh) or (H, S, Dh) → F32 (1, H, S, Dh)
 			f, err := ops.Cast(x, dtype.F32)
-			if err == nil {
+			if err == nil && seqMajor {
 				p[i], err = permuteContig(f, 0, 2, 1, 3)
+			} else if err == nil {
+				p[i], err = f.Reshape(1, x.Dim(0), x.Dim(1), x.Dim(2))
 			}
 			if err != nil {
 				return err
 			}
 		}
-		o, err := nn.SDPA(p[0], p[1], p[2], nil)
-		if err == nil {
+		var mask *tensor.Tensor
+		var err error
+		if ctx.Attrs["causal"].(bool) {
+			if mask, err = nn.CausalMask(q.Dim(1), q.Device()); err != nil {
+				return err
+			}
+		}
+		o, err := nn.SDPA(p[0], p[1], p[2], mask)
+		if err == nil && seqMajor {
 			o, err = permuteContig(o, 0, 2, 1, 3)
 		}
 		if err != nil {
@@ -161,6 +172,9 @@ func registerH3CPUKernels() {
 		return nil
 	})
 }
+
+// h3FlashCalls counts the calls of the CPU flash attention.
+var h3FlashCalls int
 
 // h3WideCfg is a small model in the real one's proportions: 128-wide heads
 // (the fused path's), hidden < inner, ffn = 2 · inner.

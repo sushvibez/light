@@ -1291,7 +1291,7 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 	}
 	flash := ctx == nil && fixedCache && kvPrior == 0 && q.DType() == dtype.BF16 && m.wholePrefill(T, dev)
 	if flash {
-		if ctx, err = m.flashAttend(q, k, v, B, T); err != nil {
+		if ctx, err = flashAttend(q, k, v); err != nil {
 			return nil, err
 		}
 	}
@@ -1361,7 +1361,7 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 	var mlpOut *tensor.Tensor
 	if flash {
 		// No scores bound the prompt's length here, so bound the projections.
-		mlpOut, err = m.feedForwardRows(blk, h, flashFFRows)
+		mlpOut, err = byRows(h, flashRows, func(h *tensor.Tensor) (*tensor.Tensor, error) { return m.feedForward(blk, h) })
 	} else {
 		mlpOut, err = m.feedForward(blk, h)
 	}
