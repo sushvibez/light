@@ -340,6 +340,9 @@ func (m *Qwen35) prefillHeads() int {
 // 2.7x faster than chunks at 128k tokens (Qwen3.5-0.8B, RTX 5060 Ti).
 func (m *Qwen35) wholePrefill(T int, dev device.Device) bool {
 	HD := m.Cfg.HeadDim
+	if q := m.Cfg.Qwen4; q != nil && q.sparse(T) {
+		return false // each query has a mask of its own
+	}
 	return (HD == 64 || HD == 128 || HD == 256) && m.prefillHeads() > 0 &&
 		flashPrefill(T, dev, m.Cfg.WeightDType, m.Cfg.NumHeads, HD, m.attnScaleVal)
 }

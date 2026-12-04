@@ -49,14 +49,15 @@ type qwen35HFConfig struct {
 		MRoPEInterleaved    bool    `json:"mrope_interleaved"`
 	} `json:"rope_parameters"`
 	// qwen3_5_moe: routed experts plus a gated shared expert.
-	NumExperts                   int             `json:"num_experts"`
-	NumExpertsPerTok             int             `json:"num_experts_per_tok"`
-	MoEIntermediateSize          int             `json:"moe_intermediate_size"`
-	SharedExpertIntermediateSize int             `json:"shared_expert_intermediate_size"`
-	MTPNumHiddenLayers           int             `json:"mtp_num_hidden_layers"`
-	MTPUseDedicatedEmbeddings    bool            `json:"mtp_use_dedicated_embeddings"`
-	ImageTokenID                 int64           `json:"image_token_id"`
-	TextConfig                   json.RawMessage `json:"text_config"`
+	NumExperts                   int `json:"num_experts"`
+	NumExpertsPerTok             int `json:"num_experts_per_tok"`
+	MoEIntermediateSize          int `json:"moe_intermediate_size"`
+	SharedExpertIntermediateSize int `json:"shared_expert_intermediate_size"`
+	qwen4HFConfig
+	MTPNumHiddenLayers        int             `json:"mtp_num_hidden_layers"`
+	MTPUseDedicatedEmbeddings bool            `json:"mtp_use_dedicated_embeddings"`
+	ImageTokenID              int64           `json:"image_token_id"`
+	TextConfig                json.RawMessage `json:"text_config"`
 	// Fine-grained FP8 checkpoints (Qwen/Qwen3.5-27B-FP8): F8E4M3 weights
 	// with a per-block `weight_scale_inv`; MLX checkpoints: affine
 	// quantization (see mlxQuant), also under `quantization`. Top level,
@@ -122,7 +123,7 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 			switch t {
 			case "linear_attention":
 				linear[i] = true
-			case "full_attention":
+			case "full_attention", "indexed_attention": // Qwen4's: Qwen4Config says whether it is indexed
 			default:
 				return Qwen35Config{}, fmt.Errorf("qwen3.5: layer %d type %q not supported", i, t)
 			}
@@ -169,7 +170,12 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 	if hf.NumExperts > 0 {
 		inter = hf.SharedExpertIntermediateSize
 	}
+	q4, err := hf.qwen4(hf.ModelType, n, linear, hf.HiddenSize)
+	if err != nil {
+		return Qwen35Config{}, err
+	}
 	return Qwen35Config{
+		Qwen4:     q4,
 		VocabSize: hf.VocabSize, HiddenSize: hf.HiddenSize, IntermediateSize: inter,
 		NumExperts: hf.NumExperts, MoETopK: hf.NumExpertsPerTok, MoEIntermediate: hf.MoEIntermediateSize, mlx: mlxQ,
 		NumLayers: n, LinearLayers: linear,
@@ -183,8 +189,9 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 	}, nil
 }
 
-// LoadQwen35FromHF loads the text model of a qwen3_5 or qwen3_5_moe
-// checkpoint (Hub repo or local directory), e.g. `Qwen/Qwen3.5-0.8B`. The
+// LoadQwen35FromHF loads the text model of a qwen3_5, qwen3_5_moe, qwen4_moe
+// or qwen4_exp checkpoint (Hub repo or local directory), e.g.
+// `Qwen/Qwen3.5-0.8B`. The
 // vision tower (`model.visual.*`) and the multi-token-prediction head
 // (`mtp.*`, see LoadMTP) are not loaded. weightDT is dtype.F32 or dtype.BF16: the
 // activation dtype, and the storage dtype of every weight except those of
@@ -304,7 +311,12 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 		}
 	}
 	linkQwen35Streams(m)
-	if err := r.normPlusOne(&m.FinalNorm.Weight, prefix+"norm.weight"); err != nil {
+	if m.Mixer != nil {
+		err = r.gatedResidual(m.Mixer, prefix+"hyper_connection_mixer.")
+	} else {
+		err = r.normPlusOne(&m.FinalNorm.Weight, prefix+"norm.weight")
+	}
+	if err != nil {
 		return nil, err
 	}
 	if cfg.TieEmbed {
@@ -316,6 +328,11 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 	}
 	if err := applyQwen35LoRA(m, repo, dev); err != nil {
 		return nil, err
+	}
+	if cfg.Qwen4 != nil {
+		if err := qwen4AllRead(hf); err != nil {
+			return nil, err
+		}
 	}
 	return m, nil
 }
@@ -397,6 +414,7 @@ func (r *qwen35Reader) normPlusOne(dst **tensor.Tensor, name string) error {
 	if !ok {
 		return fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
 	}
+	delete(r.hf, name)
 	w, err := ops.Cast(src, dtype.F32)
 	if err != nil {
 		return err
@@ -431,6 +449,7 @@ func (r *qwen35Reader) f32(dst **tensor.Tensor, name string, fn func(*tensor.Ten
 	if !ok {
 		return fmt.Errorf("LoadQwen35FromHF: missing tensor %q", name)
 	}
+	delete(r.hf, name)
 	w, err := ops.Cast(src, dtype.F32)
 	if err != nil {
 		return err
@@ -461,11 +480,17 @@ func negExp(x *tensor.Tensor) (*tensor.Tensor, error) {
 
 // block fills one decoder layer from the tensors under p ("...layers.3.").
 func (r *qwen35Reader) block(b *qwen35Block, p string) error {
-	if err := r.normPlusOne(&b.InNorm.Weight, p+"input_layernorm.weight"); err != nil {
-		return err
-	}
-	if err := r.normPlusOne(&b.PostNorm.Weight, p+"post_attention_layernorm.weight"); err != nil {
-		return err
+	if b.q4 != nil {
+		if err := r.qwen4Block(b.q4, p); err != nil {
+			return err
+		}
+	} else {
+		if err := r.normPlusOne(&b.InNorm.Weight, p+"input_layernorm.weight"); err != nil {
+			return err
+		}
+		if err := r.normPlusOne(&b.PostNorm.Weight, p+"post_attention_layernorm.weight"); err != nil {
+			return err
+		}
 	}
 	type pair struct {
 		l    *nn.Linear
