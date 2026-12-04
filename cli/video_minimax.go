@@ -57,13 +57,13 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		steps:     fs.Int("steps", 50, "sigma grid points, the terminal 0 included (steps - 1 transformer forwards); a few-step -lora sets its own count unless this is given"),
 		seed:      fs.Uint64("seed", 0, "noise seed"),
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
-		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time)"),
+		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time; on CUDA without -stream it is chosen when they do not fit)"),
 		tr:        fs.String("transformer", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's transformer/ (e.g. an FP8 folder from scripts/verify/make_minimax_h3_fp8_real.py, kept at 8 bits)"),
 		te:        fs.String("text-encoder", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
 		fp8:       fs.Bool("fp8", false, "use this pipeline's converted FP8 text encoder and transformer where the converted folders have them (light convert -list); -text-encoder and -transformer still win"),
-		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: no streaming)"),
+		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: on CUDA as many as fit, all of them if they do; elsewhere all)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
-		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
+		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU and kept on disk for later runs (on CUDA without -stream it is chosen when the DiT does not fit)"),
 		ffRows:    fs.Int("ff-rows", 0, "rows of the sequence the DiT's feed-forward runs at a time: less working memory, the same result up to rounding (0: sliced when the buffers would take over 1/8 of the GPU's memory; -1: never)"),
 	}
 	f.sched = fs.String("schedule", "", "sigma schedule: uniform (the model's), simple (ComfyUI's) or pi (pi-H3's) (default: the few-step -lora's, else uniform)")
@@ -232,7 +232,8 @@ func cmdVideoMiniMaxH3(args []string) error {
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, TextEncoder: *f.te, KeepFP8: true,
 		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
-		FFRows: *f.ffRows, Loras: loras, Sequential: true, Ref: len(refs) > 0})
+		FFRows: *f.ffRows, Loras: loras, Sequential: true, Ref: len(refs) > 0, FitDevice: *f.resident < 0,
+		AdaLNCache: diffusion.H3AdaLNCacheDir(), Notes: func(s string) { fmt.Fprintln(os.Stderr, s) }})
 	if err != nil {
 		return err
 	}

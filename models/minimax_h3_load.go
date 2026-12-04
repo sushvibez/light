@@ -247,7 +247,8 @@ type h3HostAdaLN struct {
 	tables map[string][]*tensor.Tensor // timestep-set key → per block (T, 18·D) F32 on the CPU
 }
 
-func h3TimestepKey(ts []float32) string { return fmt.Sprint(ts) }
+// H3TimestepKey names a timestep set in AdaLNRows.
+func H3TimestepKey(ts []float32) string { return fmt.Sprint(ts) }
 
 // HostAdaLN reports whether the AdaLN rows come from PrecomputeAdaLN.
 func (m *MiniMaxH3Transformer) HostAdaLN() bool { return m.hostAda != nil }
@@ -277,7 +278,7 @@ func (m *MiniMaxH3Transformer) PrecomputeAdaLN(sets [][]float32) error {
 	var todo [][]float32
 	seen := map[string]bool{}
 	for _, s := range sets {
-		k := h3TimestepKey(s)
+		k := H3TimestepKey(s)
 		if _, ok := h.tables[k]; ok || seen[k] || len(s) == 0 {
 			continue
 		}
@@ -342,7 +343,7 @@ func (m *MiniMaxH3Transformer) PrecomputeAdaLN(sets [][]float32) error {
 		}
 	}
 	for j, s := range todo {
-		h.tables[h3TimestepKey(s)] = per[j]
+		h.tables[H3TimestepKey(s)] = per[j]
 	}
 	return nil
 }
@@ -367,7 +368,7 @@ func (m *MiniMaxH3Transformer) adaProj(i int, b *h3Block, stemb *tensor.Tensor, 
 	if m.hostAda == nil {
 		return b.AdaLN.Forward(stemb)
 	}
-	t, ok := m.hostAda.tables[h3TimestepKey(l.Timesteps)]
+	t, ok := m.hostAda.tables[H3TimestepKey(l.Timesteps)]
 	if !ok {
 		return nil, fmt.Errorf("minimax-h3: no AdaLN rows for timesteps %v (PrecomputeAdaLN the schedule first)", l.Timesteps)
 	}
