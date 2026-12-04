@@ -11,8 +11,10 @@ import (
 )
 
 // QwenImageVAEConfig is diffusers' AutoencoderKLQwenImage21 config (the
-// Wan-2.2-style VAE of Qwen-Image 2.1).
+// Wan-2.2-style VAE of Qwen-Image 2.1) or AutoencoderKLQwenImage's (the
+// first Qwen-Image VAE: the Wan 2.1 network, also Krea 2's).
 type QwenImageVAEConfig struct {
+	Class              string    `json:"_class_name"`
 	BaseDim            int       `json:"base_dim"`
 	DecoderBaseDim     *int      `json:"decoder_base_dim"`
 	ZDim               int       `json:"z_dim"`
@@ -22,13 +24,15 @@ type QwenImageVAEConfig struct {
 	IsResidual         *bool     `json:"is_residual"`
 	InChannels         int       `json:"in_channels"`
 	OutChannels        int       `json:"out_channels"`
+	InputChannels      int       `json:"input_channels"` // AutoencoderKLQwenImage: in and out
+	AttnScales         []float64 `json:"attn_scales"`
 	PatchSize          *int      `json:"patch_size"`
 	LatentsMean        []float32 `json:"latents_mean"`
 	LatentsStd         []float32 `json:"latents_std"`
 }
 
-// QwenImageVAE is Qwen-Image 2.1's VAE: the Wan VAE (see WanVAE) with 2-D
-// "causal" convolutions (kT = 1), run on one frame — the first chunk of
+// QwenImageVAE is Qwen-Image's VAE: the Wan VAE (see WanVAE), in 2.1 with
+// 2-D "causal" convolutions (kT = 1), run on one frame — the first chunk of
 // diffusers' frame-by-frame encode / decode. The encoder is loaded when the
 // checkpoint has it (image-to-image).
 type QwenImageVAE struct {
@@ -71,7 +75,8 @@ func (v *QwenImageVAE) EncodeMean(x *tensor.Tensor) (*tensor.Tensor, error) {
 	return z.Reshape(1, z.Dim(1), z.Dim(3), z.Dim(4))
 }
 
-// LoadQwenImageVAE loads an AutoencoderKLQwenImage21 folder: the decoder,
+// LoadQwenImageVAE loads an AutoencoderKLQwenImage21 or
+// AutoencoderKLQwenImage folder (by its _class_name): the decoder,
 // and the encoder when the checkpoint has it.
 func LoadQwenImageVAE(dir string, dev device.Device) (*QwenImageVAE, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
@@ -83,7 +88,15 @@ func LoadQwenImageVAE(dir string, dev device.Device) (*QwenImageVAE, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("qwen-image vae config: %w", err)
 	}
-	if cfg.IsResidual != nil && !*cfg.IsResidual {
+	v1 := cfg.Class == "AutoencoderKLQwenImage"
+	if v1 {
+		cfg = QwenImageVAEConfig{BaseDim: 96, ZDim: 16, DimMult: []int{1, 2, 4, 4}, NumResBlocks: 2,
+			TemperalDownsample: []bool{false, true, true}, InputChannels: 3, LatentsMean: qwenImageLatentsMean, LatentsStd: qwenImageLatentsStd}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, fmt.Errorf("qwen-image vae config: %w", err)
+		}
+		cfg.InChannels, cfg.OutChannels = cfg.InputChannels, cfg.InputChannels
+	} else if cfg.IsResidual != nil && !*cfg.IsResidual {
 		return nil, fmt.Errorf("qwen-image vae: is_residual=false not supported")
 	}
 	w, err := loadCheckpointTensors(dir)
@@ -92,10 +105,18 @@ func LoadQwenImageVAE(dir string, dev device.Device) (*QwenImageVAE, error) {
 	}
 	wan, err := buildWanVAE(WanVAEConfig{BaseDim: cfg.BaseDim, DecoderBaseDim: cfg.DecoderBaseDim, ZDim: cfg.ZDim,
 		DimMult: cfg.DimMult, NumResBlocks: cfg.NumResBlocks, TemperalDownsample: cfg.TemperalDownsample,
-		IsResidual: true, InChannels: cfg.InChannels, OutChannels: cfg.OutChannels, PatchSize: cfg.PatchSize,
+		AttnScales: cfg.AttnScales, IsResidual: !v1, InChannels: cfg.InChannels, OutChannels: cfg.OutChannels, PatchSize: cfg.PatchSize,
 		LatentsMean: cfg.LatentsMean, LatentsStd: cfg.LatentsStd}, w, dev, w["encoder.conv_in.weight"] != nil)
 	if err != nil {
 		return nil, fmt.Errorf("LoadQwenImageVAE: %w", err)
 	}
 	return &QwenImageVAE{Cfg: cfg, wan: wan}, nil
 }
+
+// AutoencoderKLQwenImage's default latents mean and std.
+var (
+	qwenImageLatentsMean = []float32{-0.7571, -0.7089, -0.9113, 0.1075, -0.1745, 0.9653, -0.1517, 1.5508,
+		0.4134, -0.0715, 0.5517, -0.3632, -0.1922, -0.9497, 0.2503, -0.2921}
+	qwenImageLatentsStd = []float32{2.8184, 1.4541, 2.3275, 2.6558, 1.2196, 1.7708, 2.6052, 2.0743,
+		3.2687, 2.1526, 2.8652, 1.5579, 1.6382, 1.1253, 2.8251, 1.9160}
+)

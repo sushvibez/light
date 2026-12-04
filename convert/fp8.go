@@ -102,14 +102,20 @@ type item struct {
 
 // isLinearWeight reports whether a tensor is cast to FP8: the 2-D float
 // weights of the transformer; for a text encoder also not the token
-// embedding nor a VLM's vision tower, which keep their stored values.
-func isLinearWeight(component, name string, dt dtype.DType, shape []int) bool {
+// embedding nor a VLM's vision tower, which keep their stored values. Of
+// Krea 2 only the blocks' weights are cast: the release keeps the rest
+// (embedders, the modulation all blocks share, the 1 x 12 text projector,
+// the output layer; 2.5 % of the parameters) at F32.
+func isLinearWeight(component, class, name string, dt dtype.DType, shape []int) bool {
 	if len(shape) != 2 || !strings.HasSuffix(name, ".weight") {
 		return false
 	}
 	switch dt {
 	case dtype.F16, dtype.BF16, dtype.F32, dtype.F64:
 	default:
+		return false
+	}
+	if component == Transformer && class == "Krea2Transformer2DModel" && !strings.Contains(name, "blocks.") {
 		return false
 	}
 	if component == TextEncoder {
@@ -263,7 +269,7 @@ func FP8(o Options) (*Result, error) {
 				return nil, fmt.Errorf("convert: %s is already FP8 (%s)", dir, n)
 			}
 			it := item{file: sh, name: n, dt: dt, shape: in.Shape, bytes: int64(in.DataOffsets[1] - in.DataOffsets[0])}
-			it.fp8 = isLinearWeight(o.Component, n, dt, in.Shape)
+			it.fp8 = isLinearWeight(o.Component, class, n, dt, in.Shape)
 			count := int64(1)
 			for _, d := range in.Shape {
 				count *= int64(d)

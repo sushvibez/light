@@ -119,7 +119,7 @@ func WriteEncoderGGUF(dir string, w io.Writer, q dtype.DType, progress func(done
 		return err
 	}
 	prefix := ""
-	for _, p := range []string{"model.", "language_model.model.", "model.language_model.", ""} {
+	for _, p := range []string{"model.", "language_model.model.", "model.language_model.", "language_model.", ""} {
 		if _, ok := hf[p+"embed_tokens.weight"]; ok {
 			prefix = p
 			break

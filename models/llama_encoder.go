@@ -78,7 +78,7 @@ func LoadCausalLMFromHFOpts(repo string, dev device.Device, weightDT dtype.DType
 
 // decoderLayerKey matches a decoder layer's tensors under the prefixes the
 // Llama-family loaders read (causal LM, bare base model, VLM text model).
-var decoderLayerKey = regexp.MustCompile(`^(?:model\.|language_model\.model\.|model\.language_model\.)?layers\.(\d+)\.`)
+var decoderLayerKey = regexp.MustCompile(`^(?:model\.|language_model\.|language_model\.model\.|model\.language_model\.)?layers\.(\d+)\.`)
 
 // encoderPlan is how a loader applies CausalLMOptions.
 type encoderPlan struct {

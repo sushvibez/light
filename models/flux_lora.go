@@ -339,7 +339,7 @@ func splitLoRAKey(key string) (mod, part string, ok bool) {
 // the key had a lora_unet_ / lora_transformer_ prefix).
 func splitLoRAKeyRaw(key string) (mod, part string, kohya, ok bool) {
 	k := key
-	for _, pfx := range []string{"transformer.", "diffusion_model.", "model.diffusion_model.", "base_model.model."} {
+	for _, pfx := range []string{"base_model.model.", "transformer.", "diffusion_model.", "model.diffusion_model.", "base_model.model."} {
 		k = strings.TrimPrefix(k, pfx)
 	}
 	switch {
