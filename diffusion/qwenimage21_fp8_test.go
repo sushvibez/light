@@ -90,7 +90,13 @@ func (r *qwen21Ref) load(t *testing.T, dev device.Device, o QwenImage21LoadOptio
 func (r *qwen21Ref) run(t *testing.T, p *QwenImage21, o QwenImage21Options) (*tensor.Tensor, *QwenImage21Result) {
 	t.Helper()
 	h, w := r.Height/16, r.Width/16
-	o.Width, o.Height = r.Width, r.Height
+	o.Height = r.Height
+	if o.Width < 0 { // the default size: the last image's shape at 256 x 256 pixels
+		h, w = 16, 16
+		o.Width, o.Height = 0, 0
+	} else {
+		o.Width = r.Width
+	}
 	n := r.t[fmt.Sprintf("noise%d", h*w)]
 	lat, err := transposeTokens(n)
 	if err != nil {

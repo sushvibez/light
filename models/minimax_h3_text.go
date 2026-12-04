@@ -9,6 +9,14 @@ import (
 	"light/tensor"
 )
 
+// HiddenStatesQwen3VLPreNorm is HiddenStatesQwen3VL whose last layer's
+// states are taken before the final norm (Qwen-Image 2.1).
+func (m *Llama) HiddenStatesQwen3VLPreNorm(tokens, image *tensor.Tensor, deep []*tensor.Tensor, pos [3][]int64, layer int) (*tensor.Tensor, error) {
+	m.noFinalNorm = true
+	defer func() { m.noFinalNorm = false }()
+	return m.HiddenStatesQwen3VL(tokens, image, deep, pos, layer)
+}
+
 // HiddenStatesQwen3VL is HiddenStates (one layer, no padding) for a
 // Qwen3-VL prompt with images, as MiniMax-H3 reads its conditioner
 // (Qwen3VLModel's hidden_states[layer]): the image placeholder tokens take
@@ -95,7 +103,7 @@ func (m *Llama) HiddenStatesQwen3VL(tokens, image *tensor.Tensor, deep []*tensor
 				return err
 			}
 		}
-		if i+1 == m.fullLayers() {
+		if i+1 == m.fullLayers() && !m.noFinalNorm {
 			if h, err = m.FinalNorm.Forward(h); err != nil {
 				return err
 			}

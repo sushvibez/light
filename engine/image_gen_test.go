@@ -291,6 +291,12 @@ func TestGenerateImageQwenImage21Tiny(t *testing.T) {
 	if slices.Equal(run(ImageOptions{NoShiftTerminal: true}).Image.Pix, base.Image.Pix) {
 		t.Error("the schedule without its terminal stretch changes nothing")
 	}
+	img := []image.Image{image.NewNRGBA(image.Rect(0, 0, 64, 64))}
+	init := run(ImageOptions{Refs: img, Strength: 0.5})
+	edit := run(ImageOptions{Refs: img})
+	if slices.Equal(init.Image.Pix, base.Image.Pix) || slices.Equal(edit.Image.Pix, base.Image.Pix) || slices.Equal(edit.Image.Pix, init.Image.Pix) {
+		t.Error("an init image and a reference image do not act as such")
+	}
 	if _, err := GenerateImage(ImageOptions{Repo: "../diffusion/testdata/krea2-tiny/pipe", Prompt: "x", Device: "cpu", NoShiftTerminal: true}); err == nil {
 		t.Error("Krea 2 took NoShiftTerminal")
 	}

@@ -29,19 +29,19 @@ type imageReq struct {
 	width, height, steps int // 0: the pipeline's default
 	guidance             float64
 	seed                 uint64
-	// images are the reference images (FLUX.2, FLUX 3, MiniMax-H3-Image) or, for the
+	// images are the reference images (FLUX.2, FLUX 3, Qwen-Image 2.1, MiniMax-H3-Image) or, for the
 	// image-to-image pipelines, the init image (images[0]) at strength.
 	images   []image.Image
 	strength float64
-	// initMode: FLUX.2 uses images[0] as the init image at strength (a
+	// initMode: FLUX.2 and Qwen-Image 2.1 use images[0] as the init image at strength (a
 	// -strength / /strength was given), not as a reference.
 	initMode bool
 }
 
 // imageCaps is what a loaded pipeline does with a session's settings.
 type imageCaps struct {
-	refs bool // reference images (FLUX.2, FLUX 3, MiniMax-H3-Image)
-	init bool // an init image at a strength (image-to-image; FLUX.2 with /strength)
+	refs bool // reference images (FLUX.2, FLUX 3, Qwen-Image 2.1, MiniMax-H3-Image)
+	init bool // an init image at a strength (image-to-image; FLUX.2 and Qwen-Image 2.1 with /strength)
 	// setLoras swaps the transformer's LoRAs in place (FLUX.1 / FLUX.2 /
 	// FLUX 3 / Z-Image / Qwen-Image 2.1;
 	// nil: the pipeline takes none).
@@ -459,7 +459,7 @@ func (s *imageSession) setImage(arg string) {
 	fmt.Fprintf(s.msg, "%s: %s\n", s.imageUse(), path)
 }
 
-// setStrength is /strength S (FLUX.2: /strength off).
+// setStrength is /strength S (FLUX.2, Qwen-Image 2.1: /strength off).
 func (s *imageSession) setStrength(arg string) {
 	if !s.caps.init {
 		fmt.Fprintln(s.msg, "this pipeline takes no init image strength")

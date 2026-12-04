@@ -547,8 +547,8 @@ func qwen21TinyLoRA(t *testing.T, dir string) string {
 
 // light image on the tiny Qwen-Image 2.1 pipeline: a session streams the
 // text encoder when the device holds no more and makes the one-shot runs'
-// images, -fp8 finds what light convert leaves, and -transformer names a
-// Hub file or a folder.
+// images, -fp8 finds what light convert leaves, few steps with a LoRA, and
+// -image is a reference image but for -strength.
 func TestImageCommandTinyQwenImage21(t *testing.T) {
 	pipe, dir := qwen21TinyPipe(t), t.TempDir()
 	sz, err := diffusion.QwenImage21Footprint(pipe, diffusion.QwenImage21LoadOptions{Storage16: true, KeepFP8: true})
@@ -626,6 +626,20 @@ func TestImageCommandTinyQwenImage21(t *testing.T) {
 	}
 	if !bytes.Equal(run("-seed", "0", "-transformer", filepath.Join(conv, "transformer"), "-text-encoder", filepath.Join(conv, "text-encoder"), "-stream-encoder"), fp8) {
 		t.Error("the folders named, with a streamed encoder, give another image than -fp8")
+	}
+	ref := "../diffusion/testdata/qwenimage21-tiny/ref"
+	edit := run("-seed", "0", "-output-resolution", "256", "-image", ref+"1.png")
+	if bytes.Equal(edit, base) || bytes.Equal(run("-seed", "0", "-output-resolution", "256", "-image", ref+"1.png", "-image", ref+"2.png"), edit) {
+		t.Error("a reference image changes nothing")
+	}
+	if e := run("-seed", "0", "-fp8", "-output-resolution", "256", "-image", ref+"1.png"); bytes.Equal(e, edit) || bytes.Equal(e, fp8) {
+		t.Error("-fp8 with a reference image: not an edit of its own")
+	}
+	if i2i := run("-seed", "0", "-image", ref+"1.png", "-strength", "0.5"); bytes.Equal(i2i, base) || bytes.Equal(i2i, edit) {
+		t.Error("-strength does not make the image the init image")
+	}
+	if _, _, err := one("-strength", "0.6", "-image", ref+"1.png", "-image", ref+"2.png"); err == nil {
+		t.Error("two init images were accepted")
 	}
 	if _, _, err := one("-text-layers", "1,2"); err == nil {
 		t.Error("-text-layers was accepted")
