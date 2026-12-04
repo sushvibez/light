@@ -15,6 +15,7 @@ import (
 	"light/device"
 	"light/diffusion"
 	"light/hub"
+	"light/safetensors"
 	"light/tensor"
 )
 
@@ -515,6 +516,35 @@ func qwen21TinyPipe(t *testing.T) string {
 	return pipe
 }
 
+// qwen21TinyLoRA writes a LoRA on the tiny transformer's first to_q.
+func qwen21TinyLoRA(t *testing.T, dir string) string {
+	t.Helper()
+	ts := map[string]*tensor.Tensor{}
+	for name, dims := range map[string][]int{"lora_A": {2, 32}, "lora_B": {32, 2}} {
+		v := make([]float32, 64)
+		for i := range v {
+			v[i] = float32(i%5) * 0.2
+		}
+		x, err := tensor.New(v, dims, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts["transformer.transformer_blocks.0.attn.to_q."+name+".weight"] = x
+	}
+	path := filepath.Join(dir, "lora.safetensors")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := safetensors.Write(f, ts, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // light image on the tiny Qwen-Image 2.1 pipeline: a session streams the
 // text encoder when the device holds no more and makes the one-shot runs'
 // images, -fp8 finds what light convert leaves, and -transformer names a
@@ -570,6 +600,16 @@ func TestImageCommandTinyQwenImage21(t *testing.T) {
 	}
 	if bytes.Equal(run("-seed", "0", "-true-cfg", "3", "-negative", "blurry"), base) {
 		t.Error("-true-cfg 3 changes nothing")
+	}
+	const hint = "add -no-shift-terminal"
+	lora := []string{"-seed", "0", "-lora", qwen21TinyLoRA(t, dir)}
+	withLora, log, err := one(lora...)
+	if err != nil || bytes.Equal(withLora, base) || !strings.Contains(log, hint) {
+		t.Errorf("a LoRA at 2 steps: %v, same image %v\n%s", err, bytes.Equal(withLora, base), log)
+	}
+	noTerminal, log, err := one(append(lora, "-no-shift-terminal")...)
+	if err != nil || bytes.Equal(noTerminal, withLora) || strings.Contains(log, hint) {
+		t.Errorf("-no-shift-terminal: %v, same image %v\n%s", err, bytes.Equal(noTerminal, withLora), log)
 	}
 	conv := filepath.Join(dir, "conv")
 	t.Setenv("LIGHT_CONVERTED_DIRS", conv)

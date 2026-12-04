@@ -61,9 +61,10 @@ func LoadFlowMatchEuler(dir string) (*FlowMatchEuler, error) {
 	return s, nil
 }
 
-// stretch is stretch_shift_to_terminal on the first n sigmas (F32).
+// stretch is stretch_shift_to_terminal on the first n sigmas (F32). A single
+// step's sigma of 1 stays (the reference divides 0 by 0).
 func (s *FlowMatchEuler) stretch(sig []float32, n int) {
-	if s.ShiftTerminal == nil || *s.ShiftTerminal == 0 || n == 0 {
+	if s.ShiftTerminal == nil || *s.ShiftTerminal == 0 || n == 0 || sig[n-1] == 1 {
 		return
 	}
 	scale := (1 - sig[n-1]) / float32(1-*s.ShiftTerminal)
@@ -100,18 +101,28 @@ func (s *FlowMatchEuler) SigmasMu(n int, mu float64) []float32 {
 // shift with mu from the sequence length, or the static shift), in F32,
 // followed by the terminal 0.
 func (s *FlowMatchEuler) Sigmas(n, imageSeqLen int) []float32 {
+	lin := make([]float64, n)
+	for i := range lin {
+		lin[i] = 1
+		if n > 1 {
+			lin[i] = 1 + (1/float64(n)-1)*float64(i)/float64(n-1)
+		}
+	}
+	return s.SigmasFrom(lin, imageSeqLen)
+}
+
+// SigmasFrom is Sigmas for a pipeline's own list of sigmas (without the
+// terminal 0) in place of the linspace: shifted and stretched as that is.
+func (s *FlowMatchEuler) SigmasFrom(sigmas []float64, imageSeqLen int) []float32 {
+	n := len(sigmas)
 	out := make([]float32, n+1)
 	var mu float64
 	if s.UseDynamicShifting {
 		m := (s.MaxShift - s.BaseShift) / float64(s.MaxImageSeqLen-s.BaseImageSeqLen)
 		mu = float64(imageSeqLen)*m + (s.BaseShift - m*float64(s.BaseImageSeqLen))
 	}
-	for i := range n {
-		var lin float64 = 1
-		if n > 1 {
-			lin = 1 + (1/float64(n)-1)*float64(i)/float64(n-1)
-		}
-		sg := float32(lin) // np.array(sigmas).astype(np.float32)
+	for i, v := range sigmas {
+		sg := float32(v) // np.array(sigmas).astype(np.float32)
 		if s.UseDynamicShifting {
 			e := float32(math.Exp(mu))
 			sg = e / (e + (1/sg - 1))

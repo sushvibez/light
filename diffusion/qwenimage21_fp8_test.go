@@ -240,7 +240,6 @@ func TestQwenImage21FP8MatchesDiffusers(t *testing.T) {
 			t.Run(fmt.Sprintf("%v/%s", dev, c.name), func(t *testing.T) {
 				for ref, dir := range map[string]string{"fp8": tr, "comfy": comfy} {
 					p := r.load(t, dev, c.o, dir)
-					p.Scheduler.ShiftTerminal = nil
 					if c.o.KeepFP8 && p.Transformer != nil {
 						for _, l := range []string{"Gate", "Proj", "Q"} {
 							b := p.Transformer.Blocks[1]
@@ -250,7 +249,7 @@ func TestQwenImage21FP8MatchesDiffusers(t *testing.T) {
 							}
 						}
 					}
-					x, res := r.run(t, p, QwenImage21Options{Steps: 4})
+					x, res := r.run(t, p, QwenImage21Options{Steps: 4, NoShiftTerminal: true})
 					r.check(t, ref, x, res, c.o.Mixed16)
 				}
 			})
@@ -278,6 +277,61 @@ func TestQwenImage21FP8MatchesDiffusers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The few-step schedules against diffusers: 4 steps without the terminal
+// stretch (shift_terminal None) and a pipeline with sample_sigmas, as
+// Qwen-Image-2.1-Turbo is, whose list goes through the same shift and
+// stretch.
+func TestQwenImage21FewStepsMatchDiffusers(t *testing.T) {
+	r := loadQwen21Ref(t)
+	turbo := t.TempDir()
+	if err := os.CopyFS(turbo, os.DirFS(qwen21Pipe)); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(turbo, "model_index.json")
+	raw, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idx map[string]any
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		t.Fatal(err)
+	}
+	idx["sample_sigmas"] = r.Sigmas
+	if raw, err = json.Marshal(idx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := DefaultsOf(turbo, ""); err != nil || d.Steps != len(r.Sigmas) {
+		t.Errorf("defaults %+v, %v", d, err)
+	}
+	if d, err := DefaultsOf(qwen21Pipe, ""); err != nil || d.Steps != 40 {
+		t.Errorf("defaults %+v, %v", d, err)
+	}
+	for _, dev := range fp8PipeDevices() {
+		for _, o := range []QwenImage21LoadOptions{{}, {Storage16: true, Mixed16: true}} {
+			t.Run(fmt.Sprintf("%v/bf16=%v", dev, o.Mixed16), func(t *testing.T) {
+				p := r.load(t, dev, o, "")
+				x, res := r.run(t, p, QwenImage21Options{Steps: 4, NoShiftTerminal: true})
+				r.check(t, "turbo", x, res, o.Mixed16)
+				o.TokenizerJSON, o.Components = r.tok, map[string]string{"transformer": filepath.Join(qwen21Dir, "transformer")}
+				p, err := LoadQwenImage21(turbo, dev, o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, steps := range []int{0, len(r.Sigmas)} {
+					x, res = r.run(t, p, QwenImage21Options{Steps: steps})
+					r.check(t, "fixed", x, res, o.Mixed16)
+				}
+				if _, err := p.Generate(QwenImage21Options{Prompt: "x", Steps: 4, Width: 64, Height: 64}); err == nil {
+					t.Error("4 steps were accepted with an 8-step schedule")
+				}
+			})
+		}
 	}
 }
 

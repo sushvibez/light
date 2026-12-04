@@ -30,7 +30,10 @@ type ImageOptions struct {
 	Height   int
 	Steps    int
 	Guidance float32
-	Seed     uint64
+	// NoShiftTerminal runs Qwen-Image 2.1's schedule without its terminal
+	// stretch, as `light image -no-shift-terminal` (few-step LoRAs).
+	NoShiftTerminal bool
+	Seed            uint64
 	// Refs are reference images: FLUX.2 / FLUX 3 editing inputs, or the
 	// init image of the single-image pipelines (with Strength).
 	Refs     []image.Image
@@ -170,6 +173,9 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 	} else if class, err = pipelineClass(o.Repo); err != nil {
 		return nil, err
+	}
+	if o.NoShiftTerminal && class != "QwenImage21Pipeline" {
+		return nil, fmt.Errorf("%s: only Qwen-Image 2.1's schedule has a terminal stretch to drop, not %s", o.Repo, class)
 	}
 	s16 := !o.F32
 	ed := d
@@ -477,7 +483,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		loadS = time.Since(t0).Seconds()
 		phase("generate")
-		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: o.Prompt, Negative: o.Negative, TrueCFG: o.Guidance, Width: o.Width, Height: o.Height, Steps: o.Steps, Seed: o.Seed,
+		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: o.Prompt, Negative: o.Negative, TrueCFG: o.Guidance, Width: o.Width, Height: o.Height, Steps: o.Steps, NoShiftTerminal: o.NoShiftTerminal, Seed: o.Seed,
 			OnStep: stepProgress(o, p.DefaultSteps())})
 		if err != nil {
 			return nil, err

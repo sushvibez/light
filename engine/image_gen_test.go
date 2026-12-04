@@ -288,6 +288,12 @@ func TestGenerateImageQwenImage21Tiny(t *testing.T) {
 	if slices.Equal(run(ImageOptions{Guidance: 3, Negative: "blurry"}).Image.Pix, base.Image.Pix) {
 		t.Error("guidance 3 changes nothing")
 	}
+	if slices.Equal(run(ImageOptions{NoShiftTerminal: true}).Image.Pix, base.Image.Pix) {
+		t.Error("the schedule without its terminal stretch changes nothing")
+	}
+	if _, err := GenerateImage(ImageOptions{Repo: "../diffusion/testdata/krea2-tiny/pipe", Prompt: "x", Device: "cpu", NoShiftTerminal: true}); err == nil {
+		t.Error("Krea 2 took NoShiftTerminal")
+	}
 	for _, c := range []string{convert.Transformer, convert.TextEncoder} {
 		if _, err := convert.FP8(convert.Options{Source: repo, Component: c, Out: filepath.Join(dir, c)}); err != nil {
 			t.Fatal(err)

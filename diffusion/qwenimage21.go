@@ -35,6 +35,7 @@ type QwenImage21 struct {
 	dir    string
 	opts   QwenImage21LoadOptions
 	depth  int                // the text encoder's decoder layers
+	fixed  []float64          // sample_sigmas: the pipeline's own schedule
 	loras  []*models.FluxLoRA // parsed once, applied per transformer load
 	// promptMemo is the last prompt's text states (and the negative
 	// prompt's under guidance).
@@ -77,6 +78,21 @@ type QwenImage21LoadOptions struct {
 	Mixed16 bool
 }
 
+// qwenImage21Index is the part of model_index.json the pipeline reads.
+type qwenImage21Index struct {
+	Class string `json:"_class_name"`
+	// SampleSigmas is the schedule a distilled release was trained on
+	// (Qwen-Image-2.1-Turbo: 8 steps), without the terminal 0.
+	SampleSigmas []float64 `json:"sample_sigmas"`
+}
+
+func (x qwenImage21Index) steps() int {
+	if n := len(x.SampleSigmas); n > 0 {
+		return n
+	}
+	return 40
+}
+
 func (p *QwenImage21) sub(s string) string {
 	if d := p.opts.Components[s]; d != "" {
 		return d
@@ -94,20 +110,19 @@ func openQwenImage21(repo string, o QwenImage21LoadOptions) (*QwenImage21, error
 	if err != nil {
 		return nil, err
 	}
-	var idx struct {
-		Class        string    `json:"_class_name"`
-		SampleSigmas []float64 `json:"sample_sigmas"`
-	}
+	var idx qwenImage21Index
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return nil, err
 	}
 	if idx.Class != "QwenImage21Pipeline" {
 		return nil, fmt.Errorf("qwen-image 2.1: %s is a %s, not a QwenImage21Pipeline", repo, idx.Class)
 	}
-	if len(idx.SampleSigmas) > 0 {
-		return nil, fmt.Errorf("qwen-image 2.1: pipeline sample_sigmas are not supported")
+	for _, s := range idx.SampleSigmas {
+		if s <= 0 || s > 1 {
+			return nil, fmt.Errorf("qwen-image 2.1: sample_sigmas %v, want values in (0, 1]", idx.SampleSigmas)
+		}
 	}
-	p := &QwenImage21{dir: dir, opts: o}
+	p := &QwenImage21{dir: dir, opts: o, fixed: idx.SampleSigmas}
 	if p.depth, err = models.HFNumLayers(p.sub("text_encoder")); err != nil {
 		return nil, fmt.Errorf("qwen-image 2.1 text_encoder: %w", err)
 	}
@@ -204,9 +219,15 @@ type QwenImage21Options struct {
 	Negative      string
 	TrueCFG       float32
 	Width, Height int // pixels, default 1024 (multiples of 32)
-	Steps         int // default 40
-	Seed          uint64
-	Latents       *tensor.Tensor // (1, 64, H/16, W/16) initial noise, to match a reference run
+	// Steps defaults to 40; a pipeline with sample_sigmas (Turbo) always
+	// runs those, and any other count is an error.
+	Steps int
+	// NoShiftTerminal drops the scheduler's stretch of the last sigma to
+	// 0.02 (shift_terminal): few-step LoRAs are distilled on the schedule
+	// without it.
+	NoShiftTerminal bool
+	Seed            uint64
+	Latents         *tensor.Tensor // (1, 64, H/16, W/16) initial noise, to match a reference run
 	// Img2Img, when its Image is set, starts from that image (RGBA; resized
 	// to Width x Height, which default to its size) VAE-encoded and noised
 	// to the schedule's strength point (SDEdit, FluxImg2ImgPipeline's
@@ -294,7 +315,19 @@ func (p *QwenImage21) conditioning(o QwenImage21Options, pt *phaseTimer) (prompt
 }
 
 // DefaultSteps is the step count Generate uses for Steps 0.
-func (p *QwenImage21) DefaultSteps() int { return 40 }
+func (p *QwenImage21) DefaultSteps() int { return qwenImage21Index{SampleSigmas: p.fixed}.steps() }
+
+// sigmas is the schedule for an image of tokens latent tokens.
+func (p *QwenImage21) sigmas(o QwenImage21Options, tokens int) []float32 {
+	s := *p.Scheduler
+	if o.NoShiftTerminal {
+		s.ShiftTerminal = nil
+	}
+	if len(p.fixed) > 0 {
+		return s.SigmasFrom(p.fixed, tokens)
+	}
+	return s.Sigmas(o.Steps, tokens)
+}
 
 // cfgCombine is classifier-free guidance: neg + scale * (cond - neg).
 func cfgCombine(neg, cond *tensor.Tensor, scale float32) (*tensor.Tensor, error) {
@@ -316,6 +349,9 @@ func cfgCombine(neg, cond *tensor.Tensor, scale float32) (*tensor.Tensor, error)
 func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error) {
 	if o.Steps == 0 {
 		o.Steps = p.DefaultSteps()
+	}
+	if n := len(p.fixed); n > 0 && o.Steps != n {
+		return nil, fmt.Errorf("qwen-image 2.1: %d steps: this checkpoint always runs the %d of its model_index.json", o.Steps, n)
 	}
 	unit := p.VAE.Scale()
 	if o.Img2Img.Image != nil && o.Width == 0 && o.Height == 0 {
@@ -358,7 +394,7 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if lat.Dim(1) != C || lat.Dim(2) != h || lat.Dim(3) != w {
 		return nil, fmt.Errorf("qwen-image 2.1: latents %v, want (1, %d, %d, %d)", lat.Shape(), C, h, w)
 	}
-	sigmas := p.Scheduler.Sigmas(o.Steps, h*w)
+	sigmas := p.sigmas(o, h*w)
 	first := 0
 	if o.Img2Img.Image != nil {
 		if !p.VAE.HasEncoder() {
@@ -549,6 +585,9 @@ func QwenImage21Footprint(repo string, o QwenImage21LoadOptions) (PipelineSizes,
 	}
 	return pipelineSizes(p.sub("text_encoder"), p.depth, p.sub("transformer"), o.Storage16, o.KeepFP8)
 }
+
+// HasLoras reports whether the transformer runs with adapters.
+func (p *QwenImage21) HasLoras() bool { return len(p.opts.Loras) > 0 }
 
 func (p *QwenImage21) drop() { p.TextEncoder, p.Transformer = nil, nil }
 
