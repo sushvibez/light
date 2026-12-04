@@ -27,15 +27,19 @@ func cmdServe(args []string) error {
 	ttsRepo := fs.String("tts", "", "text-to-speech model for /v1/audio/speech: hexgrad/Kokoro-82M or a Parler-TTS repo (ai4bharat/indic-parler-tts)")
 	ttsDev := fs.String("tts-device", "cpu", "device for the -tts model")
 	allowDL := fs.Bool("allow-download", false, "let requests load models that are not cached yet (Hub downloads chosen by clients)")
+	draft := fs.String("spec", "", specUsage)
 	var mf modelFlags
 	mf.register(fs)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return errors.New("usage: light serve [-addr host:port] [-model <model>] [-tts <repo>] [-allow-download] [-device gpu|cpu] [-dtype f32|bf16]")
+		return errors.New("usage: light serve [-addr host:port] [-model <model>] [-tts <repo>] [-allow-download] [-spec off|auto|1|2|3] [-device gpu|cpu] [-dtype f32|bf16]")
 	}
 	rt := engine.NewRuntime()
+	if err := rt.SetSpeculate(*draft); err != nil {
+		return err
+	}
 	lim := engine.DefaultLimits
 	lim.AllowDownload = *allowDL
 	if *model != "" {

@@ -65,6 +65,8 @@ type Model struct {
 	// w16 / store16: the LM keeps 16-bit weights; vision towers load the same way.
 	w16     bool
 	store16 dtype.DType
+	// specOff: the MTP head is missing or unusable here; see specModel.
+	specOff bool
 }
 
 // GenOpts controls sampling. Temperature 0 is greedy.
@@ -81,6 +83,13 @@ type GenOpts struct {
 	// answer from the reasoning models whose templates read it (Qwen3,
 	// Nemotron 3, SmolLM3, ...).
 	NoThink bool `json:"no_think,omitempty"`
+	// Speculate decodes with the checkpoint's MTP draft head: "off", "auto"
+	// (1 to 3 drafts a round by what pays, none when plain decoding is
+	// faster) or "1" to "3" drafts. Empty is the Runtime's setting and then
+	// the model's default: off for Qwen3.5, on for MiMo, which drafts one
+	// token and only for greedy requests. Models without a head and prompts
+	// with images decode plainly.
+	Speculate string `json:"speculate,omitempty"`
 }
 
 // Stats describes one generation.
@@ -96,11 +105,12 @@ type Stats struct {
 	FirstTokenMS float64 `json:"first_token_ms,omitempty"`
 	TotalMS      float64 `json:"total_ms,omitempty"` // prefill to last token
 	IDs          []int32 `json:"-"`                  // the generated tokens
-	// Greedy requests on a model with an MTP head (MiMo) decode
-	// speculatively: draft tokens proposed by the head, and how many the
-	// main model kept (the output is identical to plain greedy).
-	Drafted  int `json:"drafted,omitempty"`
-	Accepted int `json:"accepted,omitempty"`
+	// Speculative decoding (GenOpts.Speculate): draft tokens the MTP head
+	// proposed, how many the main model kept, and whether "auto" gave up on
+	// drafting during the reply.
+	Drafted   int  `json:"drafted,omitempty"`
+	Accepted  int  `json:"accepted,omitempty"`
+	DraftsOff bool `json:"drafts_off,omitempty"`
 }
 
 // ErrBusy is returned when a generation is already running on the model.
@@ -486,6 +496,10 @@ func (m *Model) generate(ctx context.Context, ids []int32, msgs []Message, opts 
 	if opts.MaxTokens <= 0 {
 		opts.MaxTokens = 512
 	}
+	drafts, speculate, err := parseSpeculate(opts.Speculate)
+	if err != nil {
+		return "", Stats{}, err
+	}
 	var rng *rand.Rand
 	if opts.Seed != 0 {
 		rng = rand.New(rand.NewPCG(opts.Seed, opts.Seed^0x9E3779B97F4A7C15))
@@ -534,13 +548,17 @@ func (m *Model) generate(ctx context.Context, ids []int32, msgs []Message, opts 
 	if m.Diffusion {
 		return m.generateDiffusion(ctx, ids, opts, onToken, st)
 	}
-	if l, ok := m.LM.(*models.Llama); ok && l.MTP != nil && opts.Temperature == 0 && !images && !opts.IgnoreEOS {
+	if l, ok := m.LM.(*models.Llama); ok && l.MTP != nil && opts.Temperature == 0 && !images && !opts.IgnoreEOS && opts.Speculate != "off" {
 		return m.generateSpec(ctx, l, ids, opts, onToken, st)
+	}
+	if speculate && !images {
+		if lm := m.specModel(); lm != nil {
+			return m.generateMTP(ctx, lm, prompt, drafts, opts, sample, onToken, st)
+		}
 	}
 
 	t0 := time.Now()
 	var row *tensor.Tensor
-	var err error
 	if images {
 		row, err = forward(prompt)
 	} else {

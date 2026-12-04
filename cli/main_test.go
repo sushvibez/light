@@ -125,7 +125,7 @@ func TestReadMessage(t *testing.T) {
 func TestShellCommands(t *testing.T) {
 	s := newShell(engine.NewRuntime(), modelFlags{}, defaultOpts, "", false)
 	s.in = bufio.NewReader(strings.NewReader(strings.Join([]string{
-		"/set temp 0.2", "/set top-k 5", "/set device cpu", "/set bogus 1", "/set temp x",
+		"/set temp 0.2", "/set top-k 5", "/set device cpu", "/set spec 2", "/set spec 9", "/set bogus 1", "/set temp x",
 		"/system be brief", "/sys", "/s", "/nosuch", "hello", "/verb", "/exit", "/help",
 	}, "\n")))
 	if err := s.run(); err != nil {
@@ -133,6 +133,9 @@ func TestShellCommands(t *testing.T) {
 	}
 	if s.opts.Temperature != 0.2 || s.opts.TopK != 5 || s.mf.device != "cpu" || !s.verbose {
 		t.Errorf("settings: %+v device %q verbose %v", s.opts, s.mf.device, s.verbose)
+	}
+	if got := s.rt.Speculate(); got != "2" {
+		t.Errorf("spec %q, want 2", got)
 	}
 	if s.system != "be brief" || len(s.msgs) != 1 || s.msgs[0].Role != "system" {
 		t.Errorf("system %q msgs %+v", s.system, s.msgs)

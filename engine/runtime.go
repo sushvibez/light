@@ -30,6 +30,8 @@ type Runtime struct {
 	pending *pendingLoad // the chat-model load in progress, if any
 	lease   *Lease       // the request holding the chat model, if any
 
+	speculate string // the default GenOpts.Speculate; see SetSpeculate
+
 	// Test seams: nil means LoadContext and (*Model).Generate.
 	loadFn func(context.Context, Spec) (*Model, error)
 	genFn  func(m *Model, ctx context.Context, msgs []Message, opts GenOpts, onToken func(string)) (string, Stats, error)
@@ -297,6 +299,9 @@ func (l *Lease) Release() {
 // Generate runs a chat completion on the leased model; Runtime.Stop
 // cancels it. One generation per lease at a time.
 func (l *Lease) Generate(ctx context.Context, msgs []Message, opts GenOpts, onToken func(string)) (string, Stats, error) {
+	if opts.Speculate == "" {
+		opts.Speculate = l.rt.Speculate()
+	}
 	return l.run(ctx, func(ctx context.Context) (string, Stats, error) {
 		if l.rt.genFn != nil {
 			return l.rt.genFn(l.m, ctx, msgs, opts, onToken)
@@ -307,6 +312,9 @@ func (l *Lease) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 
 // GenerateTokens is Generate on a tokenized prompt (Model.GenerateTokens).
 func (l *Lease) GenerateTokens(ctx context.Context, ids []int32, opts GenOpts, onToken func(string)) (string, Stats, error) {
+	if opts.Speculate == "" {
+		opts.Speculate = l.rt.Speculate()
+	}
 	return l.run(ctx, func(ctx context.Context) (string, Stats, error) {
 		return l.m.GenerateTokens(ctx, ids, opts, onToken)
 	})
