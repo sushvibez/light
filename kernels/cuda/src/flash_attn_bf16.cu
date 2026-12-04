@@ -18,7 +18,8 @@
 // the P V product (FlashAttention-2's register reuse).
 //
 // S query rows attend to Sk key / value rows (Sk = S but for cross
-// attention). scale multiplies the scores; causal masks key j > query i.
+// attention). scale multiplies the scores; causal masks key j > query i + prior
+// (prior: keys cached before the first query; 0 but in flash_attn_bf16_d128_prior).
 
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
@@ -105,7 +106,7 @@ extern __shared__ __align__(16) fa16_b16 fa16_dyn[];
 // Tiles past 48 KB are the launch's: STAGES K tiles, then STAGES V tiles.
 template <int D, int STAGES, bool F16, int MT, int WARPS, int BK, typename OutT>
 __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, const fa16_b16 *V, OutT *O,
-                     int S, int Sk, int H, int seq_major, float scale, int causal) {
+                     int S, int Sk, int H, int seq_major, float scale, int causal, int prior) {
   constexpr int LDS = D + FA16_PAD;
   constexpr int BQ = WARPS * 16 * MT;
   fa16_b16 (*bufK)[BK * LDS], (*bufV)[BK * LDS]; // [STAGES]
@@ -136,7 +137,7 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
   }
 
   int kEnd = Sk;
-  if (causal) kEnd = min(Sk, (int)(blockIdx.x + 1) * BQ);
+  if (causal) kEnd = min(Sk, (int)(blockIdx.x + 1) * BQ + prior);
   const int nTiles = (kEnd + BK - 1) / BK;
   // Start the first tile's copies before reading Q.
   fa16_stage<D, BK>(bufK[0], K + kbase, 0, Sk, ld);
@@ -221,7 +222,7 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
     // thread's rows (reduced over the 4 lanes that share a row). Scores
     // stay unscaled: the max is taken on them (scale > 0) and the scale
     // folds into exp2's argument as one FMA.
-    const bool full = k0 + BK <= Sk && (!causal || k0 + BK - 1 <= q0);
+    const bool full = k0 + BK <= Sk && (!causal || k0 + BK - 1 <= q0 + prior);
 #pragma unroll
     for (int mt = 0; mt < MT; mt++) {
 #pragma unroll
@@ -234,7 +235,7 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
           for (int e = 0; e < 2; e++) {
             if (!full) {
               int key = k0 + n * 8 + t * 2 + e;
-              if (!(key < Sk && (!causal || key <= row))) s[mt][n][2 * h + e] = -INFINITY;
+              if (!(key < Sk && (!causal || key <= row + prior))) s[mt][n][2 * h + e] = -INFINITY;
             }
             mx = fmaxf(mx, s[mt][n][2 * h + e]);
           }
@@ -329,10 +330,19 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
   extern "C" __global__ void __launch_bounds__(WARPS * 32) \
   name(const fa16_b16 *Q, const fa16_b16 *K, const fa16_b16 *V, OutT *O, int S, int Sk, int H, int seq_major, \
        float scale, int causal) { \
-    fa16_body<D, STAGES, F16, MT, WARPS, BK>(Q, K, V, O, S, Sk, H, seq_major, scale, causal); \
+    fa16_body<D, STAGES, F16, MT, WARPS, BK>(Q, K, V, O, S, Sk, H, seq_major, scale, causal, 0); \
   }
 
 FA16_ENTRY(flash_attn_bf16_d64, 64, 2, false, 1, 8, 64, float)
 FA16_ENTRY(flash_attn_bf16_d128, 128, 2, false, 2, 4, 32, float)
 FA16_ENTRY(flash_attn_f16_d64_h, 64, 2, true, 2, 4, 64, __half)
 FA16_ENTRY(flash_attn_bf16_d256, 256, 2, false, 1, 8, 32, float)
+
+// Causal attention of S queries that follow `prior` cached positions (Sk =
+// prior + S), for a prompt prefilled in chunks. Its own entry: with prior a
+// variable in the others, ptxas spills more at head dim 128 on sm_80.
+extern "C" __global__ void __launch_bounds__(128)
+flash_attn_bf16_d128_prior(const fa16_b16 *Q, const fa16_b16 *K, const fa16_b16 *V, float *O, int S, int Sk, int H,
+                           int seq_major, float scale, int prior) {
+  fa16_body<128, 2, false, 2, 4, 32>(Q, K, V, O, S, Sk, H, seq_major, scale, 1, prior);
+}
