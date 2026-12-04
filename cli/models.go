@@ -341,6 +341,10 @@ func planPull(repo string, files []hub.RepoFile) pullPlan {
 	// same weights again): skip it when HF-layout shards are present.
 	hfShards := has("model*.safetensors")
 	for _, f := range files {
+		if f.Name == engine.Qwen4Tokenizer && !has("tokenizer.json") {
+			p.cache = append(p.cache, f)
+			continue
+		}
 		if !topLevel(f) || (hfShards && strings.HasPrefix(f.Name, "consolidated")) {
 			continue
 		}

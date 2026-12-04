@@ -37,7 +37,7 @@ func prefetchSpec(ctx context.Context, spec Spec) error {
 				continue
 			}
 			if mt, err := models.HFModelType(spec.Repo); err == nil && isQwen4(mt) {
-				f = qwen4Tokenizer
+				f = Qwen4Tokenizer
 			}
 		}
 		_, _ = hub.DownloadContext(ctx, spec.Repo, "main", f)
