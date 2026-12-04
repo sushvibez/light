@@ -557,16 +557,25 @@ type ZImageTransformerLoadOptions struct {
 	KeepFP8 bool
 }
 
-// LoadZImageTransformerOpts is LoadZImageTransformer with options.
-func LoadZImageTransformerOpts(dir string, dev device.Device, o ZImageTransformerLoadOptions) (*ZImageTransformer, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
-	if err != nil {
-		return nil, err
-	}
+// ReadZImageConfig reads a transformer folder's config.json.
+func ReadZImageConfig(dir string) (ZImageConfig, error) {
 	cfg := ZImageConfig{PatchSizes: []int{2}, FPatchSizes: []int{1}, InChannels: 16, NormEps: 1e-5, QKNorm: true,
 		RopeTheta: 256, TScale: 1000}
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return cfg, err
+	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, fmt.Errorf("z-image config: %w", err)
+		return cfg, fmt.Errorf("z-image config: %w", err)
+	}
+	return cfg, nil
+}
+
+// LoadZImageTransformerOpts is LoadZImageTransformer with options.
+func LoadZImageTransformerOpts(dir string, dev device.Device, o ZImageTransformerLoadOptions) (*ZImageTransformer, error) {
+	cfg, err := ReadZImageConfig(dir)
+	if err != nil {
+		return nil, err
 	}
 	hf, err := loadCheckpointTensors(dir)
 	if err != nil {

@@ -44,5 +44,5 @@ func componentDir(repo, component string) string {
 	if d := filepath.Join(repo, component+diffusersSuffix); isDir(d) {
 		return d
 	}
-	return filepath.Join(repo, component)
+	return filepath.Join(repo, ComponentFolder(repo, component))
 }

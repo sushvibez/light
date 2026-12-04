@@ -137,6 +137,10 @@ func PromptTokens(repo, class, prompt string) (PromptCount, error) {
 		return wrapped("tokenizer/tokenizer.json", func(s string) string { return s + krea2Suffix }, 512, "Qwen3-VL")
 	case MiniMaxH3ImageClass:
 		return wrapped("tokenizer/tokenizer.json", func(s string) string { return s }, minimaxH3ImageTokens, "Qwen3-VL")
+	case MingImageClass: // the whole prompt is read
+		c, err := wrapped("mllm/tokenizer.json", mingPrompt, 0, "Ling")
+		c.Limit = 0
+		return c, err
 	case "QwenImage21Pipeline":
 		t, err := promptTokenizer(repo, "processor/tokenizer.json")
 		if err != nil {
@@ -154,7 +158,7 @@ func PromptTokens(repo, class, prompt string) (PromptCount, error) {
 }
 
 // promptClass reads the pipeline class from model_index.json, or names
-// FLUX 3's modular pipeline by its index file.
+// FLUX 3's modular pipeline by its index file and Ming-Image by its configs.
 func promptClass(repo string) string {
 	if p, err := repoFile(repo, "model_index.json"); err == nil {
 		if b, err := os.ReadFile(p); err == nil {
@@ -170,6 +174,9 @@ func promptClass(repo string) string {
 		if _, err := os.Stat(p); err == nil {
 			return "Flux3ModularPipeline"
 		}
+	}
+	if IsMingImage(repo) {
+		return MingImageClass
 	}
 	return ""
 }
@@ -250,6 +257,9 @@ func DefaultsOf(repo, class string) (PipelineDefaults, error) {
 	case MiniMaxH3ImageClass:
 		d.Width, d.Height, d.Multiple, d.Steps = 2048, 2048, 1, 6
 		d.Note = "Always 6 steps, no guidance. A size below 2048 x 2048 pixels is generated at that area and resized down."
+	case MingImageClass:
+		d.Width, d.Height, d.Multiple, d.Steps, d.Guidance, d.GuidanceUsed = 2048, 2048, 1, mingSteps, 1, true
+		d.Note = "Distilled: 12 steps, guidance 1 (off); above 1 doubles the time a step. The image is generated at the nearest of the model's own sizes (about 1 or 4 megapixels, sides up to 4:1) and resized."
 	case "QwenImage21Pipeline":
 		var idx qwenImage21Index
 		readJSON("model_index.json", &idx)
