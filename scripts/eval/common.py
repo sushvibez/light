@@ -54,8 +54,11 @@ class Model:
 
     @property
     def flash(self):
-        """Whether Light's flash prefill applies (models/prefill.go, Llama.wholePrefill)."""
-        return self.cfg["model_type"] in ("llama", "qwen2", "qwen3") and self.head_dim in (64, 128) and not self.cfg.get("use_sliding_window")
+        """Whether Light's flash prefill applies (models/prefill.go, wholePrefill; Qwen3.5's needs LIGHT_FLASH_PREFILL=1)."""
+        kind = self.cfg["model_type"]
+        if kind in ("qwen3_5", "qwen3_5_text"):
+            return self.head_dim in (64, 128, 256)
+        return kind in ("llama", "qwen2", "qwen3") and self.head_dim in (64, 128) and not self.cfg.get("use_sliding_window")
 
     @functools.cached_property
     def tok(self):
