@@ -186,7 +186,8 @@ func TestFP8Flux2TransformerAndEncoder(t *testing.T) {
 
 func TestDefaultOut(t *testing.T) {
 	t.Setenv("LIGHT_MODELS_DIR", "/lib")
-	if got := DefaultOut("black-forest-labs/FLUX.2-klein-4B", TextEncoder); got != "/lib/converted/black-forest-labs--FLUX.2-klein-4B-text-encoder-fp8" {
+	want := filepath.Join("/lib", "converted", "black-forest-labs--FLUX.2-klein-4B-text-encoder-fp8")
+	if got := DefaultOut("black-forest-labs/FLUX.2-klein-4B", TextEncoder); got != want {
 		t.Error(got)
 	}
 }
