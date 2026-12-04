@@ -42,8 +42,8 @@ func cmdImage(args []string) error {
 	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image / Qwen-Image 2.1 / Krea 2 (default: cpu with webgpu, which shares system memory; else -device)")
 	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2 / FLUX 3: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image, Qwen-Image 2.1 and Krea 2 do this whenever weights are 16-bit")
 	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2 / Krea 2 / MiniMax-H3-Image: keep the transformer blocks on the host and upload each per step (a 12B BF16 transformer on a 16 GB card). MiniMax-H3-Image does this by itself on CUDA for the blocks that do not fit; -stream makes it all of them")
-	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3-Image: load the transformer from this folder (config.json + safetensors; FLUX.1, Qwen-Image 2.1 and Krea 2 also a single .safetensors file, as org/repo/file.safetensors downloaded from the Hub) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
-	textEncoder := fs.String("text-encoder", "", "FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3-Image: load the text encoder from this folder (config.json + safetensors) instead of the repo's, whose text encoder weights are then not downloaded. An FP8 folder (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32. A .gguf file (light convert -component text-encoder -gguf q8_0|q4_0, or a llama.cpp GGUF of the same Qwen3 / Mistral weights, Q4_K etc. included) stays in its block format: Q8_0 about half of BF16, Q4_0 about a quarter; org/repo/file.gguf downloads it (FLUX.2 klein-4B's and Z-Image's encoder is Qwen/Qwen3-4B, so Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf fits; klein-9B's is Qwen/Qwen3-8B)")
+	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3-Image: load the transformer from this folder (config.json + safetensors; org/repo/folder downloads it from the Hub; FLUX.1, Qwen-Image 2.1 and Krea 2 also a single .safetensors file, as org/repo/file.safetensors downloaded from the Hub) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
+	textEncoder := fs.String("text-encoder", "", "FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3-Image: load the text encoder from this folder (config.json + safetensors; org/repo/folder downloads it from the Hub) instead of the repo's, whose text encoder weights are then not downloaded. An FP8 folder (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32. A .gguf file (light convert -component text-encoder -gguf q8_0|q4_0, or a llama.cpp GGUF of the same Qwen3 / Mistral weights, Q4_K etc. included) stays in its block format: Q8_0 about half of BF16, Q4_0 about a quarter; org/repo/file.gguf downloads it (FLUX.2 klein-4B's and Z-Image's encoder is Qwen/Qwen3-4B, so Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf fits; klein-9B's is Qwen/Qwen3-8B)")
 	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image / Krea 2: hold the text encoder and transformer together (default: load them in turn, halving peak memory; the interactive mode keeps them loaded unless -keep-loaded=false)")
 	useFP8 := fs.Bool("fp8", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3-Image: use this pipeline's converted FP8 transformer and (not FLUX.1) text encoder when `light convert` or an earlier conversion left them in the converted folders (`light convert -list`): half the 16-bit size on the card and on disk; -transformer / -text-encoder still win")
 	hostCache := fs.Bool("host-cache", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image / Krea 2: hold the text encoder's and transformer's weights in host memory (pinned on CUDA) and move each to the device for its phase: the peak of loading in turn, but each swap is one fast upload (needs host memory for both; an interactive session switches to it by itself when both models do not fit the device)")
@@ -141,7 +141,8 @@ func cmdImage(args []string) error {
 				*transformer = path
 			}
 		}
-		if _, err := os.Stat(*transformer); err != nil {
+		var err error
+		if *transformer, err = resolveFolder(*transformer); err != nil {
 			return fmt.Errorf("-transformer: %w", err)
 		}
 		comp = map[string]string{"transformer": *transformer}
@@ -154,7 +155,8 @@ func cmdImage(args []string) error {
 				*textEncoder = path
 			}
 		}
-		if _, err := os.Stat(*textEncoder); err != nil {
+		var err error
+		if *textEncoder, err = resolveFolder(*textEncoder); err != nil {
 			return fmt.Errorf("-text-encoder: %w", err)
 		}
 		if comp == nil {
