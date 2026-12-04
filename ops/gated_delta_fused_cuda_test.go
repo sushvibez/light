@@ -53,7 +53,18 @@ func TestGatedDeltaRuleFusedCUDAParity(t *testing.T) {
 		tiled bool
 		gates dtype.DType
 		state bool
-	}{{1, false, dtype.BF16, true}, {1, true, dtype.F32, true}, {1, false, dtype.F32, false}, {3, false, dtype.BF16, true}} {
+		opts  ops.GatedDeltaOptions
+	}{
+		{1, false, dtype.BF16, true, ops.GatedDeltaOptions{}}, {1, true, dtype.F32, true, ops.GatedDeltaOptions{}},
+		{1, false, dtype.F32, false, ops.GatedDeltaOptions{}}, {3, false, dtype.BF16, true, ops.GatedDeltaOptions{}},
+		// Speculative decoding: a few tokens step by step, the state kept or
+		// advanced in place.
+		{4, false, dtype.BF16, true, ops.GatedDeltaOptions{Mode: ops.GatedDeltaRecurrent}},
+		{4, true, dtype.F32, true, ops.GatedDeltaOptions{Mode: ops.GatedDeltaRecurrent}},
+		{2, false, dtype.BF16, true, ops.GatedDeltaOptions{Mode: ops.GatedDeltaRecurrent, InPlace: true}},
+		{3, true, dtype.F32, true, ops.GatedDeltaOptions{Mode: ops.GatedDeltaRecurrent, InPlace: true}},
+	} {
+		tc.opts.QKL2Norm = true
 		mk := func(dev device.Device) (*tensor.Tensor, *tensor.Tensor) {
 			r := rand.New(rand.NewPCG(3, 9))
 			qkv := randTensor(t, r, []int{B, tc.T, C}, 1, dev, dtype.F32)
@@ -76,9 +87,12 @@ func TestGatedDeltaRuleFusedCUDAParity(t *testing.T) {
 			if tc.state {
 				state = randTensor(t, r, []int{B, Hv, dk, dv}, 0.3, dev, dtype.F32)
 			}
-			out, final, err := ops.GatedDeltaRuleFused(qkv, a, b, dtBias, negA, state, Hk, dk, Hv, dv, tc.tiled, ops.GatedDeltaOptions{QKL2Norm: true})
+			out, final, err := ops.GatedDeltaRuleFused(qkv, a, b, dtBias, negA, state, Hk, dk, Hv, dv, tc.tiled, tc.opts)
 			if err != nil {
 				t.Fatalf("%+v: %v", tc, err)
+			}
+			if tc.opts.InPlace {
+				final = state
 			}
 			return out, final
 		}
