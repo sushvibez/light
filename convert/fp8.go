@@ -17,8 +17,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +38,8 @@ import (
 const (
 	Transformer = "transformer"
 	TextEncoder = "text_encoder"
+	// TransformerRef is MiniMax-H3's second transformer (ref2va).
+	TransformerRef = "transformer_ref"
 )
 
 // ManifestName is the file a conversion leaves in its folder: where the
@@ -47,9 +52,10 @@ const fp8Max = 448.0
 type Manifest struct {
 	Source    string `json:"source"` // Hub repo or folder the weights came from
 	Revision  string `json:"revision,omitempty"`
-	Component string `json:"component"` // Transformer or TextEncoder
-	Format    string `json:"format"`    // "fp8_e4m3"
-	Scaled    bool   `json:"scaled"`    // per-tensor <name>.weight_scale tensors
+	Component string `json:"component"`        // Transformer, TransformerRef or TextEncoder
+	Format    string `json:"format"`           // "fp8_e4m3"
+	Layers    int    `json:"layers,omitempty"` // decoder layers kept of a text encoder (0: all)
+	Scaled    bool   `json:"scaled"`           // per-tensor <name>.weight_scale tensors
 	Class     string `json:"class,omitempty"`
 	Created   string `json:"created,omitempty"`
 }
@@ -61,7 +67,7 @@ type Options struct {
 	// component as a subfolder, or the component's own folder.
 	Source    string
 	Revision  string // Hub revision (default "main")
-	Component string // Transformer (default) or TextEncoder
+	Component string // Transformer (default), TransformerRef or TextEncoder
 	Out       string // output folder
 	// Scale is "on" (per-tensor scales: the largest weight maps to 448),
 	// "off" (a plain cast) or "auto" / "": plain for FLUX.1 and FLUX.2
@@ -69,6 +75,12 @@ type Options struct {
 	Scale string
 	// Force replaces the weights of an earlier conversion in Out.
 	Force bool
+	// DeleteSource removes each of a Hub repo's weight files from the cache
+	// once it is converted, files that were there before included. The files
+	// are then fetched and converted one at a time (as a MiniMax-H3 text
+	// encoder's always are), so the disk holds one of them at a time; an
+	// interrupted conversion goes on where it stopped.
+	DeleteSource bool
 	// ShardBytes caps one output file (default 4 GB).
 	ShardBytes int64
 	// Progress reports source bytes converted so far; Download a file
@@ -86,6 +98,8 @@ type Result struct {
 	InBytes   int64
 	OutBytes  int64
 	Scaled    bool
+	Layers    int    // decoder layers kept of a text encoder (0: all)
+	Pipeline  string // the source pipeline's class ("": a component's own folder)
 	// RelErr is the relative RMS error of the FP8 weights against the
 	// source (sqrt(Σ|W − Ŵ|² / Σ|W|²) over the converted tensors).
 	RelErr float64
@@ -105,7 +119,9 @@ type item struct {
 // embedding nor a VLM's vision tower, which keep their stored values. Of
 // Krea 2 only the blocks' weights are cast: the release keeps the rest
 // (embedders, the modulation all blocks share, the 1 x 12 text projector,
-// the output layer; 2.5 % of the parameters) at F32.
+// the output layer; 2.5 % of the parameters) at F32. Of MiniMax-H3 (video and
+// image) only the blocks' attention and feed-forward are: their AdaLN
+// projections stay on the host anyway, and the rest is 2 GB.
 func isLinearWeight(component, class, name string, dt dtype.DType, shape []int) bool {
 	if len(shape) != 2 || !strings.HasSuffix(name, ".weight") {
 		return false
@@ -118,6 +134,9 @@ func isLinearWeight(component, class, name string, dt dtype.DType, shape []int) 
 	if component == Transformer && class == "Krea2Transformer2DModel" && !strings.Contains(name, "blocks.") {
 		return false
 	}
+	if strings.HasPrefix(class, "MiniMaxH3") && component != TextEncoder && (!strings.HasPrefix(name, "transformer_blocks.") || strings.Contains(name, ".adaln_proj.")) {
+		return false
+	}
 	if component == TextEncoder {
 		for _, skip := range []string{"embed_tokens", "visual.", "vision_tower.", "multi_modal_projector."} {
 			if strings.Contains(name, skip) {
@@ -128,17 +147,87 @@ func isLinearWeight(component, class, name string, dt dtype.DType, shape []int) 
 	return true
 }
 
-// sourceDir resolves Options.Source to the component's folder, fetching
-// its files from the Hub if needed.
-func sourceDir(o Options) (string, error) {
-	if st, err := os.Stat(o.Source); err == nil && st.IsDir() {
-		if sub := filepath.Join(o.Source, o.Component); isDir(sub) {
-			return sub, nil
+// source is the component's folder and its weight files.
+type source struct {
+	dir    string     // holds the config files
+	files  [][]string // weight files, converted one batch after the other
+	fetch  func(file string) (string, error)
+	layers int    // decoder layers to keep (0: all)
+	class  string // the pipeline's
+	total  int64  // bytes of the files (0: not known ahead)
+}
+
+// trimmedLayer is the number of a text encoder's decoder layer.
+var trimmedLayer = regexp.MustCompile(`(?:^|\.)language_model\.layers\.(\d+)\.`)
+
+// keeps reports whether a tensor is converted: with layers, the decoder
+// layers from there on and the LM head are not.
+func (s *source) keeps(name string) bool {
+	if s.layers == 0 {
+		return true
+	}
+	if strings.HasPrefix(name, "lm_head.") {
+		return false
+	}
+	m := trimmedLayer.FindStringSubmatch(name)
+	if m == nil {
+		return true
+	}
+	i, _ := strconv.Atoi(m[1])
+	return i < s.layers
+}
+
+// readPipeline sets the pipeline's class and what it reads of its text
+// encoder from model_index.json: MiniMax-H3 and MiniMax-H3-Image condition
+// on the hidden state after layer 50 of 64.
+func (s *source) readPipeline(index, component string) {
+	b, err := os.ReadFile(index)
+	if err != nil {
+		return
+	}
+	var c struct {
+		Class string `json:"_class_name"`
+		Layer int    `json:"light_text_encoder_layer"` // the tiny test pipelines'
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return
+	}
+	s.class = c.Class
+	if component == TextEncoder && strings.HasPrefix(c.Class, "MiniMaxH3") {
+		s.layers = 50
+		if c.Layer > 0 {
+			s.layers = c.Layer
 		}
-		return o.Source, nil
+	}
+}
+
+// openSource resolves Options.Source to the component's folder, fetching
+// its files from the Hub if needed. The weights of a Hub repo are left to
+// source.fetch when they are converted one file at a time.
+func openSource(o Options) (*source, error) {
+	s := &source{fetch: func(f string) (string, error) { return f, nil }}
+	if st, err := os.Stat(o.Source); err == nil && st.IsDir() {
+		if o.DeleteSource {
+			return nil, errors.New("convert: deleting the source files is for Hub repos, not a folder")
+		}
+		s.dir = o.Source
+		index := filepath.Join(o.Source, "model_index.json")
+		if sub := filepath.Join(o.Source, o.Component); isDir(sub) {
+			s.dir = sub
+		} else if !isFile(index) {
+			index = filepath.Join(filepath.Dir(filepath.Clean(o.Source)), "model_index.json")
+		}
+		s.readPipeline(index, o.Component)
+		shards, err := filepath.Glob(filepath.Join(s.dir, "*.safetensors"))
+		if err != nil || len(shards) == 0 {
+			return nil, fmt.Errorf("convert: no .safetensors files in %s", s.dir)
+		}
+		sort.Strings(shards)
+		s.files = [][]string{shards}
+		return s, nil
 	}
 	if strings.Count(o.Source, "/") != 1 || strings.HasPrefix(o.Source, ".") || strings.HasPrefix(o.Source, "/") {
-		return "", fmt.Errorf("convert: %q is neither a folder nor a Hub repo (org/name)", o.Source)
+		return nil, fmt.Errorf("convert: %q is neither a folder nor a Hub repo (org/name)", o.Source)
 	}
 	rev := o.Revision
 	if rev == "" {
@@ -146,33 +235,130 @@ func sourceDir(o Options) (string, error) {
 	}
 	files, err := hub.ListFiles(o.Source, rev)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	dir := ""
-	for _, f := range files {
-		if path.Dir(f.Name) != o.Component {
-			continue
-		}
-		switch path.Ext(f.Name) {
-		case ".safetensors", ".json", ".jinja", ".model", ".txt":
-		default:
-			continue
-		}
-		name := f.Name
+	s.fetch = func(name string) (string, error) {
 		var pr hub.Progress
 		if o.Download != nil {
 			pr = func(done, total int64) { o.Download(name, done, total) }
 		}
-		p, err := hub.DownloadWithProgress(o.Source, rev, name, pr)
-		if err != nil {
-			return "", err
+		return hub.DownloadWithProgress(o.Source, rev, name, pr)
+	}
+	var weights []string
+	size := map[string]int64{}
+	for _, f := range files {
+		if f.Name == "model_index.json" {
+			p, err := s.fetch(f.Name)
+			if err != nil {
+				return nil, err
+			}
+			s.readPipeline(p, o.Component)
 		}
-		dir = filepath.Dir(p)
+		if path.Dir(f.Name) != o.Component {
+			continue
+		}
+		switch path.Ext(f.Name) {
+		case ".safetensors":
+			weights = append(weights, f.Name)
+			size[f.Name] = f.Size
+		case ".json", ".jinja", ".model", ".txt":
+			p, err := s.fetch(f.Name)
+			if err != nil {
+				return nil, err
+			}
+			s.dir = filepath.Dir(p)
+		}
 	}
-	if dir == "" {
-		return "", fmt.Errorf("convert: %s has no %s/ folder", o.Source, o.Component)
+	if len(weights) == 0 {
+		return nil, fmt.Errorf("convert: %s has no %s/ folder with .safetensors files", o.Source, o.Component)
 	}
-	return dir, nil
+	sort.Strings(weights)
+	if s.layers == 0 && !o.DeleteSource {
+		// All of them in one batch, as a folder's.
+		for i, w := range weights {
+			if weights[i], err = s.fetch(w); err != nil {
+				return nil, err
+			}
+			s.dir = filepath.Dir(weights[i])
+		}
+		s.fetch = func(f string) (string, error) { return f, nil }
+		s.files = [][]string{weights}
+		return s, nil
+	}
+	if s.dir == "" {
+		return nil, fmt.Errorf("convert: %s: no config in %s/", o.Source, o.Component)
+	}
+	// One file at a time, without those that hold only dropped layers.
+	var idx struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	if b, err := os.ReadFile(filepath.Join(s.dir, indexName(o.Component))); err == nil {
+		if err := json.Unmarshal(b, &idx); err != nil {
+			return nil, fmt.Errorf("convert: %s: %w", indexName(o.Component), err)
+		}
+	}
+	need := map[string]bool{}
+	for name, file := range idx.WeightMap {
+		if s.keeps(name) {
+			need[o.Component+"/"+file] = true
+		}
+	}
+	for _, w := range weights {
+		if len(idx.WeightMap) > 0 && !need[w] {
+			continue
+		}
+		s.files = append(s.files, []string{w})
+		s.total += size[w]
+	}
+	if len(s.files) == 0 {
+		return nil, fmt.Errorf("convert: %s: %s names none of the %s files", o.Source, indexName(o.Component), o.Component)
+	}
+	return s, nil
+}
+
+// removeCached deletes a converted file from the Hub cache, with the blob a
+// huggingface_hub snapshot links to.
+func removeCached(p string) error {
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return err
+	}
+	if real != p {
+		if err := os.Remove(real); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func isFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+// progressName is the record of a conversion that goes file by file, until
+// it is complete.
+const progressName = "light_convert.partial.json"
+
+// partial is what a file-by-file conversion has done so far.
+type partial struct {
+	Source    string            `json:"source"`
+	Revision  string            `json:"revision,omitempty"`
+	Component string            `json:"component"`
+	Scaled    bool              `json:"scaled"`
+	Layers    int               `json:"layers,omitempty"`
+	Done      []string          `json:"done"` // source files
+	Files     []string          `json:"files"`
+	WeightMap map[string]string `json:"weight_map"`
+	Params    int64             `json:"params"`
+	ParamsFP8 int64             `json:"params_fp8"`
+	InBytes   int64             `json:"in_bytes"`
+	OutBytes  int64             `json:"out_bytes"`
+	SumErr    float64           `json:"sum_err"`
+	SumSq     float64           `json:"sum_sq"`
 }
 
 func isDir(p string) bool {
@@ -204,11 +390,9 @@ func FP8(o Options) (*Result, error) {
 	if o.Component == "" {
 		o.Component = Transformer
 	}
-	if o.Component == "text-encoder" {
-		o.Component = TextEncoder
-	}
-	if o.Component != Transformer && o.Component != TextEncoder {
-		return nil, fmt.Errorf("convert: component %q: %s or %s", o.Component, Transformer, TextEncoder)
+	o.Component = strings.ReplaceAll(o.Component, "-", "_")
+	if o.Component != Transformer && o.Component != TransformerRef && o.Component != TextEncoder {
+		return nil, fmt.Errorf("convert: component %q: %s, %s or %s", o.Component, Transformer, TransformerRef, TextEncoder)
 	}
 	if o.Out == "" {
 		return nil, errors.New("convert: no output folder")
@@ -216,10 +400,11 @@ func FP8(o Options) (*Result, error) {
 	if o.ShardBytes <= 0 {
 		o.ShardBytes = 4 << 30
 	}
-	dir, err := sourceDir(o)
+	src, err := openSource(o)
 	if err != nil {
 		return nil, err
 	}
+	dir := src.dir
 	if abs, _ := filepath.Abs(dir); abs == mustAbs(o.Out) {
 		return nil, errors.New("convert: the output folder is the source")
 	}
@@ -237,22 +422,133 @@ func FP8(o Options) (*Result, error) {
 		return nil, fmt.Errorf("convert: scale %q: on, off or auto", o.Scale)
 	}
 
-	shards, err := filepath.Glob(filepath.Join(dir, "*.safetensors"))
-	if err != nil || len(shards) == 0 {
-		return nil, fmt.Errorf("convert: no .safetensors files in %s", dir)
+	if err := os.MkdirAll(o.Out, 0o755); err != nil {
+		return nil, err
 	}
-	sort.Strings(shards)
-	res := &Result{Out: o.Out, Scaled: scaled}
+	byFile := src.total > 0 || len(src.files) > 1
+	st := partial{Source: o.Source, Revision: o.Revision, Component: o.Component, Scaled: scaled, Layers: src.layers, WeightMap: map[string]string{}}
+	progressFile := filepath.Join(o.Out, progressName)
+	resumed := false
+	if b, err := os.ReadFile(progressFile); byFile && !o.Force && err == nil {
+		var old partial
+		if json.Unmarshal(b, &old) == nil && old.Source == st.Source && old.Revision == st.Revision && old.Component == st.Component &&
+			old.Scaled == st.Scaled && old.Layers == st.Layers && old.WeightMap != nil {
+			st, resumed = old, true
+		}
+	}
+	old, _ := filepath.Glob(filepath.Join(o.Out, "*.safetensors"))
+	if len(old) > 0 && !resumed && !o.Force {
+		return nil, fmt.Errorf("convert: %s already holds weights (-force replaces them)", o.Out)
+	}
+	// The earlier weights go once the source's files have been read.
+	begin := func() error {
+		if resumed {
+			return nil
+		}
+		resumed = true
+		for _, f := range old {
+			if err := os.Remove(f); err != nil {
+				return err
+			}
+		}
+		_ = os.Remove(filepath.Join(o.Out, indexName(o.Component)))
+		_ = os.Remove(progressFile)
+		return nil
+	}
+
+	c := &caster{scaled: scaled, scales: map[string]float32{}, progress: o.Progress, total: src.total, done: st.InBytes, ee: st.SumErr, ww: st.SumSq}
+	single := false
+	for _, batch := range src.files {
+		if byFile && slices.Contains(st.Done, batch[0]) {
+			continue
+		}
+		paths := make([]string, len(batch))
+		for i, f := range batch {
+			if paths[i], err = src.fetch(f); err != nil {
+				return nil, err
+			}
+		}
+		n := len(st.Files)
+		if err := convertFiles(o, src, class, paths, c, &st, byFile, begin); err != nil {
+			return nil, err
+		}
+		single = !byFile && len(st.Files)-n == 1 && o.Component != TextEncoder
+		st.Done, st.SumErr, st.SumSq = append(st.Done, batch...), c.ee, c.ww
+		if !byFile {
+			continue
+		}
+		if err := writeJSON(progressFile, st); err != nil {
+			return nil, err
+		}
+		if o.DeleteSource {
+			for _, p := range paths {
+				if err := removeCached(p); err != nil {
+					return nil, fmt.Errorf("convert: deleting the converted source file: %w", err)
+				}
+			}
+		}
+	}
+	if st.ParamsFP8 == 0 {
+		return nil, fmt.Errorf("convert: %s has no linear weights to cast", dir)
+	}
+	res := &Result{Out: o.Out, Scaled: scaled, Files: st.Files, Params: st.Params, ParamsFP8: st.ParamsFP8, InBytes: st.InBytes, OutBytes: st.OutBytes,
+		Layers: src.layers, Pipeline: src.class}
+	if c.ww > 0 {
+		res.RelErr = math.Sqrt(c.ee / c.ww)
+	}
+
+	if !single {
+		idx := map[string]any{"metadata": map[string]any{"total_size": res.OutBytes, "light": "fp8 weight-only cast of " + o.Source}, "weight_map": st.WeightMap}
+		if err := writeJSON(filepath.Join(o.Out, indexName(o.Component)), idx); err != nil {
+			return nil, err
+		}
+	}
+	// The component's config, tokenizer and template files come along.
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		n := e.Name()
+		switch filepath.Ext(n) {
+		case ".json", ".jinja", ".model", ".txt":
+		default:
+			continue
+		}
+		if e.IsDir() || strings.HasSuffix(n, ".index.json") || n == ManifestName || n == progressName {
+			continue
+		}
+		if err := copyFile(filepath.Join(dir, n), filepath.Join(o.Out, n)); err != nil {
+			return nil, err
+		}
+	}
+	if src.layers > 0 {
+		// num_hidden_layers stays: the final norm belongs to that layer alone.
+		if err := setConfig(filepath.Join(o.Out, "config.json"), "light_kept_layers", src.layers); err != nil {
+			return nil, err
+		}
+	}
+	m := Manifest{Source: o.Source, Revision: o.Revision, Component: o.Component, Format: "fp8_e4m3", Scaled: scaled, Class: class, Layers: src.layers,
+		Created: time.Now().UTC().Format(time.RFC3339)}
+	if err := writeJSON(filepath.Join(o.Out, ManifestName), m); err != nil {
+		return nil, err
+	}
+	_ = os.Remove(progressFile)
+	return res, nil
+}
+
+// convertFiles writes the kept tensors of some source files to new output
+// files and adds them to st.
+func convertFiles(o Options, src *source, class string, shards []string, c *caster, st *partial, byFile bool, begin func() error) error {
+	scaled := c.scaled
 	var items []item
+	var kept int64
 	for _, sh := range shards {
 		f, err := os.Open(sh)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		infos, _, err := safetensors.Header(f)
 		f.Close()
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", sh, err)
+			return fmt.Errorf("%s: %w", sh, err)
 		}
 		names := make([]string, 0, len(infos))
 		for n := range infos {
@@ -263,42 +559,40 @@ func FP8(o Options) (*Result, error) {
 			in := infos[n]
 			dt, err := safetensors.ParseDType(in.DType)
 			if err != nil {
-				return nil, fmt.Errorf("%s: %s: %w", sh, n, err)
+				return fmt.Errorf("%s: %s: %w", sh, n, err)
 			}
 			if dt == dtype.F8E4M3 {
-				return nil, fmt.Errorf("convert: %s is already FP8 (%s)", dir, n)
+				return fmt.Errorf("convert: %s is already FP8 (%s)", src.dir, n)
 			}
 			it := item{file: sh, name: n, dt: dt, shape: in.Shape, bytes: int64(in.DataOffsets[1] - in.DataOffsets[0])}
+			if !src.keeps(n) {
+				if byFile {
+					c.advance(it.bytes) // counted in the total
+				}
+				continue
+			}
 			it.fp8 = isLinearWeight(o.Component, class, n, dt, in.Shape)
 			count := int64(1)
 			for _, d := range in.Shape {
 				count *= int64(d)
 			}
-			res.Params += count
+			st.Params += count
 			if it.fp8 {
-				res.ParamsFP8 += count
+				st.ParamsFP8 += count
 			}
-			res.InBytes += it.bytes
+			kept += it.bytes
 			items = append(items, it)
 		}
 	}
-	if res.ParamsFP8 == 0 {
-		return nil, fmt.Errorf("convert: %s has no linear weights to cast", dir)
-	}
-
-	if err := os.MkdirAll(o.Out, 0o755); err != nil {
-		return nil, err
-	}
-	if old, _ := filepath.Glob(filepath.Join(o.Out, "*.safetensors")); len(old) > 0 {
-		if !o.Force {
-			return nil, fmt.Errorf("convert: %s already holds weights (-force replaces them)", o.Out)
+	st.InBytes += kept
+	if !byFile {
+		c.total += kept
+		if st.ParamsFP8 == 0 {
+			return fmt.Errorf("convert: %s has no linear weights to cast", src.dir)
 		}
-		for _, f := range old {
-			if err := os.Remove(f); err != nil {
-				return nil, err
-			}
-		}
-		_ = os.Remove(filepath.Join(o.Out, indexName(o.Component)))
+	}
+	if err := begin(); err != nil {
+		return err
 	}
 
 	// Plan the output files: tensors in source order, a new file when the
@@ -328,13 +622,9 @@ func FP8(o Options) (*Result, error) {
 	if o.Component == TextEncoder {
 		prefix = "model"
 	}
-	single := len(plan) == 1 && o.Component == Transformer
-
-	c := &caster{scaled: scaled, scales: map[string]float32{}, progress: o.Progress, total: res.InBytes}
-	weightMap := map[string]string{}
-	for i, part := range plan {
-		name := fmt.Sprintf("%s-%05d.safetensors", prefix, i+1)
-		if single {
+	for _, part := range plan {
+		name := fmt.Sprintf("%s-%05d.safetensors", prefix, len(st.Files)+1)
+		if len(plan) == 1 && !byFile && o.Component != TextEncoder {
 			name = prefix + ".safetensors"
 		}
 		var entries []safetensors.Entry
@@ -342,11 +632,11 @@ func FP8(o Options) (*Result, error) {
 			it := it
 			if !it.fp8 {
 				entries = append(entries, safetensors.Entry{Name: it.name, DType: it.dt, Shape: it.shape, Data: func() (*tensor.Tensor, error) { return c.passThrough(it) }})
-				weightMap[it.name] = name
+				st.WeightMap[it.name] = name
 				continue
 			}
 			entries = append(entries, safetensors.Entry{Name: it.name, DType: dtype.F8E4M3, Shape: it.shape, Data: func() (*tensor.Tensor, error) { return c.codes(it) }})
-			weightMap[it.name] = name
+			st.WeightMap[it.name] = name
 			if scaled {
 				sn := strings.TrimSuffix(it.name, ".weight") + ".weight_scale"
 				entries = append(entries, safetensors.Entry{Name: sn, DType: dtype.F32, Shape: []int{1}, Data: func() (*tensor.Tensor, error) {
@@ -356,7 +646,7 @@ func FP8(o Options) (*Result, error) {
 					}
 					return tensor.New([]float32{s}, []int{1}, device.CPU())
 				}})
-				weightMap[sn] = name
+				st.WeightMap[sn] = name
 			}
 		}
 		note := "fp8 weight-only cast of " + o.Source
@@ -365,43 +655,12 @@ func FP8(o Options) (*Result, error) {
 		}
 		n, err := writeFile(filepath.Join(o.Out, name), entries, map[string]string{"format": "pt", "light": note})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		res.Files = append(res.Files, name)
-		res.OutBytes += n
+		st.Files = append(st.Files, name)
+		st.OutBytes += n
 	}
-	if c.ww > 0 {
-		res.RelErr = math.Sqrt(c.ee / c.ww)
-	}
-
-	if !single {
-		idx := map[string]any{"metadata": map[string]any{"total_size": res.OutBytes, "light": "fp8 weight-only cast of " + o.Source}, "weight_map": weightMap}
-		if err := writeJSON(filepath.Join(o.Out, indexName(o.Component)), idx); err != nil {
-			return nil, err
-		}
-	}
-	// The component's config, tokenizer and template files come along.
-	ents, _ := os.ReadDir(dir)
-	for _, e := range ents {
-		n := e.Name()
-		switch filepath.Ext(n) {
-		case ".json", ".jinja", ".model", ".txt":
-		default:
-			continue
-		}
-		if e.IsDir() || strings.HasSuffix(n, ".index.json") || n == ManifestName {
-			continue
-		}
-		if err := copyFile(filepath.Join(dir, n), filepath.Join(o.Out, n)); err != nil {
-			return nil, err
-		}
-	}
-	m := Manifest{Source: o.Source, Revision: o.Revision, Component: o.Component, Format: "fp8_e4m3", Scaled: scaled, Class: class,
-		Created: time.Now().UTC().Format(time.RFC3339)}
-	if err := writeJSON(filepath.Join(o.Out, ManifestName), m); err != nil {
-		return nil, err
-	}
-	return res, nil
+	return nil
 }
 
 func indexName(component string) string {
@@ -453,6 +712,22 @@ func writeJSON(path string, v any) error {
 		return err
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o644)
+}
+
+// setConfig adds a key to a JSON file's object.
+func setConfig(path, key string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if m[key], err = json.Marshal(v); err != nil {
+		return err
+	}
+	return writeJSON(path, m)
 }
 
 func copyFile(src, dst string) error {

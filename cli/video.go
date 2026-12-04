@@ -65,6 +65,9 @@ func cmdVideo(args []string) error {
 	if describing != nil { // every pipeline's flags, by variant
 		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs})
 	}
+	if err := h3OnlyFlags(args); err != nil {
+		return err
+	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

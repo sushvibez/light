@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"light/audio"
+	"light/convert"
 	"light/diffusion"
 	"light/engine"
 	"light/hub"
@@ -29,7 +30,8 @@ type minimaxH3Flags struct {
 	steps                       *int
 	seed                        *uint64
 	bf16, streamEnc             *bool
-	tr                          *string
+	tr, te                      *string
+	fp8                         *bool
 	resident, slots             *int
 	hostAdaLN                   *bool
 	ffRows                      *int
@@ -57,6 +59,8 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
 		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time)"),
 		tr:        fs.String("transformer", "", "folder replacing the pipeline's transformer/ (e.g. an FP8 folder from scripts/verify/make_minimax_h3_fp8_real.py, kept at 8 bits)"),
+		te:        fs.String("text-encoder", "", "folder replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
+		fp8:       fs.Bool("fp8", false, "use this pipeline's converted FP8 text encoder and transformer where the converted folders have them (light convert -list); -text-encoder and -transformer still win"),
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: no streaming)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
 		hostAdaLN: fs.Bool("host-adaln", false, "keep the blocks' AdaLN projections (~13B parameters) off the device: their rows for the whole schedule are computed once on the CPU"),
@@ -191,6 +195,14 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if stepsSet && *f.steps < 2 {
 		return fmt.Errorf("-steps %d: at least 2 (one transformer forward)", *f.steps)
 	}
+	if *f.te != "" {
+		if _, err := os.Stat(*f.te); err != nil {
+			return fmt.Errorf("-text-encoder: %w", err)
+		}
+	}
+	if *f.fp8 {
+		f.pickConverted(repo, len(refs) > 0)
+	}
 	fmt.Fprintln(os.Stderr, "MiniMax H3 Community License: not licensed for use in the EU, UK, South Korea or the US.")
 	loras, err := parseLoRAs(*f.loras)
 	if err != nil {
@@ -198,7 +210,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	}
 	t0 := time.Now()
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
-		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, KeepFP8: true,
+		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, TextEncoder: *f.te, KeepFP8: true,
 		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
 		FFRows: *f.ffRows, Loras: loras, Sequential: true, Ref: len(refs) > 0})
 	if err != nil {
@@ -219,6 +231,57 @@ func cmdVideoMiniMaxH3(args []string) error {
 	fmt.Fprintf(os.Stderr, "\ngenerated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
 		float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
 	return writeMiniMaxH3(*f.out, r)
+}
+
+// pickConverted fills -text-encoder and -transformer from the converted
+// folders (-fp8). ref2va has its own transformer; a folder whose manifest
+// does not say which one it was cast from is not picked.
+func (f *minimaxH3Flags) pickConverted(repo string, ref bool) {
+	found := convert.Find(nil)
+	tr := convert.Transformer
+	if ref {
+		tr = convert.TransformerRef
+	}
+	for _, c := range []struct {
+		component string
+		dst       *string
+	}{{convert.TextEncoder, f.te}, {tr, f.tr}} {
+		if *c.dst != "" {
+			continue
+		}
+		var have []convert.Found
+		unsure := ""
+		for _, x := range found {
+			if c.component == convert.TextEncoder || x.Recorded {
+				have = append(have, x)
+			} else if x.Class == "MiniMaxH3Transformer3DModel" {
+				unsure = x.Path
+			}
+		}
+		name := strings.ReplaceAll(c.component, "_", "-")
+		m, how, ok := convert.Match(repo, c.component, have)
+		switch {
+		case ok:
+			fmt.Fprintf(os.Stderr, "-fp8: %s from %s (matched by %s)\n", name, m.Path, how)
+			*c.dst = m.Path
+		case unsure != "":
+			fmt.Fprintf(os.Stderr, "-fp8: %s does not say whether it is the transformer or the ref2va one: pass it with -transformer\n", unsure)
+		default:
+			fmt.Fprintf(os.Stderr, "-fp8: no converted %s for %s (light convert -component %s %s makes one)\n", name, repo, name, repo)
+		}
+	}
+}
+
+// h3OnlyFlags are the flags of MiniMax-H3 the other video models do not
+// have; a clear error for them.
+func h3OnlyFlags(args []string) error {
+	for _, a := range args {
+		n, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (n == "fp8" || n == "text-encoder") {
+			return fmt.Errorf("-%s: light video has it for MiniMax-H3 only; Wan and LTX-2 take an FP8 DiT with -transformer", n)
+		}
+	}
+	return nil
 }
 
 // printMiniMaxH3RefCost shows what the reference images add to the

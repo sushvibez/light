@@ -112,3 +112,64 @@ func TestMiniMaxH3RefCost(t *testing.T) {
 		t.Error("-ref-size 16 was accepted")
 	}
 }
+
+// light convert on the tiny MiniMax-H3 pipeline, then light video -fp8: the
+// text encoder and the transformer are found by their source, ref2va asks
+// for its own transformer, and -text-encoder / -transformer name the same
+// folders. The other video models say the flags are not theirs.
+func TestVideoCommandMiniMaxH3FP8(t *testing.T) {
+	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
+	if err != nil {
+		t.Skipf("MiniMax-H3 tokenizer: %v", err)
+	}
+	dir := t.TempDir()
+	pipe, lib := filepath.Join(dir, "pipe"), filepath.Join(dir, "lib")
+	copyTree(t, "../diffusion/testdata/minimax-h3-tiny-pipe", pipe)
+	t.Setenv("LIGHT_MODELS_DIR", lib)
+	t.Setenv("LIGHT_CONVERTED_DIRS", filepath.Join(lib, "converted"))
+	run := func(name string, extra ...string) ([]byte, string) {
+		t.Helper()
+		out := filepath.Join(dir, name+".gif")
+		args := append([]string{"-device", "cpu", "-width", "64", "-height", "32", "-steps", "3", "-tokenizer", tj, "-o", out}, extra...)
+		log, err := captureStderr(t, func() error { return cmdVideo(append(args, pipe, "a red fox")) })
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, log)
+		}
+		gif, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gif, log
+	}
+	base, log := run("none", "-fp8")
+	if strings.Count(log, "-fp8: no converted") != 2 {
+		t.Errorf("before converting, -fp8 should say both components are missing:\n%s", log)
+	}
+	for _, c := range []string{"text-encoder", "transformer"} {
+		if log, err := captureStderr(t, func() error { return cmdConvert([]string{"-component", c, pipe}) }); err != nil {
+			t.Fatalf("%v\n%s", err, log)
+		}
+	}
+	a, log := run("fp8", "-fp8", "-stream-encoder", "-host-adaln", "-stream", "0")
+	for _, want := range []string{"-fp8: text-encoder from " + lib, "-fp8: transformer from " + lib, "matched by source"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no %q in:\n%s", want, log)
+		}
+	}
+	if bytes.Equal(a, base) {
+		t.Error("-fp8 left the clip unchanged")
+	}
+	conv := filepath.Join(lib, "converted", "pipe-")
+	b, _ := run("folders", "-text-encoder", conv+"text-encoder-fp8", "-transformer", conv+"transformer-fp8")
+	if !bytes.Equal(a, b) {
+		t.Error("-text-encoder / -transformer with the same folders give another clip")
+	}
+	f := newMiniMaxH3Flags()
+	log, _ = captureStderr(t, func() error { f.pickConverted(pipe, true); return nil })
+	if *f.tr != "" || *f.te == "" || !strings.Contains(log, "no converted transformer-ref") {
+		t.Errorf("ref2va picked the transformer %q:\n%s", *f.tr, log)
+	}
+	if err := h3OnlyFlags([]string{"-fp8", "org/wan", "a fox"}); err == nil || !strings.Contains(err.Error(), "MiniMax-H3 only") {
+		t.Errorf("-fp8 with another model: %v", err)
+	}
+}

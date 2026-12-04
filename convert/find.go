@@ -16,7 +16,7 @@ import (
 // Found is a converted component folder on disk.
 type Found struct {
 	Path      string `json:"path"`
-	Component string `json:"component"` // Transformer or TextEncoder
+	Component string `json:"component"` // Transformer, TransformerRef or TextEncoder
 	// Source is what the folder says it was cast from: its manifest, or the
 	// note the converter (and scripts/verify/make_*_fp8_real.py before it)
 	// leaves in the weights' metadata. "" when it says nothing.
@@ -24,6 +24,9 @@ type Found struct {
 	Class  string `json:"class"`
 	Scaled bool   `json:"scaled"`
 	Bytes  int64  `json:"bytes"`
+	// Recorded: Component comes from the folder's manifest, not from the
+	// file names.
+	Recorded bool `json:"recorded"`
 }
 
 // Dirs are the folders searched for converted weights, in order:
@@ -69,6 +72,9 @@ func Inspect(dir string) (Found, bool) {
 		return Found{}, false
 	}
 	sort.Strings(files)
+	if isFile(filepath.Join(dir, progressName)) {
+		return Found{}, false // a conversion in progress, or interrupted
+	}
 	f := Found{Path: dir, Class: configClass(dir), Component: Transformer}
 	if strings.HasPrefix(filepath.Base(files[0]), "model") {
 		f.Component = TextEncoder
@@ -104,7 +110,7 @@ func Inspect(dir string) (Found, bool) {
 	}
 	var m Manifest
 	if b, err := os.ReadFile(filepath.Join(dir, ManifestName)); err == nil && json.Unmarshal(b, &m) == nil && m.Source != "" {
-		f.Source, f.Component = m.Source, m.Component
+		f.Source, f.Component, f.Recorded = m.Source, m.Component, true
 		return f, true
 	}
 	if note == "" { // sharded folders carry the note in their index
@@ -267,7 +273,7 @@ func readConfig(path string) map[string]any {
 	if json.Unmarshal(b, &m) != nil {
 		return nil
 	}
-	for _, k := range []string{"_name_or_path", "_diffusers_version", "transformers_version", "torch_dtype", "dtype"} {
+	for _, k := range []string{"_name_or_path", "_diffusers_version", "transformers_version", "torch_dtype", "dtype", "light_kept_layers"} {
 		delete(m, k)
 	}
 	return m

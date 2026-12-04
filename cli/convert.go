@@ -24,11 +24,12 @@ import (
 //	light convert -list
 func cmdConvert(args []string) error {
 	fs := flag.NewFlagSet("convert", flag.ContinueOnError)
-	component := fs.String("component", "transformer", "what to convert: transformer, text-encoder (FLUX.2 / FLUX 3 / Z-Image / Krea 2: their Qwen3 / Mistral encoders) or all")
+	component := fs.String("component", "transformer", "what to convert: transformer, text-encoder (FLUX.2 / FLUX 3 / Z-Image / Krea 2 / MiniMax-H3: their Qwen3 / Mistral encoders; of MiniMax-H3's only the 50 layers it reads, the embedding and the vision tower), transformer-ref (MiniMax-H3's ref2va DiT) or all (transformer and text encoder)")
 	out := fs.String("o", "", "output folder for one component (default: <model library>/converted/<org>--<name>-<component>-fp8, which -fp8 searches)")
 	scale := fs.String("scale", "auto", "per-tensor scales (the largest weight maps to FP8's 448): on, off (a plain cast) or auto (plain for FLUX.1 / FLUX.2 transformers, as their community FP8 files are; scaled otherwise)")
 	rev := fs.String("revision", "main", "Hub branch, tag or commit")
 	force := fs.Bool("force", false, "replace the weights of an earlier conversion in the output folder")
+	del := fs.Bool("delete-source", false, "Hub repos: fetch and convert the component's weight files one at a time and DELETE each from the Hub cache once converted, the ones that were already there included, so the disk needs the result plus one file. An interrupted conversion goes on where it stopped (run the same command again)")
 	ggufQ := fs.String("gguf", "", "text-encoder only: write a quantized GGUF encoder instead of FP8: q8_0, q5_0, q4_0 (or f32); -o names the file (default <library>/converted/<org>--<name>-text-encoder-<q>.gguf); `light image -text-encoder <file>` loads it")
 	list := fs.Bool("list", false, "list the converted weights in the converted folders ($LIGHT_CONVERTED_DIRS, else the library's converted/ and checkpoints/ and ~/ck) and stop")
 	fs.Usage = func() {
@@ -52,10 +53,12 @@ func cmdConvert(args []string) error {
 		comps = []string{convert.Transformer}
 	case "text_encoder":
 		comps = []string{convert.TextEncoder}
+	case "transformer_ref":
+		comps = []string{convert.TransformerRef}
 	case "all":
 		comps = []string{convert.Transformer, convert.TextEncoder}
 	default:
-		return fmt.Errorf("-component %q: transformer, text-encoder or all", *component)
+		return fmt.Errorf("-component %q: transformer, text-encoder, transformer-ref or all", *component)
 	}
 	if *out != "" && len(comps) > 1 {
 		return errors.New("-o names one folder: convert one -component at a time")
@@ -66,8 +69,9 @@ func cmdConvert(args []string) error {
 		}
 		return convertEncoderGGUF(src, *rev, *ggufQ, *out)
 	}
+	cmd := "image"
 	for _, c := range comps {
-		o := convert.Options{Source: src, Revision: *rev, Component: c, Out: *out, Scale: *scale, Force: *force}
+		o := convert.Options{Source: src, Revision: *rev, Component: c, Out: *out, Scale: *scale, Force: *force, DeleteSource: *del}
 		if o.Out == "" {
 			o.Out = convert.DefaultOut(src, c)
 		}
@@ -92,6 +96,9 @@ func cmdConvert(args []string) error {
 			}
 		}
 		res, err := convert.FP8(o)
+		if res != nil && strings.HasPrefix(res.Pipeline, "MiniMaxH3") && !strings.HasPrefix(res.Pipeline, "MiniMaxH3Image") {
+			cmd = "video"
+		}
 		fmt.Fprintln(os.Stderr)
 		if err != nil {
 			return err
@@ -100,11 +107,14 @@ func cmdConvert(args []string) error {
 		if res.Scaled {
 			kind = "per-tensor scales"
 		}
+		if res.Layers > 0 {
+			label += fmt.Sprintf(" (its first %d layers)", res.Layers)
+		}
 		fmt.Printf("%s: %.2fB of %.2fB parameters in FP8 (%s), %s -> %s in %d file(s), relative RMS weight error %.3g, %s\n",
 			label, float64(res.ParamsFP8)/1e9, float64(res.Params)/1e9, kind, gb(res.InBytes), gb(res.OutBytes), len(res.Files), res.RelErr,
 			time.Since(t0).Round(100*time.Millisecond))
 	}
-	fmt.Printf("use: light image -fp8 %s \"<prompt>\"\n", src)
+	fmt.Printf("use: light %s -fp8 %s \"<prompt>\"\n", cmd, src)
 	return nil
 }
 
