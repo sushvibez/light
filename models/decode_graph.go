@@ -3,6 +3,9 @@ package models
 import (
 	"errors"
 	"fmt"
+	"log"
+	"os"
+	"sync"
 
 	"light/device"
 	"light/dtype"
@@ -108,20 +111,13 @@ func (g *DecodeGraph) capture() error {
 		return err
 	}
 	lenBefore := c.Len
-	var keep []*storage.Storage
-	prev := storage.SetCUDAAllocObserver(func(s *storage.Storage) {
-		s.Acquire()
-		keep = append(keep, s)
-	})
-	if err := cudart.StreamBeginCapture(g.stream); err != nil {
-		storage.SetCUDAAllocObserver(prev)
-		return err
-	}
+	var logits *tensor.Tensor
 	c.capturing = true
-	logits, ferr := g.forward()
+	exec, keep, nodes, cerr := captureGraph(g.stream, func() (err error) {
+		logits, err = g.forward()
+		return err
+	})
 	c.capturing = false
-	graph, eerr := cudart.StreamEndCapture(g.stream)
-	storage.SetCUDAAllocObserver(prev)
 	// The pass advanced Len (and queued, not ran, the device increment).
 	c.Len = lenBefore
 	for i, b := range c.kBuf {
@@ -131,27 +127,56 @@ func (g *DecodeGraph) capture() error {
 			}
 		}
 	}
-	if ferr != nil || eerr != nil {
-		for _, s := range keep {
-			s.Release()
-		}
-		if ferr != nil {
-			return fmt.Errorf("%w: %v", ErrNoGraph, ferr)
-		}
-		return fmt.Errorf("%w: %v", ErrNoGraph, eerr)
-	}
-	nodes, _ := cudart.GraphNodeCount(graph)
-	exec, err := cudart.GraphInstantiate(graph)
-	_ = cudart.GraphDestroy(graph)
-	if err != nil {
-		for _, s := range keep {
-			s.Release()
-		}
-		return fmt.Errorf("%w: %v", ErrNoGraph, err)
+	if cerr != nil {
+		return cerr
 	}
 	g.dropExec()
 	g.exec, g.logits, g.keep, g.nodes = exec, logits, keep, nodes
 	return nil
+}
+
+// captureGraph records the work forward queues on stream, without running
+// it, as an executable graph. keep are the buffers allocated meanwhile: the
+// graph replays over them, so the caller releases them when it destroys it.
+func captureGraph(stream uintptr, forward func() error) (exec uintptr, keep []*storage.Storage, nodes int, err error) {
+	prev := storage.SetCUDAAllocObserver(func(s *storage.Storage) {
+		s.Acquire()
+		keep = append(keep, s)
+	})
+	if err := cudart.StreamBeginCapture(stream); err != nil {
+		storage.SetCUDAAllocObserver(prev)
+		return 0, nil, 0, err
+	}
+	ferr := forward()
+	graph, err := cudart.StreamEndCapture(stream)
+	storage.SetCUDAAllocObserver(prev)
+	if err == nil {
+		if ferr == nil {
+			nodes, _ = cudart.GraphNodeCount(graph)
+			exec, err = cudart.GraphInstantiate(graph)
+		}
+		_ = cudart.GraphDestroy(graph)
+	}
+	if ferr != nil {
+		err = ferr
+	}
+	if err != nil {
+		for _, s := range keep {
+			s.Release()
+		}
+		return 0, nil, 0, fmt.Errorf("%w: %v", ErrNoGraph, err)
+	}
+	return exec, keep, nodes, nil
+}
+
+// decodeGraphsOff is LIGHT_CUDA_GRAPHS=0.
+func decodeGraphsOff() bool { return os.Getenv("LIGHT_CUDA_GRAPHS") == "0" }
+
+var graphNoteOnce sync.Once
+
+// graphNote logs, once, why a model's steps run without a graph.
+func graphNote(what string, err error) {
+	graphNoteOnce.Do(func() { log.Printf("models: %s: %v", what, err) })
 }
 
 // forward is the step as the engine runs it: the token through the model,
@@ -183,6 +208,11 @@ func (g *DecodeGraph) Step(tok int64) (*tensor.Tensor, error) {
 			return nil, err
 		}
 		if err := g.capture(); err != nil {
+			return nil, err
+		}
+	}
+	if !c.posSynced { // the cache advanced outside this graph (speculative decoding)
+		if _, err := c.position(g.dev); err != nil {
 			return nil, err
 		}
 	}
