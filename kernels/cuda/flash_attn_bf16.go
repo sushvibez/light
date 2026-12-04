@@ -40,7 +40,8 @@ const (
 //	              with "seq_major"; k, v may have Sk != S rows (F16)
 //	Output:       F32 (F16 for F16 inputs), same layout
 //	Attrs:        "scale" float64, "causal" bool, "seq_major" bool, "heads" int
-//	              (H, for seq_major)
+//	              (H, for seq_major), "prior" int (causal at head dim 128, BF16: the
+//	              keys cached before the queries' first, Sk = prior + S)
 func flashAttnBF16CUDA(ctx *registry.Context) error {
 	q, k, v, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Inputs[2], ctx.Output
 	BH, S, D := q.Dim(0), int32(q.Dim(1)), q.Dim(q.Rank()-1)
@@ -76,7 +77,14 @@ func flashAttnBF16CUDA(ctx *registry.Context) error {
 	if q.DType() == dtype.F16 || D == 128 {
 		threads = flashMT2Threads // 4 warps x 32 rows
 	}
-	hopper := D == 128 && q.DType() == dtype.BF16 && useFlashHopper(out.Device().Ordinal())
+	prior, _ := ctx.Attrs["prior"].(int)
+	if prior > 0 {
+		if causal == 0 || D != 128 || q.DType() != dtype.BF16 {
+			return fmt.Errorf("cuda flash_attention_bf16: cached keys want causal BF16 attention at head dim 128")
+		}
+		name, causal = "flash_attn_bf16_d128_prior", int32(prior) // its last argument
+	}
+	hopper := prior == 0 && D == 128 && q.DType() == dtype.BF16 && useFlashHopper(out.Device().Ordinal())
 	if hopper {
 		name = "flash_attn_hopper_d128" // the same 128 rows and threads a block
 	}

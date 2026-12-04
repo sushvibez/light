@@ -57,6 +57,47 @@ func FlashAttentionBF16(q, k, v *tensor.Tensor, causal bool) (*tensor.Tensor, er
 	return out.Reshape(B, NH, S, D)
 }
 
+// FlashAttentionBF16Prior is FlashAttentionBF16's causal attention for S
+// queries that follow P cached positions: q (B, NH, S, 128), k and v (B, NH, P
+// + S, 128), all BF16, and query i sees the keys up to P + i. Where
+// FlashAttentionBF16 runs at head dim 128.
+func FlashAttentionBF16Prior(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
+	if q.Rank() != 4 || k.Rank() != 4 || !k.Shape().Equal(v.Shape()) || q.Dim(0) != k.Dim(0) || q.Dim(1) != k.Dim(1) ||
+		q.Dim(3) != 128 || k.Dim(3) != 128 || k.Dim(2) < q.Dim(2) || q.DType() != dtype.BF16 || k.DType() != dtype.BF16 || v.DType() != dtype.BF16 {
+		return nil, fmt.Errorf("FlashAttentionBF16Prior: want BF16 q (B, NH, S, 128) and k, v (B, NH, P+S, 128), got %v %v / %v %v / %v %v",
+			q.Shape(), q.DType(), k.Shape(), k.DType(), v.Shape(), v.DType())
+	}
+	prior := k.Dim(2) - q.Dim(2)
+	if prior == 0 {
+		return FlashAttentionBF16(q, k, v, true)
+	}
+	kern, err := registry.Lookup(registry.Key{Op: "flash_attention_bf16", Dev: q.Device().Kind(), DType: dtype.BF16})
+	if err != nil {
+		return nil, err
+	}
+	in := []*tensor.Tensor{q, k, v}
+	for i, t := range in {
+		if !t.Device().SameAs(q.Device()) {
+			return nil, fmt.Errorf("FlashAttentionBF16Prior: operand %d on %v, want %v", i, t.Device(), q.Device())
+		}
+		if t, err = ensureContig(t); err != nil {
+			return nil, err
+		}
+		if in[i], err = t.Reshape(t.Dim(0)*t.Dim(1), t.Dim(2), 128); err != nil {
+			return nil, err
+		}
+	}
+	out, err := tensor.Empty(dtype.F32, in[0].Shape().Dims(), q.Device())
+	if err != nil {
+		return nil, err
+	}
+	if err := kern(&registry.Context{Inputs: in, Output: out,
+		Attrs: map[string]any{"scale": 1.0 / math.Sqrt(128), "causal": true, "prior": prior}}); err != nil {
+		return nil, err
+	}
+	return out.Reshape(q.Shape().Dims()...)
+}
+
 // FlashAttentionBF16SeqMajor is FlashAttentionBF16 on the projections'
 // layout: q, k, v are (B, S, NH, D) BF16 and the result is (B, S, NH, D)
 // F32, with no permute copies (the kernel strides over the heads). Without a
