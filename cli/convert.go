@@ -74,6 +74,9 @@ func cmdConvert(args []string) error {
 		o := convert.Options{Source: src, Revision: *rev, Component: c, Out: *out, Scale: *scale, Force: *force, DeleteSource: *del}
 		if o.Out == "" {
 			o.Out = convert.DefaultOut(src, c)
+			if c == convert.TextEncoder {
+				o.Out = convert.DefaultOut(convert.TextEncoderRepo(src), c)
+			}
 		}
 		label := strings.ReplaceAll(c, "_", " ")
 		fmt.Fprintf(os.Stderr, "%s of %s -> %s\n", label, src, o.Out)

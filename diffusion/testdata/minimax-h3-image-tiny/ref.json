@@ -1,0 +1,14 @@
+{
+ "prompt": "a red cube on a blue table, studio light",
+ "edit": "put the cube of <Picture 1> on the table of <Picture 2>",
+ "bf16_drift": {
+  "t2i": [
+   0.003980755805969238,
+   0.003921598196029663
+  ],
+  "edit": [
+   0.005074620246887207,
+   0.003921598196029663
+  ]
+ }
+}

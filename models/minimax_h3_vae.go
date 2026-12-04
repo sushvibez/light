@@ -14,8 +14,10 @@ import (
 	"light/tensor"
 )
 
-// MiniMaxH3VAEConfig is diffusers' AutoencoderKLMiniMaxH3 config.
+// MiniMaxH3VAEConfig is diffusers' AutoencoderKLMiniMaxH3 config, or
+// AutoencoderKLMiniMaxH3Image's.
 type MiniMaxH3VAEConfig struct {
+	Class           string    `json:"_class_name"`
 	InChannels      int       `json:"in_channels"`
 	OutChannels     int       `json:"out_channels"`
 	LatentChannels  int       `json:"latent_channels"`
@@ -39,6 +41,10 @@ type MiniMaxH3VAEConfig struct {
 	LatentsMean     []float32 `json:"latents_mean"`
 	LatentsStd      []float32 `json:"latents_std"`
 }
+
+// Image reports MiniMax-H3-Image's autoencoder: the video model's encoder
+// over one frame, and a ViT decoder that makes one image.
+func (c MiniMaxH3VAEConfig) Image() bool { return c.Class == "AutoencoderKLMiniMaxH3Image" }
 
 type h3Conv3d struct {
 	W, B       *tensor.Tensor // (Cout, Cin, kt, kh, kw), (Cout)
@@ -67,7 +73,9 @@ type h3ViTBlock struct {
 // RMS q / k norms, scaled residuals, SwiGLU) whose head expands each token
 // into a 4 x 16 x 16 pixel block. Both run spatially tiled (256-pixel
 // tiles, ≥ 64 overlap, linear blends); decoding re-derives the clips'
-// overlap and cross-fades them.
+// overlap and cross-fades them. MiniMax-H3-Image's (Cfg.Image) has the same
+// encoder, over one frame, and a smaller decoder with 2-axis RoPE whose head
+// makes 16 x 16 pixel blocks: DecodeImage.
 type MiniMaxH3VAE struct {
 	Cfg                    MiniMaxH3VAEConfig
 	ConvIn, ConvOut        *h3Conv3d
@@ -89,6 +97,14 @@ type MiniMaxH3VAE struct {
 // SpatialRatio and TemporalRatio are the compression factors (16, 4).
 func (v *MiniMaxH3VAE) SpatialRatio() int  { return prodInts(v.Cfg.SpatialDown) }
 func (v *MiniMaxH3VAE) TemporalRatio() int { return prodInts(v.Cfg.TemporalDown) }
+
+// decFrames is how many frames the decoder makes of one latent frame.
+func (v *MiniMaxH3VAE) decFrames() int {
+	if v.Cfg.Image() {
+		return 1
+	}
+	return v.TemporalRatio()
+}
 
 // TokensPerChunk is the latent frames one encoded clip keeps (5).
 func (v *MiniMaxH3VAE) TokensPerChunk() int {
@@ -113,6 +129,12 @@ func ReadMiniMaxH3VAEConfig(dir string) (MiniMaxH3VAEConfig, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return cfg, err
+	}
+	var class struct {
+		Class string `json:"_class_name"`
+	}
+	if json.Unmarshal(raw, &class) == nil && (MiniMaxH3VAEConfig{Class: class.Class}).Image() {
+		cfg.DecLayers, cfg.DecHeads, cfg.DecRopeDimRatio = 24, 16, 0.5
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, fmt.Errorf("minimax-h3 vae config: %w", err)
@@ -215,7 +237,7 @@ func LoadMiniMaxH3VAE(dir string, dev device.Device) (*MiniMaxH3VAE, error) {
 	v.PostQuantW, v.PostQuantB = mat("post_quant_conv")
 	dim := cfg.DecHeads * cfg.DecHeadDim
 	inner := dim * cfg.DecFFNMult
-	pt, ps := v.TemporalRatio(), v.SpatialRatio()
+	pt, ps := v.decFrames(), v.SpatialRatio()
 	v.DecProjIn = lin("decoder.proj_in", cfg.LatentChannels, dim, true)
 	if reg := get("decoder.register_tokens"); lerr == nil {
 		v.Registers, lerr = reg.Reshape(reg.Dim(1), reg.Dim(2))
@@ -627,13 +649,19 @@ func (v *MiniMaxH3VAE) EncodeMoments(x *tensor.Tensor) (*tensor.Tensor, error) {
 }
 
 // vitRoPE is MiniMaxH3VideoRotaryPosEmbed for an f x h x w grid plus
-// extra tokens at position 0: (1, N, 1, R) cos / sin.
+// extra tokens at position 0: (1, N, 1, R) cos / sin. The image decoder's
+// has the h and w axes only.
 func (v *MiniMaxH3VAE) vitRoPE(f, h, w, extra int, dev device.Device) (*tensor.Tensor, *tensor.Tensor, error) {
 	R := int(float64(v.Cfg.DecHeadDim) * v.Cfg.DecRopeDimRatio)
-	nf := R / 6
+	axes := []int{0, 1, 2}
+	if v.Cfg.Image() {
+		axes = axes[1:]
+	}
+	A := len(axes)
+	nf := R / (2 * A)
 	inv := make([]float32, nf)
 	for j := range nf {
-		e := float32(j) * float32(6) / float32(R) // torch.arange(0, 1, 6 / R)
+		e := float32(j) * float32(2*A) / float32(R) // torch.arange(0, 1, 2A / R)
 		inv[j] = 1 / float32(math.Pow(v.Cfg.DecRopeTheta, float64(e)))
 	}
 	grid := func(n int) []float32 {
@@ -652,11 +680,11 @@ func (v *MiniMaxH3VAE) vitRoPE(f, h, w, extra int, dev device.Device) (*tensor.T
 		if s < f*h*w {
 			p = [3]float32{gt[s/(h*w)], gh[s/w%h], gw[s%w]}
 		}
-		for a := range 3 {
+		for a, ax := range axes {
 			for j := range nf {
-				ang := float64(twoPi * p[a] * inv[j])
+				ang := float64(twoPi * p[ax] * inv[j])
 				c, si := float32(math.Cos(ang)), float32(math.Sin(ang))
-				for _, o := range []int{a*nf + j, 3*nf + a*nf + j} {
+				for _, o := range []int{a*nf + j, A*nf + a*nf + j} {
 					cs[s*R+o], sn[s*R+o] = c, si
 				}
 			}
@@ -748,7 +776,8 @@ func (v *MiniMaxH3VAE) vitBlock(b *h3ViTBlock, x, cos, sin *tensor.Tensor) (*ten
 }
 
 // decodeTile runs post_quant_conv and the ViT decoder on one latent tile
-// clip (1, latent, f, h, w) → pixels (1, 3, 4f, 16h, 16w).
+// clip (1, latent, f, h, w) → pixels (1, 3, 4f, 16h, 16w), or (1, 3, f,
+// 16h, 16w) for the image decoder.
 func (v *MiniMaxH3VAE) decodeTile(z *tensor.Tensor) (*tensor.Tensor, error) {
 	f, h, w := z.Dim(2), z.Dim(3), z.Dim(4)
 	C := v.Cfg.LatentChannels
@@ -797,7 +826,7 @@ func (v *MiniMaxH3VAE) decodeTile(z *tensor.Tensor) (*tensor.Tensor, error) {
 	if x, err = v.DecProjOut.Forward(x); err != nil {
 		return nil, err
 	}
-	pt, ps, oc := v.TemporalRatio(), v.SpatialRatio(), v.Cfg.OutChannels
+	pt, ps, oc := v.decFrames(), v.SpatialRatio(), v.Cfg.OutChannels
 	if x, err = x.Reshape(f, h, w, oc, pt, ps, ps); err != nil {
 		return nil, err
 	}
@@ -811,6 +840,39 @@ func (v *MiniMaxH3VAE) decodeClip(z *tensor.Tensor) (*tensor.Tensor, error) {
 	r := v.SpatialRatio()
 	// Tiles are laid out in pixel space over the latent grid.
 	return v.tiled(z, r, v.decodeTile, func(o int) int { return o })
+}
+
+// DecodeImage decodes MiniMax-H3-Image's latents (1, latent, h, w)
+// (denormalised) into pixels (1, 3, 16h, 16w) in the encoder's
+// ImageNet-normalised space, tile by tile. Each tile goes to the host and
+// they are blended there, so the device holds one tile at a time whatever
+// the image's size; the result is on the CPU.
+func (v *MiniMaxH3VAE) DecodeImage(z *tensor.Tensor) (*tensor.Tensor, error) {
+	if !v.Cfg.Image() {
+		return nil, fmt.Errorf("minimax-h3 vae: DecodeImage needs MiniMax-H3-Image's autoencoder")
+	}
+	h, w := z.Dim(2), z.Dim(3)
+	z, err := z.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	if z, err = z.Reshape(1, z.Dim(1), 1, h, w); err != nil {
+		return nil, err
+	}
+	out, err := v.tiled(z, v.SpatialRatio(), func(t *tensor.Tensor) (*tensor.Tensor, error) {
+		y, err := v.decodeTile(t)
+		if err != nil {
+			return nil, err
+		}
+		return y.To(device.CPU())
+	}, func(o int) int { return o })
+	if err != nil {
+		return nil, err
+	}
+	if out, err = out.Contiguous(); err != nil {
+		return nil, err
+	}
+	return out.Reshape(1, out.Dim(1), out.Dim(3), out.Dim(4))
 }
 
 // Decode decodes latents (1, latent, f, h, w) (denormalised) into pixels

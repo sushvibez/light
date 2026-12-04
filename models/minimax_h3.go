@@ -13,8 +13,10 @@ import (
 	"light/tensor"
 )
 
-// MiniMaxH3Config is diffusers' MiniMaxH3Transformer3DModel config.
+// MiniMaxH3Config is diffusers' MiniMaxH3Transformer3DModel config, or
+// MiniMaxH3ImageTransformer2DModel's (no audio, one output head per step).
 type MiniMaxH3Config struct {
+	Class         string  `json:"_class_name"`
 	NumHeads      int     `json:"num_attention_heads"`
 	HeadDim       int     `json:"attention_head_dim"`
 	Hidden        int     `json:"hidden_size"`
@@ -33,7 +35,14 @@ type MiniMaxH3Config struct {
 	NormEps       float64 `json:"norm_eps"`
 	QKNormEps     float64 `json:"qk_norm_eps"`
 	FinalNormEps  float64 `json:"final_norm_eps"`
+	StepHeads     int     `json:"num_pdd_heads"` // MiniMax-H3-Image: output heads, one per sampling step
 }
+
+// MiniMaxH3ImageClass is MiniMax-H3-Image's transformer class.
+const MiniMaxH3ImageClass = "MiniMaxH3ImageTransformer2DModel"
+
+// Image reports MiniMax-H3-Image's transformer.
+func (c MiniMaxH3Config) Image() bool { return c.Class == MiniMaxH3ImageClass }
 
 // PatchDim is the width of one video row: in_channels times the patch volume.
 func (c MiniMaxH3Config) PatchDim() int {
@@ -85,6 +94,9 @@ type MiniMaxH3Transformer struct {
 	NormOut               *nn.RMSNorm
 	NormOutLin            *nn.Linear // time_embed_dim → 2 · hidden: shift, scale
 	ProjOut, AudioProjOut *nn.Linear // F32 in the checkpoint
+	// StepHeads are MiniMax-H3-Image's output heads, one per sampling step
+	// (F32); it has no ProjOut and no audio projections.
+	StepHeads []*nn.Linear
 	// FFRows is how many rows the feed-forward runs at a time, whose
 	// activations are the widest (the output is the same): 0 picks it
 	// (ffRowsFused, ffRowsDefault), negative is the whole sequence.
@@ -151,6 +163,12 @@ func ReadMiniMaxH3Config(dir string) (MiniMaxH3Config, error) {
 	}
 	if len(cfg.PatchSize) != 3 {
 		return cfg, fmt.Errorf("minimax-h3: patch_size %v", cfg.PatchSize)
+	}
+	if cfg.Image() {
+		if cfg.StepHeads <= 0 {
+			return cfg, fmt.Errorf("minimax-h3-image: num_pdd_heads %d", cfg.StepHeads)
+		}
+		cfg.AudioChannels = 0
 	}
 	if 6*cfg.RopeFreqDim > cfg.HeadDim {
 		return cfg, fmt.Errorf("minimax-h3: rope_freq_dim %d rotates more than head_dim %d", cfg.RopeFreqDim, cfg.HeadDim)
@@ -541,6 +559,32 @@ func h3Flat(x *tensor.Tensor) (*tensor.Tensor, error) {
 // the layout. Rows may be (1, N, C) or (N, C); outputs are (1, N, C). The
 // velocity is data-ward (x0 = x_t + (1 − t)·v).
 func (m *MiniMaxH3Transformer) Forward(video, audio, text *tensor.Tensor, l *MiniMaxH3Layout) (*tensor.Tensor, *tensor.Tensor, error) {
+	if m.Cfg.Image() {
+		return nil, nil, fmt.Errorf("minimax-h3: an image transformer runs ForwardImage")
+	}
+	return m.forward(video, audio, text, l, m.ProjOut)
+}
+
+// ForwardImage predicts MiniMax-H3-Image's velocities of the image rows
+// (1, Ni, patch dim), in VideoIdx order, with the output head of sampling
+// step: Forward without audio rows.
+func (m *MiniMaxH3Transformer) ForwardImage(image, text *tensor.Tensor, l *MiniMaxH3Layout, step int) (*tensor.Tensor, error) {
+	if !m.Cfg.Image() {
+		return nil, fmt.Errorf("minimax-h3: ForwardImage needs MiniMax-H3-Image's transformer, not %s", m.Cfg.Class)
+	}
+	if step < 0 || step >= len(m.StepHeads) {
+		return nil, fmt.Errorf("minimax-h3-image: step %d of a transformer with %d output heads", step, len(m.StepHeads))
+	}
+	if len(l.AudioIdx) != 0 {
+		return nil, fmt.Errorf("minimax-h3-image: the layout has %d audio rows", len(l.AudioIdx))
+	}
+	v, _, err := m.forward(image, nil, text, l, m.StepHeads[step])
+	return v, err
+}
+
+// forward runs the packed sequence; audio is nil when there is none, out
+// the video rows' output head.
+func (m *MiniMaxH3Transformer) forward(video, audio, text *tensor.Tensor, l *MiniMaxH3Layout, out *nn.Linear) (*tensor.Tensor, *tensor.Tensor, error) {
 	cfg := m.Cfg
 	S := l.S()
 	if len(l.TimestepIdx) != S || len(l.Pos) != S {
@@ -550,23 +594,23 @@ func (m *MiniMaxH3Transformer) Forward(video, audio, text *tensor.Tensor, l *Min
 	if video, err = h3Flat(video); err != nil {
 		return nil, nil, err
 	}
-	if audio, err = h3Flat(audio); err != nil {
-		return nil, nil, err
+	na := 0
+	if audio != nil {
+		if audio, err = h3Flat(audio); err != nil {
+			return nil, nil, err
+		}
+		na = audio.Dim(0)
 	}
 	if text, err = h3Flat(text); err != nil {
 		return nil, nil, err
 	}
-	nv, na, nt := video.Dim(0), audio.Dim(0), text.Dim(0)
+	nv, nt := video.Dim(0), text.Dim(0)
 	if nv != len(l.VideoIdx) || na != len(l.AudioIdx) || nt != len(l.TextIdx) || nv+na+nt != S {
 		return nil, nil, fmt.Errorf("minimax-h3: %d / %d / %d video / audio / text rows for a layout of %d / %d / %d (S %d)",
 			nv, na, nt, len(l.VideoIdx), len(l.AudioIdx), len(l.TextIdx), S)
 	}
 	dev := video.Device()
 	ve, err := m.ProjIn.Forward(video)
-	if err != nil {
-		return nil, nil, err
-	}
-	ae, err := m.AudioProjIn.Forward(audio)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -588,7 +632,15 @@ func (m *MiniMaxH3Transformer) Forward(video, audio, text *tensor.Tensor, l *Min
 	for i, s := range l.AudioIdx {
 		src[s] = nt + nv + i
 	}
-	x, err := ops.Concat([]*tensor.Tensor{te, ve, ae}, 0)
+	parts := []*tensor.Tensor{te, ve}
+	if audio != nil {
+		ae, err := m.AudioProjIn.Forward(audio)
+		if err != nil {
+			return nil, nil, err
+		}
+		parts = append(parts, ae)
+	}
+	x, err := ops.Concat(parts, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -671,9 +723,9 @@ func (m *MiniMaxH3Transformer) Forward(video, audio, text *tensor.Tensor, l *Min
 		}
 		return y.Reshape(1, len(idx), y.Dim(1))
 	}
-	vo, err := head(l.VideoIdx, m.ProjOut)
-	if err != nil {
-		return nil, nil, err
+	vo, err := head(l.VideoIdx, out)
+	if err != nil || audio == nil {
+		return vo, nil, err
 	}
 	ao, err := head(l.AudioIdx, m.AudioProjOut)
 	if err != nil {

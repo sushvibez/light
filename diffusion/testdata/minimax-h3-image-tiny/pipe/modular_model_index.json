@@ -1,0 +1,17 @@
+{
+ "_class_name": "MiniMaxH3ImageModularPipeline",
+ "_blocks_class_name": "MiniMaxH3ImageBlocks",
+ "sample_sigmas": [
+  1.0,
+  0.9675236940383911,
+  0.8875485062599182,
+  0.75,
+  0.5327739119529724,
+  0.23200887441635132,
+  0.0
+ ],
+ "reference_min_short_edge": 32,
+ "reference_max_short_edge": 64,
+ "vision_min_short_edge": 256,
+ "vision_max_short_edge": 256
+}

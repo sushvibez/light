@@ -1,0 +1,8 @@
+{
+  "_class_name": "MiniMaxH3Scheduler",
+  "_diffusers_version": "0.44.0.dev0",
+  "euler_update_form": "velocity",
+  "shift": 12.0,
+  "shift_provided_sigmas": false,
+  "stochastic_sampling": false
+}

@@ -10,8 +10,8 @@ import (
 	"light/tensor"
 )
 
-// LoadMiniMaxH3Transformer loads a diffusers MiniMaxH3Transformer3DModel
-// folder on dev. The checkpoint's F32 modules (patch projections, timestep
+// LoadMiniMaxH3Transformer loads a diffusers MiniMaxH3Transformer3DModel (or
+// MiniMaxH3ImageTransformer2DModel) folder on dev. The checkpoint's F32 modules (patch projections, timestep
 // MLP, output heads) stay F32; under nn.WithWeightStorage16 the rest keep
 // 16-bit storage (BF16 compute on CUDA under the Mixed scope).
 func LoadMiniMaxH3Transformer(dir string, dev device.Device) (*MiniMaxH3Transformer, error) {
@@ -171,7 +171,9 @@ func LoadMiniMaxH3TransformerOpts(dir string, dev device.Device, o MiniMaxH3Tran
 	b := h3Builders{cfg: cfg, hf: hf, dev: dev, wdt: wdt, mixed: mixed, keep8: o.KeepFP8,
 		drop: !stream && !o.HostAdaLN, err: &lerr} // streaming / host AdaLN read hf later
 	m.ProjIn = b.lin("proj_in", cfg.PatchDim(), D, true, true)
-	m.AudioProjIn = b.lin("audio_proj_in", cfg.AudioChannels, D, true, true)
+	if !cfg.Image() {
+		m.AudioProjIn = b.lin("audio_proj_in", cfg.AudioChannels, D, true, true)
+	}
 	m.ContextEmbedder = b.lin("context_embedder", cfg.TextDim, D, true, false)
 	m.Time1 = b.lin("time_embedder.linear_1", cfg.FreqDim, cfg.TimeHidden, true, true)
 	m.Time2 = b.lin("time_embedder.linear_2", cfg.TimeHidden, cfg.TimeDim, true, true)
@@ -184,8 +186,14 @@ func LoadMiniMaxH3TransformerOpts(dir string, dev device.Device, o MiniMaxH3Tran
 	}
 	m.NormOut = b.rms("norm_out.norm.weight", D, cfg.FinalNormEps)
 	m.NormOutLin = b.lin("norm_out.linear", cfg.TimeDim, 2*D, true, false)
-	m.ProjOut = b.lin("proj_out", D, cfg.PatchDim(), true, true)
-	m.AudioProjOut = b.lin("audio_proj_out", D, cfg.AudioChannels, true, true)
+	if cfg.Image() {
+		for i := range cfg.StepHeads {
+			m.StepHeads = append(m.StepHeads, b.lin(fmt.Sprintf("pdd_proj_out.%d", i), D, cfg.PatchDim(), true, true))
+		}
+	} else {
+		m.ProjOut = b.lin("proj_out", D, cfg.PatchDim(), true, true)
+		m.AudioProjOut = b.lin("audio_proj_out", D, cfg.AudioChannels, true, true)
+	}
 	if lerr != nil {
 		return nil, lerr
 	}
@@ -382,4 +390,20 @@ func (m *MiniMaxH3Transformer) eachBlock(f func(i int, b *h3Block) error) error 
 		return nil
 	}
 	return s.cache.Each(seqFrom(s.first, m.Cfg.NumLayers), f)
+}
+
+// AdaLNRows is the table PrecomputeAdaLN fills (nil without HostAdaLN), to
+// hand to the next load of the same checkpoint with SetAdaLNRows.
+func (m *MiniMaxH3Transformer) AdaLNRows() map[string][]*tensor.Tensor {
+	if m.hostAda == nil {
+		return nil
+	}
+	return m.hostAda.tables
+}
+
+// SetAdaLNRows takes the rows an earlier load computed.
+func (m *MiniMaxH3Transformer) SetAdaLNRows(rows map[string][]*tensor.Tensor) {
+	if m.hostAda != nil {
+		m.hostAda.tables = rows
+	}
 }

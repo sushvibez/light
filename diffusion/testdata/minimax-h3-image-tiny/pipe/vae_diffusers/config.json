@@ -1,0 +1,55 @@
+{
+  "_class_name": "AutoencoderKLMiniMaxH3Image",
+  "_diffusers_version": "0.44.0.dev0",
+  "block_out_channels": [
+    8,
+    8,
+    8,
+    16,
+    16,
+    16
+  ],
+  "decoder_attention_head_dim": 16,
+  "decoder_ffn_mult": 2,
+  "decoder_norm_eps": 1e-05,
+  "decoder_num_attention_heads": 2,
+  "decoder_num_layers": 2,
+  "decoder_num_register_tokens": 4,
+  "decoder_rope_dim_ratio": 0.5,
+  "decoder_rope_theta": 100.0,
+  "in_channels": 3,
+  "latent_channels": 4,
+  "latents_mean": [
+    0.039229683578014374,
+    -0.02235640212893486,
+    -0.031950026750564575,
+    -0.12050371617078781
+  ],
+  "latents_std": [
+    1.1228314638137817,
+    1.0114655494689941,
+    1.1131428480148315,
+    1.1066458225250244
+  ],
+  "layers_per_block": 1,
+  "norm_eps": 1e-06,
+  "norm_num_groups": 4,
+  "out_channels": 3,
+  "spatial_downsample_factors": [
+    2,
+    2,
+    2,
+    2,
+    1,
+    1
+  ],
+  "spatial_padding_mode": "reflect",
+  "temporal_downsample_factors": [
+    1,
+    2,
+    2,
+    1,
+    1,
+    1
+  ]
+}

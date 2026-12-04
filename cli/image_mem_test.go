@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -488,5 +489,61 @@ func TestImageCommandTinyKrea2(t *testing.T) {
 		if _, err := one(bad...); err == nil {
 			t.Errorf("%v was accepted", bad)
 		}
+	}
+}
+
+// light image on the tiny MiniMax-H3-Image pipeline: a session makes the
+// one-shot run's image and encodes an unchanged prompt once, -fp8 finds the
+// folders light convert leaves, and what the model does not take is refused.
+func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
+	dir := t.TempDir()
+	pipe, lib := filepath.Join(dir, "pipe"), filepath.Join(dir, "lib")
+	copyTree(t, "../diffusion/testdata/minimax-h3-image-tiny/pipe", pipe)
+	t.Setenv("LIGHT_MODELS_DIR", lib)
+	t.Setenv("LIGHT_CONVERTED_DIRS", filepath.Join(lib, "converted"))
+	args := []string{"-device", "cpu", "-width", "96", "-height", "64", "-min-area", "1024"}
+	one := func(extra ...string) (image.Image, string, error) {
+		out := filepath.Join(dir, "one.png")
+		a := append(append(append([]string{}, args...), extra...), "-o", out, pipe, "a red cube")
+		log, err := captureStderr(t, func() error { return cmdImage(a) })
+		if err != nil {
+			return nil, log, err
+		}
+		return readPNG(t, out), log, nil
+	}
+	same := func(a, b image.Image) bool { return reflect.DeepEqual(a, b) }
+	base, log, err := one()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	if b := base.Bounds(); b.Dx() != 96 || b.Dy() != 64 || !strings.Contains(log, "not licensed for use in the EU") || !strings.Contains(log, "step 6") {
+		t.Errorf("size %v, log:\n%s", b, log)
+	}
+	if im, log, err := one("-stream", "-stream-encoder", "-keep-loaded"); err != nil || !same(im, base) {
+		t.Errorf("streamed: another image (%v)\n%s", err, log)
+	}
+	defer func(r io.Reader) { imageStdin = r }(imageStdin)
+	imageStdin = strings.NewReader("/seed 1\na red cube\n/seed 0\na red cube\n/q\n")
+	log, err = captureStderr(t, func() error { return cmdImage(append(args, "-o", filepath.Join(dir, "s.png"), pipe)) })
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	if !same(readPNG(t, filepath.Join(dir, "s_002.png")), base) || same(readPNG(t, filepath.Join(dir, "s_001.png")), base) || strings.Count(log, "reusing prompt embeddings") != 1 {
+		t.Errorf("session:\n%s", log)
+	}
+	if log, err := captureStderr(t, func() error { return cmdConvert([]string{"-component", "all", pipe}) }); err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	im, log, err := one("-fp8")
+	if err != nil || strings.Count(log, "matched by source") != 2 || same(im, base) {
+		t.Errorf("-fp8: %v\n%s", err, log)
+	}
+	for _, bad := range [][]string{{"-guidance", "3"}, {"-negative", "x"}, {"-steps", "8"}, {"-strength", "0.5"}, {"-text-layers", "3"}, {"-lora", "../diffusion/testdata/krea2-tiny/lora.orig.safetensors"}} {
+		if _, _, err := one(bad...); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+	if err := cmdVideo([]string{"-device", "cpu", pipe, "a red cube"}); err == nil || !strings.Contains(err.Error(), "light image") {
+		t.Errorf("light video: %v", err)
 	}
 }

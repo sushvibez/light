@@ -244,3 +244,21 @@ func TestGenerateImageKrea2Tiny(t *testing.T) {
 		t.Errorf("a reference image: %v", err)
 	}
 }
+
+// The tiny MiniMax-H3-Image through GenerateImage: 6 steps, generated at the
+// model's 2048 x 2048 pixels and resized to the size asked for.
+func TestGenerateImageMiniMaxH3Tiny(t *testing.T) {
+	repo := "../diffusion/testdata/minimax-h3-image-tiny/pipe"
+	last := [2]int{}
+	res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red cube", Width: 96, Height: 64, Device: "cpu",
+		OnStep: func(step, total int) { last = [2]int{step, total} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := res.Image.Bounds(); b.Dx() != 96 || b.Dy() != 64 || res.Steps != 6 || last != [2]int{6, 6} || res.Pipeline != "MiniMaxH3ImagePipeline" {
+		t.Errorf("%v, %d steps, last %v, %s", res.Image.Bounds(), res.Steps, last, res.Pipeline)
+	}
+	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Guidance: 2}); err == nil {
+		t.Error("guidance was accepted")
+	}
+}
