@@ -279,11 +279,12 @@ func cmdBench(args []string) error {
 	devs := fs.String("devices", "", "comma-separated devices to measure: cpu, webgpu, gpu (default: every one this host has)")
 	tokens := fs.Int("tokens", 32, "tokens to generate (greedy)")
 	dtype := fs.String("dtype", "", "f32 or bf16 for safetensors weights (default: per device)")
+	spec := fs.String("spec", "", "compare speculative with plain decoding on six kinds of prompt: comma-separated settings of run -spec (auto,1,2,3)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: light bench [-devices cpu,webgpu,gpu] [-tokens n] <model>")
+		return errors.New("usage: light bench [-devices cpu,webgpu,gpu] [-tokens n] [-spec auto,1,2,3] <model>")
 	}
 	entries, err := catalog()
 	if err != nil {
@@ -296,6 +297,9 @@ func cmdBench(args []string) error {
 	list := availableDevices()
 	if *devs != "" {
 		list = strings.Split(*devs, ",")
+	}
+	if *spec != "" {
+		return benchSpecDevices(e, list, strings.Split(*spec, ","), *tokens, modelFlags{dtype: *dtype})
 	}
 	return benchModel(e, list, *tokens, modelFlags{dtype: *dtype})
 }

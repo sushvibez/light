@@ -256,6 +256,50 @@ func TestQwen35SpecCommit(t *testing.T) {
 	}
 }
 
+// On CUDA the second verify pass of each length is a captured graph, and
+// gives the eager pass's numbers while the cache moves on under it.
+func TestQwen35SpecGraphCUDA(t *testing.T) {
+	if !device.CUDAAvailable() {
+		t.Skip("needs CUDA")
+	}
+	gpu, err := device.CUDA(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
+		m := loadQwen35MTPTiny(t, qwen35MTPTiny[0], gpu, dt)
+		vers := make([]*specVerifier, 2) // graphs, eager
+		for i := range vers {
+			c := NewKVCache(m.NumLayers())
+			c.MinCapacity = 128
+			lastLogits(t, m, []int64{5, 17, 100, 42, 9, 77}, c, gpu)
+			vers[i] = &specVerifier{m: m, cache: c, dev: gpu, graphs: map[int]*specGraph{}, ran: map[int]bool{}, eager: i == 1}
+		}
+		for step := range 18 {
+			T := 2 + step%3
+			tokens := []int64{int64(7*step) % 128, 3, int64(90 + step), 64}[:T]
+			var got [2][]float32
+			for i, v := range vers {
+				_, logits, pass, _, err := v.run(tokens)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got[i] = hostF32s(t, logits)
+				if err := m.specCommit(pass, 1+step%T, v.cache); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if d := maxAbsDiff(got[0], got[1]); d > 1e-4 {
+				t.Errorf("%v step %d, %d tokens: graph and eager logits differ by %.2e", dt, step, T, d)
+			}
+		}
+		if len(vers[0].graphs) != 3 {
+			t.Errorf("%v: %d graphs captured, want 3 (eager: %v)", dt, len(vers[0].graphs), vers[0].eager)
+		}
+		vers[0].close()
+	}
+}
+
 // plainDecode is one token per forward; sample nil is greedy.
 func plainDecode(t *testing.T, m *Qwen35, prompt []int64, n int, dev device.Device, sample func([]float32) int64) []int64 {
 	t.Helper()
