@@ -203,14 +203,14 @@ func cmdImage(args []string) error {
 		case "FluxPipeline", "FluxFillPipeline":
 			pick(convert.Transformer, transformer)
 		default:
-			return fmt.Errorf("-fp8: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Krea 2 only)", mi.Class)
+			return fmt.Errorf("-fp8: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Krea 2 / MiniMax-H3-Image only)", mi.Class)
 		}
 	}
 	// The -image files: FLUX.2 / FLUX 3 reference images, the others' init
 	// image (a session's /image replaces them).
 	var imgs []image.Image
 	for _, r := range refs {
-		im, err := engine.LoadImage(r)
+		im, err := engine.LoadImageUpright(r)
 		if err != nil {
 			return err
 		}
@@ -417,7 +417,7 @@ func cmdImage(args []string) error {
 			if len(imgs) == 0 {
 				return errors.New("-mask needs -image (the picture to inpaint)")
 			}
-			if maskImg, err = engine.LoadImage(*mask); err != nil {
+			if maskImg, err = engine.LoadImageUpright(*mask); err != nil {
 				return err
 			}
 			if !strengthSet {
@@ -444,7 +444,7 @@ func cmdImage(args []string) error {
 			if err != nil {
 				return loadErr(fmt.Errorf("controlnet %s: %w", cr, err), interactive)
 			}
-			im, err := engine.LoadImage(controls[k])
+			im, err := engine.LoadImageUpright(controls[k])
 			if err != nil {
 				return err
 			}
@@ -457,7 +457,7 @@ func cmdImage(args []string) error {
 			ipSc = float32(*ipScale)
 		}
 		if *ipImage != "" {
-			if ipImg, err = engine.LoadImage(*ipImage); err != nil {
+			if ipImg, err = engine.LoadImageUpright(*ipImage); err != nil {
 				return err
 			}
 			if ipA, err = loadIPAdapter(ipFlux, *ipAdapter, *ipEncoder, d); err != nil {
@@ -656,7 +656,7 @@ func cmdImage(args []string) error {
 			if len(imgs) == 0 {
 				return errors.New("-mask needs -image (the picture to inpaint)")
 			}
-			if maskImg, err = engine.LoadImage(*mask); err != nil {
+			if maskImg, err = engine.LoadImageUpright(*mask); err != nil {
 				return err
 			}
 			if !strengthSet { // the inpainting pipelines' defaults
@@ -691,7 +691,7 @@ func cmdImage(args []string) error {
 			if err != nil {
 				return loadErr(fmt.Errorf("controlnet %s: %w", cr, err), interactive)
 			}
-			im, err := engine.LoadImage(controls[k])
+			im, err := engine.LoadImageUpright(controls[k])
 			if err != nil {
 				return err
 			}
@@ -699,7 +699,7 @@ func cmdImage(args []string) error {
 		}
 		base.Mask = maskImg
 		if *ipImage != "" {
-			if base.IPImage, err = engine.LoadImage(*ipImage); err != nil {
+			if base.IPImage, err = engine.LoadImageUpright(*ipImage); err != nil {
 				return err
 			}
 			fam := ipSD15
