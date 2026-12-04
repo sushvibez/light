@@ -708,3 +708,66 @@ func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 		t.Errorf("light video: %v", err)
 	}
 }
+
+// light image on the tiny Ming-Image checkpoint: an RGBA image of the size
+// asked for, a prompt from a file, a session that encodes an unchanged prompt
+// once, -fp8 with the folders light convert leaves, and the refusals.
+func TestImageCommandTinyMingImage(t *testing.T) {
+	dir := t.TempDir()
+	repo, lib := filepath.Join(dir, "repo"), filepath.Join(dir, "lib")
+	copyTree(t, "../diffusion/testdata/ming-image-tiny/repo", repo)
+	t.Setenv("LIGHT_MODELS_DIR", lib)
+	t.Setenv("LIGHT_CONVERTED_DIRS", filepath.Join(lib, "converted"))
+	args := []string{"-device", "cpu", "-width", "96", "-height", "32", "-steps", "2"}
+	one := func(prompt string, extra ...string) (image.Image, string, error) {
+		out := filepath.Join(dir, "one.png")
+		a := append(append(append([]string{}, args...), extra...), "-o", out, repo, prompt)
+		log, err := captureStderr(t, func() error { return cmdImage(a) })
+		if err != nil {
+			return nil, log, err
+		}
+		return readPNG(t, out), log, nil
+	}
+	same := func(a, b image.Image) bool { return reflect.DeepEqual(a, b) }
+	const prompt = `{"title": "Focus"}`
+	base, log, err := one(prompt)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	if b := base.Bounds(); b.Dx() != 96 || b.Dy() != 32 || !strings.Contains(log, "step 2") {
+		t.Errorf("size %v, log:\n%s", b, log)
+	}
+	if _, ok := base.(*image.NRGBA); !ok {
+		t.Errorf("the PNG is %T, want one with alpha", base)
+	}
+	file := filepath.Join(dir, "prompt.json")
+	if err := os.WriteFile(file, []byte(prompt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer func(r io.Reader) { imageStdin = r }(imageStdin)
+	imageStdin = strings.NewReader("/seed 1\n" + prompt + "\n/seed 0\n" + file + "\n/q\n")
+	log, err = captureStderr(t, func() error { return cmdImage(append(args, "-keep-loaded", "-o", filepath.Join(dir, "s.png"), repo)) })
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	if !same(readPNG(t, filepath.Join(dir, "s_002.png")), base) || same(readPNG(t, filepath.Join(dir, "s_001.png")), base) || strings.Count(log, "reusing prompt embeddings") != 1 {
+		t.Errorf("session:\n%s", log)
+	}
+	if log, err := captureStderr(t, func() error { return cmdConvert([]string{"-component", "all", repo}) }); err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	im, log, err := one(file, "-fp8")
+	if err != nil || strings.Count(log, "matched by source") != 2 || same(im, base) {
+		t.Errorf("-fp8: %v\n%s", err, log)
+	}
+	for _, bad := range [][]string{{"-image", "../diffusion/testdata/minimax-h3-image-tiny/image1.png"}, {"-negative", "x"}, {"-strength", "0.5"}, {"-mask", "x.png"},
+		{"-text-layers", "3"}, {"-stream"}, {"-host-cache"}, {"-control", "x.png"}, {"-height", "960"},
+		{"-lora", "../diffusion/testdata/krea2-tiny/lora.orig.safetensors"}} {
+		if _, _, err := one(prompt, bad...); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+	if err := cmdConvert([]string{"-component", "text-encoder", "-gguf", "q8_0", repo}); err == nil || !strings.Contains(err.Error(), "Ming-Image") {
+		t.Errorf("-gguf: %v", err)
+	}
+}

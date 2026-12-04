@@ -247,9 +247,9 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		ok := false
 		switch c {
 		case convert.Transformer:
-			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass
+			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass || class == diffusion.MingImageClass
 		case convert.TextEncoder:
-			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass
+			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass || class == diffusion.MingImageClass
 		}
 		if !ok {
 			return nil, fmt.Errorf("%s: %s takes no separate %s", o.Repo, class, strings.ReplaceAll(c, "_", " "))
@@ -263,7 +263,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		// original weights may have been removed from the cache to save disk.
 		var skip map[string]string
 		switch class {
-		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline", diffusion.MiniMaxH3ImageClass:
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline", diffusion.MiniMaxH3ImageClass, diffusion.MingImageClass:
 			skip = withFP8(nil, convert.Transformer, convert.TextEncoder)
 		case "FluxPipeline":
 			skip = withFP8(nil, convert.Transformer)
@@ -467,6 +467,28 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		info.Memory = swapped(p.Streamed())
 		img = diffusion.Image{Pixels: res.Image}
+	case diffusion.MingImageClass:
+		if len(o.Refs) > 0 || o.Strength != 0 || o.Negative != "" {
+			return nil, fmt.Errorf("%s: Ming-Image is text-to-image only here, without a negative prompt", o.Repo)
+		}
+		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
+		p, err := diffusion.LoadMingImage(o.Repo, d, diffusion.MingImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
+			KeepFP8: s16, FitDevice: true, Components: comp})
+		if err != nil {
+			return nil, err
+		}
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", comp["transformer"], "", s16, true),
+			weightsOf("text_encoder", comp["text_encoder"], "", s16, true)}
+		loadS = time.Since(t0).Seconds()
+		phase("generate")
+		res, err := p.Generate(diffusion.MingImageOptions{Prompt: o.Prompt, Width: o.Width, Height: o.Height, Steps: o.Steps, Guidance: o.Guidance, Seed: o.Seed,
+			OnStep: stepProgress(o, p.DefaultSteps())})
+		if err != nil {
+			return nil, err
+		}
+		info.Memory = swapped(p.EncoderStreamed())
+		img = diffusion.Image{Pixels: res.Image}
 	case "QwenImage21Pipeline":
 		refs, i2i := o.Refs, diffusion.Img2Img{}
 		if o.Strength > 0 {
@@ -589,11 +611,14 @@ func sdToCHW(hwc *tensor.Tensor) (*tensor.Tensor, error) {
 }
 
 // pipelineClass reads a cached repo's pipeline class (model_index.json,
-// or modular_model_index.json for FLUX 3).
+// or modular_model_index.json for FLUX 3; Ming-Image has neither).
 func pipelineClass(repo string) (string, error) {
 	idx, err := hub.Download(repo, "main", "model_index.json")
 	if err != nil {
 		if _, merr := hub.Download(repo, "main", "modular_model_index.json"); merr != nil {
+			if diffusion.IsMingImage(repo) {
+				return diffusion.MingImageClass, nil
+			}
 			return "", err
 		}
 		return "Flux3ModularPipeline", nil

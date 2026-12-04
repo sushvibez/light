@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"light/diffusion"
 	"light/gguf"
 	"light/hub"
 )
@@ -301,7 +302,7 @@ var imagePipelines = map[string]bool{
 	"StableDiffusionPipeline": true, "StableDiffusionXLPipeline": true, "FluxPipeline": true,
 	"Flux2KleinPipeline": true, "Flux2Pipeline": true, "ZImagePipeline": true, "QwenImage21Pipeline": true,
 	"Flux3ModularPipeline": true, "Krea2Pipeline": true,
-	"MiniMaxH3ImagePipeline": true,
+	"MiniMaxH3ImagePipeline": true, diffusion.MingImageClass: true,
 }
 
 // imageEntry recognises a diffusers pipeline repo (model_index.json, or
@@ -335,6 +336,11 @@ func imageEntry(root, dir, repo string) (Entry, bool) {
 func imagePipelineClass(modelDir string) (string, string) {
 	if m, _ := filepath.Glob(filepath.Join(modelDir, "snapshots", "*", "modular_model_index.json")); len(m) > 0 {
 		return "Flux3ModularPipeline", filepath.Dir(m[len(m)-1])
+	}
+	if m, _ := filepath.Glob(filepath.Join(modelDir, "snapshots", "*", "mllm", "config.json")); len(m) > 0 {
+		if dir := filepath.Dir(filepath.Dir(m[len(m)-1])); diffusion.IsMingImage(dir) {
+			return diffusion.MingImageClass, dir
+		}
 	}
 	m, _ := filepath.Glob(filepath.Join(modelDir, "snapshots", "*", "model_index.json"))
 	if len(m) == 0 {
