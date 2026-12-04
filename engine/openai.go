@@ -128,6 +128,9 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 		if req.Seed != nil {
 			opts.Seed = uint64(*req.Seed)
 		}
+		if on := req.TemplateKwargs.EnableThinking; on != nil {
+			opts.NoThink = !*on
+		}
 		if msg := validateGenOpts(req, lim); msg != "" {
 			httpErr(w, 400, msg)
 			return
@@ -564,6 +567,10 @@ type chatRequest struct {
 	Temperature *float64  `json:"temperature"`
 	TopP        *float64  `json:"top_p"`
 	Seed        *int64    `json:"seed"`
+	// TemplateKwargs is vLLM's and SGLang's field; only enable_thinking is read.
+	TemplateKwargs struct {
+		EnableThinking *bool `json:"enable_thinking"`
+	} `json:"chat_template_kwargs"`
 }
 
 // acquireModel leases the chat model a request names (a catalog id, or

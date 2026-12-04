@@ -46,7 +46,7 @@ func init() {
 		{"rm", "<name>", "delete a model from disk", (*shell).cmdRm},
 		{"clear", "", "forget the conversation", (*shell).cmdClear},
 		{"system", "[text]", "set the system prompt (and clear); no text shows it", (*shell).cmdSystem},
-		{"set", "[key value]", "settings: temp, top-p, top-k, max-tokens, seed, device (gpu|webgpu|cpu), dtype", (*shell).cmdSet},
+		{"set", "[key value]", "settings: temp, top-p, top-k, max-tokens, seed, think (on|off), device (gpu|webgpu|cpu), dtype", (*shell).cmdSet},
 		{"verbose", "", "toggle timing after each reply", (*shell).cmdVerbose},
 		{"perf", "[model]", "this host's measured RAM / GPU memory / prefill / decode per model and device", func(s *shell, a []string) error {
 			return printPerf(os.Stderr, strings.Join(a, " "))
@@ -296,8 +296,8 @@ func (s *shell) cmdVerbose([]string) error {
 func (s *shell) cmdSet(args []string) error {
 	o := &s.opts
 	if len(args) == 0 {
-		fmt.Fprintf(os.Stderr, "temp %g  top-p %g  top-k %d  max-tokens %d  seed %d  device %s  dtype %s\n",
-			o.Temperature, o.TopP, o.TopK, o.MaxTokens, o.Seed, orAuto(s.mf.device), orAuto(s.mf.dtype))
+		fmt.Fprintf(os.Stderr, "temp %g  top-p %g  top-k %d  max-tokens %d  seed %d  think %s  device %s  dtype %s\n",
+			o.Temperature, o.TopP, o.TopK, o.MaxTokens, o.Seed, map[bool]string{false: "on", true: "off"}[o.NoThink], orAuto(s.mf.device), orAuto(s.mf.dtype))
 		return nil
 	}
 	if len(args) != 2 {
@@ -338,6 +338,11 @@ func (s *shell) cmdSet(args []string) error {
 			return fmt.Errorf("seed wants a whole number, got %q", v)
 		}
 		o.Seed = n
+	case "think":
+		if v != "on" && v != "off" {
+			return errors.New("think: on or off")
+		}
+		o.NoThink = v == "off"
 	case "device":
 		if v != "gpu" && v != "webgpu" && v != "cpu" && v != "auto" {
 			return errors.New("device: gpu (CUDA), webgpu, cpu or auto")
@@ -351,7 +356,7 @@ func (s *shell) cmdSet(args []string) error {
 		s.mf.dtype = strings.TrimPrefix(v, "auto")
 		fmt.Fprintln(os.Stderr, "(applies to the next /model)")
 	default:
-		return fmt.Errorf("unknown setting %q (temp, top-p, top-k, max-tokens, seed, device, dtype)", k)
+		return fmt.Errorf("unknown setting %q (temp, top-p, top-k, max-tokens, seed, think, device, dtype)", k)
 	}
 	return nil
 }

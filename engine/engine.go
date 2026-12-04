@@ -77,6 +77,10 @@ type GenOpts struct {
 	// IgnoreEOS keeps generating past end-of-sequence tokens, to MaxTokens
 	// (speed measurements want a fixed number of tokens).
 	IgnoreEOS bool `json:"ignore_eos,omitempty"`
+	// NoThink renders the chat template with enable_thinking false: a direct
+	// answer from the reasoning models whose templates read it (Qwen3,
+	// Nemotron 3, SmolLM3, ...).
+	NoThink bool `json:"no_think,omitempty"`
 }
 
 // Stats describes one generation.
@@ -447,7 +451,14 @@ func (m *Model) Generate(ctx context.Context, msgs []Message, opts GenOpts, onTo
 	}
 	defer m.mu.Unlock()
 
-	ids := m.Tok.Encode(m.Prompt(msgs))
+	prompt := ""
+	if opts.NoThink && m.Template.Jinja != nil {
+		prompt, _ = renderJinja(m.Template.Jinja, msgs, map[string]any{"enable_thinking": false})
+	}
+	if prompt == "" {
+		prompt = m.Prompt(msgs)
+	}
+	ids := m.Tok.Encode(prompt)
 	if m.hasBOS && (len(ids) == 0 || int64(ids[0]) != m.bos) {
 		ids = append([]int32{int32(m.bos)}, ids...)
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"light/chattemplate"
 	"light/gguf"
 	"light/tokenizer"
 )
@@ -154,5 +155,22 @@ func TestBuiltinTemplateSource(t *testing.T) {
 	}
 	if tp := TemplateFor(tok); tp.Source != "builtin" || tp.Family != "chatml" {
 		t.Fatalf("source %q family %q", tp.Source, tp.Family)
+	}
+}
+
+// NoThink reaches the template, and Nemotron 3's switch works through it.
+func TestRenderNoThink(t *testing.T) {
+	ct, err := chattemplate.LoadDir("../chattemplate/testdata/hf/nemotron3-nano")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []Message{{Role: "user", Content: "Hello"}}
+	for _, c := range []struct {
+		vars map[string]any
+		end  string
+	}{{nil, "<|im_start|>assistant\n<think>\n"}, {map[string]any{"enable_thinking": false}, "<|im_start|>assistant\n<think></think>"}} {
+		if got, err := renderJinja(ct, msgs, c.vars); err != nil || !strings.HasSuffix(got, c.end) {
+			t.Errorf("vars %v: %q, %v", c.vars, got, err)
+		}
 	}
 }

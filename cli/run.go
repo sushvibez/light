@@ -53,6 +53,7 @@ func cmdRun(args []string) error {
 	maxTok := fs.Int("max-tokens", 1024, "most tokens per reply")
 	seed := fs.Uint64("seed", 0, "sampling seed (0: random)")
 	system := fs.String("system", "", "system prompt")
+	noThink := fs.Bool("no-think", false, "answer without reasoning first (models whose chat template has the switch: Qwen3, Nemotron 3, ...)")
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	var imagePaths stringList
 	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen3-VL, Gemma 4, Ministral 3)")
@@ -94,7 +95,7 @@ func cmdRun(args []string) error {
 	oneShot := prompt != ""
 
 	rt := engine.NewRuntime()
-	opts := engine.GenOpts{MaxTokens: *maxTok, Temperature: float32(*temp), TopP: float32(*topP), TopK: *topK, Seed: *seed}
+	opts := engine.GenOpts{MaxTokens: *maxTok, Temperature: float32(*temp), TopP: float32(*topP), TopK: *topK, Seed: *seed, NoThink: *noThink}
 	if oneShot {
 		m, err := loadMeasured(rt, mf.spec(e))
 		if err != nil {
