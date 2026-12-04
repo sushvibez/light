@@ -423,6 +423,12 @@ func cmdPull(args []string) error {
 		failed = append(failed, f.Name)
 	}
 	for _, f := range plan.cache {
+		// The configs are there by now: do not fetch weights no loader takes.
+		if fs.NArg() == 1 && *rev == "main" && strings.HasSuffix(f.Name, ".safetensors") {
+			if err := models.CheckHFConfig(repo); err != nil {
+				return err
+			}
+		}
 		fetch(f, func() error { _, err := hub.DownloadWithProgress(repo, *rev, f.Name, newBar(f)); return err })
 	}
 	for _, f := range plan.ggufDir {

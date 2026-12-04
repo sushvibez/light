@@ -116,9 +116,8 @@ type Qwen35 struct {
 	attnScale *tensor.Tensor
 	// attnScaleVal is attnScale as a scalar (BF16-rounded with BF16 activations).
 	attnScaleVal float64
-	masks        map[[2]int]*tensor.Tensor
-	masksDev     device.Device
-	lastOnly     bool // the LM head runs on the last position only (Prefill)
+	causalMasks
+	lastOnly bool // the LM head runs on the last position only (Prefill)
 
 	// deltaMode picks the delta-rule form; the zero value (Auto) is chunked
 	// for prefill and recurrent for decode. Tests force one form to check
@@ -561,7 +560,7 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	if k, err = m.rope(k, pos); err != nil {
 		return nil, err
 	}
-	kvPrior, totalT := 0, T
+	kvPrior := 0
 	var ctx *tensor.Tensor // (B, NH, T, HD)
 	if cache != nil && T == 1 {
 		// Decode step: append and attend with the position read on the
@@ -579,12 +578,19 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 			if k, v, err = cache.appendKV(layer, k, v); err != nil {
 				return nil, err
 			}
-			totalT = kvPrior + T
 		}
 		if flash {
 			ctx, err = flashAttend(q, k, v)
 		} else {
-			ctx, err = m.attend(q, k, v, B, T, totalT, kvPrior, dev, fullMask)
+			var mask *tensor.Tensor
+			if T > 1 {
+				if mask = fullMask; mask == nil {
+					if mask, err = m.causalMask(T, kvPrior, q.DType(), dev); err != nil {
+						return nil, err
+					}
+				}
+			}
+			ctx, err = scoredAttend(q, k, v, m.attnScaleVal, mask)
 		}
 		if err != nil {
 			return nil, err
@@ -612,64 +618,6 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 		}
 	}
 	return blk.OProj.Forward(ctx)
-}
-
-// attend is causal attention through materialised scores: T queries q (B, NH,
-// T, HD) over totalT keys and values, kvPrior of them cached, as (B·NH, T, HD).
-func (m *Qwen35) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior int, dev device.Device, fullMask *tensor.Tensor) (*tensor.Tensor, error) {
-	NH, KH, HD := m.Cfg.NumHeads, m.Cfg.NumKVHeads, m.Cfg.HeadDim
-	var err error
-	// GQA folded into the row axis (see Llama's attention): one batched
-	// matmul per KV head serves its g query heads, no repeated K / V.
-	g := NH / KH
-	if q, err = autograd.Reshape(q, B*KH, g*T, HD); err != nil {
-		return nil, err
-	}
-	if k, err = foldBatchHeads(k); err != nil {
-		return nil, err
-	}
-	if v, err = foldBatchHeads(v); err != nil {
-		return nil, err
-	}
-	kT, err := autograd.Transpose(k, 1, 2)
-	if err != nil {
-		return nil, err
-	}
-	if dev.Kind() != device.KindCUDA { // CUDA's batched GEMM reads the view in place
-		if kT, err = autograd.Contiguous(kT); err != nil {
-			return nil, err
-		}
-	}
-	scores, err := autograd.MatMul(q, kT) // (B*KH, g*T, totalT) == (B*NH, T, totalT)
-	if err != nil {
-		return nil, err
-	}
-	if scores, err = autograd.Reshape(scores, B*NH, T, totalT); err != nil {
-		return nil, err
-	}
-	if scores, err = ops.Affine(scores, m.attnScaleVal, 0); err != nil {
-		return nil, err
-	}
-	if T > 1 {
-		mask, err := fullMask, error(nil)
-		if mask == nil {
-			mask, err = m.causalMask(T, kvPrior, scores.DType(), dev)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if scores, err = ops.Add(scores, mask); err != nil {
-			return nil, err
-		}
-	}
-	attn, err := ops.Softmax(scores, -1)
-	if err != nil {
-		return nil, err
-	}
-	if attn, err = autograd.Reshape(attn, B*KH, g*T, totalT); err != nil {
-		return nil, err
-	}
-	return autograd.MatMul(attn, v) // (B*KH, g*T, HD) == (B*NH, T, HD)
 }
 
 // deltaNet is the Gated DeltaNet mixer (transformers' Qwen3_5GatedDeltaNet).
@@ -800,60 +748,6 @@ func (m *Qwen35) rope(x, pos *tensor.Tensor) (*tensor.Tensor, error) {
 		return ops.Concat([]*tensor.Tensor{r, pass}, 3)
 	}
 	return ops.RoPEPartial(x, pos, m.Cfg.RopeBase, rot)
-}
-
-// causalMask returns the cached (T, prior+T) additive causal mask.
-func (m *Qwen35) causalMask(T, prior int, dt dtype.DType, dev device.Device) (*tensor.Tensor, error) {
-	if m.masks == nil || m.masksDev == nil || !m.masksDev.SameAs(dev) {
-		m.masks = map[[2]int]*tensor.Tensor{}
-		m.masksDev = dev
-	}
-	key := [2]int{T, prior}
-	if t, ok := m.masks[key]; ok && t.DType() == dt {
-		return t, nil
-	}
-	if prior > 0 {
-		// Zeros before the (T, T) mask. Only the newest such mask is kept:
-		// one forward's layers share it, and a long prefill makes a larger
-		// one per chunk.
-		causal, err := m.causalMask(T, 0, dt, dev)
-		if err != nil {
-			return nil, err
-		}
-		for k := range m.masks {
-			if k[1] > 0 {
-				delete(m.masks, k)
-			}
-		}
-		t, err := chunkMask(causal, prior)
-		if err != nil {
-			return nil, err
-		}
-		m.masks[key] = t
-		return t, nil
-	}
-	total := prior + T
-	negInf := float32(math.Inf(-1))
-	data := make([]float32, T*total)
-	for i := range T {
-		for j := prior + i + 1; j < total; j++ {
-			data[i*total+j] = negInf
-		}
-	}
-	t, err := tensor.New(data, []int{T, total}, dev)
-	if err != nil {
-		return nil, err
-	}
-	if dt != dtype.F32 {
-		if t, err = ops.Cast(t, dt); err != nil {
-			return nil, err
-		}
-	}
-	if len(m.masks) > 64 {
-		m.masks = map[[2]int]*tensor.Tensor{}
-	}
-	m.masks[key] = t
-	return t, nil
 }
 
 func narrowContig(x *tensor.Tensor, dim, start, n int) (*tensor.Tensor, error) {

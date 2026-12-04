@@ -80,6 +80,14 @@ type longPrefiller interface {
 	setLastOnly(bool)
 }
 
+// flashChunker is a longPrefiller whose slices of a prompt attend to the
+// cached keys without materialised scores.
+type flashChunker interface {
+	// flashChunk is the number of tokens the next forward takes with prior
+	// positions cached and left to go, or 0 for PrefillChunk's.
+	flashChunk(prior, left int, dev device.Device) int
+}
+
 // Prefill runs the prompt through m into cache and returns the last
 // position's F32 logits (1, V) on dev. Models that cannot be split run in
 // one forward, as ForwardWithCache does.
@@ -98,7 +106,14 @@ func Prefill(m CausalLM, prompt []int64, cache *KVCache, dev device.Device) (*te
 	for off := 0; off < len(prompt); {
 		n := len(prompt) - off
 		if heads > 0 && !(off == 0 && lp.wholePrefill(n, dev)) {
-			n = PrefillChunk(heads, off, n, budget)
+			chunk := 0
+			if fc, ok := m.(flashChunker); ok {
+				chunk = fc.flashChunk(off, n, dev)
+			}
+			if chunk == 0 {
+				chunk = PrefillChunk(heads, off, n, budget)
+			}
+			n = chunk
 		}
 		x, err := tensor.New(prompt[off:off+n], []int{1, n}, dev)
 		if err != nil {
@@ -180,13 +195,16 @@ var flashCard = func(dev device.Device) (major, total int, ok bool) {
 	return major, int(bytes), err == nil
 }
 
+// flashPrefillOff is LIGHT_FLASH_PREFILL=0.
+func flashPrefillOff() bool { return os.Getenv("LIGHT_FLASH_PREFILL") == "0" }
+
 // flashPrefill reports whether dev takes the causal attention of a T-token
 // prompt, over heads of size headDim with scores scaled by scale, through
 // ops.FlashAttentionBF16: BF16 weights and the plain 1/√d scale. It holds no
 // scores, so the prompt needs no chunks. LIGHT_FLASH_PREFILL=0 or a
 // LIGHT_PREFILL_CHUNK turns it off.
 func flashPrefill(T int, dev device.Device, weights dtype.DType, heads, headDim int, scale float64) bool {
-	if T < flashPrefillMin || os.Getenv("LIGHT_FLASH_PREFILL") == "0" || prefillChunkEnv() != 0 ||
+	if T < flashPrefillMin || flashPrefillOff() || prefillChunkEnv() != 0 ||
 		weights != dtype.BF16 || math.Abs(scale*math.Sqrt(float64(headDim))-1) >= 0.004 {
 		return false
 	}
@@ -258,6 +276,53 @@ func flashAttend(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	if out, err = ops.Cast(out, q.DType()); err != nil {
 		return nil, err
+	}
+	return autograd.Reshape(out, B*NH, T, HD)
+}
+
+// flashRepeatBytes is how much of the keys and values flashAttendCached
+// repeats per query head at a time (a KV head's worth at least).
+const flashRepeatBytes = 512 << 20
+
+// flashAttendCached is flashAttend for a slice of a prompt: q (B, NH, T, 128)
+// over the keys and values of the cached positions and its own, k and v (B,
+// KH, S, 128), as (B*NH, T, 128).
+func flashAttendCached(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
+	B, NH, T, HD := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3)
+	KH, S := k.Dim(1), k.Dim(2)
+	g := NH / KH
+	step := min(KH, max(1, flashRepeatBytes/(2*2*B*g*S*HD)))
+	var parts []*tensor.Tensor
+	for h := 0; h < KH; h += step {
+		n := min(step, KH-h)
+		qs, err := narrowContig(q, 1, h*g, n*g)
+		if err != nil {
+			return nil, err
+		}
+		kv := [2]*tensor.Tensor{k, v}
+		for i := range kv {
+			if kv[i], err = narrowContig(kv[i], 1, h, n); err != nil {
+				return nil, err
+			}
+			if kv[i], err = repeatKV(kv[i], g, B, n, S, HD); err != nil {
+				return nil, err
+			}
+		}
+		out, err := ops.FlashAttentionBF16Prior(qs, kv[0], kv[1])
+		if err != nil {
+			return nil, err
+		}
+		if out, err = ops.Cast(out, q.DType()); err != nil {
+			return nil, err
+		}
+		parts = append(parts, out)
+	}
+	out := parts[0]
+	if len(parts) > 1 {
+		var err error
+		if out, err = ops.Concat(parts, 1); err != nil {
+			return nil, err
+		}
 	}
 	return autograd.Reshape(out, B*NH, T, HD)
 }
