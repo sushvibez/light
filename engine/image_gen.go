@@ -25,7 +25,7 @@ import (
 type ImageOptions struct {
 	Repo     string
 	Prompt   string
-	Negative string // SD 1.5 / SDXL only
+	Negative string // SD 1.5 / SDXL; Qwen-Image 2.1 with Guidance above 1
 	Width    int    // pixels (default 1024, SD 1.5: 512; or the first reference image's)
 	Height   int
 	Steps    int
@@ -232,7 +232,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		ok := false
 		switch c {
 		case convert.Transformer:
-			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline"
+			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline"
 		case convert.TextEncoder:
 			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline"
 		}
@@ -244,7 +244,18 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 	}
 	if o.OnDownload != nil {
-		if _, err := diffusion.SnapshotWithProgress(o.Repo, o.OnDownload); err != nil {
+		// Components that load from converted folders are not fetched: their
+		// original weights may have been removed from the cache to save disk.
+		var skip map[string]string
+		switch class {
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline":
+			skip = withFP8(nil, convert.Transformer, convert.TextEncoder)
+		case "FluxPipeline":
+			skip = withFP8(nil, convert.Transformer)
+		case "QwenImage21Pipeline":
+			skip = map[string]string{"transformer": o.Components["transformer"]}
+		}
+		if _, err := diffusion.SnapshotExcept(o.Repo, o.OnDownload, skip); err != nil {
 			return nil, err
 		}
 	}
@@ -398,15 +409,21 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 			return nil, fmt.Errorf("%s: reference images are not supported for Qwen-Image 2.1 yet", o.Repo)
 		}
 		info.Weights = []ComponentWeights{
-			weightsOf("transformer", "", snapshotDir(o.Repo), s16, false),
+			weightsOf("transformer", o.Components["transformer"], snapshotDir(o.Repo), s16, false),
 			weightsOf("text_encoder", "", snapshotDir(o.Repo), s16, false)}
-		p, err := diffusion.LoadQwenImage21(o.Repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true, Loras: loras})
+		// Guidance above 1 is true classifier-free guidance on the negative
+		// prompt (the model's own setting is none).
+		var comp map[string]string
+		if tr := o.Components["transformer"]; tr != "" {
+			comp = map[string]string{"transformer": tr}
+		}
+		p, err := diffusion.LoadQwenImage21(o.Repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true, Loras: loras, Components: comp})
 		if err != nil {
 			return nil, err
 		}
 		loadS = time.Since(t0).Seconds()
 		phase("generate")
-		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: o.Prompt, Width: o.Width, Height: o.Height, Steps: o.Steps, Seed: o.Seed,
+		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: o.Prompt, Negative: o.Negative, TrueCFG: o.Guidance, Width: o.Width, Height: o.Height, Steps: o.Steps, Seed: o.Seed,
 			OnStep: stepProgress(o, p.DefaultSteps())})
 		if err != nil {
 			return nil, err
@@ -530,12 +547,18 @@ func pipelineClass(repo string) (string, error) {
 }
 
 // snapshotDir is the local folder of repo ("" when it is not available).
+// It downloads no weights: the pipeline is loaded by the time it is asked,
+// and components taken from converted folders may be absent on purpose.
 func snapshotDir(repo string) string {
-	dir, err := diffusion.Snapshot(repo)
-	if err != nil {
-		return ""
+	if st, err := os.Stat(repo); err == nil && st.IsDir() {
+		return repo
 	}
-	return dir
+	for _, name := range []string{"model_index.json", "modular_model_index.json"} {
+		if p, err := hub.Download(repo, "main", name); err == nil {
+			return filepath.Dir(p)
+		}
+	}
+	return ""
 }
 
 // dirBytes is the size on disk of dir's files matching glob (0 when none),
