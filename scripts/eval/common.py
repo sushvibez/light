@@ -54,7 +54,7 @@ class Model:
 
     @property
     def flash(self):
-        """Whether Light's flash prefill applies (models/prefill.go, wholePrefill; Qwen3.5's needs LIGHT_FLASH_PREFILL=1)."""
+        """Whether Light's flash prefill applies (models/prefill.go, wholePrefill)."""
         kind = self.cfg["model_type"]
         if kind in ("qwen3_5", "qwen3_5_text"):
             return self.head_dim in (64, 128, 256)

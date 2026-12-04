@@ -302,8 +302,6 @@ Light already has. Sizes are BF16 safetensors.
   decodes Qwen2-0.5B at ~17 tok/s vs 31 tok/s F32 cuBLAS — vectorised block
   loads, MMVQ-style int8 dot with Q8 activations, and an MMQ tile path for
   prefill.
-- Qwen3.5's flash prefill (head dim 256, `LIGHT_FLASH_PREFILL=1`): check it on a GPU,
-  then make it the default.
 - WMMA tensor-core tiles for the MoE grouped GEMM.
 - Paged and varlen attention.
 - F64 einsum on the device (falls back to the host).
@@ -364,6 +362,9 @@ Qwen3.6 / 3.8), Muse Glimmer 30B, Mellum 2.1, EmbeddingGemma 2, Qwen3-ASR.
 | **WeVisOne-VL 2B/4B** (`tencent/WeVisOne-VL-2B`) | Oct | 2.4B / 4.8B | Qwen3-VL base + box-guided query decoder + mask head (detection, grounding, OCR, segmentation); needs the Qwen3-VL tower | Apache-2.0 | yes |
 | **Qwen-Image-2.1** (`Qwen/Qwen-Image-2.1`) | Sep | 7B DiT | 32 single-stream DiT layers, Qwen3-VL-8B text encoder, 64-ch VAE *[encoder/VAE from secondaries]* | Qwen Research (non-commercial) | FP8 |
 | MiniMax-H3-Image: real weights | Nov | 33B DiT | done on tiny pipelines (STATUS); to do: vs diffusers on CUDA, speed and memory on a 16 GB card | excludes EU / UK / KR / US | FP8, streamed |
+| Qwen-Image-2.1: FP8, few-step LoRAs | Nov | 7B DiT | FP8 transformer (ours and ComfyUI's scaled files), a schedule without the terminal stretch for 4 / 8-step LoRAs, editing | non-commercial | FP8 |
+| **Ming-Image-0.2-Design** (`inclusionAI/Ming-Image-0.2-Design`) | Nov | 6B DiT | Z-Image's DiT and the Qwen-Image VAE (implemented, small differences); new: the Bailing MoE V2 text encoder (34 GB, 20 layers, states of 3) and a Qwen2-1.5B connector | MIT | DiT yes, encoder streamed or FP8 |
+| **Nemotron 3 Nano 4B** (`nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`) | Mar | 4B | `nemotron_h`: Mamba-2 layers with 4 attention layers; then Nano 9B v2 and, with experts, 30B-A3B | NVIDIA open model | yes |
 | Krea 2: real weights | Jun | 12.8B DiT | done on tiny pipelines (STATUS); to do: Turbo vs diffusers on CUDA, fused block kernels | restrictive, gated | FP8 ~12.3 GB |
 | Ideogram 4.0 | Jun | 9.3B DiT | architecture not checked yet | restrictive | |
 | Breeze TTS 2 (`BreezeBlue/Breeze-TTS-2`) | Aug | 3B | arch undisclosed | non-commercial | yes |

@@ -271,11 +271,10 @@ func (m *Qwen35) prefillHeads() int {
 	return m.Cfg.NumHeads
 }
 
-// wholePrefill: flash attention in the full-attention layers of a text prompt.
-// Opt-in (LIGHT_FLASH_PREFILL=1): no GPU run has checked this path, nor the
-// kernel at Qwen3.5's head dim, 256.
+// wholePrefill: flash attention in the full-attention layers of a text prompt,
+// 2.7x faster than chunks at 128k tokens (Qwen3.5-0.8B, RTX 5060 Ti).
 func (m *Qwen35) wholePrefill(T int, dev device.Device) bool {
 	HD := m.Cfg.HeadDim
-	return os.Getenv("LIGHT_FLASH_PREFILL") == "1" && (HD == 64 || HD == 128 || HD == 256) && m.prefillHeads() > 0 &&
+	return (HD == 64 || HD == 128 || HD == 256) && m.prefillHeads() > 0 &&
 		flashPrefill(T, dev, m.Cfg.WeightDType, m.Cfg.NumHeads, HD, m.attnScaleVal)
 }
