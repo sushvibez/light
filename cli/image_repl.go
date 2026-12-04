@@ -450,7 +450,7 @@ func (s *imageSession) setImage(arg string) {
 		}
 		path = s.last
 	}
-	im, err := engine.LoadImage(path)
+	im, err := engine.LoadImageUpright(path)
 	if err != nil {
 		fmt.Fprintln(s.msg, "error:", err)
 		return
