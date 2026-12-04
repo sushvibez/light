@@ -120,7 +120,7 @@ func TestKrea2PipelineTinyMatchesDiffusers(t *testing.T) {
 	for _, dev := range fp8PipeDevices() {
 		tolX, tolI := 1e-4, 4e-5
 		if device.IsCUDA(dev) {
-			tolX, tolI = 5e-2, 1e-2 // BF16 compute under Storage16
+			tolX, tolI = 8e-2, 3e-2 // BF16 compute under Storage16: diffusers' own drifts 0.12 and 0.066 here
 		}
 		for _, c := range []struct {
 			name string
@@ -218,7 +218,7 @@ func TestKrea2PipelineTinyFP8(t *testing.T) {
 	for _, dev := range fp8PipeDevices() {
 		tolX, tolI := 1e-4, 4e-5
 		if device.IsCUDA(dev) {
-			tolX, tolI = 5e-2, 1e-2
+			tolX, tolI = 8e-2, 3e-2
 		}
 		for _, c := range []struct {
 			name string
