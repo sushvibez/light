@@ -356,12 +356,14 @@ Qwen3.6 / 3.8), Muse Glimmer 30B, Mellum 2.1, EmbeddingGemma 2, Qwen3-ASR.
 
 | Model | Month | Size | What it needs from us | License | Fits 16 GB |
 |-------|-------|------|-----------------------|---------|------------|
+| **Qwen4-35B-A3B** (`Qwen/Qwen4-35B-A3B`, +FP8), **Qwen3.8-Flash-Next** (`qwen4_exp`) | Dec / Aug | 35B-A3B + 20B n-gram embedding + 2B MTP | Qwen3.5 MoE's Gated DeltaNet and experts (implemented) plus an indexer-based sparse attention (budget 2,048 tokens), 4-branch hyper-connections, n-gram per-layer embedding, its own tokenizer; references: transformers `qwen4_exp`, `qwen4_moe` (5.26+) | Apache-2.0 / other | Q4 with expert streaming |
 | **Qwen3.8-27B** (`Qwen/Qwen3.8-27B`, +FP8) | Aug | 27B dense (+1B ViT) | Same hybrid stack as Qwen3.5 (implemented); checkpoint validation, MRoPE + vision tower for images, MTP head | Apache-2.0 | Q4 only |
 | **Jais 3** (`inception42/Jais-3-*`) | Oct | 0.9B / 3.7B / 7B / 32B, 36B-A4B MoE | custom `k2_horizon` arch, `trust_remote_code` *[arch unverified]* | Apache-2.0 | 0.9B–7B BF16 |
 | **Apertus 1.5** (`swiss-ai/Apertus-v1.5-8B`) | Jul | 8B / 70B | xIELU activation, 262K ctx *[1.5 details unverified]* | Apache-2.0 (gated) | 8B BF16 |
 | **Nemotron 3.5 Embed-1B / Rerank-8B** (`nvidia/Nemotron-3.5-*`) | Oct | 1B / 8B | Bidirectional Ministral-3 tower (+ Pixtral vision encoder), mean pool + MLP head | OpenMDW-1.1 | yes |
 | **WeVisOne-VL 2B/4B** (`tencent/WeVisOne-VL-2B`) | Oct | 2.4B / 4.8B | Qwen3-VL base + box-guided query decoder + mask head (detection, grounding, OCR, segmentation); needs the Qwen3-VL tower | Apache-2.0 | yes |
 | **Qwen-Image-2.1** (`Qwen/Qwen-Image-2.1`) | Sep | 7B DiT | 32 single-stream DiT layers, Qwen3-VL-8B text encoder, 64-ch VAE *[encoder/VAE from secondaries]* | Qwen Research (non-commercial) | FP8 |
+| MiniMax-H3-Image | Nov | 33B DiT | the H3 DiT without audio, a ViT image decoder, 6 fixed steps with per-step output heads, up to 16 reference images | excludes EU / UK / KR / US | FP8, streamed |
 | Krea 2 / Ideogram 4.0 | Jun | 12B / 9.3B DiT | single-stream GQA DiT, Qwen3-VL encoder, Qwen-Image VAE | restrictive | FP8 Turbo ~12 GB |
 | Breeze TTS 2 (`BreezeBlue/Breeze-TTS-2`) | Aug | 3B | arch undisclosed | non-commercial | yes |
 
