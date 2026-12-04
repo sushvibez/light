@@ -130,15 +130,20 @@ func withJinja(fam Template, ct *chattemplate.Template) Template {
 	t.Jinja = ct
 	builtin := fam.Render
 	t.Render = func(msgs []Message) string {
-		cm := make([]chattemplate.Message, len(msgs))
-		for i, m := range msgs {
-			cm[i] = chattemplate.Message{Role: m.Role, Content: m.Content, Images: len(m.Images)}
-		}
-		out, err := ct.Render(cm, chattemplate.Options{AddGenerationPrompt: true})
+		out, err := renderJinja(ct, msgs, nil)
 		if err != nil {
 			return builtin(msgs)
 		}
 		return out
 	}
 	return t
+}
+
+// renderJinja renders msgs up to the reply, with vars as extra template variables.
+func renderJinja(ct *chattemplate.Template, msgs []Message, vars map[string]any) (string, error) {
+	cm := make([]chattemplate.Message, len(msgs))
+	for i, m := range msgs {
+		cm[i] = chattemplate.Message{Role: m.Role, Content: m.Content, Images: len(m.Images)}
+	}
+	return ct.Render(cm, chattemplate.Options{AddGenerationPrompt: true, Vars: vars})
 }
