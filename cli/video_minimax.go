@@ -91,27 +91,37 @@ func isMiniMaxH3Video(args []string) bool {
 	if err := f.fs.Parse(args); err != nil || f.fs.NArg() < 1 {
 		return false
 	}
-	repo := f.fs.Arg(0)
+	return strings.HasPrefix(pipelineClassOf(f.fs.Arg(0)), "MiniMaxH3")
+}
+
+// pipelineClassOf is the class in repo's model_index.json ("" when there is
+// none to read).
+func pipelineClassOf(repo string) string {
 	idx := filepath.Join(repo, "model_index.json")
 	if st, err := os.Stat(repo); err != nil || !st.IsDir() {
 		if !strings.Contains(repo, "/") {
-			return false
+			return ""
 		}
 		p, err := hub.Download(repo, "main", "model_index.json")
 		if err != nil {
-			return false
+			return ""
 		}
 		idx = p
 	}
 	raw, err := os.ReadFile(idx)
 	if err != nil {
-		return false
+		return ""
 	}
 	var m struct {
 		Class string `json:"_class_name"`
 	}
-	return json.Unmarshal(raw, &m) == nil && strings.HasPrefix(m.Class, "MiniMaxH3")
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	return m.Class
 }
+
+const minimaxH3License = "MiniMax H3 Community License: not licensed for use in the EU, UK, South Korea or the US."
 
 // cmdVideoMiniMaxH3 is `light video` for MiniMax-H3.
 func cmdVideoMiniMaxH3(args []string) error {
@@ -195,6 +205,9 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if stepsSet && *f.steps < 2 {
 		return fmt.Errorf("-steps %d: at least 2 (one transformer forward)", *f.steps)
 	}
+	if pipelineClassOf(repo) == diffusion.MiniMaxH3ImageClass {
+		return fmt.Errorf("%s makes images: use light image", repo)
+	}
 	if *f.te != "" {
 		if _, err := os.Stat(*f.te); err != nil {
 			return fmt.Errorf("-text-encoder: %w", err)
@@ -203,7 +216,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if *f.fp8 {
 		f.pickConverted(repo, len(refs) > 0)
 	}
-	fmt.Fprintln(os.Stderr, "MiniMax H3 Community License: not licensed for use in the EU, UK, South Korea or the US.")
+	fmt.Fprintln(os.Stderr, minimaxH3License)
 	loras, err := parseLoRAs(*f.loras)
 	if err != nil {
 		return err

@@ -240,9 +240,9 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		ok := false
 		switch c {
 		case convert.Transformer:
-			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline"
+			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass
 		case convert.TextEncoder:
-			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "Krea2Pipeline"
+			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass
 		}
 		if !ok {
 			return nil, fmt.Errorf("%s: %s takes no separate %s", o.Repo, class, strings.ReplaceAll(c, "_", " "))
@@ -256,7 +256,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		// original weights may have been removed from the cache to save disk.
 		var skip map[string]string
 		switch class {
-		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "Krea2Pipeline":
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "Krea2Pipeline", diffusion.MiniMaxH3ImageClass:
 			skip = withFP8(nil, convert.Transformer, convert.TextEncoder)
 		case "FluxPipeline":
 			skip = withFP8(nil, convert.Transformer)
@@ -439,6 +439,31 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		img = diffusion.Image{Pixels: res.Image}
+	case diffusion.MiniMaxH3ImageClass:
+		if o.Guidance != 0 {
+			return nil, fmt.Errorf("%s: MiniMax-H3-Image takes no guidance", o.Repo)
+		}
+		if len(o.Refs) > 0 {
+			return nil, fmt.Errorf("%s: no reference images yet", o.Repo)
+		}
+		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
+		p, err := diffusion.LoadMiniMaxH3Image(o.Repo, d, diffusion.MiniMaxH3ImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
+			KeepFP8: s16, FitDevice: true, Components: comp})
+		if err != nil {
+			return nil, err
+		}
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", comp["transformer"], "", s16, true),
+			weightsOf("text_encoder", comp["text_encoder"], "", s16, true)}
+		loadS = time.Since(t0).Seconds()
+		phase("generate")
+		res, err := p.Generate(diffusion.MiniMaxH3ImageOptions{Prompt: o.Prompt, Width: o.Width, Height: o.Height, Steps: o.Steps, Seed: o.Seed,
+			OnStep: stepProgress(o, p.DefaultSteps())})
+		if err != nil {
+			return nil, err
+		}
+		info.Memory = swapped(p.Streamed())
 		img = diffusion.Image{Pixels: res.Image}
 	case "QwenImage21Pipeline":
 		if len(o.Refs) > 0 {

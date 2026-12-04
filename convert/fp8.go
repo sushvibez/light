@@ -212,7 +212,7 @@ func openSource(o Options) (*source, error) {
 		}
 		s.dir = o.Source
 		index := filepath.Join(o.Source, "model_index.json")
-		if sub := filepath.Join(o.Source, o.Component); isDir(sub) {
+		if sub := componentDir(o.Source, o.Component); isDir(sub) {
 			s.dir = sub
 		} else if !isFile(index) {
 			index = filepath.Join(filepath.Dir(filepath.Clean(o.Source)), "model_index.json")
@@ -233,16 +233,25 @@ func openSource(o Options) (*source, error) {
 	if rev == "" {
 		rev = "main"
 	}
-	files, err := hub.ListFiles(o.Source, rev)
+	repo, folder := o.Source, o.Component
+	if o.Component == TextEncoder && rev == "main" {
+		repo = TextEncoderSource(repo)
+	}
+	files, err := hub.ListFiles(repo, rev)
 	if err != nil {
 		return nil, err
+	}
+	for _, f := range files {
+		if path.Dir(f.Name) == o.Component+diffusersSuffix {
+			folder = o.Component + diffusersSuffix
+		}
 	}
 	s.fetch = func(name string) (string, error) {
 		var pr hub.Progress
 		if o.Download != nil {
 			pr = func(done, total int64) { o.Download(name, done, total) }
 		}
-		return hub.DownloadWithProgress(o.Source, rev, name, pr)
+		return hub.DownloadWithProgress(repo, rev, name, pr)
 	}
 	var weights []string
 	size := map[string]int64{}
@@ -254,7 +263,7 @@ func openSource(o Options) (*source, error) {
 			}
 			s.readPipeline(p, o.Component)
 		}
-		if path.Dir(f.Name) != o.Component {
+		if path.Dir(f.Name) != folder {
 			continue
 		}
 		switch path.Ext(f.Name) {
@@ -270,7 +279,7 @@ func openSource(o Options) (*source, error) {
 		}
 	}
 	if len(weights) == 0 {
-		return nil, fmt.Errorf("convert: %s has no %s/ folder with .safetensors files", o.Source, o.Component)
+		return nil, fmt.Errorf("convert: %s has no %s/ folder with .safetensors files", repo, folder)
 	}
 	sort.Strings(weights)
 	if s.layers == 0 && !o.DeleteSource {
@@ -286,7 +295,7 @@ func openSource(o Options) (*source, error) {
 		return s, nil
 	}
 	if s.dir == "" {
-		return nil, fmt.Errorf("convert: %s: no config in %s/", o.Source, o.Component)
+		return nil, fmt.Errorf("convert: %s: no config in %s/", repo, folder)
 	}
 	// One file at a time, without those that hold only dropped layers.
 	var idx struct {
@@ -300,7 +309,7 @@ func openSource(o Options) (*source, error) {
 	need := map[string]bool{}
 	for name, file := range idx.WeightMap {
 		if s.keeps(name) {
-			need[o.Component+"/"+file] = true
+			need[folder+"/"+file] = true
 		}
 	}
 	for _, w := range weights {
@@ -311,7 +320,7 @@ func openSource(o Options) (*source, error) {
 		s.total += size[w]
 	}
 	if len(s.files) == 0 {
-		return nil, fmt.Errorf("convert: %s: %s names none of the %s files", o.Source, indexName(o.Component), o.Component)
+		return nil, fmt.Errorf("convert: %s: %s names none of the %s files", repo, indexName(o.Component), folder)
 	}
 	return s, nil
 }
@@ -399,6 +408,9 @@ func FP8(o Options) (*Result, error) {
 	}
 	if o.ShardBytes <= 0 {
 		o.ShardBytes = 4 << 30
+	}
+	if o.Component == TextEncoder {
+		o.Source = TextEncoderRepo(o.Source)
 	}
 	src, err := openSource(o)
 	if err != nil {

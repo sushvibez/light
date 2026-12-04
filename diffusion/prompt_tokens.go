@@ -135,6 +135,8 @@ func PromptTokens(repo, class, prompt string) (PromptCount, error) {
 		return wrapped("text_encoder/tokenizer.json", qwen3VLPrompt, 8192, "Qwen3-VL")
 	case "Krea2Pipeline": // the prefix's 34 tokens are outside the window
 		return wrapped("tokenizer/tokenizer.json", func(s string) string { return s + krea2Suffix }, 512, "Qwen3-VL")
+	case MiniMaxH3ImageClass:
+		return wrapped("tokenizer/tokenizer.json", func(s string) string { return s }, minimaxH3ImageTokens, "Qwen3-VL")
 	case "QwenImage21Pipeline":
 		t, err := promptTokenizer(repo, "processor/tokenizer.json")
 		if err != nil {
@@ -245,6 +247,9 @@ func DefaultsOf(repo, class string) (PipelineDefaults, error) {
 			d.Guidance = krea2Guidance
 			d.Note = "Krea-2-Raw's card uses 52 steps at guidance 3.5. Guidance below 0 turns it off."
 		}
+	case MiniMaxH3ImageClass:
+		d.Width, d.Height, d.Multiple, d.Steps = 2048, 2048, 1, 6
+		d.Note = "Always 6 steps, no guidance. A size below 2048 x 2048 pixels is generated at that area and resized down."
 	case "QwenImage21Pipeline":
 		d.Steps, d.Multiple, d.Guidance, d.GuidanceUsed = 40, 32, 1, true
 		d.Note = "Guidance 1 is the model's own setting; above 1 adds classifier-free guidance against the negative prompt, at twice the time a step."

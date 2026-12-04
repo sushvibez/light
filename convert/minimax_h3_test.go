@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"light/dtype"
 	"light/hub"
 	"light/safetensors"
 	"light/tensor"
@@ -197,6 +198,49 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 	}
 	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Component: TextEncoder, Out: t.TempDir(), DeleteSource: true}); err == nil {
 		t.Error("deleting a folder's files was accepted")
+	}
+}
+
+// MiniMax-H3-Image: the DiT is converted from transformer_diffusers, and the
+// text encoder counts as MiniMax-H3's, whichever repo is named.
+func TestFP8MiniMaxH3Image(t *testing.T) {
+	const video, img = "MiniMaxAI/MiniMax-H3", "MiniMaxAI/MiniMax-H3-Image"
+	out := filepath.Join(t.TempDir(), "tr")
+	res, err := FP8(Options{Source: td + "minimax-h3-image-tiny/pipe", Out: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n8 := 0
+	for k, v := range loadDir(t, out) {
+		if v.DType() == dtype.F8E4M3 {
+			n8++
+			if !strings.HasPrefix(k, "transformer_blocks.") || strings.Contains(k, ".adaln_proj.") {
+				t.Errorf("%s was cast", k)
+			}
+		}
+	}
+	if n8 != 12 || res.Pipeline != "MiniMaxH3ImagePipeline" { // q, k, v, out, two feed-forward weights of two blocks
+		t.Errorf("%d FP8 weights, pipeline %s", n8, res.Pipeline)
+	}
+	if f, ok := Inspect(out); !ok || f.Class != "MiniMaxH3ImageTransformer2DModel" {
+		t.Errorf("Inspect: %+v %v", f, ok)
+	}
+
+	found := []Found{{Path: "enc", Component: TextEncoder, Source: video}, {Path: "dit", Component: Transformer, Source: video}}
+	for _, repo := range []string{video, img} {
+		if f, _, ok := Match(repo, TextEncoder, found); !ok || f.Path != "enc" {
+			t.Errorf("%s: text encoder %+v %v", repo, f, ok)
+		}
+	}
+	if f, _, ok := Match(img, Transformer, found); ok {
+		t.Errorf("the video DiT %+v matched the image model", f)
+	}
+	t.Setenv("HF_HOME", t.TempDir())
+	if r := TextEncoderSource(img); r != video {
+		t.Errorf("nothing cached: text encoder from %s", r)
+	}
+	if r := TextEncoderSource("org/other"); r != "org/other" {
+		t.Errorf("org/other: text encoder from %s", r)
 	}
 }
 

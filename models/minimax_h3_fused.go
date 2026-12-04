@@ -487,3 +487,10 @@ func (m *MiniMaxH3Transformer) forwardFused(x, stemb, cos, sin *tensor.Tensor, l
 		return nil
 	})
 }
+
+// MiniMaxH3ScratchBytes is the size of the fused path's buffers for S rows
+// on a device of total bytes.
+func MiniMaxH3ScratchBytes(c MiniMaxH3Config, S int, total int64) int64 {
+	m := &MiniMaxH3Transformer{Cfg: c}
+	return newH3ScratchPlan(c, S, m.ffRowsFused(S, total)).Bytes()
+}

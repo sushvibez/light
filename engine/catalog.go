@@ -301,6 +301,7 @@ var imagePipelines = map[string]bool{
 	"StableDiffusionPipeline": true, "StableDiffusionXLPipeline": true, "FluxPipeline": true,
 	"Flux2KleinPipeline": true, "Flux2Pipeline": true, "ZImagePipeline": true, "QwenImage21Pipeline": true,
 	"Flux3ModularPipeline": true, "Krea2Pipeline": true,
+	"MiniMaxH3ImagePipeline": true,
 }
 
 // imageEntry recognises a diffusers pipeline repo (model_index.json, or

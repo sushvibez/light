@@ -63,6 +63,10 @@ func snapshot(repo string, progress DownloadProgress, skip map[string]string) (s
 	if err := json.Unmarshal(raw, &index); err != nil {
 		return "", fmt.Errorf("diffusion: model_index.json: %w", err)
 	}
+	if index["_class_name"] == MiniMaxH3ImageClass { // two layouts of each model, and another repo's text encoder
+		dir, _, err := minimaxH3ImageFiles(repo, progress, skip)
+		return dir, err
+	}
 	files, err := hub.ListFiles(repo, "main")
 	if err != nil {
 		return "", err

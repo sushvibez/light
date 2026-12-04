@@ -221,6 +221,9 @@ func isRepoID(s string) bool {
 // whatever its config: equal architectures are not equal weights. how is
 // "source" or "config".
 func Match(repo, component string, found []Found) (f Found, how string, ok bool) {
+	if component == TextEncoder {
+		repo = TextEncoderRepo(repo)
+	}
 	var byConfig []Found
 	for _, c := range found {
 		if c.Component != component {
@@ -255,7 +258,7 @@ func Match(repo, component string, found []Found) (f Found, how string, ok bool)
 // copy was saved from rather than what the model is.
 func componentConfig(repo, component string) map[string]any {
 	if isDir(repo) {
-		return readConfig(filepath.Join(repo, component, "config.json"))
+		return readConfig(filepath.Join(componentDir(repo, component), "config.json"))
 	}
 	p, err := hub.Download(repo, "main", component+"/config.json")
 	if err != nil {

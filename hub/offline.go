@@ -94,3 +94,19 @@ func listCached(repo, revision string) ([]RepoFile, error) {
 	}
 	return nil, fmt.Errorf("hub.ListFiles: %s@%s: %w", repo, revision, ErrOffline)
 }
+
+// CachedBytes is the size of the .safetensors files in folder of a repo's
+// main snapshot in the cache (0: none). It never asks the Hub.
+func CachedBytes(repo, folder string) int64 {
+	files, err := listCached(repo, "main")
+	if err != nil {
+		return 0
+	}
+	var n int64
+	for _, f := range files {
+		if strings.HasPrefix(f.Name, folder+"/") && strings.HasSuffix(f.Name, ".safetensors") {
+			n += f.Size
+		}
+	}
+	return n
+}
