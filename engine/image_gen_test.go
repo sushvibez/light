@@ -3,6 +3,7 @@ package engine
 import (
 	"image"
 	"light/convert"
+	"light/diffusion"
 	"light/hub"
 	"math"
 	"os"
@@ -333,5 +334,30 @@ func TestGenerateImageMiniMaxH3Tiny(t *testing.T) {
 	}
 	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Guidance: 2}); err == nil {
 		t.Error("guidance was accepted")
+	}
+}
+
+// The tiny Ming-Image through GenerateImage: no model_index.json, generated
+// at one of the model's sizes and resized; the catalog lists it.
+func TestGenerateImageMingTiny(t *testing.T) {
+	repo := "../diffusion/testdata/ming-image-tiny/repo"
+	last := [2]int{}
+	res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red cube", Width: 96, Height: 64, Steps: 2, Device: "cpu",
+		OnStep: func(step, total int) { last = [2]int{step, total} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := res.Image.Bounds(); b.Dx() != 96 || b.Dy() != 64 || res.Steps != 2 || last != [2]int{2, 2} || res.Pipeline != diffusion.MingImageClass || res.Memory != "streamed" {
+		t.Errorf("%v, %d steps, last %v, %s, %s", b, res.Steps, last, res.Pipeline, res.Memory)
+	}
+	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Negative: "y"}); err == nil {
+		t.Error("a negative prompt was accepted")
+	}
+	root := t.TempDir()
+	if err := os.CopyFS(filepath.Join(root, "models--org--ming", "snapshots", "0"), os.DirFS(repo)); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := imageEntry(root, "models--org--ming", "org/ming"); !ok || e.ModelType != diffusion.MingImageClass || e.Kind != "image" {
+		t.Errorf("catalog: %+v, %v", e, ok)
 	}
 }
