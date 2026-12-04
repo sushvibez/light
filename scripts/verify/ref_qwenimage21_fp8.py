@@ -30,7 +30,8 @@ Every case is 64 x 96 from one noise (edit2 takes the last image's shape):
 
 <case>.x are the final latents, <case>.image the image. "drift" in ref.json is
 how far the transformer cast to BF16 moves each of them, with the timestep at
-F32 as Light has it (diffusers rounds it to BF16 too, which moves them more).
+F32 as Light has it (diffusers rounds it to BF16 too, which moves them more);
+for edit2.embeds (the text states), the text encoder and vision tower at BF16.
 """
 import json, os, shutil, sys
 import numpy as np
@@ -186,6 +187,10 @@ with torch.no_grad():
         ref[f"cond{i + 1}.z"] = pipe._encode_vae_image(pipe.image_processor.preprocess(im, width=w, height=h).unsqueeze(2), None)[:, :, 0]
     e, _, pads = pipe._get_qwen_prompt_embeds(PROMPT, ims, "cpu")
     ref["edit2.embeds"], ref["edit2.pads"] = e, pads.to(torch.uint8)
+    pipe.text_encoder.to(torch.bfloat16)
+    e16 = pipe._get_qwen_prompt_embeds(PROMPT, ims, "cpu")[0].float()
+    drift["edit2.embeds"] = [(e - e16).abs().max().item(), 0]
+    print(f"edit2 text states: max {e.abs().max():.3f}, BF16 drift {drift['edit2.embeds'][0]:.3g}")
 
 json.dump({"prompt": PROMPT, "negative": NEG, "height": H, "width": W, "true_cfg": 2.5, "resolution": 256, "sample_sigmas": TURBO,
            "comfy_fp8": sum(1 for v in comfy.values() if v.dtype == torch.float8_e4m3fn), "light_fp8": len(light8), "drift": drift},

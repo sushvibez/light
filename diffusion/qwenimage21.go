@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/color"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -18,7 +17,7 @@ import (
 )
 
 // QwenImage21 is diffusers' QwenImage21Pipeline (Qwen-Image 2.1), text to
-// image, without guidance by default (true_cfg_scale 1; TrueCFG adds it): the Qwen3-VL text
+// image and editing with condition images, without guidance by default (true_cfg_scale 1; TrueCFG adds it): the Qwen3-VL text
 // encoder's last-layer states before its final norm (system prompt
 // dropped), the single-stream Qwen-Image 2.1 DiT, flow-matching Euler with
 // a dynamic exponential shift and a terminal stretch, and the RGBA
@@ -216,9 +215,18 @@ type QwenImage21Options struct {
 	// true_cfg_scale): a second transformer pass a step on Negative (empty
 	// reads as " "), the velocity neg + TrueCFG * (cond - neg). The model
 	// itself is meant to run without it (1, the default).
-	Negative      string
-	TrueCFG       float32
-	Width, Height int // pixels, default 1024 (multiples of 32)
+	Negative string
+	TrueCFG  float32
+	// Images are an edit's condition images, "<image1>", "<image2>", ... to
+	// the model: the text encoder sees each, and its latent tokens join the
+	// prompt's. Each is resized to about OutputResolution squared pixels.
+	Images []image.Image
+	// OutputResolution (default 1024) is the side of the square whose area
+	// the condition images and the default size have.
+	OutputResolution int
+	// Width, Height are in pixels, multiples of 32; by default
+	// OutputResolution squared, at the last of the Images' shape.
+	Width, Height int
 	// Steps defaults to 40; a pipeline with sample_sigmas (Turbo) always
 	// runs those, and any other count is an error.
 	Steps int
@@ -242,7 +250,7 @@ type QwenImage21Options struct {
 type QwenImage21Result struct {
 	Image        *tensor.Tensor // (1, 4, H, W) RGBA in [0, 1], on the CPU
 	PromptEmbeds *tensor.Tensor // (1, L, D)
-	IDs          []int64        // the full templated prompt
+	IDs          []int64        // the full templated prompt, image slots included
 	Sigmas       []float32
 }
 
@@ -250,9 +258,13 @@ const qwenImage21System = "<|im_start|>system\nComprehend and analyze the provid
 
 // encode returns the prompt embeddings: the last layer's states before the
 // final norm, without the system-prompt tokens.
-func (p *QwenImage21) encode(prompt string) (*tensor.Tensor, []int64, error) {
+// With condition images (vis) their placeholders stand in front of the prompt.
+func (p *QwenImage21) encode(prompt string, vis *qwen21Vision) (*tensor.Tensor, []int64, error) {
 	if prompt == "" {
 		prompt = " " // Qwen has no BOS: an empty prompt would leave nothing to read
+	}
+	if vis != nil {
+		prompt = qwen21ImagePrompt(len(vis.grids)) + prompt
 	}
 	raw := p.Tok.Encode(qwenImage21System + "<|im_start|>user\n" + prompt + "<|im_end|>\n<|im_start|>assistant\n")
 	drop := len(p.Tok.Encode(qwenImage21System))
@@ -263,16 +275,37 @@ func (p *QwenImage21) encode(prompt string) (*tensor.Tensor, []int64, error) {
 	for i, v := range raw {
 		ids[i] = int64(v)
 	}
-	x, err := tensor.New(ids, []int{1, len(ids)}, p.encDev)
-	if err != nil {
-		return nil, nil, err
-	}
 	p.encodes++
-	hs, err := p.TextEncoder.HiddenStatesPreNorm(x, []int{p.depth})
-	if err != nil {
-		return nil, nil, err
+	var h *tensor.Tensor
+	if vis == nil {
+		x, err := tensor.New(ids, []int{1, len(ids)}, p.encDev)
+		if err != nil {
+			return nil, nil, err
+		}
+		hs, err := p.TextEncoder.HiddenStatesPreNorm(x, []int{p.depth})
+		if err != nil {
+			return nil, nil, err
+		}
+		h = hs[0]
+	} else {
+		pad := p.TextEncoder.Cfg.ImageTokenID
+		var err error
+		if ids, err = vis.expandImagePads(ids, pad); err != nil {
+			return nil, nil, err
+		}
+		pos, _, err := models.Qwen35RopeIndex(ids, pad, vis.grids, vis.merge)
+		if err != nil {
+			return nil, nil, err
+		}
+		x, err := tensor.New(ids, []int{1, len(ids)}, p.encDev)
+		if err != nil {
+			return nil, nil, err
+		}
+		if h, err = p.TextEncoder.HiddenStatesQwen3VLPreNorm(x, vis.image, vis.deep, pos, p.depth); err != nil {
+			return nil, nil, err
+		}
 	}
-	e, err := hs[0].Narrow(1, drop, len(ids)-drop)
+	e, err := h.Narrow(1, drop, len(ids)-drop)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -286,11 +319,20 @@ func (p *QwenImage21) encode(prompt string) (*tensor.Tensor, []int64, error) {
 // conditioning returns the prompt's text states (and the negative prompt's
 // under guidance): the last image's when nothing changed, else encoded,
 // loading and freeing the text encoder as the residency says.
-func (p *QwenImage21) conditioning(o QwenImage21Options, pt *phaseTimer) (promptCache, error) {
+func (p *QwenImage21) conditioning(o QwenImage21Options, refs *qwen21Refs, pt *phaseTimer) (promptCache, error) {
 	cfg := o.TrueCFG > 1
-	key := fmt.Sprintf("%q %q", o.Prompt, o.Negative)
+	key := fmt.Sprintf("%q %q %s", o.Prompt, o.Negative, refs.key)
 	if c, ok := p.reuse(key, cfg); ok {
 		return c, nil
+	}
+	var vis *qwen21Vision
+	var err error
+	if len(refs.items) > 0 {
+		if vis, err = p.see(refs); err != nil {
+			return promptCache{}, err
+		}
+		releaseMemory() // the tower: 2.3 GB at F32
+		pt.mark("vision tower", vis.image)
 	}
 	if p.TextEncoder == nil {
 		if err := p.loadEncoder(); err != nil {
@@ -299,13 +341,12 @@ func (p *QwenImage21) conditioning(o QwenImage21Options, pt *phaseTimer) (prompt
 		pt.mark("load encoder", nil)
 	}
 	c := promptCache{key: key}
-	var err error
-	if c.embeds, c.ids, err = p.encode(o.Prompt); err != nil {
+	if c.embeds, c.ids, err = p.encode(o.Prompt, vis); err != nil {
 		return promptCache{}, err
 	}
 	pt.mark(encodePhase(p.TextEncoder), c.embeds)
 	if cfg {
-		if c.neg, _, err = p.encode(o.Negative); err != nil {
+		if c.neg, _, err = p.encode(o.Negative, vis); err != nil {
 			return promptCache{}, err
 		}
 	}
@@ -357,18 +398,44 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if o.Img2Img.Image != nil && o.Width == 0 && o.Height == 0 {
 		o.Width, o.Height = defaultSize(o.Img2Img.Image, 2*unit)
 	}
+	if o.OutputResolution == 0 {
+		o.OutputResolution = 1024
+	}
+	if o.OutputResolution < 256 {
+		return nil, fmt.Errorf("qwen-image 2.1: output resolution %d, want at least 256", o.OutputResolution)
+	}
+	dw, dh := o.OutputResolution, o.OutputResolution
+	if n := len(o.Images); n > 0 {
+		if o.Img2Img.Image != nil {
+			return nil, fmt.Errorf("qwen-image 2.1: condition images and an init image together")
+		}
+		b := o.Images[n-1].Bounds()
+		if b.Empty() {
+			return nil, fmt.Errorf("qwen-image 2.1: image %d is empty", n)
+		}
+		dw, dh = qwen21Size(o.OutputResolution, b.Dx(), b.Dy())
+	}
 	if o.Width == 0 {
-		o.Width = 1024
+		o.Width = dw
 	}
 	if o.Height == 0 {
-		o.Height = 1024
+		o.Height = dh
 	}
 	// One vision-language image slot stands for 2 x 2 latent tokens: the grid is even.
 	if o.Width%(2*unit) != 0 || o.Height%(2*unit) != 0 {
 		return nil, fmt.Errorf("qwen-image 2.1: width and height must be multiples of %d", 2*unit)
 	}
 	pt := newPhaseTimer()
-	cond, err := p.conditioning(o, pt)
+	refs, err := newQwen21Refs(o.Images, o.OutputResolution)
+	if err != nil {
+		return nil, err
+	}
+	cond, err := p.conditioning(o, refs, pt)
+	if err != nil {
+		return nil, err
+	}
+	drop := len(cond.ids) - cond.embeds.Dim(1) // the system tokens
+	refTokens, err := p.refTokens(refs, cond.ids, drop)
 	if err != nil {
 		return nil, err
 	}
@@ -418,13 +485,14 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if x, err = transposeTokens(x); err != nil {
 		return nil, err
 	}
-	prefix, err := p.Transformer.Prefix(cond.embeds, 0)
+	// The images stand in front of either prompt, at the same places.
+	prefix, err := p.Transformer.Prefix(cond.embeds, 0, refTokens...)
 	if err != nil {
 		return nil, err
 	}
 	var neg *models.QwenImage21Prefix
 	if o.TrueCFG > 1 {
-		if neg, err = p.Transformer.Prefix(cond.neg, 0); err != nil {
+		if neg, err = p.Transformer.Prefix(cond.neg, 0, refTokens...); err != nil {
 			return nil, err
 		}
 	}
@@ -498,56 +566,10 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 }
 
 // imageLatents VAE-encodes img (as RGBA: an image without alpha is opaque;
-// resized to w x h when its size differs, Pillow bicubic where diffusers
-// uses Lanczos) to normalised latents (z − mean) / std, (1, C, h/s, w/s).
+// resized to w x h with Pillow's Lanczos) to normalised latents.
 func (p *QwenImage21) imageLatents(img image.Image, w, h int) (*tensor.Tensor, error) {
-	b := img.Bounds()
-	iw, ih := b.Dx(), b.Dy()
-	rgba := make([]uint8, iw*ih*4)
-	for y := range ih {
-		for x := range iw {
-			c := color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
-			copy(rgba[(y*iw+x)*4:], []uint8{c.R, c.G, c.B, c.A})
-		}
-	}
-	nc := p.VAE.Cfg.InChannels
-	if nc != 3 && nc != 4 {
-		return nil, fmt.Errorf("qwen-image 2.1: VAE in_channels %d not supported", nc)
-	}
-	px := make([]float32, nc*h*w)
-	for c := range nc {
-		plane := make([]uint8, iw*ih*3) // resize one channel at a time through the RGB resizer
-		for i := range iw * ih {
-			plane[i*3] = rgba[i*4+c]
-		}
-		if iw != w || ih != h {
-			plane = models.ResizeRGB(plane, iw, ih, w, h)
-		}
-		for i := range h * w {
-			px[c*h*w+i] = float32(plane[i*3])/255*2 - 1
-		}
-	}
-	x, err := tensor.New(px, []int{1, nc, h, w}, p.Dev)
-	if err != nil {
-		return nil, err
-	}
-	z, err := p.VAE.EncodeMean(x)
-	if err != nil {
-		return nil, err
-	}
-	C := z.Dim(1)
-	mean, err := tensor.New(p.VAE.Cfg.LatentsMean, []int{1, C, 1, 1}, p.Dev)
-	if err != nil {
-		return nil, err
-	}
-	std, err := tensor.New(p.VAE.Cfg.LatentsStd, []int{1, C, 1, 1}, p.Dev)
-	if err != nil {
-		return nil, err
-	}
-	if z, err = ops.Sub(z, mean); err != nil {
-		return nil, err
-	}
-	return ops.Div(z, std)
+	rgba, iw, ih := imageRGBA(img)
+	return p.encodeRGBA(models.ResizeRGBALanczos(rgba, iw, ih, w, h), w, h)
 }
 
 // SetResidency switches how the text encoder and transformer are held

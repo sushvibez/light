@@ -242,6 +242,38 @@ func ResizeRGBLanczos(src []uint8, w, h, ow, oh int) []uint8 {
 	})
 }
 
+// ResizeRGBALanczos resizes row-major RGBA bytes as Pillow does with LANCZOS:
+// the colours are premultiplied, resized with the alpha and divided by it
+// again. At the same size the bytes are src's.
+func ResizeRGBALanczos(src []uint8, w, h, ow, oh int) []uint8 {
+	if w == ow && h == oh {
+		return append([]uint8(nil), src...)
+	}
+	rgb, alpha := make([]uint8, w*h*3), make([]uint8, w*h*3) // alpha in the first of three channels
+	for i := range w * h {
+		a := uint32(src[4*i+3])
+		for c := range 3 {
+			t := uint32(src[4*i+c])*a + 128
+			rgb[3*i+c] = uint8((t>>8 + t) >> 8)
+		}
+		alpha[3*i] = src[4*i+3]
+	}
+	rgb, alpha = ResizeRGBLanczos(rgb, w, h, ow, oh), ResizeRGBLanczos(alpha, w, h, ow, oh)
+	out := make([]uint8, ow*oh*4)
+	for i := range ow * oh {
+		a := uint32(alpha[3*i])
+		for c := range 3 {
+			v := uint32(rgb[3*i+c])
+			if a != 0 && a != 255 {
+				v = min(255*v/a, 255)
+			}
+			out[4*i+c] = uint8(v)
+		}
+		out[4*i+3] = uint8(a)
+	}
+	return out
+}
+
 // Qwen35ImageTokens is how many image tokens a w x h image becomes with
 // Qwen35ImagePatches.
 func Qwen35ImageTokens(w, h int, c Qwen35ImageConfig) (int, error) {

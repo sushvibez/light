@@ -34,8 +34,9 @@ type ImageOptions struct {
 	// stretch, as `light image -no-shift-terminal` (few-step LoRAs).
 	NoShiftTerminal bool
 	Seed            uint64
-	// Refs are reference images: FLUX.2 / FLUX 3 editing inputs, or the
-	// init image of the single-image pipelines (with Strength).
+	// Refs are reference images: FLUX.2 / FLUX 3 / Qwen-Image 2.1 editing
+	// inputs, or the init image of the single-image pipelines (with
+	// Strength; Qwen-Image 2.1 too when Strength is set).
 	Refs     []image.Image
 	Strength float32
 	Device   string // "", "cpu", "gpu", "webgpu": PickDevice
@@ -467,8 +468,12 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		info.Memory = swapped(p.Streamed())
 		img = diffusion.Image{Pixels: res.Image}
 	case "QwenImage21Pipeline":
-		if len(o.Refs) > 0 {
-			return nil, fmt.Errorf("%s: reference images are not supported for Qwen-Image 2.1 yet", o.Repo)
+		refs, i2i := o.Refs, diffusion.Img2Img{}
+		if o.Strength > 0 {
+			if i2i, err = initImage(); err != nil {
+				return nil, err
+			}
+			refs = nil
 		}
 		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
 		info.Weights = []ComponentWeights{
@@ -483,7 +488,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		}
 		loadS = time.Since(t0).Seconds()
 		phase("generate")
-		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: o.Prompt, Negative: o.Negative, TrueCFG: o.Guidance, Width: o.Width, Height: o.Height, Steps: o.Steps, NoShiftTerminal: o.NoShiftTerminal, Seed: o.Seed,
+		res, err := p.Generate(diffusion.QwenImage21Options{Prompt: o.Prompt, Negative: o.Negative, TrueCFG: o.Guidance, Width: o.Width, Height: o.Height, Steps: o.Steps, NoShiftTerminal: o.NoShiftTerminal, Seed: o.Seed, Images: refs, Img2Img: i2i,
 			OnStep: stepProgress(o, p.DefaultSteps())})
 		if err != nil {
 			return nil, err
