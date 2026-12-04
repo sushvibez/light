@@ -364,7 +364,8 @@ Qwen3.6 / 3.8), Muse Glimmer 30B, Mellum 2.1, EmbeddingGemma 2, Qwen3-ASR.
 | **WeVisOne-VL 2B/4B** (`tencent/WeVisOne-VL-2B`) | Oct | 2.4B / 4.8B | Qwen3-VL base + box-guided query decoder + mask head (detection, grounding, OCR, segmentation); needs the Qwen3-VL tower | Apache-2.0 | yes |
 | **Qwen-Image-2.1** (`Qwen/Qwen-Image-2.1`) | Sep | 7B DiT | 32 single-stream DiT layers, Qwen3-VL-8B text encoder, 64-ch VAE *[encoder/VAE from secondaries]* | Qwen Research (non-commercial) | FP8 |
 | MiniMax-H3-Image | Nov | 33B DiT | the H3 DiT without audio, a ViT image decoder, 6 fixed steps with per-step output heads, up to 16 reference images | excludes EU / UK / KR / US | FP8, streamed |
-| Krea 2 / Ideogram 4.0 | Jun | 12B / 9.3B DiT | single-stream GQA DiT, Qwen3-VL encoder, Qwen-Image VAE | restrictive | FP8 Turbo ~12 GB |
+| Krea 2: real weights | Jun | 12.8B DiT | done on tiny pipelines (STATUS); to do: Turbo vs diffusers on CUDA, fused block kernels | restrictive, gated | FP8 ~12.3 GB |
+| Ideogram 4.0 | Jun | 9.3B DiT | architecture not checked yet | restrictive | |
 | Breeze TTS 2 (`BreezeBlue/Breeze-TTS-2`) | Aug | 3B | arch undisclosed | non-commercial | yes |
 
 Too large for this box, for awareness: Kolibri-1 (Aleph Alpha, 78B-A3.5B),
