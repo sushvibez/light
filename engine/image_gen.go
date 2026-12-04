@@ -55,10 +55,10 @@ type ImageOptions struct {
 	// (FLUX.1: transformer only) when convert.Find has them, as `light
 	// image -fp8`; components a Pipeline spec names stay as named.
 	FP8 bool
-	// Components loads a component from a folder (FLUX.1 transformer: also
-	// a single file) instead of the repo's, as `light image -transformer /
-	// -text-encoder`: keys "transformer" (FLUX.1, FLUX.2, FLUX 3, Z-Image, Krea 2)
-	// and "text_encoder" (FLUX.2, FLUX 3, Z-Image, Krea 2). They win over FP8's
+	// Components loads a component from a folder (FLUX.1, Qwen-Image 2.1 and Krea 2
+	// transformers: also a single file) instead of the repo's, as `light image -transformer /
+	// -text-encoder`: keys "transformer" (FLUX.1, FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1, Krea 2)
+	// and "text_encoder" (FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1, Krea 2). They win over FP8's
 	// matches; an FP8 folder stays 8-bit where the pipeline keeps FP8.
 	Components map[string]string
 	// Pipeline, when set, composes the pipeline from separately chosen
@@ -242,7 +242,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		case convert.Transformer:
 			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass
 		case convert.TextEncoder:
-			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass
+			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline" || class == diffusion.MiniMaxH3ImageClass
 		}
 		if !ok {
 			return nil, fmt.Errorf("%s: %s takes no separate %s", o.Repo, class, strings.ReplaceAll(c, "_", " "))
@@ -256,12 +256,10 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		// original weights may have been removed from the cache to save disk.
 		var skip map[string]string
 		switch class {
-		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "Krea2Pipeline", diffusion.MiniMaxH3ImageClass:
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline", diffusion.MiniMaxH3ImageClass:
 			skip = withFP8(nil, convert.Transformer, convert.TextEncoder)
 		case "FluxPipeline":
 			skip = withFP8(nil, convert.Transformer)
-		case "QwenImage21Pipeline":
-			skip = map[string]string{"transformer": o.Components["transformer"]}
 		}
 		if _, err := diffusion.SnapshotExcept(o.Repo, o.OnDownload, skip); err != nil {
 			return nil, err
@@ -466,16 +464,14 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		if len(o.Refs) > 0 {
 			return nil, fmt.Errorf("%s: reference images are not supported for Qwen-Image 2.1 yet", o.Repo)
 		}
+		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
 		info.Weights = []ComponentWeights{
-			weightsOf("transformer", o.Components["transformer"], snapshotDir(o.Repo), s16, false),
-			weightsOf("text_encoder", "", snapshotDir(o.Repo), s16, false)}
+			weightsOf("transformer", comp["transformer"], snapshotDir(o.Repo), s16, true),
+			weightsOf("text_encoder", comp["text_encoder"], snapshotDir(o.Repo), s16, true)}
 		// Guidance above 1 is true classifier-free guidance on the negative
 		// prompt (the model's own setting is none).
-		var comp map[string]string
-		if tr := o.Components["transformer"]; tr != "" {
-			comp = map[string]string{"transformer": tr}
-		}
-		p, err := diffusion.LoadQwenImage21(o.Repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true, Loras: loras, Components: comp})
+		p, err := diffusion.LoadQwenImage21(o.Repo, d, diffusion.QwenImage21LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
+			Mixed16: s16, KeepFP8: s16, Loras: loras, Components: comp})
 		if err != nil {
 			return nil, err
 		}

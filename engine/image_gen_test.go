@@ -3,6 +3,7 @@ package engine
 import (
 	"image"
 	"light/convert"
+	"light/hub"
 	"math"
 	"os"
 	"path/filepath"
@@ -242,6 +243,66 @@ func TestGenerateImageKrea2Tiny(t *testing.T) {
 	}
 	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Refs: []image.Image{base.Image}}); err == nil || !strings.Contains(err.Error(), "reference") {
 		t.Errorf("a reference image: %v", err)
+	}
+}
+
+// The tiny QwenImage21Pipeline through GenerateImage: its defaults, true
+// guidance, the converted FP8 components and a transformer that replaces the
+// repo's.
+func TestGenerateImageQwenImage21Tiny(t *testing.T) {
+	tj, err := hub.Download("Qwen/Qwen-Image-2.1", "main", "processor/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	raw, err := os.ReadFile(tj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, dir := filepath.Join(t.TempDir(), "pipe"), t.TempDir()
+	if err := os.CopyFS(repo, os.DirFS("../diffusion/testdata/qwenimage21-tiny-pipe")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "processor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "processor", "tokenizer.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
+	run := func(o ImageOptions) *ImageResult {
+		t.Helper()
+		o.Repo, o.Prompt, o.Width, o.Height, o.Device = repo, "a red cube on a blue table", 64, 64, "cpu"
+		if o.Steps == 0 {
+			o.Steps = 2
+		}
+		res, err := GenerateImage(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	base := run(ImageOptions{})
+	if base.Pipeline != "QwenImage21Pipeline" || base.Steps != 2 || len(base.Weights) != 2 || base.Weights[0].Format != "16-bit" {
+		t.Errorf("%+v", base)
+	}
+	if slices.Equal(run(ImageOptions{Guidance: 3, Negative: "blurry"}).Image.Pix, base.Image.Pix) {
+		t.Error("guidance 3 changes nothing")
+	}
+	for _, c := range []string{convert.Transformer, convert.TextEncoder} {
+		if _, err := convert.FP8(convert.Options{Source: repo, Component: c, Out: filepath.Join(dir, c)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fp8 := run(ImageOptions{FP8: true})
+	if len(fp8.Weights) != 2 || fp8.Weights[0].Format != "fp8" || fp8.Weights[1].Format != "fp8" || fp8.Weights[0].Path != filepath.Join(dir, convert.Transformer) {
+		t.Errorf("weights %+v", fp8.Weights)
+	}
+	if slices.Equal(fp8.Image.Pix, base.Image.Pix) {
+		t.Error("the FP8 weights were not used")
+	}
+	own := run(ImageOptions{Components: map[string]string{"transformer": filepath.Join(dir, convert.Transformer), "text_encoder": filepath.Join(dir, convert.TextEncoder)}})
+	if !slices.Equal(own.Image.Pix, fp8.Image.Pix) {
+		t.Error("the components named give another image than FP8")
 	}
 }
 

@@ -12,7 +12,6 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/models"
-	"light/nn"
 	"light/ops"
 	"light/tensor"
 	"light/tokenizer"
@@ -35,7 +34,11 @@ type QwenImage21 struct {
 	encDev device.Device
 	dir    string
 	opts   QwenImage21LoadOptions
+	depth  int                // the text encoder's decoder layers
 	loras  []*models.FluxLoRA // parsed once, applied per transformer load
+	// promptMemo is the last prompt's text states (and the negative
+	// prompt's under guidance).
+	promptMemo
 	residency
 }
 
@@ -53,10 +56,19 @@ type QwenImage21LoadOptions struct {
 	// host memory (pinned on CUDA): each per-phase load is one fast upload
 	// per tensor (Residency HostCached; ErrHostMemory when they do not fit).
 	HostCache bool
-	// Components replaces component folders: "transformer" loads the DiT
-	// from that folder (config.json + safetensors, e.g. a fine-tune of the
-	// same architecture); the repo's own transformer weights are then not
-	// downloaded.
+	// StreamEncoder keeps the transformer loaded and runs the text encoder
+	// layer by layer (StreamedEncoder). When the models load in turn and the
+	// encoder does not fit a CUDA device (17 GB at BF16), its layers are
+	// streamed for that phase without it.
+	StreamEncoder bool
+	// KeepFP8 keeps an FP8 transformer (light convert, ComfyUI's scaled FP8)
+	// at 8 bits.
+	KeepFP8 bool
+	// Components replaces component folders ("transformer", "text_encoder");
+	// the repo's own weights for them are then not downloaded. The
+	// transformer may be a folder (config.json + safetensors, e.g. a
+	// fine-tune of the same architecture) or one .safetensors file in
+	// diffusers' or ComfyUI's layout.
 	Components map[string]string
 	// Mixed16 computes the transformer at BF16 on CUDA tensor cores
 	// (nn.WithWeightStorage16Mixed: GEMMs with F32 accumulation), as
@@ -65,14 +77,20 @@ type QwenImage21LoadOptions struct {
 	Mixed16 bool
 }
 
-// LoadQwenImage21 loads a QwenImage21Pipeline folder (or Hub repo).
-func LoadQwenImage21(repo string, dev device.Device, o QwenImage21LoadOptions) (*QwenImage21, error) {
-	dir, err := snapshotExcept(repo, map[string]string{"transformer": o.Components["transformer"]})
+func (p *QwenImage21) sub(s string) string {
+	if d := p.opts.Components[s]; d != "" {
+		return d
+	}
+	return filepath.Join(p.dir, s)
+}
+
+// openQwenImage21 reads the pipeline's index, without any weight.
+func openQwenImage21(repo string, o QwenImage21LoadOptions) (*QwenImage21, error) {
+	dir, err := snapshotExcept(repo, o.Components)
 	if err != nil {
 		return nil, err
 	}
-	sub := func(s string) string { return filepath.Join(dir, s) }
-	raw, err := os.ReadFile(sub("model_index.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "model_index.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -89,24 +107,40 @@ func LoadQwenImage21(repo string, dev device.Device, o QwenImage21LoadOptions) (
 	if len(idx.SampleSigmas) > 0 {
 		return nil, fmt.Errorf("qwen-image 2.1: pipeline sample_sigmas are not supported")
 	}
-	p := &QwenImage21{Dev: dev, encDev: dev, dir: dir, opts: o}
+	p := &QwenImage21{dir: dir, opts: o}
+	if p.depth, err = models.HFNumLayers(p.sub("text_encoder")); err != nil {
+		return nil, fmt.Errorf("qwen-image 2.1 text_encoder: %w", err)
+	}
+	return p, nil
+}
+
+// LoadQwenImage21 loads a QwenImage21Pipeline folder (or Hub repo).
+func LoadQwenImage21(repo string, dev device.Device, o QwenImage21LoadOptions) (*QwenImage21, error) {
+	p, err := openQwenImage21(repo, o)
+	if err != nil {
+		return nil, err
+	}
+	p.Dev, p.encDev = dev, dev
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
 	}
 	tj := o.TokenizerJSON
 	if tj == "" {
-		tj = sub("processor/tokenizer.json")
+		tj = filepath.Join(p.sub("processor"), "tokenizer.json")
 	}
 	if p.Tok, err = tokenizer.Load(tj); err != nil {
 		return nil, fmt.Errorf("qwen-image 2.1 tokenizer: %w", err)
 	}
-	if p.VAE, err = models.LoadQwenImageVAE(sub("vae"), dev); err != nil {
+	if p.VAE, err = models.LoadQwenImageVAE(p.sub("vae"), dev); err != nil {
 		return nil, fmt.Errorf("qwen-image 2.1 vae: %w", err)
 	}
-	if p.Scheduler, err = LoadFlowMatchEuler(sub("scheduler")); err != nil {
+	if p.Scheduler, err = LoadFlowMatchEuler(p.sub("scheduler")); err != nil {
 		return nil, err
 	}
 	p.res = residencyOf(o.Sequential, o.HostCache)
+	if o.StreamEncoder {
+		p.res = StreamedEncoder
+	}
 	if !p.inTurn() {
 		if err := p.loadEncoder(); err != nil {
 			return nil, err
@@ -121,37 +155,43 @@ func LoadQwenImage21(repo string, dev device.Device, o QwenImage21LoadOptions) (
 	return p, nil
 }
 
-func (p *QwenImage21) load16(f func() error) error {
-	if p.opts.Storage16 {
-		return nn.WithWeightStorage16(dtype.BF16, f)
-	}
-	return f()
-}
+// qwenImage21EncoderWork is the room left beside a resident text encoder.
+const qwenImage21EncoderWork = 1 << 30
 
 func (p *QwenImage21) loadEncoder() error {
-	return p.load16(func() (err error) {
-		if p.TextEncoder, err = models.LoadCausalLMFromHF(filepath.Join(p.dir, "text_encoder"), p.encDev, dtype.F32); err != nil {
-			return fmt.Errorf("qwen-image 2.1 text_encoder: %w", err)
+	dir := p.sub("text_encoder")
+	o := encoderOptions(p.depth, p.res, p.encDev)
+	if p.inTurn() && device.IsCUDA(p.encDev) {
+		sz, err := pipelineSizes(dir, p.depth, p.sub("transformer"), p.opts.Storage16, p.opts.KeepFP8)
+		if err != nil {
+			return err
 		}
-		return nil
-	})
+		if o.Stream = sz.Encoder+qwenImage21EncoderWork > deviceFree(); o.Stream && p.Notes != nil {
+			fmt.Fprintf(p.Notes, "text encoder: %.1f GB do not fit the device, its layers are streamed\n", float64(sz.Encoder)/1e9)
+		}
+	}
+	if err := store16(p.opts.Storage16, false, func() (err error) {
+		p.TextEncoder, err = models.LoadCausalLMFromHFOpts(dir, p.encDev, dtype.F32, o)
+		return
+	}); err != nil {
+		p.TextEncoder = nil
+		return fmt.Errorf("qwen-image 2.1 text_encoder: %w", err)
+	}
+	return nil
 }
 
 func (p *QwenImage21) loadTransformer() error {
-	load := p.load16
-	if p.opts.Storage16 && p.opts.Mixed16 {
-		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
-	}
-	return load(func() (err error) {
-		tdir := filepath.Join(p.dir, "transformer")
-		if c := p.opts.Components["transformer"]; c != "" {
-			tdir = c
-		}
-		if p.Transformer, err = models.LoadQwenImage21Transformer(tdir, p.Dev); err != nil {
-			return fmt.Errorf("qwen-image 2.1 transformer: %w", err)
+	if err := store16(p.opts.Storage16, p.opts.Mixed16, func() (err error) {
+		if p.Transformer, err = models.LoadQwenImage21TransformerOpts(p.sub("transformer"), p.Dev,
+			models.QwenImage21TransformerLoadOptions{KeepFP8: p.opts.KeepFP8}); err != nil {
+			return err
 		}
 		return applyLoadedLoras(p.Transformer, p.opts.Loras, &p.loras, models.LoadQwenImage21LoRA)
-	})
+	}); err != nil {
+		p.Transformer = nil
+		return fmt.Errorf("qwen-image 2.1 transformer: %w", err)
+	}
+	return nil
 }
 
 // QwenImage21Options control one generation.
@@ -206,7 +246,8 @@ func (p *QwenImage21) encode(prompt string) (*tensor.Tensor, []int64, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	hs, err := p.TextEncoder.HiddenStatesPreNorm(x, []int{len(p.TextEncoder.Blocks)})
+	p.encodes++
+	hs, err := p.TextEncoder.HiddenStatesPreNorm(x, []int{p.depth})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -219,6 +260,37 @@ func (p *QwenImage21) encode(prompt string) (*tensor.Tensor, []int64, error) {
 	}
 	e, err = e.To(p.Dev)
 	return e, ids, err
+}
+
+// conditioning returns the prompt's text states (and the negative prompt's
+// under guidance): the last image's when nothing changed, else encoded,
+// loading and freeing the text encoder as the residency says.
+func (p *QwenImage21) conditioning(o QwenImage21Options, pt *phaseTimer) (promptCache, error) {
+	cfg := o.TrueCFG > 1
+	key := fmt.Sprintf("%q %q", o.Prompt, o.Negative)
+	if c, ok := p.reuse(key, cfg); ok {
+		return c, nil
+	}
+	if p.TextEncoder == nil {
+		if err := p.loadEncoder(); err != nil {
+			return promptCache{}, err
+		}
+		pt.mark("load encoder", nil)
+	}
+	c := promptCache{key: key}
+	var err error
+	if c.embeds, c.ids, err = p.encode(o.Prompt); err != nil {
+		return promptCache{}, err
+	}
+	pt.mark(encodePhase(p.TextEncoder), c.embeds)
+	if cfg {
+		if c.neg, _, err = p.encode(o.Negative); err != nil {
+			return promptCache{}, err
+		}
+	}
+	p.prompt = c
+	p.afterEncode(p.TextEncoder, func() { p.TextEncoder = nil }, pt)
+	return c, nil
 }
 
 // DefaultSteps is the step count Generate uses for Steps 0.
@@ -259,29 +331,16 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if o.Width%(2*unit) != 0 || o.Height%(2*unit) != 0 {
 		return nil, fmt.Errorf("qwen-image 2.1: width and height must be multiples of %d", 2*unit)
 	}
-	if p.TextEncoder == nil {
-		if err := p.loadEncoder(); err != nil {
-			return nil, err
-		}
-	}
-	embeds, ids, err := p.encode(o.Prompt)
+	pt := newPhaseTimer()
+	cond, err := p.conditioning(o, pt)
 	if err != nil {
 		return nil, err
-	}
-	var negEmbeds *tensor.Tensor
-	if o.TrueCFG > 1 {
-		if negEmbeds, _, err = p.encode(o.Negative); err != nil {
-			return nil, err
-		}
-	}
-	if p.inTurn() {
-		p.TextEncoder = nil
-		releaseMemory()
 	}
 	if p.Transformer == nil {
 		if err := p.loadTransformer(); err != nil {
 			return nil, err
 		}
+		pt.mark("load transformer", nil)
 	}
 	C := p.Transformer.Cfg.InChannels
 	h, w := o.Height/unit, o.Width/unit
@@ -323,16 +382,26 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if x, err = transposeTokens(x); err != nil {
 		return nil, err
 	}
+	prefix, err := p.Transformer.Prefix(cond.embeds, 0)
+	if err != nil {
+		return nil, err
+	}
+	var neg *models.QwenImage21Prefix
+	if o.TrueCFG > 1 {
+		if neg, err = p.Transformer.Prefix(cond.neg, 0); err != nil {
+			return nil, err
+		}
+	}
+	pt.mark("prefix", nil)
 	for i := first; i < o.Steps; i++ {
 		t := (sigmas[i] * 1000) / 1000
-		v, err := p.Transformer.Forward(models.QwenImage21Inputs{Image: x, Text: embeds, TextLen: embeds.Dim(1),
-			H: h, W: w, Timestep: t})
+		endProfile := stepProfile(i, p.Dev)
+		v, err := p.Transformer.Denoise(x, h, w, t, prefix)
 		if err != nil {
 			return nil, fmt.Errorf("qwen-image 2.1 step %d: %w", i, err)
 		}
-		if negEmbeds != nil {
-			nv, err := p.Transformer.Forward(models.QwenImage21Inputs{Image: x, Text: negEmbeds, TextLen: negEmbeds.Dim(1),
-				H: h, W: w, Timestep: t})
+		if neg != nil {
+			nv, err := p.Transformer.Denoise(x, h, w, t, neg)
 			if err != nil {
 				return nil, fmt.Errorf("qwen-image 2.1 step %d (negative): %w", i, err)
 			}
@@ -351,7 +420,10 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 		if o.OnStep != nil {
 			o.OnStep(i, x, vel)
 		}
+		endProfile()
+		pt.mark(fmt.Sprintf("step %d", i), x)
 	}
+	prefix, neg = nil, nil // before the decode: GBs of keys and values
 	if p.inTurn() {
 		p.Transformer = nil
 		releaseMemory()
@@ -385,7 +457,8 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	if img, err = toUnitRange(img); err != nil {
 		return nil, err
 	}
-	return &QwenImage21Result{Image: img, PromptEmbeds: embeds, IDs: ids, Sigmas: sigmas}, nil
+	pt.mark("vae decode", img)
+	return &QwenImage21Result{Image: img, PromptEmbeds: cond.embeds, IDs: cond.ids, Sigmas: sigmas}, nil
 }
 
 // imageLatents VAE-encodes img (as RGBA: an image without alpha is opaque;
@@ -445,7 +518,36 @@ func (p *QwenImage21) imageLatents(img image.Image, w, h int) (*tensor.Tensor, e
 // (Residency); leaving Resident frees them. On an error (ErrHostMemory)
 // the residency is unchanged.
 func (p *QwenImage21) SetResidency(r Residency) error {
-	return p.set(r, p.Dev, p.drop, filepath.Join(p.dir, "text_encoder"), filepath.Join(p.dir, "transformer"))
+	if r == StreamedEncoder {
+		p.setStreamed(func() { p.TextEncoder = nil }, p.drop)
+		return nil
+	}
+	if p.res == StreamedEncoder {
+		p.TextEncoder = nil // a streamed encoder; the next one loads as r says
+	}
+	return p.set(r, p.Dev, p.drop, p.sub("text_encoder"), p.sub("transformer"))
+}
+
+// HostCache is ZImage.HostCache.
+func (p *QwenImage21) HostCache() (bytes int64, pinned bool) {
+	if p.res == StreamedEncoder {
+		return streamedHostCache(p.TextEncoder, p.encDev)
+	}
+	return p.residency.HostCache()
+}
+
+// StreamHostErr is why a streamed encoder reads its layers from the mapped
+// files instead of a host copy (nil otherwise).
+func (p *QwenImage21) StreamHostErr() error { return streamedHostErr(p.res, p.TextEncoder) }
+
+// QwenImage21Footprint estimates the device memory of LoadQwenImage21(repo,
+// o) without loading any weight (configs and safetensors headers).
+func QwenImage21Footprint(repo string, o QwenImage21LoadOptions) (PipelineSizes, error) {
+	p, err := openQwenImage21(repo, o)
+	if err != nil {
+		return PipelineSizes{}, err
+	}
+	return pipelineSizes(p.sub("text_encoder"), p.depth, p.sub("transformer"), o.Storage16, o.KeepFP8)
 }
 
 func (p *QwenImage21) drop() { p.TextEncoder, p.Transformer = nil, nil }

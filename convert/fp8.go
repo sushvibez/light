@@ -119,7 +119,8 @@ type item struct {
 // embedding nor a VLM's vision tower, which keep their stored values. Of
 // Krea 2 only the blocks' weights are cast: the release keeps the rest
 // (embedders, the modulation all blocks share, the 1 x 12 text projector,
-// the output layer; 2.5 % of the parameters) at F32. Of MiniMax-H3 (video and
+// the output layer; 2.5 % of the parameters) at F32. Of Qwen-Image 2.1 too:
+// the rest, the one modulation all blocks share with it, is 1.9 %. Of MiniMax-H3 (video and
 // image) only the blocks' attention and feed-forward are: their AdaLN
 // projections stay on the host anyway, and the rest is 2 GB.
 func isLinearWeight(component, class, name string, dt dtype.DType, shape []int) bool {
@@ -132,6 +133,9 @@ func isLinearWeight(component, class, name string, dt dtype.DType, shape []int) 
 		return false
 	}
 	if component == Transformer && class == "Krea2Transformer2DModel" && !strings.Contains(name, "blocks.") {
+		return false
+	}
+	if component == Transformer && class == "QwenImage21Transformer2DModel" && !strings.HasPrefix(name, "transformer_blocks.") {
 		return false
 	}
 	if strings.HasPrefix(class, "MiniMaxH3") && component != TextEncoder && (!strings.HasPrefix(name, "transformer_blocks.") || strings.Contains(name, ".adaln_proj.")) {

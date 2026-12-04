@@ -236,3 +236,68 @@ func testSeqMajorMatchesHeadMajor(t *testing.T, gpu device.Device, rng *rand.Ran
 		}
 	}
 }
+
+// Unmasked attention with more or fewer key rows than query rows (Qwen-Image
+// 2.1's cached prefix), against an F64 reference on the same BF16 inputs.
+func TestFlashAttentionBF16CrossMatchesReference(t *testing.T) {
+	gpu := gpuOrSkip(t)
+	rng := rand.New(rand.NewPCG(11, 12))
+	for _, c := range []struct{ B, S, Sk, NH, D int }{{1, 24, 103, 2, 64}, {1, 24, 103, 2, 128}, {2, 130, 333, 3, 128}, {1, 333, 70, 2, 128}, {1, 200, 1031, 2, 64}, {1, 200, 333, 2, 256}} {
+		mk := func(S int, scale float32) ([]float32, *tensor.Tensor) {
+			x := randTensor(t, rng, []int{c.B, S, c.NH, c.D}, scale, device.CPU(), dtype.BF16)
+			g, err := x.To(gpu)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return f32(t, x), g
+		}
+		qr, q := mk(c.S, 2)
+		kr, k := mk(c.Sk, 1)
+		vr, v := mk(c.Sk, 1)
+		if !ops.FlashAttentionBF16CrossOK(q, k, v) {
+			t.Fatalf("%+v: not taken", c)
+		}
+		if _, err := ops.FlashAttentionBF16SeqMajor(q, k, v, true); err == nil {
+			t.Fatalf("%+v: a causal mask was accepted", c)
+		}
+		out, err := ops.FlashAttentionBF16SeqMajor(q, k, v, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := f32(t, out)
+		maxErr, maxRef := 0.0, 0.0
+		at := func(x []float32, b, s, h, d int) float64 { return float64(x[((b*len(x)/c.B/c.NH/c.D+s)*c.NH+h)*c.D+d]) }
+		p := make([]float64, c.Sk)
+		for b := range c.B {
+			for h := range c.NH {
+				for i := range c.S {
+					top, sum := math.Inf(-1), 0.0
+					for j := range p {
+						p[j] = 0
+						for d := range c.D {
+							p[j] += at(qr, b, i, h, d) * at(kr, b, j, h, d)
+						}
+						p[j] /= math.Sqrt(float64(c.D))
+						top = math.Max(top, p[j])
+					}
+					for j := range p {
+						p[j] = math.Exp(p[j] - top)
+						sum += p[j]
+					}
+					for d := range c.D {
+						w := 0.0
+						for j := range p {
+							w += p[j] / sum * at(vr, b, j, h, d)
+						}
+						maxErr = math.Max(maxErr, math.Abs(w-at(got, b, i, h, d)))
+						maxRef = math.Max(maxRef, math.Abs(w))
+					}
+				}
+			}
+		}
+		t.Logf("%+v: max error %.3g of %.3g", c, maxErr, maxRef)
+		if maxErr > 0.01*maxRef {
+			t.Errorf("%+v: max error %.3g of %.3g", c, maxErr, maxRef)
+		}
+	}
+}
