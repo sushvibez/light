@@ -26,8 +26,9 @@ import (
 // vLLM's qwen3_5_mtp.py and SGLang's, which agree on every point above.
 type Qwen35MTP struct {
 	EmbNorm, HiddenNorm, Norm *nn.RMSNorm // zero-centred, (1 + w) stored pre-added
-	FC                        *nn.Linear  // (2D -> D), embedding first
+	FC                        *nn.Linear  // (2D -> D), embedding first; Qwen4: (D -> D), of the embedding only
 	Block                     *qwen35Block
+	q4                        *qwen4MTP // Qwen4, which has no HiddenNorm and Norm
 }
 
 // ErrNoMTP says a checkpoint has no multi-token-prediction head.
@@ -62,26 +63,37 @@ func (m *Qwen35) LoadMTP(repo string) error {
 			hf[name] = t
 		}
 	}
-	if hf["mtp.fc.weight"] == nil {
+	fc, fcIn := "mtp.fc", 2*cfg.HiddenSize
+	if cfg.Qwen4 != nil {
+		fc, fcIn = "mtp.fc_embedding", cfg.HiddenSize
+	}
+	if hf[fc+".weight"] == nil {
 		return ErrNoMTP
 	}
-	dev := m.FinalNorm.Weight.Device()
+	dev := m.device()
 	cfg.lazyWeights = true
 	r := newQwen35Reader(cfg, hf, meta, dev)
 	h := &Qwen35MTP{}
-	if h.Block, err = newQwen35Block(cfg, false, dev); err != nil {
+	if h.Block, err = newQwen35Block(cfg, false, -1, dev); err != nil {
 		return fmt.Errorf("qwen3.5 MTP head: %w", err)
 	}
-	if h.FC, err = cfg.newLinear(2*cfg.HiddenSize, cfg.HiddenSize, dev); err != nil {
+	if h.FC, err = cfg.newLinear(fcIn, cfg.HiddenSize, dev); err != nil {
 		return err
 	}
-	if err := r.setLinear(h.FC, "mtp.fc"); err != nil {
+	if err := r.setLinear(h.FC, fc); err != nil {
 		return err
 	}
-	for _, n := range []struct {
+	type norm struct {
 		dst  **nn.RMSNorm
 		name string
-	}{{&h.EmbNorm, "pre_fc_norm_embedding"}, {&h.HiddenNorm, "pre_fc_norm_hidden"}, {&h.Norm, "norm"}} {
+	}
+	norms := []norm{{&h.EmbNorm, "pre_fc_norm_embedding"}}
+	if cfg.Qwen4 == nil {
+		norms = append(norms, norm{&h.HiddenNorm, "pre_fc_norm_hidden"}, norm{&h.Norm, "norm"})
+	} else if h.q4, err = r.qwen4MTP(); err != nil {
+		return err
+	}
+	for _, n := range norms {
 		if *n.dst, err = nn.NewRMSNormWithDType(cfg.HiddenSize, cfg.RmsEps, r.act, dev); err != nil {
 			return err
 		}
@@ -123,15 +135,24 @@ func (m *Qwen35) mtpForward(hidden *tensor.Tensor, tokens []int64, cache *KVCach
 	if emb, err = m.MTP.EmbNorm.Forward(emb); err != nil {
 		return nil, err
 	}
-	h, err := m.MTP.HiddenNorm.Forward(hidden)
-	if err != nil {
-		return nil, err
+	var x *tensor.Tensor
+	if m.MTP.q4 != nil {
+		if err := m.beginQwen4(tokens, nil, cache, dev); err != nil {
+			return nil, err
+		}
+		defer func() { m.q4 = nil }()
+		x, err = m.mtpStreams(hidden, emb)
+	} else {
+		var h *tensor.Tensor
+		if h, err = m.MTP.HiddenNorm.Forward(hidden); err != nil {
+			return nil, err
+		}
+		if x, err = ops.Concat([]*tensor.Tensor{emb, h}, 2); err != nil {
+			return nil, err
+		}
+		x, err = m.MTP.FC.Forward(x)
 	}
-	x, err := ops.Concat([]*tensor.Tensor{emb, h}, 2)
 	if err != nil {
-		return nil, err
-	}
-	if x, err = m.MTP.FC.Forward(x); err != nil {
 		return nil, err
 	}
 	prior := cache.Len
@@ -158,8 +179,14 @@ func (m *Qwen35) mtpForward(hidden *tensor.Tensor, tokens []int64, cache *KVCach
 	if err != nil {
 		return nil, err
 	}
+	if m.MTP.q4 != nil {
+		x, _, err = m.mixStreams(m.MTP.q4.Mixer, x)
+		return x, err
+	}
 	return m.MTP.Norm.Forward(x)
 }
+
+func (m *Qwen35) device() device.Device { return m.attnScale.Device() }
 
 // positions is the I64 tensor prior, prior+1, ... of T values on dev.
 func positions(prior, T int, dev device.Device) (*tensor.Tensor, error) {

@@ -122,6 +122,19 @@ func (m *Qwen35) ForwardMultimodal(tokens, image *tensor.Tensor, pos [3][]int64,
 	if cache != nil {
 		prior = cache.Len
 	}
+	if m.Cfg.Qwen4 != nil {
+		if cache == nil {
+			cache = NewKVCache(m.Cfg.NumLayers)
+		}
+		ids, err := tokenIDs(tokens) // the placeholders themselves: n-grams are of the ids
+		if err != nil {
+			return nil, err
+		}
+		if err := m.beginQwen4(ids, &pos, cache, dev); err != nil {
+			return nil, err
+		}
+		defer func() { m.q4 = nil }()
+	}
 	h, err := m.TokenEmb.Forward(tokens)
 	if err != nil {
 		return nil, err

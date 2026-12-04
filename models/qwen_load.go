@@ -445,6 +445,8 @@ func streamHFMoE(m *nn.SparseMoE, hf map[string]*tensor.Tensor, p string) error 
 		if fdn == nil || fgu.Rank() != 3 {
 			return fmt.Errorf("streamHFMoE: %sexperts.gate_up_proj / down_proj", p)
 		}
+		delete(hf, p+"experts.gate_up_proj")
+		delete(hf, p+"experts.down_proj")
 		load = func(e int) (*tensor.Tensor, *tensor.Tensor, error) {
 			gu, err := fgu.Narrow(0, e, 1)
 			if err == nil {
@@ -484,6 +486,9 @@ func streamHFMoE(m *nn.SparseMoE, hf map[string]*tensor.Tensor, p string) error 
 				return fmt.Errorf("streamHFMoE: expert %d tensors missing under %s", e, pe)
 			}
 			exs[e] = ex{g, u, d}
+			for _, n := range []string{"gate_proj", "up_proj", "down_proj"} {
+				delete(hf, pe+n+".weight")
+			}
 		}
 		load = func(e int) (*tensor.Tensor, *tensor.Tensor, error) {
 			gu, err := ops.Concat([]*tensor.Tensor{exs[e].g, exs[e].u}, 0)

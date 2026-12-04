@@ -47,6 +47,9 @@ type Qwen35Config struct {
 	// ExpertSlots > 0 streams the routed experts (LIGHT_EXPERT_SLOTS).
 	ExpertSlots int
 
+	// Qwen4 is set for qwen4_moe and qwen4_exp.
+	Qwen4 *Qwen4Config
+
 	RmsEps      float64
 	MaxPosition int
 	TieEmbed    bool
@@ -89,7 +92,8 @@ func (c Qwen35Config) convChannels() int {
 
 type qwen35Block struct {
 	linear           bool
-	InNorm, PostNorm *nn.RMSNorm // zero-centred: (1 + w) stored pre-added
+	InNorm, PostNorm *nn.RMSNorm // zero-centred: (1 + w) stored pre-added; nil for Qwen4
+	q4               *qwen4Block // Qwen4
 
 	// Full attention.
 	QProj, KProj, VProj, OProj *nn.Linear
@@ -116,6 +120,7 @@ type Qwen35 struct {
 	TokenEmb  *nn.Embedding
 	Blocks    []*qwen35Block
 	FinalNorm *nn.RMSNorm
+	Mixer     *gatedResidual // Qwen4: in place of FinalNorm
 	LMHead    *nn.Linear
 
 	attnScale *tensor.Tensor
@@ -138,9 +143,12 @@ type Qwen35 struct {
 	MTP *Qwen35MTP
 	// spec, when set, makes a forward over a few tokens leave the cache as it
 	// was (see specPass); onHidden gets the hidden states after the final
-	// norm, every position's.
+	// norm, every position's (Qwen4: the streams before its last mixer).
 	spec     *specPass
 	onHidden func(*tensor.Tensor)
+
+	q4     *qwen4Pass     // Qwen4: the forward under way
+	q4Ones *tensor.Tensor // (D,) F32
 }
 
 // newLinear is an uninitialised projection at the activation dtype, or a
@@ -152,8 +160,9 @@ func (c Qwen35Config) newLinear(in, out int, dev device.Device) (*nn.Linear, err
 	return nn.NewLinearUninit(in, out, false, c.activationDType(), dev)
 }
 
-// newQwen35Block allocates one uninitialised decoder layer.
-func newQwen35Block(cfg Qwen35Config, linear bool, dev device.Device) (*qwen35Block, error) {
+// newQwen35Block allocates one uninitialised decoder layer (layer -1: the MTP
+// head's).
+func newQwen35Block(cfg Qwen35Config, linear bool, layer int, dev device.Device) (*qwen35Block, error) {
 	act := cfg.activationDType()
 	D, NH, KH, HD, IM := cfg.HiddenSize, cfg.NumHeads, cfg.NumKVHeads, cfg.HeadDim, cfg.IntermediateSize
 	norm := func(n int, dt dtype.DType) (*nn.RMSNorm, error) {
@@ -174,10 +183,15 @@ func newQwen35Block(cfg Qwen35Config, linear bool, dev device.Device) (*qwen35Bl
 			errs = append(errs, err)
 		}
 	}
-	b.InNorm, err = norm(D, act)
-	push(err)
-	b.PostNorm, err = norm(D, act)
-	push(err)
+	if cfg.Qwen4 != nil {
+		b.q4, err = newQwen4Block(cfg, linear, layer, dev)
+		push(err)
+	} else {
+		b.InNorm, err = norm(D, act)
+		push(err)
+		b.PostNorm, err = norm(D, act)
+		push(err)
+	}
 	if b.linear {
 		b.InQKV, err = lin(D, cfg.convChannels())
 		push(err)
@@ -262,11 +276,21 @@ func NewQwen35(cfg Qwen35Config, dev device.Device) (*Qwen35, error) {
 	}
 	blocks := make([]*qwen35Block, cfg.NumLayers)
 	for i := range blocks {
-		if blocks[i], err = newQwen35Block(cfg, cfg.LinearLayers[i], dev); err != nil {
+		if blocks[i], err = newQwen35Block(cfg, cfg.LinearLayers[i], i, dev); err != nil {
 			return nil, fmt.Errorf("qwen3.5 layer %d: %w", i, err)
 		}
 	}
-	fn, err := nn.NewRMSNormWithDType(D, cfg.RmsEps, act, dev)
+	var fn *nn.RMSNorm
+	var mixer *gatedResidual
+	var ones *tensor.Tensor
+	if cfg.Qwen4 != nil {
+		if mixer, err = cfg.newGatedResidual(false, dev); err != nil {
+			return nil, err
+		}
+		ones, err = tensor.Ones(dtype.F32, []int{D}, dev)
+	} else {
+		fn, err = nn.NewRMSNormWithDType(D, cfg.RmsEps, act, dev)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +312,7 @@ func NewQwen35(cfg Qwen35Config, dev device.Device) (*Qwen35, error) {
 			return nil, err
 		}
 	}
-	return &Qwen35{Cfg: cfg, TokenEmb: emb, Blocks: blocks, FinalNorm: fn, LMHead: head, attnScale: scale, attnScaleVal: attnScaleFor(HD, act)}, nil
+	return &Qwen35{Cfg: cfg, TokenEmb: emb, Blocks: blocks, FinalNorm: fn, Mixer: mixer, q4Ones: ones, LMHead: head, attnScale: scale, attnScaleVal: attnScaleFor(HD, act)}, nil
 }
 
 func (m *Qwen35) NumLayers() int     { return m.Cfg.NumLayers }
@@ -299,14 +323,23 @@ func (m *Qwen35) SlidingWindow() int { return 0 }
 // Parameters lists every dense weight tensor (the tied head counted once;
 // 4-bit and streamed weights are not tensors of the model).
 func (m *Qwen35) Parameters() []*tensor.Tensor {
-	ps := []*tensor.Tensor{m.TokenEmb.Weight, m.FinalNorm.Weight}
+	ps := []*tensor.Tensor{m.TokenEmb.Weight}
+	if m.Mixer != nil {
+		ps = append(ps, m.Mixer.Norm)
+	} else {
+		ps = append(ps, m.FinalNorm.Weight)
+	}
 	for _, l := range m.linears() {
 		if l.W != nil {
 			ps = append(ps, l.W)
 		}
 	}
 	for _, b := range m.Blocks {
-		ps = append(ps, b.InNorm.Weight, b.PostNorm.Weight)
+		if b.q4 != nil {
+			ps = append(ps, b.q4.parameters()...)
+		} else {
+			ps = append(ps, b.InNorm.Weight, b.PostNorm.Weight)
+		}
 		if b.linear {
 			ps = append(ps, b.ConvW, b.NegA, b.DtBias, b.GNorm.Weight)
 		} else {
@@ -325,8 +358,14 @@ func (m *Qwen35) linears() []*nn.Linear {
 	if !m.Cfg.TieEmbed {
 		ls = append(ls, m.LMHead)
 	}
+	if m.Mixer != nil {
+		ls = append(ls, m.Mixer.Down, m.Mixer.Up)
+	}
 	for _, b := range m.Blocks {
 		ls = append(ls, b.Gate, b.Up, b.Down)
+		if b.q4 != nil {
+			ls = append(ls, b.q4.linears()...)
+		}
 		if b.linear {
 			ls = append(ls, b.InQKV, b.InZ, b.InB, b.InA, b.OutProj)
 		} else {
@@ -339,7 +378,8 @@ func (m *Qwen35) linears() []*nn.Linear {
 	return ls
 }
 
-// ParamCount counts weights in any storage (4-bit and streamed included).
+// ParamCount counts weights in any storage (4-bit, streamed and the n-gram
+// tables on the host included).
 func (m *Qwen35) ParamCount() int {
 	n := 0
 	for _, p := range m.Parameters() {
@@ -354,6 +394,11 @@ func (m *Qwen35) ParamCount() int {
 		if b.MoE != nil && b.MoE.GateUp == nil {
 			n += 3 * m.Cfg.NumExperts * m.Cfg.MoEIntermediate * m.Cfg.HiddenSize
 		}
+		if b.q4 != nil && b.q4.ple != nil {
+			for _, s := range b.q4.ple.table.shards {
+				n += s.NumElements()
+			}
+		}
 	}
 	return n
 }
@@ -362,6 +407,9 @@ func (m *Qwen35) ParamCount() int {
 func (m *Qwen35) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tensor.Tensor, error) {
 	if tokens.Rank() != 2 || tokens.DType() != dtype.I64 {
 		return nil, fmt.Errorf("Qwen35.Forward: tokens must be (B, T) I64, got %v %v", tokens.Shape(), tokens.DType())
+	}
+	if m.Cfg.Qwen4 != nil && cache == nil {
+		cache = NewKVCache(m.Cfg.NumLayers) // its indexer works on one
 	}
 	B, T := tokens.Dim(0), tokens.Dim(1)
 	dev := tokens.Device()
@@ -375,6 +423,16 @@ func (m *Qwen35) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 	if m.Cfg.MaxPosition > 0 && prior+T > m.Cfg.MaxPosition {
 		return nil, fmt.Errorf("Qwen35.Forward: sequence length %d > MaxPosition %d", prior+T, m.Cfg.MaxPosition)
 	}
+	if m.Cfg.Qwen4 != nil {
+		ids, err := tokenIDs(tokens)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.beginQwen4(ids, nil, cache, dev); err != nil {
+			return nil, err
+		}
+		defer func() { m.q4 = nil }()
+	}
 	h, err := m.TokenEmb.Forward(tokens)
 	if err != nil {
 		return nil, err
@@ -382,7 +440,8 @@ func (m *Qwen35) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 	return m.forwardHidden(h, B, T, prior, dev, cache)
 }
 
-// forwardHidden runs the decoder on input embeddings h (B, T, D).
+// forwardHidden runs the decoder on input embeddings h (B, T, D), for Qwen4
+// after beginQwen4.
 func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Device, cache *KVCache) (*tensor.Tensor, error) {
 	var err error
 	var pos *tensor.Tensor
@@ -398,14 +457,21 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 	if err != nil {
 		return nil, err
 	}
+	if m.Mixer != nil {
+		if h, err = m.spread(h); err != nil {
+			return nil, err
+		}
+	}
 	for i, blk := range m.Blocks {
 		if h, err = m.runBlock(blk, h, B, T, prior, pos, dev, cache, i); err != nil {
 			return nil, fmt.Errorf("layer %d: %w", i, err)
 		}
 		prefillGC(dev, T, i)
 	}
-	if h, err = m.FinalNorm.Forward(h); err != nil {
-		return nil, err
+	if m.FinalNorm != nil {
+		if h, err = m.FinalNorm.Forward(h); err != nil {
+			return nil, err
+		}
 	}
 	if m.onHidden != nil {
 		m.onHidden(h)
@@ -417,6 +483,11 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 	}
 	if m.lastOnly {
 		if h, err = lastPosition(h); err != nil {
+			return nil, err
+		}
+	}
+	if m.Mixer != nil {
+		if h, _, err = m.mixStreams(m.Mixer, h); err != nil {
 			return nil, err
 		}
 	}
@@ -436,6 +507,12 @@ func (m *Qwen35) runBlock(blk *qwen35Block, x *tensor.Tensor, B, T, prior int, p
 }
 
 func (m *Qwen35) runBlockMasked(blk *qwen35Block, x *tensor.Tensor, B, T, prior int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int, fullMask *tensor.Tensor) (*tensor.Tensor, error) {
+	if blk.q4 != nil {
+		if m.q4 == nil || cache == nil || fullMask != nil {
+			return nil, fmt.Errorf("qwen4: a layer runs on a cache and the token ids, without a mask of the caller's")
+		}
+		return m.runQwen4Block(blk, x, T, prior, pos, dev, cache, layer)
+	}
 	h, err := blk.InNorm.Forward(x)
 	if err != nil {
 		return nil, err
@@ -532,6 +609,12 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	NH, KH, HD := cfg.NumHeads, cfg.NumKVHeads, cfg.HeadDim
 	var qg, k, v *tensor.Tensor
 	var err error
+	var index *tensor.Tensor // Qwen4: the indexer's queries
+	if blk.q4 != nil {
+		if index, err = m.index(blk, h, pos, layer); err != nil {
+			return nil, err
+		}
+	}
 	if fusedRow(h, blk.QProj, blk.KProj, blk.VProj) {
 		// Decode: the three projections in one launch.
 		outs, err := ops.LinearMulti(h, []*tensor.Tensor{blk.QProj.W, blk.KProj.W, blk.VProj.W}, dtype.BF16)
@@ -593,7 +676,14 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	kvPrior := 0
 	var ctx *tensor.Tensor // (B, NH, T, HD)
 	if m.spec != nil {
-		if ctx, err = m.spec.attend(cache, layer, q, k, v, m.attnScaleVal); err != nil {
+		if ctx, err = m.spec.attend(cache, layer, q, k, v, m.attnScaleVal, m.specSparse(cache, layer, index)); err != nil {
+			return nil, err
+		}
+	} else if index != nil && T == 1 && m.Cfg.Qwen4.sparse(m.q4.prior+1) {
+		if _, _, err = cache.appendKV(layer, k, v); err != nil {
+			return nil, err
+		}
+		if ctx, err = m.sparseStep(cache, layer, m.q4.prior, q, index); err != nil {
 			return nil, err
 		}
 	} else if cache != nil && T == 1 {
@@ -618,7 +708,12 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 		} else {
 			var mask *tensor.Tensor
 			if T > 1 {
-				if mask = fullMask; mask == nil {
+				if mask = fullMask; index != nil && m.Cfg.Qwen4.sparse(m.q4.prior+T) {
+					if mask, err = m.sparseMask(index, layer, q.DType()); err != nil {
+						return nil, err
+					}
+				}
+				if mask == nil {
 					if mask, err = m.causalMask(T, kvPrior, q.DType(), dev); err != nil {
 						return nil, err
 					}
@@ -742,8 +837,8 @@ func (m *Qwen35) deltaNet(blk *qwen35Block, h *tensor.Tensor, B, T int, cache *K
 			return nil, err
 		}
 	}
-	// Gated RMSNorm over dv per head: norm(o) · w · silu(z), back at the
-	// activation dtype.
+	// Gated RMSNorm over dv per head: norm(o) · w · silu(z) (Qwen4: sigmoid(z)),
+	// back at the activation dtype.
 	if z == nil {
 		if z, err = blk.InZ.Forward(h); err != nil {
 			return nil, err
@@ -757,7 +852,14 @@ func (m *Qwen35) deltaNet(blk *qwen35Block, h *tensor.Tensor, B, T int, cache *K
 	if z, err = autograd.Reshape(z, B, T, Hv, dv); err != nil {
 		return nil, err
 	}
-	if out, err = ops.GatedRMSNormSiLU(out, z, blk.GNorm.Weight, blk.GNorm.Eps, act); err != nil {
+	if q := cfg.Qwen4; q != nil && q.SigmoidGate {
+		o := &iop{}
+		out = o.do(func() (*tensor.Tensor, error) { return blk.GNorm.Forward(out) })
+		out, err = o.cast(o.mul(out, o.un(ops.Sigmoid, o.f32(z))), act), o.err
+	} else {
+		out, err = ops.GatedRMSNormSiLU(out, z, blk.GNorm.Weight, blk.GNorm.Eps, act)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if out, err = autograd.Reshape(out, B, T, Hv*dv); err != nil {
@@ -770,19 +872,24 @@ func (m *Qwen35) deltaNet(blk *qwen35Block, h *tensor.Tensor, B, T int, cache *K
 // text-only input MRoPE's three position streams are identical, so this is
 // plain RoPE over those dims.
 func (m *Qwen35) rope(x, pos *tensor.Tensor) (*tensor.Tensor, error) {
+	return m.ropeWith(x, pos, m.mrope)
+}
+
+// ropeWith is rope at the positions pos, or with the cos / sin tables t.
+func (m *Qwen35) ropeWith(x, pos *tensor.Tensor, t *[2]*tensor.Tensor) (*tensor.Tensor, error) {
 	rot := m.Cfg.rotaryDim()
-	if m.mrope != nil {
+	if t != nil {
 		r, err := narrowContig(x, 3, 0, rot)
 		if err != nil {
 			return nil, err
 		}
-		if r, err = rotateHalfLast(r, m.mrope[0], m.mrope[1]); err != nil {
+		if r, err = rotateHalfLast(r, t[0], t[1]); err != nil {
 			return nil, err
 		}
-		if rot >= m.Cfg.HeadDim {
+		if rot >= x.Dim(3) {
 			return r, nil
 		}
-		pass, err := x.Narrow(3, rot, m.Cfg.HeadDim-rot)
+		pass, err := x.Narrow(3, rot, x.Dim(3)-rot)
 		if err != nil {
 			return nil, err
 		}
@@ -815,6 +922,9 @@ var _ CausalLM = (*Qwen35)(nil)
 func (m *Qwen35) DecodeGraphOK() error {
 	if m.mrope != nil {
 		return fmt.Errorf("multimodal rope tables in use")
+	}
+	if m.Cfg.Qwen4 != nil {
+		return fmt.Errorf("n-gram embeddings and attention blocks are picked on the host")
 	}
 	for i, b := range m.Blocks {
 		if b.MoE != nil && (b.MoE.GateUpQ4 != nil || b.MoE.GateUpF8 != nil || b.MoE.Stream != nil) {

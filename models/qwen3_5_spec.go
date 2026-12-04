@@ -45,6 +45,7 @@ type specDelta struct {
 type specPass struct {
 	pos   []*tensor.Tensor // the T positions, one element each
 	delta []specDelta      // per layer
+	q4    *qwen4Pass       // Qwen4
 }
 
 func newSpecPass(pos *tensor.Tensor, layers int) (*specPass, error) {
@@ -62,7 +63,9 @@ func newSpecPass(pos *tensor.Tensor, layers int) (*specPass, error) {
 	return p, nil
 }
 
-func (p *specPass) attend(c *KVCache, layer int, q, k, v *tensor.Tensor, scale float64) (*tensor.Tensor, error) {
+// attend is the attention of the pass's tokens; sparse, if not nil, may take
+// a token over once its key and value are in the cache (Qwen35.specSparse).
+func (p *specPass) attend(c *KVCache, layer int, q, k, v *tensor.Tensor, scale float64, sparse func(int, *tensor.Tensor) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
 	T := q.Dim(2)
 	kbuf, vbuf, _, err := c.ensureBuf(layer, k, T)
 	if err != nil {
@@ -78,6 +81,14 @@ func (p *specPass) attend(c *KVCache, layer int, q, k, v *tensor.Tensor, scale f
 		}
 		if err := ops.KVAppend(kbuf, vbuf, r[1], r[2], pos); err != nil {
 			return nil, err
+		}
+		if sparse != nil {
+			if out[j], err = sparse(j, r[0]); err != nil {
+				return nil, err
+			}
+			if out[j] != nil {
+				continue
+			}
 		}
 		if out[j], err = ops.DecodeAttention(r[0], kbuf, vbuf, pos, scale, 0); err != nil {
 			return nil, err
@@ -113,20 +124,40 @@ func (m *Qwen35) specForward(tokens, pos *tensor.Tensor, cache *KVCache) (hidden
 		return nil, nil, nil, err
 	}
 	m.spec = pass
-	defer func() { m.spec = nil }()
+	defer func() { m.spec, m.q4 = nil, nil }()
 	h, err := m.TokenEmb.Forward(tokens)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if m.Cfg.Qwen4 != nil {
+		ids, err := tokenIDs(tokens)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if err := m.beginQwen4(ids, nil, cache, dev); err != nil {
+			return nil, nil, nil, err
+		}
+		pass.q4 = m.q4
+		if h, err = m.spread(h); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	for i, blk := range m.Blocks {
 		if h, err = m.runBlock(blk, h, 1, T, cache.Len, pos, dev, cache, i); err != nil {
 			return nil, nil, nil, fmt.Errorf("layer %d: %w", i, err)
 		}
 	}
-	if h, err = m.FinalNorm.Forward(h); err != nil {
+	x := h
+	if m.Mixer != nil {
+		x, _, err = m.mixStreams(m.Mixer, h)
+	} else {
+		h, err = m.FinalNorm.Forward(h)
+		x = h
+	}
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	if logits, err = m.LMHead.Forward(h); err != nil {
+	if logits, err = m.LMHead.Forward(x); err != nil {
 		return nil, nil, nil, err
 	}
 	if logits.DType() != dtype.F32 {
@@ -167,6 +198,11 @@ func (m *Qwen35) specCommit(pass *specPass, n int, cache *KVCache) error {
 		if _, _, err := ops.GatedDeltaRuleFused(in[0], in[1], in[2], blk.DtBias, blk.NegA, cache.Rec[i],
 			cfg.LinearKHeads, cfg.LinearKDim, cfg.LinearVHeads, cfg.LinearVDim, cfg.VHeadsTiled,
 			ops.GatedDeltaOptions{Mode: ops.GatedDeltaRecurrent, QKL2Norm: true, InPlace: true}); err != nil {
+			return err
+		}
+	}
+	if pass.q4 != nil {
+		if err := m.commitQwen4(pass.q4, n); err != nil {
 			return err
 		}
 	}
@@ -422,7 +458,7 @@ func (m *Qwen35) SpecOK() error {
 	if m.MTP == nil {
 		return ErrNoMTP
 	}
-	if dev := m.FinalNorm.Weight.Device(); !device.IsCPU(dev) && !device.IsCUDA(dev) {
+	if dev := m.device(); !device.IsCPU(dev) && !device.IsCUDA(dev) {
 		return fmt.Errorf("qwen3.5: speculative decoding runs on CUDA and the CPU, not on %v", dev)
 	}
 	return nil
@@ -451,7 +487,7 @@ func (m *Qwen35) Speculate(prompt []int64, o SpecOptions) (SpecStats, error) {
 	if m.Cfg.MaxPosition > 0 {
 		o.MaxNew = min(o.MaxNew, m.Cfg.MaxPosition-len(prompt))
 	}
-	dev := m.FinalNorm.Weight.Device()
+	dev := m.device()
 	cuda := device.IsCUDA(dev)
 	length := len(prompt) + o.MaxNew + MaxSpecDrafts
 	cache, drafter := NewKVCache(m.NumLayers()), &specDrafter{m: m, cache: NewKVCache(1)}
@@ -534,7 +570,7 @@ func (m *Qwen35) Speculate(prompt []int64, o SpecOptions) (SpecStats, error) {
 			return st, nil
 		}
 		t0 := time.Now()
-		k := min(pol.drafts(), o.MaxNew-st.Emitted-1) // a round gives up to k+1 tokens
+		k := min(pol.drafts(), m.maxDrafts(), o.MaxNew-st.Emitted-1) // a round gives up to k+1 tokens
 		if k <= 0 {
 			row, steady, err := plain.step(x)
 			if err != nil {
