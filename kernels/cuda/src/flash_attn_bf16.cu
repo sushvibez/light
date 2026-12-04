@@ -1,4 +1,4 @@
-// FlashAttention-2 forward on BF16 or FP16 tensor cores (sm_80+), head dim 64 or 128.
+// FlashAttention-2 forward on BF16 or FP16 tensor cores (sm_80+), head dim 64, 128 or 256.
 //
 // K / V tiles reach shared memory by cp.async (double-buffered at head
 // dim 64) and the MMA B fragments come from it by ldmatrix (.trans for V).
@@ -8,7 +8,7 @@
 // own (B, S, H, D) (seq_major 1: a head's rows are H*D apart), so callers
 // need no permute copies either way. A block owns 128 query rows of one
 // batch-head (8 warps x 16 rows, or 4 warps x 32 rows for the F16 kernels)
-// and streams the keys in tiles of BK = 64 (32 at head dim 128) through shared memory.
+// and streams the keys in tiles of BK = 64 (32 at head dim 128 and 256) through shared memory.
 // Each warp keeps its query rows' A fragments, the online-softmax state
 // (running max m, denominator l) and an F32 accumulator in registers; S = Q K^T and O += P V are
 // mma.sync.m16n8k16 BF16 products with F32 accumulation. The m16n8k16
@@ -91,6 +91,9 @@ __device__ __forceinline__ void fa16_ldm4t(unsigned *r, const fa16_b16 *p) {
 __device__ __forceinline__ void fa16_store(float *p, float a, float b) { *reinterpret_cast<float2 *>(p) = make_float2(a, b); }
 __device__ __forceinline__ void fa16_store(__half *p, float a, float b) { *reinterpret_cast<__half2 *>(p) = __floats2half2_rn(a, b); }
 
+// The launch's shared memory, for tiles past the 48 KB a kernel may declare.
+extern __shared__ __align__(16) fa16_b16 fa16_dyn[];
+
 // STAGES key / value tiles of BK keys in flight: 2 is double-buffered
 // cp.async, the next tile loading under this one's products. Two 64-key
 // tiles at head dim 128 would pass the 48 KB static smem limit, so that
@@ -99,13 +102,21 @@ __device__ __forceinline__ void fa16_store(__half *p, float a, float b) { *reint
 // WARPS * 16 * MT query rows. MT = 2 shares every K / V fragment read
 // from shared memory between two m-tiles (half the ldmatrix traffic per
 // MMA), at twice the accumulator registers.
+// Tiles past 48 KB are the launch's: STAGES K tiles, then STAGES V tiles.
 template <int D, int STAGES, bool F16, int MT, int WARPS, int BK, typename OutT>
 __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, const fa16_b16 *V, OutT *O,
                      int S, int Sk, int H, int seq_major, float scale, int causal) {
   constexpr int LDS = D + FA16_PAD;
   constexpr int BQ = WARPS * 16 * MT;
-  __shared__ __align__(16) fa16_b16 sK[STAGES][BK * LDS];
-  __shared__ __align__(16) fa16_b16 sV[STAGES][BK * LDS];
+  fa16_b16 (*bufK)[BK * LDS], (*bufV)[BK * LDS]; // [STAGES]
+  if constexpr (2 * STAGES * BK * LDS * sizeof(fa16_b16) > 48 * 1024) {
+    bufK = reinterpret_cast<fa16_b16 (*)[BK * LDS]>(fa16_dyn);
+    bufV = bufK + STAGES;
+  } else {
+    __shared__ __align__(16) fa16_b16 sK[STAGES][BK * LDS];
+    __shared__ __align__(16) fa16_b16 sV[STAGES][BK * LDS];
+    bufK = sK, bufV = sV;
+  }
 
   const int bh = blockIdx.y;
   const int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
@@ -128,8 +139,8 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
   if (causal) kEnd = min(Sk, (int)(blockIdx.x + 1) * BQ);
   const int nTiles = (kEnd + BK - 1) / BK;
   // Start the first tile's copies before reading Q.
-  fa16_stage<D, BK>(sK[0], K + kbase, 0, Sk, ld);
-  fa16_stage<D, BK>(sV[0], V + kbase, 0, Sk, ld);
+  fa16_stage<D, BK>(bufK[0], K + kbase, 0, Sk, ld);
+  fa16_stage<D, BK>(bufV[0], V + kbase, 0, Sk, ld);
   fa16_commit();
 
   // Q A-fragments for the k-steps of 16 over D, straight from global.
@@ -169,21 +180,21 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
     const int cur = STAGES == 2 ? (it & 1) : 0;
     if (STAGES == 2) {
       if (it + 1 < nTiles) { // prefetch the next tile into the other buffer
-        fa16_stage<D, BK>(sK[cur ^ 1], K + kbase, k0 + BK, Sk, ld);
-        fa16_stage<D, BK>(sV[cur ^ 1], V + kbase, k0 + BK, Sk, ld);
+        fa16_stage<D, BK>(bufK[cur ^ 1], K + kbase, k0 + BK, Sk, ld);
+        fa16_stage<D, BK>(bufV[cur ^ 1], V + kbase, k0 + BK, Sk, ld);
       }
       fa16_commit();
       fa16_wait<1>(); // this tile's group has landed
     } else {
       if (it > 0) {
-        fa16_stage<D, BK>(sK[0], K + kbase, k0, Sk, ld);
-        fa16_stage<D, BK>(sV[0], V + kbase, k0, Sk, ld);
+        fa16_stage<D, BK>(bufK[0], K + kbase, k0, Sk, ld);
+        fa16_stage<D, BK>(bufV[0], V + kbase, k0, Sk, ld);
         fa16_commit();
       }
       fa16_wait<0>();
     }
     __syncthreads();
-    const fa16_b16 *tK = sK[cur], *tV = sV[cur];
+    const fa16_b16 *tK = bufK[cur], *tV = bufV[cur];
 
     // S = Q K^T for this warp's rows x 64 keys: 8 n-tiles of 8 keys.
     // B(k, n) = K[key n][dim k]: matrices (keys n*8.., dims ks*16 + 0 / 8,
@@ -297,15 +308,23 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
   }
 }
 
-// Exported entry points: head dim 64 (Idol) or 128 (Z-Image, FLUX), BF16
+// Exported entry points: head dim 64 (Idol), 128 (Z-Image, FLUX) or 256 (Qwen3.5), BF16
 // inputs with an F32 result, or F16 inputs with an F16 result. A block is
-// 128 query rows: 8 warps x 16 rows at BF16 head dim 64, 4 warps x 32
+// 128 query rows: 8 warps x 16 rows at BF16 head dims 64 and 256, 4 warps x 32
 // rows (MT 2) for the others. At head dim 128, MT 2 with double-buffered
 // 32-key tiles measured 5.35 ms on FLUX's 1024² attention (24 heads,
 // 4352 tokens, RTX 5060 Ti) against 6.50 ms for 8 warps x 16 rows over
 // single-buffered 64-key tiles; either change alone gave 1 to 4 %, 8
 // warps x 32 rows 6.2 ms, and 3 or 4 m-tiles per warp spill (9.8, 17.9 ms). kernels/cuda/flash_attn_bf16.go
 // launches each with its block's rows and threads.
+//
+// Head dim 256 has not run on a GPU yet; its shape is from ptxas's counts. The
+// accumulator (128 registers an m-tile) and the query fragments (64) leave no
+// room for a second m-tile, and 64-key tiles spill. 32-key tiles take 246
+// registers on sm_80 to sm_89 and 253 on sm_90 and sm_120, no spills: one
+// 256-thread block an SM, so the tiles are double-buffered (nothing else would
+// run while one loads). That is 67,584 bytes of shared memory, past the 48 KB
+// static limit and under the 99 KB a launch may ask for on consumer cards.
 #define FA16_ENTRY(name, D, STAGES, F16, MT, WARPS, BK, OutT) \
   extern "C" __global__ void __launch_bounds__(WARPS * 32) \
   name(const fa16_b16 *Q, const fa16_b16 *K, const fa16_b16 *V, OutT *O, int S, int Sk, int H, int seq_major, \
@@ -316,3 +335,4 @@ __device__ __forceinline__ void fa16_body(const fa16_b16 *Q, const fa16_b16 *K, 
 FA16_ENTRY(flash_attn_bf16_d64, 64, 2, false, 1, 8, 64, float)
 FA16_ENTRY(flash_attn_bf16_d128, 128, 2, false, 2, 4, 32, float)
 FA16_ENTRY(flash_attn_f16_d64_h, 64, 2, true, 2, 4, 64, __half)
+FA16_ENTRY(flash_attn_bf16_d256, 256, 2, false, 1, 8, 32, float)

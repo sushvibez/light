@@ -12,11 +12,11 @@ import (
 // FlashAttentionBF16 is FlashAttention on BF16 tensor cores: q, k, v are
 // (B, NH, S, D) BF16 (self-attention, same length), the result is F32
 // (B, NH, S, D), softmax(q·kᵀ/√D)·v with F32 accumulation. CUDA only, head
-// dim 128 (the diffusion transformers'); FlashAttentionBF16OK says when it
-// applies, so callers can keep their F32 path otherwise.
+// dim 64, 128 or 256; FlashAttentionBF16OK says when it applies, so callers
+// can keep their F32 path otherwise.
 func FlashAttentionBF16(q, k, v *tensor.Tensor, causal bool) (*tensor.Tensor, error) {
 	if !FlashAttentionBF16OK(q, k, v) {
-		return nil, fmt.Errorf("FlashAttentionBF16: want (B, NH, S, 128) BF16 q, k, v on one CUDA device, got %v %v %v %v / %v / %v",
+		return nil, fmt.Errorf("FlashAttentionBF16: want (B, NH, S, 64, 128 or 256) BF16 q, k, v on one CUDA device, got %v %v %v %v / %v / %v",
 			q.Shape(), q.DType(), q.Device(), k.Shape(), v.Shape(), k.DType())
 	}
 	B, NH, S, D := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3)
@@ -58,7 +58,7 @@ func FlashAttentionBF16(q, k, v *tensor.Tensor, causal bool) (*tensor.Tensor, er
 }
 
 // FlashAttentionBF16SeqMajor is FlashAttentionBF16 on the projections'
-// layout: q, k, v are (B, S, NH, 128) BF16 and the result is (B, S, NH, 128)
+// layout: q, k, v are (B, S, NH, D) BF16 and the result is (B, S, NH, D)
 // F32, with no permute copies (the kernel strides over the heads).
 func FlashAttentionBF16SeqMajor(q, k, v *tensor.Tensor, causal bool) (*tensor.Tensor, error) {
 	return flashBF16SeqMajor(q, k, v, causal, dtype.BF16, dtype.F32)
@@ -94,7 +94,7 @@ func FlashAttentionF16OK(q, k, v *tensor.Tensor) bool {
 
 func flashBF16SeqMajor(q, k, v *tensor.Tensor, causal bool, inDT, outDT dtype.DType) (*tensor.Tensor, error) {
 	if q.Rank() != 4 {
-		return nil, fmt.Errorf("FlashAttentionBF16SeqMajor: want (B, S, NH, 128), got %v", q.Shape())
+		return nil, fmt.Errorf("FlashAttentionBF16SeqMajor: want (B, S, NH, D), got %v", q.Shape())
 	}
 	// The head-major check on the permuted views: same shapes, dtype, device, kernel.
 	pq, err := q.Permute(0, 2, 1, 3)
@@ -110,7 +110,7 @@ func flashBF16SeqMajor(q, k, v *tensor.Tensor, causal bool, inDT, outDT dtype.DT
 		return nil, err
 	}
 	if inDT == dtype.BF16 && !flashOK(pq, pk, pv, inDT) {
-		return nil, fmt.Errorf("FlashAttentionBF16SeqMajor: want (B, S, NH, 64 or 128) %v q, k, v on one CUDA device, got %v %v %v", inDT, q.Shape(), q.DType(), q.Device())
+		return nil, fmt.Errorf("FlashAttentionBF16SeqMajor: want (B, S, NH, 64, 128 or 256) %v q, k, v on one CUDA device, got %v %v %v", inDT, q.Shape(), q.DType(), q.Device())
 	}
 	var in [3]*tensor.Tensor
 	for i, t := range []*tensor.Tensor{q, k, v} {
@@ -137,12 +137,12 @@ func flashBF16SeqMajor(q, k, v *tensor.Tensor, causal bool, inDT, outDT dtype.DT
 }
 
 // FlashAttentionBF16OK reports whether FlashAttentionBF16 runs on these
-// operands: rank-4 BF16 tensors of one shape with head dim 128, on a device
+// operands: rank-4 BF16 tensors of one shape with head dim 64, 128 or 256, on a device
 // with the kernel.
 func FlashAttentionBF16OK(q, k, v *tensor.Tensor) bool { return flashOK(q, k, v, dtype.BF16) }
 
 func flashOK(q, k, v *tensor.Tensor, dt dtype.DType) bool {
-	if q.Rank() != 4 || !q.Shape().Equal(k.Shape()) || !q.Shape().Equal(v.Shape()) || (q.Dim(3) != 64 && q.Dim(3) != 128) {
+	if q.Rank() != 4 || !q.Shape().Equal(k.Shape()) || !q.Shape().Equal(v.Shape()) || (q.Dim(3) != 64 && q.Dim(3) != 128 && q.Dim(3) != 256) {
 		return false
 	}
 	if q.DType() != dt || k.DType() != dt || v.DType() != dt {
