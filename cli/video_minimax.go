@@ -58,8 +58,8 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		seed:      fs.Uint64("seed", 0, "noise seed"),
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
 		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time)"),
-		tr:        fs.String("transformer", "", "folder replacing the pipeline's transformer/ (e.g. an FP8 folder from scripts/verify/make_minimax_h3_fp8_real.py, kept at 8 bits)"),
-		te:        fs.String("text-encoder", "", "folder replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
+		tr:        fs.String("transformer", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's transformer/ (e.g. an FP8 folder from scripts/verify/make_minimax_h3_fp8_real.py, kept at 8 bits)"),
+		te:        fs.String("text-encoder", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
 		fp8:       fs.Bool("fp8", false, "use this pipeline's converted FP8 text encoder and transformer where the converted folders have them (light convert -list); -text-encoder and -transformer still win"),
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: no streaming)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
@@ -208,9 +208,16 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if pipelineClassOf(repo) == diffusion.MiniMaxH3ImageClass {
 		return fmt.Errorf("%s makes images: use light image", repo)
 	}
-	if *f.te != "" {
-		if _, err := os.Stat(*f.te); err != nil {
-			return fmt.Errorf("-text-encoder: %w", err)
+	for _, c := range []struct {
+		flag string
+		dst  *string
+	}{{"-text-encoder", f.te}, {"-transformer", f.tr}} {
+		if *c.dst == "" {
+			continue
+		}
+		var err error
+		if *c.dst, err = resolveFolder(*c.dst); err != nil {
+			return fmt.Errorf("%s: %w", c.flag, err)
 		}
 	}
 	if *f.fp8 {
