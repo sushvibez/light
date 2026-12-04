@@ -251,7 +251,9 @@ func DefaultsOf(repo, class string) (PipelineDefaults, error) {
 		d.Width, d.Height, d.Multiple, d.Steps = 2048, 2048, 1, 6
 		d.Note = "Always 6 steps, no guidance. A size below 2048 x 2048 pixels is generated at that area and resized down."
 	case "QwenImage21Pipeline":
-		d.Steps, d.Multiple, d.Guidance, d.GuidanceUsed = 40, 32, 1, true
+		var idx qwenImage21Index
+		readJSON("model_index.json", &idx)
+		d.Steps, d.Multiple, d.Guidance, d.GuidanceUsed = idx.steps(), 32, 1, true
 		d.Note = "Guidance 1 is the model's own setting; above 1 adds classifier-free guidance against the negative prompt, at twice the time a step."
 	case "StableDiffusionPipeline":
 		d.Width, d.Height, d.Steps, d.Guidance, d.GuidanceUsed, d.Multiple = 512, 512, 50, 7.5, true, 8

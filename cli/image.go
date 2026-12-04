@@ -58,6 +58,7 @@ func cmdImage(args []string) error {
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
 	negative := fs.String("negative", "", "SD3 / SD3.5 / Krea 2: negative prompt for classifier-free guidance; FLUX.1 / Qwen-Image 2.1: for -true-cfg")
 	trueCFG := fs.Float64("true-cfg", 0, "FLUX.1 / Qwen-Image 2.1: true classifier-free guidance scale (above 1: a second transformer pass per step on -negative, which may be empty; twice the cost). XLabs' IP-Adapter recipe: 4")
+	noTerminal := fs.Bool("no-shift-terminal", false, "Qwen-Image 2.1: drop the scheduler's stretch of the last step to its shift_terminal, as 4- and 8-step LoRAs need (with -steps 4 or 8 and no -true-cfg)")
 	skipLayers := fs.String("skip-layers", "", "SD3.5: skip-layer guidance over these transformer blocks, comma-separated (SD3.5 Medium's recipe: 7,8,9; scale 2.8 over steps 1-20%)")
 	ipImage := fs.String("ip-image", "", "SD 1.5 / SDXL / FLUX.1: IP-Adapter image prompt (the generated image takes after it)")
 	ipScale := fs.Float64("ip-scale", 0.6, "IP-Adapter strength (diffusers' set_ip_adapter_scale; FLUX.1 default 1)")
@@ -272,6 +273,9 @@ func cmdImage(args []string) error {
 	}
 	if *trueCFG > 1 && mi.Class != "FluxPipeline" && mi.Class != "QwenImage21Pipeline" {
 		return fmt.Errorf("-true-cfg: FLUX.1 and Qwen-Image 2.1 only (not %s)", mi.Class)
+	}
+	if *noTerminal && mi.Class != "QwenImage21Pipeline" {
+		return fmt.Errorf("-no-shift-terminal: Qwen-Image 2.1 only (not %s)", mi.Class)
 	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline", diffusion.MiniMaxH3ImageClass:
@@ -652,8 +656,14 @@ func cmdImage(args []string) error {
 		pipe = p
 		caps = imageCaps{init: true, setLoras: p.SetLoras}
 		qcfg, qneg := float32(*trueCFG), *negative
+		hinted := *noTerminal || p.Scheduler.ShiftTerminal == nil || p.DefaultSteps() <= 8
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
-			res, err := p.Generate(diffusion.QwenImage21Options{OnStep: onStep, Prompt: r.prompt, Negative: qneg, TrueCFG: qcfg, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Img2Img: r.img2img()})
+			// Nothing in a LoRA file says which schedule it was distilled on.
+			if !hinted && p.HasLoras() && r.steps > 0 && r.steps <= 8 {
+				fmt.Fprintf(msg, "%d steps with a LoRA: if it is a few-step one, add -no-shift-terminal\n", r.steps)
+				hinted = true
+			}
+			res, err := p.Generate(diffusion.QwenImage21Options{OnStep: onStep, Prompt: r.prompt, Negative: qneg, TrueCFG: qcfg, Width: r.width, Height: r.height, Steps: r.steps, NoShiftTerminal: *noTerminal, Seed: r.seed, Img2Img: r.img2img()})
 			if err != nil {
 				return diffusion.Image{}, err
 			}
