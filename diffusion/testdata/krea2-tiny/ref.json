@@ -1,0 +1,9 @@
+{
+ "prompt": "a red cube on a blue table, studio light",
+ "negative": "blurry",
+ "height": 64,
+ "width": 48,
+ "fp8_weights": 40,
+ "lora_modules": 48,
+ "lora_scale": 0.7
+}

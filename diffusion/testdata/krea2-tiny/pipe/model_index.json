@@ -1,0 +1,30 @@
+{
+  "_class_name": "Krea2Pipeline",
+  "scheduler": [
+    "diffusers",
+    "FlowMatchEulerDiscreteScheduler"
+  ],
+  "vae": [
+    "diffusers",
+    "AutoencoderKLQwenImage"
+  ],
+  "text_encoder": [
+    "transformers",
+    "Qwen3VLModel"
+  ],
+  "tokenizer": [
+    "transformers",
+    "Qwen2Tokenizer"
+  ],
+  "transformer": [
+    "diffusers",
+    "Krea2Transformer2DModel"
+  ],
+  "text_encoder_select_layers": [
+    1,
+    2,
+    3
+  ],
+  "is_distilled": true,
+  "patch_size": 2
+}

@@ -453,7 +453,6 @@ func attend(q, k, v, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
 // RoPE, F32 out), for models that run at 16 bits upstream (Mixed16
 // linears on CUDA). Elsewhere it is attend.
 func attendOpt(q, k, v, cos, sin *tensor.Tensor, bf16 bool) (*tensor.Tensor, error) {
-	B, S, H, Dh := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3)
 	var err error
 	if q, err = applyFluxRoPE(q, cos, sin); err != nil {
 		return nil, err
@@ -461,6 +460,13 @@ func attendOpt(q, k, v, cos, sin *tensor.Tensor, bf16 bool) (*tensor.Tensor, err
 	if k, err = applyFluxRoPE(k, cos, sin); err != nil {
 		return nil, err
 	}
+	return attendRotated(q, k, v, bf16)
+}
+
+// attendRotated is attendOpt after RoPE.
+func attendRotated(q, k, v *tensor.Tensor, bf16 bool) (*tensor.Tensor, error) {
+	B, S, H, Dh := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3)
+	var err error
 	perm := func(t *tensor.Tensor) (*tensor.Tensor, error) { return autograd.Permute(t, 0, 2, 1, 3) }
 	if fluxDebug != nil {
 		for name, t := range map[string]*tensor.Tensor{"q_rope": q, "k_rope": k, "v_in": v} {

@@ -1,0 +1,25 @@
+{
+  "_class_name": "Krea2Transformer2DModel",
+  "_diffusers_version": "0.42.1",
+  "attention_head_dim": 8,
+  "axes_dims_rope": [
+    4,
+    2,
+    2
+  ],
+  "in_channels": 64,
+  "intermediate_size": 96,
+  "norm_eps": 1e-05,
+  "num_attention_heads": 8,
+  "num_key_value_heads": 2,
+  "num_layers": 2,
+  "num_layerwise_text_blocks": 2,
+  "num_refiner_text_blocks": 1,
+  "num_text_layers": 3,
+  "rope_theta": 1000.0,
+  "text_hidden_dim": 32,
+  "text_intermediate_size": 48,
+  "text_num_attention_heads": 4,
+  "text_num_key_value_heads": 2,
+  "timestep_embed_dim": 256
+}

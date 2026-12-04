@@ -243,7 +243,7 @@ func mapHFToLlama(m *Llama, hf map[string]*tensor.Tensor) error {
 
 // llamaHFPrefix is the prefix of a HF Llama-family decoder's tensors:
 // "model." for a causal LM, "" for a bare base model, "model.language_model."
-// for the text model of a VLM.
+// or "language_model." for the text model of a VLM.
 func llamaHFPrefix(hf map[string]*tensor.Tensor) string {
 	prefix := "model."
 	if _, ok := hf["model.embed_tokens.weight"]; !ok {
@@ -251,6 +251,8 @@ func llamaHFPrefix(hf map[string]*tensor.Tensor) string {
 			prefix = "" // a bare base model (Qwen3Model: a diffusion text encoder)
 		} else if _, ok := hf["model.language_model.embed_tokens.weight"]; ok {
 			prefix = "model.language_model." // the text model of a VLM (Qwen3-VL)
+		} else if _, ok := hf["language_model.embed_tokens.weight"]; ok {
+			prefix = "language_model." // the same saved without its LM head (Qwen3VLModel)
 		}
 	}
 	return prefix

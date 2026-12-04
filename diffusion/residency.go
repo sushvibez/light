@@ -15,7 +15,7 @@ import (
 )
 
 // Residency is how a two-model pipeline (text encoder, then transformer:
-// FLUX.2, FLUX.1, Z-Image, FLUX 3, Qwen-Image 2.1) holds its models between
+// FLUX.2, FLUX.1, Z-Image, FLUX 3, Qwen-Image 2.1, Krea 2) holds its models between
 // images.
 type Residency int
 
@@ -39,7 +39,7 @@ const (
 	// copy of the layers it runs (pinned on CUDA) when host memory allows,
 	// else from the mapped files. The device holds the transformer plus about two encoder
 	// layers; each prompt pays one upload of the encoder's weights instead
-	// of loading both models. FLUX.2, FLUX 3 and Z-Image.
+	// of loading both models. FLUX.2, FLUX 3, Z-Image and Krea 2.
 	StreamedEncoder
 )
 
@@ -205,7 +205,7 @@ func (r *residency) inTurn() bool { return r.res != Resident && r.res != Streame
 // been dropped.
 func (r *residency) set(to Residency, dev device.Device, drop func(), comps ...string) error {
 	if to == StreamedEncoder {
-		return fmt.Errorf("the streamed text encoder mode is FLUX.2 / FLUX 3 / Z-Image only")
+		return fmt.Errorf("the streamed text encoder mode is FLUX.2 / FLUX 3 / Z-Image / Krea 2 only")
 	}
 	if to != Resident {
 		drop()
