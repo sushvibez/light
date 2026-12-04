@@ -52,6 +52,9 @@ func snapshot(repo string, progress DownloadProgress, skip map[string]string) (s
 		// instead; its keys name the component folders just the same.
 		var merr error
 		if idx, merr = hub.Download(repo, "main", "modular_model_index.json"); merr != nil {
+			if IsMingImage(repo) { // no index at all
+				return mingImageFiles(repo, progress, skip)
+			}
 			return "", fmt.Errorf("diffusion: %s: %w", repo, err)
 		}
 	}

@@ -261,6 +261,9 @@ func componentConfig(repo, component string) map[string]any {
 		return readConfig(filepath.Join(componentDir(repo, component), "config.json"))
 	}
 	p, err := hub.Download(repo, "main", component+"/config.json")
+	if err != nil && component == TextEncoder {
+		p, err = hub.Download(repo, "main", mingFolder+"/config.json")
+	}
 	if err != nil {
 		return nil
 	}

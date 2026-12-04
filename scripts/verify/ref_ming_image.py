@@ -347,10 +347,12 @@ ref["buckets"] = torch.tensor(rows, dtype=torch.int64)
 print("first buckets", rows[:8])
 
 # ---- the final resize (Pillow, RGBA) ----
+# Smaller both ways: Pillow 13 resizes the height first when only that shrinks,
+# the release pins 10.4, which always starts with the width.
 src = np.random.default_rng(10).integers(0, 256, (24, 32, 4), dtype=np.uint8)
 src[4:12, 3:20, 3] = 0
 ref["resize.in"] = torch.from_numpy(src.copy())
-ref["resize.out"] = torch.from_numpy(np.array(Image.fromarray(src, "RGBA").resize((37, 19), Image.Resampling.LANCZOS)))
+ref["resize.out"] = torch.from_numpy(np.array(Image.fromarray(src, "RGBA").resize((27, 19), Image.Resampling.LANCZOS)))
 
 # The encoder half of the VAE is not used (text to image).
 save_file({k: v for k, v in vae_full.items() if not k.startswith(("encoder.", "quant_conv."))}, vf, metadata={"format": "pt"})

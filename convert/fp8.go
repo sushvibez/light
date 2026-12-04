@@ -77,8 +77,8 @@ type Options struct {
 	Force bool
 	// DeleteSource removes each of a Hub repo's weight files from the cache
 	// once it is converted, files that were there before included. The files
-	// are then fetched and converted one at a time (as a MiniMax-H3 text
-	// encoder's always are), so the disk holds one of them at a time; an
+	// are then fetched and converted one at a time (as a MiniMax-H3 or
+	// Ming-Image text encoder's always are), so the disk holds one of them at a time; an
 	// interrupted conversion goes on where it stopped.
 	DeleteSource bool
 	// ShardBytes caps one output file (default 4 GB).
@@ -141,6 +141,9 @@ func isLinearWeight(component, class, name string, dt dtype.DType, shape []int) 
 	if strings.HasPrefix(class, "MiniMaxH3") && component != TextEncoder && (!strings.HasPrefix(name, "transformer_blocks.") || strings.Contains(name, ".adaln_proj.")) {
 		return false
 	}
+	if component == TextEncoder && class == mingClass {
+		return mingCasts(name)
+	}
 	if component == TextEncoder {
 		for _, skip := range []string{"embed_tokens", "visual.", "vision_tower.", "multi_modal_projector."} {
 			if strings.Contains(name, skip) {
@@ -157,6 +160,7 @@ type source struct {
 	files  [][]string // weight files, converted one batch after the other
 	fetch  func(file string) (string, error)
 	layers int    // decoder layers to keep (0: all)
+	ming   bool   // Ming-Image's text encoder
 	class  string // the pipeline's
 	total  int64  // bytes of the files (0: not known ahead)
 }
@@ -167,6 +171,9 @@ var trimmedLayer = regexp.MustCompile(`(?:^|\.)language_model\.layers\.(\d+)\.`)
 // keeps reports whether a tensor is converted: with layers, the decoder
 // layers from there on and the LM head are not.
 func (s *source) keeps(name string) bool {
+	if s.ming {
+		return mingKeeps(name)
+	}
 	if s.layers == 0 {
 		return true
 	}
@@ -228,6 +235,7 @@ func openSource(o Options) (*source, error) {
 		}
 		sort.Strings(shards)
 		s.files = [][]string{shards}
+		s.ming = o.Component == TextEncoder && configClass(s.dir) == mingClass
 		return s, nil
 	}
 	if strings.Count(o.Source, "/") != 1 || strings.HasPrefix(o.Source, ".") || strings.HasPrefix(o.Source, "/") {
@@ -248,6 +256,9 @@ func openSource(o Options) (*source, error) {
 	for _, f := range files {
 		if path.Dir(f.Name) == o.Component+diffusersSuffix {
 			folder = o.Component + diffusersSuffix
+		}
+		if f.Name == mingFolder+"/config.json" && o.Component == TextEncoder {
+			folder = mingFolder
 		}
 	}
 	s.fetch = func(name string) (string, error) {
@@ -286,7 +297,8 @@ func openSource(o Options) (*source, error) {
 		return nil, fmt.Errorf("convert: %s has no %s/ folder with .safetensors files", repo, folder)
 	}
 	sort.Strings(weights)
-	if s.layers == 0 && !o.DeleteSource {
+	s.ming = o.Component == TextEncoder && s.dir != "" && configClass(s.dir) == mingClass
+	if s.layers == 0 && !s.ming && !o.DeleteSource {
 		// All of them in one batch, as a folder's.
 		for i, w := range weights {
 			if weights[i], err = s.fetch(w); err != nil {
