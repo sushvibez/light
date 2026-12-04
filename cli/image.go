@@ -69,9 +69,9 @@ func cmdImage(args []string) error {
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
-	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's. A session changes it with /image last (the previous output), /image FILE and /noimage")
+	fs.Var(&refs, "image", "FLUX.2 / FLUX 3 / MiniMax-H3-Image: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's (MiniMax-H3-Image: its shape, at about 2048x2048 pixels). A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / MiniMax-H3-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -549,9 +549,8 @@ func cmdImage(args []string) error {
 			return fmt.Errorf("%s: -steps %d: the model always runs its 6 steps", repo, *steps)
 		case strengthSet || *mask != "":
 			return fmt.Errorf("%s: no -strength or -mask", repo)
-		case len(imgs) > 0:
-			return fmt.Errorf("%s: no -image yet", repo)
 		}
+		caps = imageCaps{refs: true}
 		resident = "loading the text encoder, transformer and VAE in turn for each image"
 		if *keep {
 			resident = "keeping every model loaded"
@@ -567,7 +566,7 @@ func cmdImage(args []string) error {
 		}
 		area := *minArea
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
-			res, err := p.Generate(diffusion.MiniMaxH3ImageOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, MinArea: area,
+			res, err := p.Generate(diffusion.MiniMaxH3ImageOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, MinArea: area, Images: r.images,
 				Steps: r.steps, Seed: r.seed})
 			if err != nil {
 				return diffusion.Image{}, err

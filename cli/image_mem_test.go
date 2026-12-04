@@ -519,6 +519,10 @@ func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 	if b := base.Bounds(); b.Dx() != 96 || b.Dy() != 64 || !strings.Contains(log, "not licensed for use in the EU") || !strings.Contains(log, "step 6") {
 		t.Errorf("size %v, log:\n%s", b, log)
 	}
+	refs := []string{"-image", "../diffusion/testdata/minimax-h3-image-tiny/image1.png", "-image", "../diffusion/testdata/minimax-h3-image-tiny/image2.png"}
+	if im, log, err := one(refs...); err != nil || same(im, base) {
+		t.Errorf("-image changes nothing (%v)\n%s", err, log)
+	}
 	if im, log, err := one("-stream", "-stream-encoder", "-keep-loaded"); err != nil || !same(im, base) {
 		t.Errorf("streamed: another image (%v)\n%s", err, log)
 	}
