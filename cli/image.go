@@ -24,7 +24,7 @@ import (
 )
 
 // cmdImage generates an image with a diffusers pipeline (FLUX.2, FLUX 3,
-// Z-Image, FLUX.1, SD 1.5 / SDXL, Qwen-Image 2.1) and writes it as a PNG.
+// Z-Image, FLUX.1, SD 1.5 / SDXL, Qwen-Image 2.1, Krea 2) and writes it as a PNG.
 // -image is a reference image for FLUX.2 / FLUX 3 editing and the init image
 // (image-to-image, inpainting with -mask) for the others.
 func cmdImage(args []string) error {
@@ -35,18 +35,18 @@ func cmdImage(args []string) error {
 	width := fs.Int("width", 0, "image width in pixels (default 1024, or the first reference image's)")
 	height := fs.Int("height", 0, "image height in pixels (default 1024, or the first reference image's)")
 	steps := fs.Int("steps", 0, "denoising steps (default: the pipeline's)")
-	guidance := fs.Float64("guidance", 0, "classifier-free / distilled guidance (default: the pipeline's)")
+	guidance := fs.Float64("guidance", 0, "classifier-free / distilled guidance (default: the pipeline's; Krea 2: below 0 turns it off)")
 	seed := fs.Uint64("seed", 0, "noise seed, the same for every pipeline (0 too) and every image of a session; a session without -seed draws a new random seed for each image and prints it")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
-	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image (default: cpu with webgpu, which shares system memory; else -device)")
-	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2 / FLUX 3 / Qwen-Image 2.1: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image does this whenever weights are 16-bit")
-	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2: keep the transformer blocks on the host and upload each per step (12B FLUX.1 on a 16 GB card)")
-	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1: load the transformer from this folder (config.json + safetensors; FLUX.1 also a single file) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
-	textEncoder := fs.String("text-encoder", "", "FLUX.2 / FLUX 3 / Z-Image: load the text encoder from this folder (config.json + safetensors) instead of the repo's, whose text encoder weights are then not downloaded. An FP8 folder (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32. A .gguf file (light convert -component text-encoder -gguf q8_0|q4_0, or a llama.cpp GGUF of the same Qwen3 / Mistral weights, Q4_K etc. included) stays in its block format: Q8_0 about half of BF16, Q4_0 about a quarter; org/repo/file.gguf downloads it (FLUX.2 klein-4B's and Z-Image's encoder is Qwen/Qwen3-4B, so Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf fits; klein-9B's is Qwen/Qwen3-8B)")
-	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory; the interactive mode keeps them loaded unless -keep-loaded=false)")
-	useFP8 := fs.Bool("fp8", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image: use this pipeline's converted FP8 transformer and (FLUX.2 / FLUX 3 / Z-Image) text encoder when `light convert` or an earlier conversion left them in the converted folders (`light convert -list`): half the 16-bit size on the card and on disk; -transformer / -text-encoder still win")
-	hostCache := fs.Bool("host-cache", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image: hold the text encoder's and transformer's weights in host memory (pinned on CUDA) and move each to the device for its phase: the peak of loading in turn, but each swap is one fast upload (needs host memory for both; an interactive session switches to it by itself when both models do not fit the device)")
-	streamEnc := fs.Bool("stream-encoder", false, "FLUX.2 / FLUX 3 / Z-Image: keep the transformer loaded and run the text encoder layer by layer, each layer uploaded right before it runs (from pinned host memory when it fits, else the mapped files): the device holds the transformer plus about two encoder layers. An interactive session picks this by itself when both models do not fit the device")
+	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image / Krea 2 (default: cpu with webgpu, which shares system memory; else -device)")
+	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2 / FLUX 3 / Qwen-Image 2.1: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image and Krea 2 do this whenever weights are 16-bit")
+	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2 / Krea 2: keep the transformer blocks on the host and upload each per step (a 12B BF16 transformer on a 16 GB card)")
+	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2: load the transformer from this folder (config.json + safetensors; FLUX.1 and Krea 2 also a single file) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
+	textEncoder := fs.String("text-encoder", "", "FLUX.2 / FLUX 3 / Z-Image / Krea 2: load the text encoder from this folder (config.json + safetensors) instead of the repo's, whose text encoder weights are then not downloaded. An FP8 folder (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32. A .gguf file (light convert -component text-encoder -gguf q8_0|q4_0, or a llama.cpp GGUF of the same Qwen3 / Mistral weights, Q4_K etc. included) stays in its block format: Q8_0 about half of BF16, Q4_0 about a quarter; org/repo/file.gguf downloads it (FLUX.2 klein-4B's and Z-Image's encoder is Qwen/Qwen3-4B, so Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf fits; klein-9B's is Qwen/Qwen3-8B)")
+	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image / Krea 2: hold the text encoder and transformer together (default: load them in turn, halving peak memory; the interactive mode keeps them loaded unless -keep-loaded=false)")
+	useFP8 := fs.Bool("fp8", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Krea 2: use this pipeline's converted FP8 transformer and (not FLUX.1) text encoder when `light convert` or an earlier conversion left them in the converted folders (`light convert -list`): half the 16-bit size on the card and on disk; -transformer / -text-encoder still win")
+	hostCache := fs.Bool("host-cache", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image / Krea 2: hold the text encoder's and transformer's weights in host memory (pinned on CUDA) and move each to the device for its phase: the peak of loading in turn, but each swap is one fast upload (needs host memory for both; an interactive session switches to it by itself when both models do not fit the device)")
+	streamEnc := fs.Bool("stream-encoder", false, "FLUX.2 / FLUX 3 / Z-Image / Krea 2: keep the transformer loaded and run the text encoder layer by layer, each layer uploaded right before it runs (from pinned host memory when it fits, else the mapped files): the device holds the transformer plus about two encoder layers. An interactive session picks this by itself when both models do not fit the device")
 	textLayers := fs.String("text-layers", "", "FLUX.2 / FLUX 3: the text encoder hidden-state layers to condition on, comma-separated (default 9,18,27 for FLUX.2 klein, 10,20,30 for dev, 4,8,...,32 for FLUX 3); only the layers up to the deepest are loaded (Z-Image always reads the second-to-last layer and loads the layers up to it)")
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
@@ -55,7 +55,7 @@ func cmdImage(args []string) error {
 	fs.Var(&controls, "control", "SD 1.5 / SDXL / FLUX.1 ControlNet: conditioning image (an edge / depth / pose map, preprocessed); repeatable, one per -controlnet")
 	fs.Var(&controlNets, "controlnet", "SD 1.5 / SDXL: ControlNetModel repo (e.g. lllyasviel/sd-controlnet-canny); FLUX.1: FluxControlNetModel (InstantX/FLUX.1-dev-Controlnet-Canny); repeatable")
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
-	negative := fs.String("negative", "", "SD3 / SD3.5: negative prompt for classifier-free guidance; FLUX.1 / Qwen-Image 2.1: for -true-cfg")
+	negative := fs.String("negative", "", "SD3 / SD3.5 / Krea 2: negative prompt for classifier-free guidance; FLUX.1 / Qwen-Image 2.1: for -true-cfg")
 	trueCFG := fs.Float64("true-cfg", 0, "FLUX.1 / Qwen-Image 2.1: true classifier-free guidance scale (above 1: a second transformer pass per step on -negative, which may be empty; twice the cost). XLabs' IP-Adapter recipe: 4")
 	skipLayers := fs.String("skip-layers", "", "SD3.5: skip-layer guidance over these transformer blocks, comma-separated (SD3.5 Medium's recipe: 7,8,9; scale 2.8 over steps 1-20%)")
 	ipImage := fs.String("ip-image", "", "SD 1.5 / SDXL / FLUX.1: IP-Adapter image prompt (the generated image takes after it)")
@@ -67,10 +67,10 @@ func cmdImage(args []string) error {
 	rewriteKeep := fs.Bool("rewrite-keep", false, "keep the -rewrite chat model loaded between prompts (default: loaded for each rewrite and freed before the text encoder runs)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
-	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
+	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3: reference image for editing (repeatable; FLUX.2 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's. A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -196,13 +196,13 @@ func cmdImage(args []string) error {
 			comp[component] = f.Path
 		}
 		switch mi.Class {
-		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline":
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "Krea2Pipeline":
 			pick(convert.Transformer, transformer)
 			pick(convert.TextEncoder, textEncoder)
 		case "FluxPipeline", "FluxFillPipeline":
 			pick(convert.Transformer, transformer)
 		default:
-			return fmt.Errorf("-fp8: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image only)", mi.Class)
+			return fmt.Errorf("-fp8: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Krea 2 only)", mi.Class)
 		}
 	}
 	// The -image files: FLUX.2 / FLUX 3 reference images, the others' init
@@ -250,10 +250,10 @@ func cmdImage(args []string) error {
 		return err
 	}
 	switch mi.Class {
-	case "Flux2KleinPipeline", "Flux2Pipeline", "FluxPipeline", "FluxFillPipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline":
+	case "Flux2KleinPipeline", "Flux2Pipeline", "FluxPipeline", "FluxFillPipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline":
 	default:
 		if len(loras) > 0 {
-			return fmt.Errorf("-lora: not supported for %s (FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1 only)", mi.Class)
+			return fmt.Errorf("-lora: not supported for %s (FLUX.1, FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1 and Krea 2 only)", mi.Class)
 		}
 	}
 	if *ipImage != "" && (!strings.HasPrefix(mi.Class, "StableDiffusion") || mi.Class == "StableDiffusion3Pipeline") && mi.Class != "FluxPipeline" {
@@ -263,10 +263,10 @@ func cmdImage(args []string) error {
 		return fmt.Errorf("-true-cfg: FLUX.1 and Qwen-Image 2.1 only (not %s)", mi.Class)
 	}
 	switch mi.Class {
-	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline", "QwenImage21Pipeline":
+	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline":
 	default:
 		if *transformer != "" {
-			return fmt.Errorf("-transformer: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 only)", mi.Class)
+			return fmt.Errorf("-transformer: not supported for %s (FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 only)", mi.Class)
 		}
 	}
 	var layers []int
@@ -285,16 +285,20 @@ func cmdImage(args []string) error {
 		if *textLayers != "" {
 			return fmt.Errorf("-text-layers: FLUX.2 / FLUX 3 only (Z-Image conditions on the second-to-last layer)")
 		}
+	case "Krea2Pipeline":
+		if *textLayers != "" {
+			return fmt.Errorf("-text-layers: FLUX.2 / FLUX 3 only (Krea 2 reads the layers its model_index.json names)")
+		}
 	default:
 		if *streamEnc || *textLayers != "" {
-			return fmt.Errorf("-stream-encoder / -text-layers: FLUX.2 / FLUX 3 / Z-Image only")
+			return fmt.Errorf("-stream-encoder / -text-layers: FLUX.2 / FLUX 3 / Z-Image / Krea 2 only")
 		}
 	}
 	switch mi.Class {
-	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline":
+	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "Krea2Pipeline":
 	default:
 		if *textEncoder != "" {
-			return fmt.Errorf("-text-encoder: not supported for %s (FLUX.2 / FLUX 3 / Z-Image only: their text encoders are Qwen3 / Mistral decoders)", mi.Class)
+			return fmt.Errorf("-text-encoder: not supported for %s (FLUX.2 / FLUX 3 / Z-Image / Krea 2 only: their text encoders are Qwen3 / Mistral decoders)", mi.Class)
 		}
 	}
 	// Each branch loads its pipeline once and sets gen, which makes one
@@ -495,6 +499,36 @@ func cmdImage(args []string) error {
 		caps = imageCaps{refs: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.Flux3Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Images: r.images})
+			if err != nil {
+				return diffusion.Image{}, err
+			}
+			return diffusion.Image{Pixels: res.Image}, nil
+		}
+	case "Krea2Pipeline":
+		if len(imgs) > 0 {
+			return fmt.Errorf("%s: Krea 2 is text-to-image only (no -image)", repo)
+		}
+		o := diffusion.Krea2LoadOptions{Storage16: s16, EncoderDevice: ed, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras}
+		if !*stream && ed.SameAs(d) {
+			plan.pick(d, func() (diffusion.PipelineSizes, error) { return diffusion.Krea2Footprint(repo, o) })
+		}
+		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.Krea2, error) {
+			o := o
+			o.Sequential, o.StreamEncoder = inTurn, !inTurn && plan.start == diffusion.StreamedEncoder
+			return diffusion.LoadKrea2(repo, d, o)
+		})
+		if err != nil {
+			return loadErr(err, interactive)
+		}
+		if interactive {
+			p.Notes = msg // "reusing prompt embeddings"
+		}
+		pipe = p
+		caps = imageCaps{setLoras: p.SetLoras}
+		neg := *negative
+		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
+			res, err := p.Generate(diffusion.Krea2Options{OnStep: onStep, Prompt: r.prompt, NegativePrompt: neg, Width: r.width, Height: r.height,
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed})
 			if err != nil {
 				return diffusion.Image{}, err
 			}

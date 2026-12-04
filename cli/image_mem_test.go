@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"path/filepath"
@@ -403,5 +404,89 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// light image on the tiny Krea 2 pipeline: a session keeps the transformer
+// and streams the text encoder when the device holds no more, and its
+// images equal the one-shot runs (loading in turn, blocks streamed);
+// `light convert` and -fp8; -guidance; the flags Krea 2 does not take.
+func TestImageCommandTinyKrea2(t *testing.T) {
+	const pipe = "../diffusion/testdata/krea2-tiny/pipe"
+	dir := t.TempDir()
+	sz, err := diffusion.Krea2Footprint(pipe, diffusion.Krea2LoadOptions{Storage16: true, KeepFP8: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sz.EncoderLayers != 3 || sz.EncoderLayer == 0 || sz.Transformer == 0 {
+		t.Fatalf("footprint %+v", sz)
+	}
+	defer func(f func(device.Device) (int64, bool)) { deviceFreeBytes = f }(deviceFreeBytes)
+	deviceFreeBytes = func(device.Device) (int64, bool) { return sz.Transformer + sz.StreamedEncoder() + planMargin, true }
+	args := []string{"-device", "cpu", "-steps", "2", "-width", "64", "-height", "48"}
+	defer func(r io.Reader) { imageStdin = r }(imageStdin)
+	imageStdin = strings.NewReader("/seed 0\na red cube\n/seed 1\na red cube\n/q\n")
+	log, err := captureStderr(t, func() error { return cmdImage(append(args, "-o", filepath.Join(dir, "s.png"), pipe)) })
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	if !strings.Contains(log, "streaming the encoder's 3 layers") || strings.Count(log, "reusing prompt embeddings") != 1 {
+		t.Errorf("session log:\n%s", log)
+	}
+	one := func(extra ...string) (image.Image, error) {
+		out := filepath.Join(dir, "one.png")
+		a := append(append(append([]string{}, args...), extra...), "-o", out, pipe, "a red cube")
+		if log, err := captureStderr(t, func() error { return cmdImage(a) }); err != nil {
+			return nil, fmt.Errorf("%w\n%s", err, log)
+		}
+		return readPNG(t, out), nil
+	}
+	same := func(a, b image.Image) bool {
+		for y := a.Bounds().Min.Y; y < a.Bounds().Max.Y; y++ {
+			for x := a.Bounds().Min.X; x < a.Bounds().Max.X; x++ {
+				if a.At(x, y) != b.At(x, y) {
+					return false
+				}
+			}
+		}
+		return a.Bounds() == b.Bounds()
+	}
+	run := func(extra ...string) image.Image {
+		t.Helper()
+		im, err := one(extra...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return im
+	}
+	base := run("-seed", "0")
+	if !same(readPNG(t, filepath.Join(dir, "s_001.png")), base) || !same(readPNG(t, filepath.Join(dir, "s_002.png")), run("-seed", "1")) {
+		t.Error("the session's images differ from the one-shot ones")
+	}
+	if !same(run("-seed", "0", "-stream"), base) || !same(run("-seed", "0", "-guidance", "-1"), base) {
+		t.Error("streamed blocks or guidance off give another image")
+	}
+	if same(run("-seed", "0", "-guidance", "3", "-negative", "blurry"), base) {
+		t.Error("-guidance 3 changes nothing")
+	}
+	if same(run("-seed", "0", "-lora", "../diffusion/testdata/krea2-tiny/lora.peft.safetensors:0.7"), base) {
+		t.Error("-lora changes nothing")
+	}
+	conv := filepath.Join(dir, "conv")
+	t.Setenv("LIGHT_CONVERTED_DIRS", conv)
+	for _, c := range []string{"transformer", "text-encoder"} {
+		if log, err := captureStderr(t, func() error {
+			return cmdConvert([]string{"-component", c, "-o", filepath.Join(conv, c), pipe})
+		}); err != nil {
+			t.Fatalf("%v\n%s", err, log)
+		}
+	}
+	if same(run("-seed", "0", "-fp8"), base) {
+		t.Error("-fp8 changes nothing")
+	}
+	for _, bad := range [][]string{{"-image", filepath.Join(dir, "one.png")}, {"-text-layers", "1,2"}} {
+		if _, err := one(bad...); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
 	}
 }

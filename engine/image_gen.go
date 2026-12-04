@@ -25,7 +25,7 @@ import (
 type ImageOptions struct {
 	Repo     string
 	Prompt   string
-	Negative string // SD 1.5 / SDXL; Qwen-Image 2.1 with Guidance above 1
+	Negative string // SD 1.5 / SDXL; Qwen-Image 2.1 with Guidance above 1; Krea 2 with guidance
 	Width    int    // pixels (default 1024, SD 1.5: 512; or the first reference image's)
 	Height   int
 	Steps    int
@@ -39,7 +39,7 @@ type ImageOptions struct {
 	F32      bool   // keep F32 weights (default: 16-bit storage, F32 compute)
 	// OnPhase reports coarse progress ("load", "generate", "decode"); OnStep
 	// the denoising steps (SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX 3, Z-Image,
-	// Qwen-Image 2.1): step counts from 1 to total, starting
+	// Qwen-Image 2.1, Krea 2): step counts from 1 to total, starting
 	// later for an img2img run that skips the first steps.
 	OnPhase func(phase string)
 	OnStep  func(step, total int)
@@ -48,7 +48,7 @@ type ImageOptions struct {
 	// instead of a silent "load".
 	OnDownload func(file string, done, total int64)
 	// Loras are adapters for the transformer (FLUX.1, FLUX.2, FLUX 3,
-	// Z-Image, Qwen-Image 2.1), applied in
+	// Z-Image, Qwen-Image 2.1, Krea 2), applied in
 	// order after any the Pipeline spec names; files on disk, Scale 0 = 1.
 	Loras []LoraSpec
 	// FP8 loads the pipeline's converted FP8 transformer and text encoder
@@ -57,8 +57,8 @@ type ImageOptions struct {
 	FP8 bool
 	// Components loads a component from a folder (FLUX.1 transformer: also
 	// a single file) instead of the repo's, as `light image -transformer /
-	// -text-encoder`: keys "transformer" (FLUX.1, FLUX.2, FLUX 3, Z-Image)
-	// and "text_encoder" (FLUX.2, FLUX 3, Z-Image). They win over FP8's
+	// -text-encoder`: keys "transformer" (FLUX.1, FLUX.2, FLUX 3, Z-Image, Krea 2)
+	// and "text_encoder" (FLUX.2, FLUX 3, Z-Image, Krea 2). They win over FP8's
 	// matches; an FP8 folder stays 8-bit where the pipeline keeps FP8.
 	Components map[string]string
 	// Pipeline, when set, composes the pipeline from separately chosen
@@ -114,6 +114,14 @@ func weightsOf(component, path, repoDir string, s16, keepFP8 bool) ComponentWeig
 		w.Format = "fp8"
 	}
 	return w
+}
+
+// krea2Bytes is the size of a Krea 2 transformer's folder or single file.
+func krea2Bytes(tr string) int64 {
+	if st, err := os.Stat(tr); err == nil && !st.IsDir() {
+		return st.Size()
+	}
+	return dirBytes(tr, "*.safetensors")
 }
 
 // GenerateImage runs the pipeline of a cached repo (its model_index.json
@@ -191,10 +199,10 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		return nil, err
 	}
 	switch class {
-	case "FluxPipeline", "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline":
+	case "FluxPipeline", "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline":
 	default:
 		if len(loras) > 0 {
-			return nil, fmt.Errorf("%s: LoRAs apply to FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1 transformers, not %s", o.Repo, class)
+			return nil, fmt.Errorf("%s: LoRAs apply to FLUX.1, FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1 and Krea 2 transformers, not %s", o.Repo, class)
 		}
 	}
 	// withFP8 adds the converted components a pipeline has to comp.
@@ -232,9 +240,9 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		ok := false
 		switch c {
 		case convert.Transformer:
-			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline"
+			ok = class == "FluxPipeline" || class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "QwenImage21Pipeline" || class == "Krea2Pipeline"
 		case convert.TextEncoder:
-			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline"
+			ok = class == "Flux2KleinPipeline" || class == "Flux2Pipeline" || class == "ZImagePipeline" || class == "Flux3ModularPipeline" || class == "Krea2Pipeline"
 		}
 		if !ok {
 			return nil, fmt.Errorf("%s: %s takes no separate %s", o.Repo, class, strings.ReplaceAll(c, "_", " "))
@@ -248,7 +256,7 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		// original weights may have been removed from the cache to save disk.
 		var skip map[string]string
 		switch class {
-		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline":
+		case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "Flux3ModularPipeline", "Krea2Pipeline":
 			skip = withFP8(nil, convert.Transformer, convert.TextEncoder)
 		case "FluxPipeline":
 			skip = withFP8(nil, convert.Transformer)
@@ -400,6 +408,34 @@ func GenerateImage(o ImageOptions) (*ImageResult, error) {
 		phase("generate")
 		res, err := p.Generate(diffusion.Flux3Options{Prompt: o.Prompt, Width: o.Width, Height: o.Height, Steps: o.Steps, Seed: o.Seed, Images: o.Refs,
 			OnStep: stepProgress(o, p.DefaultSteps())})
+		if err != nil {
+			return nil, err
+		}
+		img = diffusion.Image{Pixels: res.Image}
+	case "Krea2Pipeline":
+		if len(o.Refs) > 0 {
+			return nil, fmt.Errorf("%s: Krea 2 takes no reference images", o.Repo)
+		}
+		comp := withFP8(nil, convert.Transformer, convert.TextEncoder)
+		tdir := comp["transformer"]
+		if tdir == "" {
+			tdir = filepath.Join(snapshotDir(o.Repo), "transformer")
+		}
+		// 12.8B parameters: FP8 (13.8 GB of files) loads whole, BF16 streams.
+		stream := s16 && device.IsCUDA(d) && krea2Bytes(tdir) > 13<<30
+		info.Memory = swapped(stream)
+		info.Weights = []ComponentWeights{
+			weightsOf("transformer", comp["transformer"], snapshotDir(o.Repo), s16, true),
+			weightsOf("text_encoder", comp["text_encoder"], snapshotDir(o.Repo), s16, true)}
+		p, err := diffusion.LoadKrea2(o.Repo, d, diffusion.Krea2LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: true,
+			KeepFP8: s16, StreamBlocks: stream, Components: comp, Loras: loras})
+		if err != nil {
+			return nil, err
+		}
+		loadS = time.Since(t0).Seconds()
+		phase("generate")
+		res, err := p.Generate(diffusion.Krea2Options{Prompt: o.Prompt, NegativePrompt: o.Negative, Width: o.Width, Height: o.Height, Steps: o.Steps,
+			Guidance: o.Guidance, Seed: o.Seed, OnStep: stepProgress(o, p.DefaultSteps())})
 		if err != nil {
 			return nil, err
 		}

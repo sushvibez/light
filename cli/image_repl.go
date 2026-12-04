@@ -65,7 +65,7 @@ var (
 
 // oomHint is printed with an out-of-memory error in the interactive mode.
 const oomHint = "out of memory with the text encoder and transformer both loaded: try an FP8 -transformer folder (half the transformer's memory) and an FP8 -text-encoder folder (half the encoder's), " +
-	"-stream-encoder (FLUX.2 / FLUX 3 / Z-Image: the transformer loaded, the encoder run layer by layer), -encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
+	"-stream-encoder (FLUX.2 / FLUX 3 / Z-Image / Krea 2: the transformer loaded, the encoder run layer by layer), -encoder-device cpu (the encoder in system memory), -host-cache (both in host memory, each moved to the device for its phase), " +
 	"or -keep-loaded=false (load them in turn for each prompt, as a one-shot run does)"
 
 func isOOM(err error) bool {
@@ -482,7 +482,7 @@ func (s *imageSession) setStrength(arg string) {
 // addLoRA is /lora (a list) and /lora SPEC[:S].
 func (s *imageSession) addLoRA(arg string) {
 	if s.caps.setLoras == nil {
-		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1)")
+		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1, FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1 and Krea 2)")
 		return
 	}
 	if arg == "" {
@@ -518,7 +518,7 @@ func (s *imageSession) addLoRA(arg string) {
 // removeLoRA is /nolora [NAME | N].
 func (s *imageSession) removeLoRA(arg string) {
 	if s.caps.setLoras == nil {
-		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1, FLUX.2, FLUX 3, Z-Image and Qwen-Image 2.1)")
+		fmt.Fprintln(s.msg, "this pipeline takes no LoRA (FLUX.1, FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1 and Krea 2)")
 		return
 	}
 	if len(s.loras) == 0 {

@@ -18,7 +18,8 @@ func TestPromptTokens(t *testing.T) {
 		encoder string
 		short   int // most tokens "a red bicycle" may take
 	}{
-		{"testdata/flux-tiny-pipe", 511, "T5-XXL", 20}, // a tiny vocabulary
+		{"testdata/flux-tiny-pipe", 511, "T5-XXL", 20},    // a tiny vocabulary
+		{"testdata/krea2-tiny/pipe", 507, "Qwen3-VL", 12}, // 512 with the 5-token suffix
 		{"black-forest-labs/FLUX.1-schnell", 511, "T5-XXL", 5},
 		{"black-forest-labs/FLUX.2-klein-4B", 0, "Qwen3", 5},
 		{"Tongyi-MAI/Z-Image-Turbo", 0, "Qwen3", 5},
@@ -62,6 +63,7 @@ func TestDefaultsOf(t *testing.T) {
 	}{
 		{"testdata/flux-tiny-pipe", 1024, 4, 16, 0, false},
 		{"testdata/flux-fill-tiny-pipe", 1024, 50, 16, 30, true},
+		{"testdata/krea2-tiny/pipe", 1024, 8, 16, 0, true},
 		{"black-forest-labs/FLUX.1-dev", 1024, 28, 16, 3.5, true},
 		{"black-forest-labs/FLUX.2-klein-4B", 1024, 4, 16, 0, false},
 		{"Tongyi-MAI/Z-Image-Turbo", 1024, 8, 16, 0, true},

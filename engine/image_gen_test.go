@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"image"
 	"light/convert"
 	"math"
 	"os"
@@ -185,5 +186,61 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	}
 	if mean := diff / float64(len(got)) / 255; mean > 0.1 {
 		t.Errorf("FP8 image is %.3f from the 16-bit one (mean, of 1)", mean)
+	}
+}
+
+// The tiny Krea2Pipeline through GenerateImage: its own defaults (8 steps),
+// step progress, the seed, the negative prompt under guidance, the
+// converted FP8 components, a LoRA; a reference image is refused.
+func TestGenerateImageKrea2Tiny(t *testing.T) {
+	repo := "../diffusion/testdata/krea2-tiny/pipe"
+	dir := t.TempDir()
+	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
+	run := func(o ImageOptions) *ImageResult {
+		t.Helper()
+		o.Repo, o.Prompt, o.Width, o.Height, o.Device = repo, "a red cube on a blue table", 64, 48, "cpu"
+		res, err := GenerateImage(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := res.Image.Bounds(); b.Dx() != 64 || b.Dy() != 48 {
+			t.Fatalf("size %v", b)
+		}
+		return res
+	}
+	last := [2]int{}
+	base := run(ImageOptions{OnStep: func(step, total int) { last = [2]int{step, total} }})
+	if base.Pipeline != "Krea2Pipeline" || base.Steps != 8 || last != [2]int{8, 8} || base.Memory != "swapped" {
+		t.Errorf("%s, %d steps, last %v, memory %s", base.Pipeline, base.Steps, last, base.Memory)
+	}
+	if !slices.Equal(run(ImageOptions{}).Image.Pix, base.Image.Pix) {
+		t.Error("the same seed gave another image")
+	}
+	if slices.Equal(run(ImageOptions{Seed: 1}).Image.Pix, base.Image.Pix) {
+		t.Error("seed 1 gave seed 0's image")
+	}
+	if !slices.Equal(run(ImageOptions{Negative: "blurry"}).Image.Pix, base.Image.Pix) {
+		t.Error("the negative prompt acts without guidance")
+	}
+	if a, b := run(ImageOptions{Guidance: 3}), run(ImageOptions{Guidance: 3, Negative: "blurry"}); slices.Equal(a.Image.Pix, b.Image.Pix) || slices.Equal(a.Image.Pix, base.Image.Pix) {
+		t.Error("guidance or the negative prompt changes nothing")
+	}
+	if slices.Equal(run(ImageOptions{Loras: []LoraSpec{{Path: "../diffusion/testdata/krea2-tiny/lora.orig.safetensors"}}}).Image.Pix, base.Image.Pix) {
+		t.Error("the LoRA changes nothing")
+	}
+	for _, c := range []string{convert.Transformer, convert.TextEncoder} {
+		if _, err := convert.FP8(convert.Options{Source: repo, Component: c, Out: filepath.Join(dir, c)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fp8 := run(ImageOptions{FP8: true})
+	if len(fp8.Weights) != 2 || fp8.Weights[0].Format != "fp8" || fp8.Weights[1].Format != "fp8" || fp8.Weights[0].Path != filepath.Join(dir, convert.Transformer) {
+		t.Errorf("weights %+v", fp8.Weights)
+	}
+	if slices.Equal(fp8.Image.Pix, base.Image.Pix) {
+		t.Error("the FP8 weights were not used")
+	}
+	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Refs: []image.Image{base.Image}}); err == nil || !strings.Contains(err.Error(), "reference") {
+		t.Errorf("a reference image: %v", err)
 	}
 }
