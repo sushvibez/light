@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"light/device"
 	"light/dtype"
@@ -63,6 +64,7 @@ type MiniMaxH3 struct {
 	// TextLayer is the conditioner hidden state read (50).
 	TextLayer int
 	dir       string
+	encDir    string // the conditioner's folder
 	encDev    device.Device
 	opts      MiniMaxH3LoadOptions
 	// The stages' configs and loaders; under Sequential a stage is nil
@@ -86,6 +88,10 @@ type MiniMaxH3LoadOptions struct {
 	// Transformer replaces the pipeline's transformer/ folder (e.g. a
 	// weight-only FP8 copy; its weights are then not downloaded).
 	Transformer string
+	// TextEncoder replaces the pipeline's text_encoder/ folder the same way
+	// (`light convert -component text-encoder`: FP8 linears, kept at 8 bits
+	// whatever Storage16 says, and only the layers the model reads).
+	TextEncoder string
 	// DiT placement for smaller devices (models.MiniMaxH3TransformerLoadOptions):
 	// FP8 weights kept at 8 bits, blocks streamed (StreamBlocks, the first
 	// Resident kept, Slots in flight), the AdaLN projections left on the
@@ -124,6 +130,12 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 	if o.Transformer != "" {
 		skip["transformer"], skip["transformer_ref"] = o.Transformer, o.Transformer
 	}
+	if o.TextEncoder != "" {
+		if err := checkH3TextEncoder(o.TextEncoder); err != nil {
+			return nil, err
+		}
+		skip["text_encoder"] = o.TextEncoder
+	}
 	ads, err := loadH3Adapters(o) // first: a wrong file should not cost the model load
 	if err != nil {
 		return nil, err
@@ -133,10 +145,13 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 		return nil, err
 	}
 	sub := func(s string) string { return filepath.Join(dir, s) }
-	p := &MiniMaxH3{Dev: dev, encDev: dev, dir: dir, opts: o, VideoShift: 12, AudioShift: 3, TextLayer: 50}
+	p := &MiniMaxH3{Dev: dev, encDev: dev, dir: dir, encDir: sub("text_encoder"), opts: o, VideoShift: 12, AudioShift: 3, TextLayer: 50}
 	p.Sampling = ads.sampling
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
+	}
+	if o.TextEncoder != "" {
+		p.encDir = o.TextEncoder
 	}
 	var idx struct {
 		Layer int `json:"light_text_encoder_layer"`
@@ -195,9 +210,13 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 		return nil, fmt.Errorf("minimax-h3 audio_vae: %w", err)
 	}
 	p.acfg = acfg
+	enc16 := load16
+	if !o.Storage16 && h3FP8Folder(p.encDir) {
+		enc16 = func(f func() error) error { return nn.WithWeightStorage16(dtype.BF16, f) } // keeps the 8-bit linears
+	}
 	p.loadEnc = func() error {
-		return load16(func() (err error) {
-			if p.TextEncoder, err = models.LoadCausalLMFromHFOpts(sub("text_encoder"), p.encDev, dtype.F32,
+		return enc16(func() (err error) {
+			if p.TextEncoder, err = models.LoadCausalLMFromHFOpts(p.encDir, p.encDev, dtype.F32,
 				models.CausalLMOptions{Layers: p.TextLayer, Stream: o.StreamEncoder}); err != nil {
 				return fmt.Errorf("minimax-h3 text_encoder: %w", err)
 			}
@@ -236,6 +255,29 @@ func LoadMiniMaxH3(repo string, dev device.Device, o MiniMaxH3LoadOptions) (*Min
 		}
 	}
 	return p, nil
+}
+
+// checkH3TextEncoder checks a folder given as the conditioner before
+// anything is downloaded or loaded.
+func checkH3TextEncoder(dir string) error {
+	if models.IsGGUF(dir) {
+		return fmt.Errorf("minimax-h3 text_encoder: %s: a GGUF is not supported here (no vision tower); use an FP8 folder (light convert -component text-encoder)", dir)
+	}
+	mt, err := models.HFModelType(dir)
+	if err != nil {
+		return fmt.Errorf("minimax-h3 text_encoder: %w", err)
+	}
+	if mt != "qwen3_vl" {
+		return fmt.Errorf("minimax-h3 text_encoder: %s is a %s model, want qwen3_vl", dir, mt)
+	}
+	return nil
+}
+
+// h3FP8Folder reports a folder with FP8 weights.
+func h3FP8Folder(dir string) bool {
+	found := false
+	_ = eachTensor(dir, func(_, dt string, _ int64, _ int) { found = found || strings.HasPrefix(dt, "F8") })
+	return found
 }
 
 // MiniMaxH3Options control one generation.
@@ -635,14 +677,38 @@ func keyframeItems(keyframes []image.Image) []h3Item {
 	return out
 }
 
-// encodeText builds and encodes the presentation: per item its label and
-// (for an image) a vision block (tagged video), then the prompt verbatim
-// (no chat template, no special tokens).
+// h3TextEncoder runs the conditioner of MiniMax-H3 and MiniMax-H3-Image.
+type h3TextEncoder struct {
+	tok       tokenizer.Tokenizer
+	llm       *models.Llama
+	vision    *models.Qwen35Vision // loaded from visionDir on the first image
+	visionDir string
+	encDev    device.Device
+	dev       device.Device // of the result
+	layer     int
+	maxLen    int // tokens kept of the prompt and of each label (0: all)
+}
+
+// encodeText builds and encodes the presentation (h3TextEncoder.encode).
 func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, []int64, []int, error) {
+	e := h3TextEncoder{tok: p.Tok, llm: p.TextEncoder, vision: p.Vision, visionDir: p.encDir,
+		encDev: p.encDev, dev: p.Dev, layer: p.TextLayer}
+	h, ids, tags, err := e.encode(prompt, items)
+	p.Vision = e.vision
+	return h, ids, tags, err
+}
+
+// encode builds and encodes the presentation: per item its label and (for
+// an image) a vision block (tagged video), then the prompt verbatim (no
+// chat template, no special tokens).
+func (p *h3TextEncoder) encode(prompt string, items []h3Item) (*tensor.Tensor, []int64, []int, error) {
 	var ids []int64
 	var tags []int
 	enc := func(s string) []int64 {
-		r := p.Tok.Encode(s)
+		r := p.tok.Encode(s)
+		if p.maxLen > 0 && len(r) > p.maxLen {
+			r = r[:p.maxLen]
+		}
 		out := make([]int64, len(r))
 		for i, v := range r {
 			out[i] = int64(v)
@@ -650,7 +716,7 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 		return out
 	}
 	special := func(s string) (int64, error) {
-		id := p.Tok.TokenToID(s)
+		id := p.tok.TokenToID(s)
 		if id < 0 {
 			return 0, fmt.Errorf("minimax-h3 tokenizer: no %s", s)
 		}
@@ -666,12 +732,12 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 		}
 	}
 	if len(items) > 0 {
-		if p.Vision == nil && nimg > 0 {
-			v, err := models.LoadQwen35VisionFromHF(filepath.Join(p.dir, "text_encoder"), p.encDev)
+		if p.vision == nil && nimg > 0 {
+			v, err := models.LoadQwen35VisionFromHF(p.visionDir, p.encDev)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("minimax-h3 vision tower: %w", err)
 			}
-			p.Vision = v
+			p.vision = v
 		}
 		vs, err := special("<|vision_start|>")
 		if err != nil {
@@ -681,10 +747,10 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		pad := p.TextEncoder.Cfg.ImageTokenID
+		pad := p.llm.Cfg.ImageTokenID
 		var cfg models.Qwen35ImageConfig
 		if nimg > 0 {
-			cfg = p.Vision.ImageConfig()
+			cfg = p.vision.ImageConfig()
 		}
 		var feats []*tensor.Tensor
 		var deeps [][]*tensor.Tensor
@@ -705,7 +771,7 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			f, d, err := p.Vision.ForwardDeepstack(pt, [][3]int{grid})
+			f, d, err := p.vision.ForwardDeepstack(pt, [][3]int{grid})
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("minimax-h3 vision tower: %w", err)
 			}
@@ -750,7 +816,7 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 	for range pid {
 		tags = append(tags, models.MiniMaxH3TagText)
 	}
-	pos, _, err := models.Qwen35RopeIndex(ids, p.TextEncoder.Cfg.ImageTokenID, grids, 2)
+	pos, _, err := models.Qwen35RopeIndex(ids, p.llm.Cfg.ImageTokenID, grids, 2)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -758,7 +824,7 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	h, err := p.TextEncoder.HiddenStatesQwen3VL(x, img, deep, pos, p.TextLayer)
+	h, err := p.llm.HiddenStatesQwen3VL(x, img, deep, pos, p.layer)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -767,7 +833,7 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 			return nil, nil, nil, err
 		}
 	}
-	h, err = h.To(p.Dev)
+	h, err = h.To(p.dev)
 	return h, ids, tags, err
 }
 
@@ -775,6 +841,10 @@ func (p *MiniMaxH3) encodeText(prompt string, items []h3Item) (*tensor.Tensor, [
 // size: ImageNet-normalised pixels, the posterior sampled with postNoise,
 // rounded to F16, normalised with the VAE's latent statistics.
 func (p *MiniMaxH3) conditionLatent(img image.Image, postNoise *tensor.Tensor, rng *rand.Rand) (*tensor.Tensor, error) {
+	return h3ConditionLatent(p.VAE, p.Dev, img, postNoise, rng)
+}
+
+func h3ConditionLatent(vae *models.MiniMaxH3VAE, dev device.Device, img image.Image, postNoise *tensor.Tensor, rng *rand.Rand) (*tensor.Tensor, error) {
 	rgb, w, h := models.ImageRGB(img)
 	px := make([]float32, 3*h*w)
 	for c := range 3 {
@@ -782,11 +852,11 @@ func (p *MiniMaxH3) conditionLatent(img image.Image, postNoise *tensor.Tensor, r
 			px[c*h*w+i] = (float32(rgb[3*i+c])/255 - minimaxH3PixelMean[c]) / minimaxH3PixelStd[c]
 		}
 	}
-	x, err := tensor.New(px, []int{1, 3, 1, h, w}, p.Dev)
+	x, err := tensor.New(px, []int{1, 3, 1, h, w}, dev)
 	if err != nil {
 		return nil, err
 	}
-	m, err := p.VAE.EncodeMoments(x)
+	m, err := vae.EncodeMoments(x)
 	if err != nil {
 		return nil, err
 	}
@@ -811,10 +881,10 @@ func (p *MiniMaxH3) conditionLatent(img image.Image, postNoise *tensor.Tensor, r
 	}
 	shape := mean.Shape().Dims()
 	if postNoise == nil {
-		if postNoise, err = randnTensor(rng, shape, p.Dev); err != nil {
+		if postNoise, err = randnTensor(rng, shape, dev); err != nil {
 			return nil, err
 		}
-	} else if postNoise, err = postNoise.To(p.Dev); err != nil {
+	} else if postNoise, err = postNoise.To(dev); err != nil {
 		return nil, err
 	}
 	if std, err = ops.Mul(std, postNoise); err != nil {
@@ -830,7 +900,7 @@ func (p *MiniMaxH3) conditionLatent(img image.Image, postNoise *tensor.Tensor, r
 	if z, err = ops.Cast(z, dtype.F32); err != nil {
 		return nil, err
 	}
-	return minimaxNormalize(z, p.VAE.Cfg.LatentsMean, p.VAE.Cfg.LatentsStd)
+	return minimaxNormalize(z, vae.Cfg.LatentsMean, vae.Cfg.LatentsStd)
 }
 
 // minimaxNormalize is (z − mean[c]) / std[c].
