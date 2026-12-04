@@ -191,7 +191,7 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 
 // LoadQwen35FromHF loads the text model of a qwen3_5, qwen3_5_moe, qwen4_moe
 // or qwen4_exp checkpoint (Hub repo or local directory), e.g.
-// `Qwen/Qwen3.5-0.8B`. The
+// `Qwen/Qwen3.5-0.8B` (Qwen4: safetensors in BF16 or FP8, not MLX). The
 // vision tower (`model.visual.*`) and the multi-token-prediction head
 // (`mtp.*`, see LoadMTP) are not loaded. weightDT is dtype.F32 or dtype.BF16: the
 // activation dtype, and the storage dtype of every weight except those of
@@ -235,6 +235,9 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 	hf, meta, err := safetensors.LoadFiles(paths, device.CPU())
 	if err != nil {
 		return nil, fmt.Errorf("LoadQwen35FromHF: %w", err)
+	}
+	if cfg.Qwen4 != nil && (cfg.mlx != nil || meta["format"] == "mlx") {
+		return nil, fmt.Errorf("LoadQwen35FromHF: %s: MLX checkpoints of Qwen4 are not supported", repo)
 	}
 	m, err := NewQwen35(cfg, dev)
 	if err != nil {
