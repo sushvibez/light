@@ -119,6 +119,7 @@ func (m *Krea2Transformer) Streamed() bool { return m.stream != nil }
 // krea2Source builds layers from a checkpoint. It leaves hf as it is, so a
 // block can be built again and in the background.
 type krea2Source struct {
+	model  string // in errors
 	hf     map[string]*tensor.Tensor
 	scales map[string]float32 // per-tensor FP8 scales by weight name
 	keep   bool
@@ -128,9 +129,24 @@ type krea2Source struct {
 	eps    float64
 }
 
+// newKrea2Source reads the FP8 scales out of hf (they are removed from it).
+func newKrea2Source(model string, hf map[string]*tensor.Tensor, width int, eps float64, dev device.Device, keep bool) (*krea2Source, error) {
+	s := &krea2Source{model: model, hf: hf, scales: map[string]float32{}, keep: keep, dev: dev, eps: eps}
+	s.wdt, s.mixed = nn.WeightStorage(width)
+	for name, t := range hf {
+		if t.DType() == dtype.F8E4M3 && strings.HasSuffix(name, ".weight") {
+			var err error
+			if s.scales[name], err = fp8WeightScale(hf, name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s, nil
+}
+
 func (s *krea2Source) tensor(name string, dims ...int) (*tensor.Tensor, error) {
 	if s.hf[name] == nil {
-		return nil, fmt.Errorf("krea2: missing tensor %q", name)
+		return nil, fmt.Errorf("%s: missing tensor %q", s.model, name)
 	}
 	t, err := tensor.Empty(dtype.F32, dims, s.dev) // overwritten below
 	if err != nil {
@@ -143,7 +159,7 @@ func (s *krea2Source) linear(name string, in, out int, bias bool) (*nn.Linear, e
 	key := name + ".weight"
 	src := s.hf[key]
 	if src == nil {
-		return nil, fmt.Errorf("krea2: missing tensor %q", key)
+		return nil, fmt.Errorf("%s: missing tensor %q", s.model, key)
 	}
 	l, err := nn.NewLinearPlaceholder(in, out, bias, s.dev)
 	if err != nil {
@@ -172,7 +188,11 @@ func (s *krea2Source) linear(name string, in, out int, bias bool) (*nn.Linear, e
 		if !src.Shape().Equal(w.Shape()) {
 			return nil, fmt.Errorf("%s: shape mismatch (model %v, checkpoint %v)", key, w.Shape(), src.Shape())
 		}
-		f, err := ops.Cast(src, dtype.F32)
+		c, err := src.Contiguous() // half of a fused weight is a view
+		if err != nil {
+			return nil, err
+		}
+		f, err := ops.Cast(c, dtype.F32)
 		if err != nil {
 			return nil, err
 		}
@@ -682,14 +702,9 @@ func newKrea2Transformer(cfg Krea2Config, hf map[string]*tensor.Tensor, dev devi
 	if checkpointIsQuantized(hf) {
 		return nil, fmt.Errorf("krea2: ggml-quantized transformers are not supported")
 	}
-	s := &krea2Source{hf: hf, scales: map[string]float32{}, keep: o.KeepFP8, dev: dev, eps: cfg.NormEps}
-	s.wdt, s.mixed = nn.WeightStorage(cfg.inner())
-	for name, t := range hf {
-		if t.DType() == dtype.F8E4M3 && strings.HasSuffix(name, ".weight") {
-			if s.scales[name], err = fp8WeightScale(hf, name); err != nil {
-				return nil, err
-			}
-		}
+	s, err := newKrea2Source("krea2", hf, cfg.inner(), cfg.NormEps, dev, o.KeepFP8)
+	if err != nil {
+		return nil, err
 	}
 	D, T := cfg.inner(), cfg.TextDim
 	m := &Krea2Transformer{Cfg: cfg}

@@ -6,11 +6,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"light/device"
 	"light/dtype"
 	"light/nn"
 	"light/ops"
+	"light/safetensors"
 	"light/tensor"
 )
 
@@ -42,6 +44,12 @@ type qwenImage21Block struct {
 // sequence, bidirectional inside each image block), one modulation shared by
 // every block (scale and tanh gate, no shift), 3-axis RoPE (frame, height,
 // width) and, with causal_condition, text tokens modulated from t = 0.
+//
+// Nothing in front of the target image sees it, so the prefix (text and
+// condition images) runs on its own (Prefix) and the target attends to the
+// prefix's keys and values and to itself, without a mask. With
+// causal_condition they do not depend on the timestep: one Prefix serves
+// every step (diffusers' use_kv_cache).
 type QwenImage21Transformer struct {
 	Cfg            QwenImage21Config
 	TimeL1, TimeL2 *nn.Linear
@@ -55,71 +63,33 @@ type QwenImage21Transformer struct {
 	ones, zeros    *tensor.Tensor
 }
 
-// NewQwenImage21Transformer allocates an uninitialised F32 model.
-func NewQwenImage21Transformer(cfg QwenImage21Config, dev device.Device) (*QwenImage21Transformer, error) {
-	if cfg.PatchSize == 0 {
-		cfg.PatchSize = 1
+func (c *QwenImage21Config) check() error {
+	if c.PatchSize == 0 {
+		c.PatchSize = 1
 	}
-	if cfg.OutChannels == 0 {
-		cfg.OutChannels = cfg.InChannels
+	if c.OutChannels == 0 {
+		c.OutChannels = c.InChannels
 	}
-	if cfg.MLPRatio == 0 {
-		cfg.MLPRatio = 3
+	if c.MLPRatio == 0 {
+		c.MLPRatio = 3
 	}
-	if cfg.Eps == 0 {
-		cfg.Eps = 1e-6
+	if c.Eps == 0 {
+		c.Eps = 1e-6
 	}
-	if cfg.PatchSize != 1 {
-		return nil, fmt.Errorf("qwen-image 2.1: patch_size %d not supported (1)", cfg.PatchSize)
+	if c.PatchSize != 1 {
+		return fmt.Errorf("qwen-image 2.1: patch_size %d not supported (1)", c.PatchSize)
 	}
 	sum := 0
-	for _, d := range cfg.AxesDims {
+	for _, d := range c.AxesDims {
 		sum += d
 	}
-	if len(cfg.AxesDims) != 3 || sum != cfg.HeadDim {
-		return nil, fmt.Errorf("qwen-image 2.1: axes_dims_rope %v must be 3 axes summing to the head dim %d", cfg.AxesDims, cfg.HeadDim)
+	if len(c.AxesDims) != 3 || sum != c.HeadDim {
+		return fmt.Errorf("qwen-image 2.1: axes_dims_rope %v must be 3 axes summing to the head dim %d", c.AxesDims, c.HeadDim)
 	}
-	D, M := cfg.inner(), cfg.inner()*cfg.MLPRatio
-	var err error
-	lin := func(in, out int) *nn.Linear {
-		if err != nil {
-			return nil
-		}
-		var l *nn.Linear
-		l, err = nn.NewLinearUninit(in, out, false, dtype.F32, dev)
-		return l
-	}
-	rms := func() *nn.RMSNorm {
-		if err != nil {
-			return nil
-		}
-		var n *nn.RMSNorm
-		n, err = nn.NewRMSNormWithDType(cfg.HeadDim, cfg.Eps, dtype.F32, dev)
-		return n
-	}
-	m := &QwenImage21Transformer{Cfg: cfg,
-		TimeL1: lin(256, D), TimeL2: lin(D, D),
-		TxtIn: lin(cfg.ContextInDim, D), TxtOut: lin(D, D), ImgIn: lin(cfg.InChannels, D),
-		Modulation: lin(D, 4*D), NormOut: lin(D, D), ProjOut: lin(D, cfg.OutChannels)}
-	for range cfg.NumLayers {
-		m.Blocks = append(m.Blocks, &qwenImage21Block{
-			Attn: fluxAttn{Q: lin(D, D), K: lin(D, D), V: lin(D, D), NormQ: rms(), NormK: rms()},
-			Out:  lin(D, D), Proj: lin(D, M), Gate: lin(D, M), Down: lin(M, D)})
-	}
-	if err != nil {
-		return nil, err
-	}
-	if m.TxtNorm, err = tensor.Ones(dtype.F32, []int{cfg.ContextInDim}, dev); err != nil {
-		return nil, err
-	}
-	if m.ones, err = tensor.Ones(dtype.F32, []int{D}, dev); err != nil {
-		return nil, err
-	}
-	if m.zeros, err = tensor.Zeros(dtype.F32, []int{D}, dev); err != nil {
-		return nil, err
-	}
-	return m, nil
+	return nil
 }
+
+func (c QwenImage21Config) causal() bool { return c.CausalCondition == nil || *c.CausalCondition }
 
 // QwenImage21Inputs are one text-to-image transformer call (batch 1): the
 // target image's latent tokens on an h x w grid after the text.
@@ -131,23 +101,52 @@ type QwenImage21Inputs struct {
 	Timestep float32        // in [0, 1]
 }
 
-// qwenImage21RoPE returns cos / sin (1, S, 1, HD) for the joint sequence of
-// L text tokens followed by an h x w image block: text tokens sit at
-// position i on all three axes; the image at frame L with a height / width
-// grid centred on zero. Angles are F32 products as in the reference, laid
-// out per rotated pair (interleaved halves).
-func qwenImage21RoPE(axes []int, L, h, w int, dev device.Device) (*tensor.Tensor, *tensor.Tensor, error) {
-	HD := axes[0] + axes[1] + axes[2]
-	S := L + h*w
-	pos := make([][3]int, 0, S)
-	for i := range L {
-		pos = append(pos, [3]int{i, i, i})
-	}
+// QwenImage21Ref is a condition image in the prefix: its latent tokens (1,
+// H·W, in_channels) on an H x W grid (both even) take the place of the
+// H·W/4 text states from At on, the text encoder's image slots.
+type QwenImage21Ref struct {
+	At, H, W int
+	Latents  *tensor.Tensor
+}
+
+// qwenImage21Seg is a run of prefix tokens: text (causal) or one image
+// (bidirectional inside). Either sees everything in front of it.
+type qwenImage21Seg struct {
+	start, n int
+	text     bool
+}
+
+// QwenImage21Prefix is what the target image attends to: each block's keys
+// (rotated) and values of the text and condition-image tokens. It is valid
+// for the LoRAs in force when it was made.
+type QwenImage21Prefix struct {
+	h        *tensor.Tensor // (1, P, D): the projected tokens
+	cos, sin *tensor.Tensor // (1, P, 1, head dim)
+	segs     []qwenImage21Seg
+	pos      int // the target's frame position
+	k, v     []*tensor.Tensor
+	t        float32 // the timestep of k and v, without causal_condition
+
+	imgH, imgW     int // the grid of imgCos / imgSin
+	imgCos, imgSin *tensor.Tensor
+}
+
+// qwenImage21Grid appends the positions of an h x w image block at frame f:
+// the height and width are centred on zero.
+func qwenImage21Grid(pos [][3]int, f, h, w int) [][3]int {
 	for r := range h {
 		for c := range w {
-			pos = append(pos, [3]int{L, r - (h - h/2), c - (w - w/2)})
+			pos = append(pos, [3]int{f, r - (h - h/2), c - (w - w/2)})
 		}
 	}
+	return pos
+}
+
+// qwenImage21RoPE returns cos / sin (1, S, 1, HD) at (frame, height, width)
+// positions. Angles are F32 products as in the reference, laid out per
+// rotated pair (interleaved halves).
+func qwenImage21RoPE(axes []int, pos [][3]int, dev device.Device) (*tensor.Tensor, *tensor.Tensor, error) {
+	HD, S := axes[0]+axes[1]+axes[2], len(pos)
 	inv := make([][]float32, 3)
 	for a, d := range axes {
 		inv[a] = make([]float32, d/2)
@@ -177,304 +176,531 @@ func qwenImage21RoPE(axes []int, L, h, w int, dev device.Device) (*tensor.Tensor
 	return ct, st, err
 }
 
-// qwenImage21Mask is the additive (S, S) block-causal mask: key j is
-// visible from query i when j <= i or both are in the image block, and
-// never when j is a padded text position.
-func qwenImage21Mask(L, valid, nImg int, dev device.Device) (*tensor.Tensor, error) {
-	S := L + nImg
-	neg := float32(math.Inf(-1))
-	m := make([]float32, S*S)
-	for i := range S {
-		for j := range S {
-			ok := j <= i || (i >= L && j >= L)
-			if j < L && j >= valid {
-				ok = false
-			}
-			if !ok {
-				m[i*S+j] = neg
-			}
-		}
+// Prefix prepares the text states (1, L, context_in_dim), the first textLen
+// of them valid (0: all), and the condition images in the order they appear
+// in the text. With images the text must not be padded.
+func (m *QwenImage21Transformer) Prefix(text *tensor.Tensor, textLen int, refs ...QwenImage21Ref) (*QwenImage21Prefix, error) {
+	L := text.Dim(1)
+	if textLen <= 0 || textLen > L {
+		textLen = L
 	}
-	return tensor.New(m, []int{1, 1, S, S}, dev)
+	if len(refs) > 0 && textLen < L {
+		return nil, fmt.Errorf("qwen-image 2.1: padded text with condition images")
+	}
+	// Padded text only moves the target's position: no key, no effect on the
+	// tokens in front of it.
+	t, err := narrowContig(text, 1, 0, textLen)
+	if err != nil {
+		return nil, err
+	}
+	// Text projection: zero-centred RMSNorm (weight + 1), Linear, tanh GELU, Linear.
+	if t, err = ops.RMSNorm(t, m.TxtNorm, m.Cfg.Eps); err != nil {
+		return nil, err
+	}
+	if t, err = mlp(m.TxtIn, m.TxtOut, t); err != nil {
+		return nil, err
+	}
+	p := &QwenImage21Prefix{}
+	var parts []*tensor.Tensor
+	var pos [][3]int
+	at, n := 0, 0 // text states and prefix tokens so far
+	textTo := func(end int) error {
+		if end == at {
+			return nil
+		}
+		x, err := narrowContig(t, 1, at, end-at)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, x)
+		p.segs = append(p.segs, qwenImage21Seg{n, end - at, true})
+		for range end - at {
+			pos = append(pos, [3]int{p.pos, p.pos, p.pos})
+			p.pos++
+		}
+		n, at = n+end-at, end
+		return nil
+	}
+	for _, r := range refs {
+		if r.H <= 0 || r.W <= 0 || r.H%2 != 0 || r.W%2 != 0 || r.At < at || r.At+r.H*r.W/4 > textLen || r.Latents.Dim(1) != r.H*r.W {
+			return nil, fmt.Errorf("qwen-image 2.1: a %d x %d condition image with latents %v at text state %d of %d", r.H, r.W, r.Latents.Shape(), r.At, textLen)
+		}
+		if err := textTo(r.At); err != nil {
+			return nil, err
+		}
+		x, err := m.ImgIn.Forward(r.Latents)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, x)
+		p.segs = append(p.segs, qwenImage21Seg{n, r.H * r.W, false})
+		pos = qwenImage21Grid(pos, p.pos, r.H, r.W)
+		p.pos += max(r.H, r.W)
+		n, at = n+r.H*r.W, at+r.H*r.W/4
+	}
+	if err := textTo(textLen); err != nil {
+		return nil, err
+	}
+	p.pos += L - textLen
+	if p.h, err = ops.Concat(parts, 1); err != nil {
+		return nil, err
+	}
+	if p.cos, p.sin, err = qwenImage21RoPE(m.Cfg.AxesDims, pos, text.Device()); err != nil {
+		return nil, err
+	}
+	if m.Cfg.causal() {
+		err = m.prefixKV(p, 0)
+	}
+	return p, err
 }
 
-// Forward predicts the target image's velocity (1, h·w, out_channels).
-func (m *QwenImage21Transformer) Forward(in QwenImage21Inputs) (*tensor.Tensor, error) {
-	cfg := m.Cfg
-	dev := in.Image.Device()
-	L, nImg := in.Text.Dim(1), in.H*in.W
-	if in.Image.Dim(1) != nImg {
-		return nil, fmt.Errorf("qwen-image 2.1: %d image tokens for a %d x %d grid", in.Image.Dim(1), in.H, in.W)
-	}
-	valid := in.TextLen
-	if valid <= 0 || valid > L {
-		valid = L
-	}
-	D, H, HD := cfg.inner(), cfg.NumHeads, cfg.HeadDim
-	// Text projection: zero-centred RMSNorm (weight + 1), Linear, tanh GELU, Linear.
-	t, err := ops.RMSNorm(in.Text, m.TxtNorm, cfg.Eps)
+// qwenImage21Mod is one modulation row: what every block and the output norm
+// apply to tokens of one timestep, each (1, 1, D).
+type qwenImage21Mod struct {
+	scale1, gate1, scale2, gate2, out *tensor.Tensor // scales + 1, gates after tanh
+}
+
+// modulation computes the row of timestep t in [0, 1].
+func (m *QwenImage21Transformer) modulation(t float32, dev device.Device) (*qwenImage21Mod, error) {
+	D := m.Cfg.inner()
+	pe, err := timestepEmbedding([]float32{t * 1000}, dev)
 	if err != nil {
 		return nil, err
 	}
-	if t, err = m.TxtIn.Forward(t); err != nil {
-		return nil, err
-	}
-	if t, err = ops.Gelu(t); err != nil {
-		return nil, err
-	}
-	if t, err = m.TxtOut.Forward(t); err != nil {
-		return nil, err
-	}
-	x, err := m.ImgIn.Forward(in.Image)
+	temb, err := mlpSiLU(m.TimeL1, m.TimeL2, pe)
 	if err != nil {
 		return nil, err
 	}
-	h, err := ops.Concat([]*tensor.Tensor{t, x}, 1) // (1, S, D)
+	if temb, err = ops.SiLU(temb); err != nil {
+		return nil, err
+	}
+	mod, err := m.Modulation.Forward(temb) // (1, 4D)
 	if err != nil {
 		return nil, err
 	}
-	// Timestep embeddings: the image's, and t = 0 for the text (causal_condition).
-	ts := []float32{in.Timestep * 1000}
-	causal := cfg.CausalCondition == nil || *cfg.CausalCondition
-	if causal {
-		ts = append(ts, 0)
-	}
-	p, err := timestepEmbedding(ts, dev)
+	out, err := m.NormOut.Forward(temb) // (1, D)
 	if err != nil {
 		return nil, err
 	}
-	temb, err := mlpSiLU(m.TimeL1, m.TimeL2, p) // (1 or 2, D)
-	if err != nil {
-		return nil, err
-	}
-	act, err := ops.SiLU(temb)
-	if err != nil {
-		return nil, err
-	}
-	mod, err := m.Modulation.Forward(act) // (rows, 4D)
-	if err != nil {
-		return nil, err
-	}
-	// perToken spreads a (rows, n) parameter over the sequence: text tokens
-	// take the t = 0 row, image tokens the sampled one.
-	perToken := func(par *tensor.Tensor, off, n int) (*tensor.Tensor, error) {
-		img, err := par.Narrow(0, 0, 1)
-		if err != nil {
-			return nil, err
-		}
-		if img, err = narrowContig(img, 1, off, n); err != nil {
-			return nil, err
-		}
-		if img, err = img.Reshape(1, 1, n); err != nil {
-			return nil, err
-		}
-		if !causal {
-			return img, nil
-		}
-		txt, err := par.Narrow(0, 1, 1)
-		if err != nil {
-			return nil, err
-		}
-		if txt, err = narrowContig(txt, 1, off, n); err != nil {
-			return nil, err
-		}
-		if txt, err = txt.Reshape(1, 1, n); err != nil {
-			return nil, err
-		}
-		a, err := txt.Expand(1, L, n)
-		if err != nil {
-			return nil, err
-		}
-		b, err := img.Expand(1, nImg, n)
-		if err != nil {
-			return nil, err
-		}
-		return ops.Concat([]*tensor.Tensor{a, b}, 1)
-	}
-	var mods [4]*tensor.Tensor // scale1, gate1, scale2, gate2
-	for i := range mods {
-		if mods[i], err = perToken(mod, i*D, D); err != nil {
-			return nil, err
-		}
-	}
-	for _, i := range []int{1, 3} {
-		if mods[i], err = ops.Tanh(mods[i]); err != nil {
-			return nil, err
-		}
-	}
-	cos, sin, err := qwenImage21RoPE(cfg.AxesDims, L, in.H, in.W, dev)
-	if err != nil {
-		return nil, err
-	}
-	mask, err := qwenImage21Mask(L, valid, nImg, dev)
-	if err != nil {
-		return nil, err
-	}
-	scaleNorm := func(x, scale *tensor.Tensor) (*tensor.Tensor, error) {
-		n, err := ops.LayerNorm(x, m.ones, m.zeros, cfg.Eps)
-		if err != nil {
-			return nil, err
-		}
-		s1, err := ops.Add(scale, m.ones)
-		if err != nil {
-			return nil, err
-		}
-		return ops.Mul(n, s1)
-	}
-	S := L + nImg
-	for bi, b := range m.Blocks {
-		n, err := scaleNorm(h, mods[0])
-		if err != nil {
-			return nil, err
-		}
-		q, k, v, err := b.Attn.qkv(n, H, HD)
-		if err != nil {
-			return nil, err
-		}
-		if q, err = applyFluxRoPE(q, cos, sin); err != nil {
-			return nil, err
-		}
-		if k, err = applyFluxRoPE(k, cos, sin); err != nil {
-			return nil, err
-		}
-		perm := func(t *tensor.Tensor) (*tensor.Tensor, error) {
-			p, err := t.Permute(0, 2, 1, 3)
-			if err != nil {
+	r := &qwenImage21Mod{}
+	for i, dst := range []**tensor.Tensor{&r.scale1, &r.gate1, &r.scale2, &r.gate2, &r.out} {
+		x := out
+		if i < 4 {
+			if x, err = narrowContig(mod, 1, i*D, D); err != nil {
 				return nil, err
 			}
-			return p.Contiguous()
 		}
-		if q, err = perm(q); err != nil {
+		if x, err = x.Reshape(1, 1, D); err != nil {
 			return nil, err
 		}
-		if k, err = perm(k); err != nil {
-			return nil, err
+		if i == 1 || i == 3 {
+			x, err = ops.Tanh(x)
+		} else {
+			x, err = ops.Add(x, m.ones)
 		}
-		if v, err = perm(v); err != nil {
-			return nil, err
-		}
-		o, err := nn.SDPA(q, k, v, mask)
-		if err != nil {
-			return nil, fmt.Errorf("qwen-image 2.1 block %d: %w", bi, err)
-		}
-		if o, err = perm(o); err != nil {
-			return nil, err
-		}
-		if o, err = o.Reshape(1, S, D); err != nil {
-			return nil, err
-		}
-		if o, err = b.Out.Forward(o); err != nil {
-			return nil, err
-		}
-		if h, err = gateAdd(h, mods[1], o); err != nil {
-			return nil, err
-		}
-		if n, err = scaleNorm(h, mods[2]); err != nil {
-			return nil, err
-		}
-		g, err := b.Gate.Forward(n)
 		if err != nil {
 			return nil, err
 		}
-		if g, err = ops.SiLU(g); err != nil {
-			return nil, err
-		}
-		pj, err := b.Proj.Forward(n)
-		if err != nil {
-			return nil, err
-		}
-		if g, err = ops.Mul(g, pj); err != nil {
-			return nil, err
-		}
-		if g, err = b.Down.Forward(g); err != nil {
-			return nil, err
-		}
-		if h, err = gateAdd(h, mods[3], g); err != nil {
-			return nil, err
-		}
+		*dst = x
 	}
-	// Scale-only output norm (per token, as the modulation), then the target's tokens.
-	so, err := m.NormOut.Forward(act)
+	return r, nil
+}
+
+// scaleNorm is LayerNorm(x) (no affine) · scale.
+func (m *QwenImage21Transformer) scaleNorm(x, scale *tensor.Tensor) (*tensor.Tensor, error) {
+	n, err := ops.LayerNorm(x, m.ones, m.zeros, m.Cfg.Eps)
 	if err != nil {
 		return nil, err
 	}
-	sc, err := perToken(so, 0, D)
+	return ops.Mul(n, scale)
+}
+
+// qkv is the block's rotated q and k and its v for tokens h, (1, S, H, HD);
+// at BF16 when the block attends on tensor cores.
+func (m *QwenImage21Transformer) qkv(b *qwenImage21Block, h *tensor.Tensor, r *qwenImage21Mod, cos, sin *tensor.Tensor) (q, k, v *tensor.Tensor, err error) {
+	n, err := m.scaleNorm(h, r.scale1)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if q, k, v, err = b.Attn.qkv(n, m.Cfg.NumHeads, m.Cfg.HeadDim); err != nil {
+		return nil, nil, nil, err
+	}
+	if q, err = applyFluxRoPE(q, cos, sin); err != nil {
+		return nil, nil, nil, err
+	}
+	if k, err = applyFluxRoPE(k, cos, sin); err != nil {
+		return nil, nil, nil, err
+	}
+	if b.Out.Mixed16 && device.IsCUDA(h.Device()) && (m.Cfg.HeadDim == 64 || m.Cfg.HeadDim == 128) {
+		for _, t := range []**tensor.Tensor{&q, &k, &v} {
+			if *t, err = ops.Cast(*t, dtype.BF16); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+	}
+	return q, k, v, nil
+}
+
+// qwenImage21Attend is softmax(q·kᵀ/√HD)·v for (1, S, H, HD) q and (1, Sk,
+// H, HD) k and v, as (1, S, H·HD) F32. text masks the keys after Sk - S + i
+// for query i: the queries are the last S tokens, causal among themselves.
+func qwenImage21Attend(q, k, v *tensor.Tensor, text bool) (*tensor.Tensor, error) {
+	S, Sk, H, HD := q.Dim(1), k.Dim(1), q.Dim(2), q.Dim(3)
+	var err error
+	var mask *tensor.Tensor
+	if text && S > 1 {
+		neg := float32(math.Inf(-1))
+		x := make([]float32, S*Sk)
+		for i := range S {
+			for j := Sk - S + i + 1; j < Sk; j++ {
+				x[i*Sk+j] = neg
+			}
+		}
+		if mask, err = tensor.New(x, []int{1, 1, S, Sk}, q.Device()); err != nil {
+			return nil, err
+		}
+	}
+	if q.DType() == dtype.BF16 && (mask == nil || S == Sk) {
+		o, err := ops.FlashAttentionBF16SeqMajor(q, k, v, mask != nil)
+		if err != nil {
+			return nil, err
+		}
+		return o.Reshape(1, S, H*HD)
+	}
+	for _, t := range []**tensor.Tensor{&q, &k, &v} {
+		if (*t).DType() != dtype.F32 {
+			if *t, err = ops.Cast(*t, dtype.F32); err != nil {
+				return nil, err
+			}
+		}
+		if *t, err = transposeContig(*t, 1, 2); err != nil {
+			return nil, err
+		}
+	}
+	o, err := nn.SDPA(q, k, v, mask)
 	if err != nil {
 		return nil, err
 	}
-	if h, err = scaleNorm(h, sc); err != nil {
+	if o, err = transposeContig(o, 1, 2); err != nil {
 		return nil, err
 	}
-	if h, err = h.Narrow(1, L, nImg); err != nil {
+	return o.Reshape(1, S, H*HD)
+}
+
+// after adds the attention output a (before to_out) and the SwiGLU to h.
+func (m *QwenImage21Transformer) after(b *qwenImage21Block, h, a *tensor.Tensor, r *qwenImage21Mod) (*tensor.Tensor, error) {
+	a, err := b.Out.Forward(a)
+	if err != nil {
 		return nil, err
 	}
-	if h, err = h.Contiguous(); err != nil {
+	if h, err = gateAdd(h, r.gate1, a); err != nil {
 		return nil, err
 	}
-	return m.ProjOut.Forward(h)
+	n, err := m.scaleNorm(h, r.scale2)
+	if err != nil {
+		return nil, err
+	}
+	ff := krea2Block{Gate: b.Gate, Up: b.Proj, Down: b.Down} // the same SwiGLU
+	if n, err = ff.ff(n); err != nil {
+		return nil, err
+	}
+	return gateAdd(h, r.gate2, n)
+}
+
+// prefixKV runs the prefix tokens through the blocks at timestep t and
+// keeps every block's keys and values.
+func (m *QwenImage21Transformer) prefixKV(p *QwenImage21Prefix, t float32) error {
+	r, err := m.modulation(t, p.h.Device())
+	if err != nil {
+		return err
+	}
+	p.k, p.v, p.t = nil, nil, t
+	h := p.h
+	for i, b := range m.Blocks {
+		q, k, v, err := m.qkv(b, h, r, p.cos, p.sin)
+		if err != nil {
+			return fmt.Errorf("qwen-image 2.1 prefix block %d: %w", i, err)
+		}
+		p.k, p.v = append(p.k, k), append(p.v, v)
+		if i == len(m.Blocks)-1 {
+			break // only its keys and values are read
+		}
+		outs := make([]*tensor.Tensor, 0, len(p.segs))
+		for _, s := range p.segs {
+			var x [3]*tensor.Tensor
+			for j, c := range []struct {
+				t           *tensor.Tensor
+				start, size int
+			}{{q, s.start, s.n}, {k, 0, s.start + s.n}, {v, 0, s.start + s.n}} {
+				if x[j], err = narrowContig(c.t, 1, c.start, c.size); err != nil {
+					return err
+				}
+			}
+			a, err := qwenImage21Attend(x[0], x[1], x[2], s.text)
+			if err != nil {
+				return fmt.Errorf("qwen-image 2.1 prefix block %d: %w", i, err)
+			}
+			outs = append(outs, a)
+		}
+		a, err := ops.Concat(outs, 1)
+		if err != nil {
+			return err
+		}
+		if h, err = m.after(b, h, a, r); err != nil {
+			return fmt.Errorf("qwen-image 2.1 prefix block %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// Denoise predicts the velocity (1, h·w, out_channels) of the target's
+// latent tokens x (1, h·w, in_channels) at timestep t in [0, 1], after the
+// prefix p.
+func (m *QwenImage21Transformer) Denoise(x *tensor.Tensor, h, w int, t float32, p *QwenImage21Prefix) (*tensor.Tensor, error) {
+	if x.Rank() != 3 || x.Dim(0) != 1 || x.Dim(1) != h*w {
+		return nil, fmt.Errorf("qwen-image 2.1: latents %v for a %d x %d grid", x.Shape(), h, w)
+	}
+	if p.k == nil || (!m.Cfg.causal() && p.t != t) {
+		if err := m.prefixKV(p, t); err != nil {
+			return nil, err
+		}
+	}
+	var err error
+	if p.imgCos == nil || p.imgH != h || p.imgW != w {
+		if p.imgCos, p.imgSin, err = qwenImage21RoPE(m.Cfg.AxesDims, qwenImage21Grid(nil, p.pos, h, w), x.Device()); err != nil {
+			return nil, err
+		}
+		p.imgH, p.imgW = h, w
+	}
+	r, err := m.modulation(t, x.Device())
+	if err != nil {
+		return nil, err
+	}
+	u, err := m.ImgIn.Forward(x)
+	if err != nil {
+		return nil, err
+	}
+	for i, b := range m.Blocks {
+		q, k, v, err := m.qkv(b, u, r, p.imgCos, p.imgSin)
+		if err != nil {
+			return nil, fmt.Errorf("qwen-image 2.1 block %d: %w", i, err)
+		}
+		if k, err = ops.Concat([]*tensor.Tensor{p.k[i], k}, 1); err != nil {
+			return nil, err
+		}
+		if v, err = ops.Concat([]*tensor.Tensor{p.v[i], v}, 1); err != nil {
+			return nil, err
+		}
+		a, err := qwenImage21Attend(q, k, v, false)
+		if err != nil {
+			return nil, fmt.Errorf("qwen-image 2.1 block %d: %w", i, err)
+		}
+		if u, err = m.after(b, u, a, r); err != nil {
+			return nil, fmt.Errorf("qwen-image 2.1 block %d: %w", i, err)
+		}
+	}
+	if u, err = m.scaleNorm(u, r.out); err != nil {
+		return nil, err
+	}
+	return m.ProjOut.Forward(u)
+}
+
+// Forward predicts the target image's velocity (1, h·w, out_channels):
+// Prefix and Denoise.
+func (m *QwenImage21Transformer) Forward(in QwenImage21Inputs) (*tensor.Tensor, error) {
+	p, err := m.Prefix(in.Text, in.TextLen)
+	if err != nil {
+		return nil, err
+	}
+	return m.Denoise(in.Image, in.H, in.W, in.Timestep, p)
+}
+
+// QwenImage21TransformerLoadOptions adjust LoadQwenImage21TransformerOpts.
+type QwenImage21TransformerLoadOptions struct {
+	// KeepFP8 keeps F8E4M3 weights at 8 bits, widened inside each matmul.
+	KeepFP8 bool
 }
 
 // LoadQwenImage21Transformer loads a QwenImage21Transformer2DModel folder.
 func LoadQwenImage21Transformer(dir string, dev device.Device) (*QwenImage21Transformer, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	return LoadQwenImage21TransformerOpts(dir, dev, QwenImage21TransformerLoadOptions{})
+}
+
+// LoadQwenImage21TransformerOpts is LoadQwenImage21Transformer with options.
+// The weights may be in ComfyUI's layout too (qwenImage21FromComfy); dir may
+// also be one .safetensors file, which has the released configuration.
+func LoadQwenImage21TransformerOpts(dir string, dev device.Device, o QwenImage21TransformerLoadOptions) (*QwenImage21Transformer, error) {
+	st, err := os.Stat(dir)
 	if err != nil {
 		return nil, err
 	}
+	var hf map[string]*tensor.Tensor
 	cfg := QwenImage21Config{PatchSize: 1, InChannels: 64, MLPRatio: 3, Eps: 1e-6}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, fmt.Errorf("qwen-image 2.1 config: %w", err)
+	if !st.IsDir() {
+		cfg.OutChannels, cfg.NumLayers, cfg.HeadDim, cfg.NumHeads = 64, 32, 128, 32
+		cfg.ContextInDim, cfg.AxesDims = 4096, []int{16, 56, 56}
+		hf, _, err = safetensors.LoadFiles([]string{dir}, device.CPU())
+	} else {
+		raw, e := os.ReadFile(filepath.Join(dir, "config.json"))
+		if e != nil {
+			return nil, e
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, fmt.Errorf("qwen-image 2.1 config: %w", err)
+		}
+		hf, err = loadCheckpointTensors(dir)
 	}
-	hf, err := loadCheckpointTensors(dir)
 	if err != nil {
 		return nil, err
 	}
-	m, err := NewQwenImage21Transformer(cfg, dev)
+	m, err := newQwenImage21Transformer(cfg, hf, dev, o)
 	if err != nil {
-		return nil, err
-	}
-	var lerr error
-	cp := func(dst *tensor.Tensor, name string) {
-		if lerr == nil {
-			lerr = copyExactCast(dst, hf, name)
-		}
-	}
-	lin := func(l *nn.Linear, name string) { cp(l.W, name+".weight") }
-	lin(m.TimeL1, "time_text_embed.timestep_embedder.linear_1")
-	lin(m.TimeL2, "time_text_embed.timestep_embedder.linear_2")
-	lin(m.TxtIn, "txt_in.in_layer")
-	lin(m.TxtOut, "txt_in.out_layer")
-	lin(m.ImgIn, "img_in")
-	lin(m.Modulation, "modulation.1")
-	lin(m.NormOut, "norm_out.linear")
-	lin(m.ProjOut, "proj_out")
-	for i, b := range m.Blocks {
-		p := fmt.Sprintf("transformer_blocks.%d.", i)
-		lin(b.Attn.Q, p+"attn.to_q")
-		lin(b.Attn.K, p+"attn.to_k")
-		lin(b.Attn.V, p+"attn.to_v")
-		cp(b.Attn.NormQ.Weight, p+"attn.norm_q.weight")
-		cp(b.Attn.NormK.Weight, p+"attn.norm_k.weight")
-		lin(b.Out, p+"attn.to_out.0")
-		lin(b.Proj, p+"img_mlp.proj")
-		lin(b.Gate, p+"img_mlp.gate_layer")
-		lin(b.Down, p+"img_mlp.out")
-	}
-	// The text norm stores scale - 1.
-	if lerr == nil {
-		w, ok := hf["txt_in.text_norm.weight"]
-		if !ok {
-			lerr = fmt.Errorf("missing txt_in.text_norm.weight")
-		} else {
-			if w, lerr = ops.Cast(w, dtype.F32); lerr == nil {
-				one, _ := tensor.New([]float32{1}, []int{1}, w.Device())
-				if w, lerr = ops.Add(w, one); lerr == nil {
-					m.TxtNorm, lerr = w.To(dev)
-				}
-			}
-		}
-	}
-	if lerr != nil {
-		return nil, fmt.Errorf("LoadQwenImage21Transformer: %w", lerr)
+		return nil, fmt.Errorf("LoadQwenImage21Transformer: %w", err)
 	}
 	return m, nil
+}
+
+// qwenImage21FromComfy brings a checkpoint in ComfyUI's layout to diffusers'
+// names: an optional "model." / "diffusion_model." prefix, gate_layer and
+// proj fused as img_mlp.gate_up (gate rows first; its FP8 scale is both
+// halves'), and a <layer>.comfy_quant beside every quantized weight, the
+// bytes of a JSON object that names its format.
+func qwenImage21FromComfy(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor, error) {
+	out := make(map[string]*tensor.Tensor, len(hf)+64)
+	put := func(k string, t *tensor.Tensor) error {
+		if out[k] != nil {
+			return fmt.Errorf("two tensors for %s", k)
+		}
+		out[k] = t
+		return nil
+	}
+	for k, t := range hf {
+		n := strings.TrimPrefix(strings.TrimPrefix(k, "model."), "diffusion_model.")
+		if strings.HasSuffix(n, ".comfy_quant") {
+			if err := checkComfyQuant(n, t); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		const fused = ".img_mlp.gate_up."
+		i := strings.Index(n, fused)
+		if i < 0 {
+			if err := put(n, t); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		half := func(name string, part int) error {
+			x := t
+			if t.Rank() == 2 && strings.HasSuffix(n, ".weight") {
+				if t.Dim(0)%2 != 0 {
+					return fmt.Errorf("%s: %v does not split in two", k, t.Shape())
+				}
+				var err error
+				if x, err = t.Narrow(0, part*t.Dim(0)/2, t.Dim(0)/2); err != nil {
+					return err
+				}
+			}
+			return put(n[:i]+".img_mlp."+name+"."+n[i+len(fused):], x)
+		}
+		if err := half("gate_layer", 0); err != nil {
+			return nil, err
+		}
+		if err := half("proj", 1); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// checkComfyQuant reads a ComfyUI comfy_quant tensor and accepts the plain
+// scaled FP8 format.
+func checkComfyQuant(name string, t *tensor.Tensor) error {
+	if t.DType() != dtype.U8 {
+		return fmt.Errorf("%s: %v, want the bytes of a JSON object", name, t.DType())
+	}
+	c, err := t.Contiguous()
+	if err != nil {
+		return err
+	}
+	raw := tensor.MustSlice[uint8](c)
+	var q struct {
+		Format string `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &q); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if q.Format != "float8_e4m3fn" {
+		return fmt.Errorf("%s: ComfyUI quantization %q is not supported (float8_e4m3fn)", name, q.Format)
+	}
+	return nil
+}
+
+func newQwenImage21Transformer(cfg QwenImage21Config, hf map[string]*tensor.Tensor, dev device.Device, o QwenImage21TransformerLoadOptions) (*QwenImage21Transformer, error) {
+	if err := cfg.check(); err != nil {
+		return nil, err
+	}
+	hf, err := qwenImage21FromComfy(hf)
+	if err != nil {
+		return nil, err
+	}
+	if checkpointIsQuantized(hf) {
+		return nil, fmt.Errorf("ggml-quantized transformers are not supported")
+	}
+	s, err := newKrea2Source("qwen-image 2.1", hf, cfg.inner(), cfg.Eps, dev, o.KeepFP8)
+	if err != nil {
+		return nil, err
+	}
+	D, M := cfg.inner(), cfg.inner()*cfg.MLPRatio
+	m := &QwenImage21Transformer{Cfg: cfg}
+	lin := func(dst **nn.Linear, name string, in, out int) {
+		if err == nil {
+			*dst, err = s.linear(name, in, out, false)
+		}
+	}
+	rms := func(dst **nn.RMSNorm, name string) {
+		if err != nil {
+			return
+		}
+		if *dst, err = nn.NewRMSNormWithDType(cfg.HeadDim, cfg.Eps, dtype.F32, dev); err == nil {
+			(*dst).Weight, err = s.tensor(name+".weight", cfg.HeadDim)
+		}
+	}
+	lin(&m.TimeL1, "time_text_embed.timestep_embedder.linear_1", 256, D)
+	lin(&m.TimeL2, "time_text_embed.timestep_embedder.linear_2", D, D)
+	lin(&m.TxtIn, "txt_in.in_layer", cfg.ContextInDim, D)
+	lin(&m.TxtOut, "txt_in.out_layer", D, D)
+	lin(&m.ImgIn, "img_in", cfg.InChannels, D)
+	lin(&m.Modulation, "modulation.1", D, 4*D)
+	lin(&m.NormOut, "norm_out.linear", D, D)
+	lin(&m.ProjOut, "proj_out", D, cfg.OutChannels)
+	for i := range cfg.NumLayers {
+		p := fmt.Sprintf("transformer_blocks.%d.", i)
+		b := &qwenImage21Block{}
+		lin(&b.Attn.Q, p+"attn.to_q", D, D)
+		lin(&b.Attn.K, p+"attn.to_k", D, D)
+		lin(&b.Attn.V, p+"attn.to_v", D, D)
+		rms(&b.Attn.NormQ, p+"attn.norm_q")
+		rms(&b.Attn.NormK, p+"attn.norm_k")
+		lin(&b.Out, p+"attn.to_out.0", D, D)
+		lin(&b.Proj, p+"img_mlp.proj", D, M)
+		lin(&b.Gate, p+"img_mlp.gate_layer", D, M)
+		lin(&b.Down, p+"img_mlp.out", M, D)
+		m.Blocks = append(m.Blocks, b)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The text norm stores scale - 1.
+	if m.TxtNorm, err = s.tensor("txt_in.text_norm.weight", cfg.ContextInDim); err != nil {
+		return nil, err
+	}
+	if m.TxtNorm, err = ops.Affine(m.TxtNorm, 1, 1); err != nil {
+		return nil, err
+	}
+	if m.ones, err = tensor.Ones(dtype.F32, []int{D}, dev); err != nil {
+		return nil, err
+	}
+	m.zeros, err = tensor.Zeros(dtype.F32, []int{D}, dev)
+	return m, err
 }

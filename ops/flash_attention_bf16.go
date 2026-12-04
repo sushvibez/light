@@ -59,7 +59,8 @@ func FlashAttentionBF16(q, k, v *tensor.Tensor, causal bool) (*tensor.Tensor, er
 
 // FlashAttentionBF16SeqMajor is FlashAttentionBF16 on the projections'
 // layout: q, k, v are (B, S, NH, D) BF16 and the result is (B, S, NH, D)
-// F32, with no permute copies (the kernel strides over the heads).
+// F32, with no permute copies (the kernel strides over the heads). Without a
+// causal mask k and v may be (B, Sk, NH, D) (FlashAttentionBF16CrossOK).
 func FlashAttentionBF16SeqMajor(q, k, v *tensor.Tensor, causal bool) (*tensor.Tensor, error) {
 	return flashBF16SeqMajor(q, k, v, causal, dtype.BF16, dtype.F32)
 }
@@ -109,8 +110,8 @@ func flashBF16SeqMajor(q, k, v *tensor.Tensor, causal bool, inDT, outDT dtype.DT
 	if err != nil {
 		return nil, err
 	}
-	if inDT == dtype.BF16 && !flashOK(pq, pk, pv, inDT) {
-		return nil, fmt.Errorf("FlashAttentionBF16SeqMajor: want (B, S, NH, 64, 128 or 256) %v q, k, v on one CUDA device, got %v %v %v", inDT, q.Shape(), q.DType(), q.Device())
+	if inDT == dtype.BF16 && !flashOK(pq, pk, pv, inDT) && (causal || !FlashAttentionBF16CrossOK(q, k, v)) {
+		return nil, fmt.Errorf("FlashAttentionBF16SeqMajor: want (B, S, NH, 64, 128 or 256) %v q, k, v on one CUDA device, got %v %v %v, k %v", inDT, q.Shape(), q.DType(), q.Device(), k.Shape())
 	}
 	var in [3]*tensor.Tensor
 	for i, t := range []*tensor.Tensor{q, k, v} {
@@ -140,6 +141,21 @@ func flashBF16SeqMajor(q, k, v *tensor.Tensor, causal bool, inDT, outDT dtype.DT
 // operands: rank-4 BF16 tensors of one shape with head dim 64, 128 or 256, on a device
 // with the kernel.
 func FlashAttentionBF16OK(q, k, v *tensor.Tensor) bool { return flashOK(q, k, v, dtype.BF16) }
+
+// FlashAttentionBF16CrossOK reports whether FlashAttentionBF16SeqMajor takes
+// these (B, S, NH, D) operands without a causal mask, where k and v may have
+// another number of rows than q (a cached prefix in front of q's own).
+func FlashAttentionBF16CrossOK(q, k, v *tensor.Tensor) bool {
+	if q.Rank() != 4 || k.Rank() != 4 || !k.Shape().Equal(v.Shape()) || q.Dim(0) != k.Dim(0) || k.Dim(1) == 0 {
+		return false
+	}
+	kq, err := k.Narrow(1, 0, 1)
+	if err != nil {
+		return false
+	}
+	q1, err := q.Narrow(1, 0, min(1, q.Dim(1)))
+	return err == nil && flashOK(q1, kq, kq, dtype.BF16) && v.DType() == dtype.BF16 && v.Device().SameAs(q.Device())
+}
 
 func flashOK(q, k, v *tensor.Tensor, dt dtype.DType) bool {
 	if q.Rank() != 4 || !q.Shape().Equal(k.Shape()) || !q.Shape().Equal(v.Shape()) || (q.Dim(3) != 64 && q.Dim(3) != 128 && q.Dim(3) != 256) {

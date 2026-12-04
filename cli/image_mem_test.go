@@ -492,6 +492,109 @@ func TestImageCommandTinyKrea2(t *testing.T) {
 	}
 }
 
+// qwen21TinyPipe is the tiny Qwen-Image 2.1 pipeline with the release's
+// tokenizer (skipped when it is neither cached nor downloadable).
+func qwen21TinyPipe(t *testing.T) string {
+	t.Helper()
+	tj, err := hub.Download("Qwen/Qwen-Image-2.1", "main", "processor/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	raw, err := os.ReadFile(tj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe := filepath.Join(t.TempDir(), "pipe")
+	copyTree(t, "../diffusion/testdata/qwenimage21-tiny-pipe", pipe)
+	if err := os.MkdirAll(filepath.Join(pipe, "processor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pipe, "processor", "tokenizer.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return pipe
+}
+
+// light image on the tiny Qwen-Image 2.1 pipeline: a session streams the
+// text encoder when the device holds no more and makes the one-shot runs'
+// images, -fp8 finds what light convert leaves, and -transformer names a
+// Hub file or a folder.
+func TestImageCommandTinyQwenImage21(t *testing.T) {
+	pipe, dir := qwen21TinyPipe(t), t.TempDir()
+	sz, err := diffusion.QwenImage21Footprint(pipe, diffusion.QwenImage21LoadOptions{Storage16: true, KeepFP8: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sz.EncoderLayers != 3 || sz.EncoderLayer == 0 || sz.Transformer == 0 {
+		t.Fatalf("footprint %+v", sz)
+	}
+	defer func(f func(device.Device) (int64, bool)) { deviceFreeBytes = f }(deviceFreeBytes)
+	deviceFreeBytes = func(device.Device) (int64, bool) { return sz.Transformer + sz.StreamedEncoder() + planMargin, true }
+	args := []string{"-device", "cpu", "-steps", "2", "-width", "64", "-height", "64"}
+	defer func(r io.Reader) { imageStdin = r }(imageStdin)
+	imageStdin = strings.NewReader("/seed 0\na red cube\n/seed 1\na red cube\n/q\n")
+	log, err := captureStderr(t, func() error { return cmdImage(append(args, "-o", filepath.Join(dir, "s.png"), pipe)) })
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	if !strings.Contains(log, "streaming the encoder's 3 layers") || strings.Count(log, "reusing prompt embeddings") != 1 {
+		t.Errorf("session log:\n%s", log)
+	}
+	one := func(extra ...string) ([]byte, string, error) {
+		out := filepath.Join(dir, "one.png")
+		a := append(append(append([]string{}, args...), extra...), "-o", out, pipe, "a red cube")
+		log, err := captureStderr(t, func() error { return cmdImage(a) })
+		if err != nil {
+			return nil, log, err
+		}
+		raw, err := os.ReadFile(out)
+		return raw, log, err
+	}
+	run := func(extra ...string) []byte {
+		t.Helper()
+		im, log, err := one(extra...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", extra, err, log)
+		}
+		return im
+	}
+	base := run("-seed", "0")
+	for i, want := range [][]byte{base, run("-seed", "1")} {
+		got, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("s_%03d.png", i+1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("the session's image %d differs from the one-shot one", i+1)
+		}
+	}
+	if bytes.Equal(run("-seed", "0", "-true-cfg", "3", "-negative", "blurry"), base) {
+		t.Error("-true-cfg 3 changes nothing")
+	}
+	conv := filepath.Join(dir, "conv")
+	t.Setenv("LIGHT_CONVERTED_DIRS", conv)
+	for _, c := range []string{"transformer", "text-encoder"} {
+		if log, err := captureStderr(t, func() error {
+			return cmdConvert([]string{"-component", c, "-o", filepath.Join(conv, c), pipe})
+		}); err != nil {
+			t.Fatalf("%v\n%s", err, log)
+		}
+	}
+	fp8 := run("-seed", "0", "-fp8")
+	if bytes.Equal(fp8, base) {
+		t.Error("-fp8 changes nothing")
+	}
+	if !bytes.Equal(run("-seed", "0", "-transformer", filepath.Join(conv, "transformer"), "-text-encoder", filepath.Join(conv, "text-encoder"), "-stream-encoder"), fp8) {
+		t.Error("the folders named, with a streamed encoder, give another image than -fp8")
+	}
+	if _, _, err := one("-text-layers", "1,2"); err == nil {
+		t.Error("-text-layers was accepted")
+	}
+	if _, _, err := one("-transformer", filepath.Join(dir, "none.safetensors")); err == nil {
+		t.Error("a missing -transformer file was accepted")
+	}
+}
+
 // light image on the tiny MiniMax-H3-Image pipeline: a session makes the
 // one-shot run's image and encodes an unchanged prompt once, -fp8 finds the
 // folders light convert leaves, and what the model does not take is refused.
