@@ -62,7 +62,7 @@ func newLTX2Flags() *ltx2Flags {
 	f.keep = fs.Bool("keep-loaded", false, "hold the text encoder and DiT together (default: in turn)")
 	f.noAudio = fs.Bool("no-audio", false, "skip the soundtrack (the audio latents are still denoised: the video depends on them)")
 	f.tok = fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
-	f.encDev = fs.String("encoder-device", "auto", "Gemma 3 12B text encoder + connectors device (27 GB at BF16): auto (the GPU when that much is free, else cpu), cpu or gpu")
+	f.encDev = fs.String("encoder-device", "auto", "Gemma 3 12B text encoder + connectors device (27 GB at BF16): auto (the GPU when 40 GiB is free, the encoder and its working memory; else cpu, so a 32 GB card uses the CPU), cpu or gpu")
 	f.separate = fs.Bool("separate-cfg", false, "conditional and unconditional passes in turn (default: one batch of two)")
 	f.upscale = fs.Bool("upscale", false, "two stages (LTX-2's recipe): generate at half -width x -height, 2x latent upsampler, then a 3-step refinement at full size (the distilled schedule's tail, no guidance)")
 	f.upsampler = fs.String("upsampler", "", "with -upscale: latent upsampler folder (default: the pipeline's latent_upsampler/, ~1 GB)")
@@ -138,9 +138,9 @@ func cmdVideoLTX2(args []string) error {
 	switch *f.encDev {
 	case "auto":
 		if device.IsCUDA(d) {
-			if free, _, err := device.CUDAMemInfo(d.Ordinal()); err != nil || free < 27<<30 {
+			if free, _, err := device.CUDAMemInfo(d.Ordinal()); err != nil || free < ltx2EncoderGPUFree {
 				lo.EncoderDevice = device.CPU()
-				fmt.Fprintln(os.Stderr, "text encoder on the CPU (less than 27 GiB free on the GPU; -encoder-device gpu overrides)")
+				fmt.Fprintln(os.Stderr, "text encoder on the CPU (less than 40 GiB free on the GPU; -encoder-device gpu overrides)")
 			}
 		}
 	default:
@@ -250,6 +250,12 @@ func cmdVideoLTX2(args []string) error {
 	}
 	return nil
 }
+
+// ltx2EncoderGPUFree is the free GPU memory -encoder-device auto needs to
+// put Gemma 3 12B there: its 27 GiB of BF16 weights, its working memory and
+// headroom. On a 32 GB card (31 GiB free) it ran out of memory, so those
+// encode on the CPU.
+const ltx2EncoderGPUFree = 40 << 30
 
 // planLTX2Stream sets lo's block streaming from -stream: off, a resident
 // block count, or auto (CUDA: the blocks that fit next to one forward's
