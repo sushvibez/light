@@ -42,8 +42,8 @@ func cmdVideo(args []string) error {
 	width := fs.Int("width", 0, "width in pixels, a multiple of 16 (Wan2.2: 32); default 832 (Wan2.1) or 1280 (Wan2.2-TI2V)")
 	height := fs.Int("height", 0, "height in pixels, a multiple of 16 (Wan2.2: 32); default 480 or 704")
 	frames := fs.Int("frames", 0, "frames, 1 + 4k; default 81 (Wan2.1: 5 s at 16 fps) or 121 (Wan2.2-TI2V: 5 s at 24 fps)")
-	steps := fs.Int("steps", 0, "denoising steps (default the model's: 40 for A14B, else 50)")
-	guidance := fs.Float64("guidance", 0, "classifier-free guidance scale (<= 1: none); A14B: the high-noise expert's (default 4 T2V, 3.5 I2V; else 5)")
+	steps := fs.Int("steps", 0, "denoising steps (default the model's: 40 for A14B, 3 for FastWan (WanDMDPipeline, its only count), else 50)")
+	guidance := fs.Float64("guidance", 0, "classifier-free guidance scale (<= 1: none); A14B: the high-noise expert's (default 4 T2V, 3.5 I2V; FastWan none; else 5)")
 	guidance2 := fs.Float64("guidance2", 0, "A14B: the low-noise expert's guidance (default 3 T2V, 3.5 I2V; with -guidance alone: the same)")
 	shift := fs.Float64("shift", 0, "flow shift of the scheduler (default the pipeline's scheduler config; the Wan repo uses 12 for T2V-A14B, 5 for I2V-A14B)")
 	tr1 := fs.String("transformer", "", "folder replacing the pipeline's transformer/ (A14B: the high-noise expert), e.g. an FP8 folder from scripts/verify/make_wan_fp8_real.py")
@@ -59,7 +59,7 @@ func cmdVideo(args []string) error {
 	tok := fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
 	separate := fs.Bool("separate-cfg", false, "run the conditional and unconditional DiT passes one after the other (default: one batch of two)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers,\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image),\nWan-AI/Wan2.2-T2V-A14B-Diffusers; image-to-video with\nWan-AI/Wan2.2-I2V-A14B-Diffusers -image <file>.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers,\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image),\nWan-AI/Wan2.2-T2V-A14B-Diffusers; image-to-video with\nWan-AI/Wan2.2-I2V-A14B-Diffusers -image <file>. FastWan in 3 steps\n(a WanDMDPipeline): FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if describing != nil { // every pipeline's flags, by variant
