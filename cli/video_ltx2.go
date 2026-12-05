@@ -257,6 +257,16 @@ func cmdVideoLTX2(args []string) error {
 // encode on the CPU.
 const ltx2EncoderGPUFree = 40 << 30
 
+// ltx2DecodersGPU is what the video VAE (2.3 GB at BF16 on disk, held at
+// F32), the audio VAE and the vocoder take on the GPU while the DiT runs:
+// they load before the first step, after the plan measured free memory.
+// ltx2Headroom is left for the allocator and cuBLAS. With 1 GiB and the
+// decoders not counted, a 32 GB card ran out of memory at the first block.
+const (
+	ltx2DecodersGPU = 5 << 30
+	ltx2Headroom    = 2 << 30
+)
+
 // planLTX2Stream sets lo's block streaming from -stream: off, a resident
 // block count, or auto (CUDA: the blocks that fit next to one forward's
 // activations stay resident, the rest stream).
@@ -300,7 +310,7 @@ func planLTX2Stream(repo string, d device.Device, lo *diffusion.LTX2LoadOptions,
 		if err != nil {
 			return nil
 		}
-		avail := int64(free) - act - size.Rest - int64(lo.StreamSlots+1)*size.PerBlock - 1<<30
+		avail := int64(free) - act - size.Rest - int64(lo.StreamSlots+1)*size.PerBlock - ltx2DecodersGPU - ltx2Headroom
 		resident = int(max(0, min(int64(cfg.NumLayers), avail/max(size.PerBlock, 1))))
 		fmt.Fprintf(os.Stderr, "memory: %.1f of %.1f GiB free; the DiT is %.1f GiB (%d blocks of %.2f GiB), one forward's activations ~%.1f GiB\n",
 			gb(int64(free)), gb(int64(total)), gb(size.Rest+int64(cfg.NumLayers)*size.PerBlock), cfg.NumLayers, gb(size.PerBlock), gb(act))
