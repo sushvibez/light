@@ -6,6 +6,7 @@ import (
 	"html"
 	"image"
 	"io"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -34,7 +35,9 @@ import (
 // states of the prompt's tokens zero-padded to max_sequence_length, the
 // Wan video DiT with classifier-free guidance (cond and uncond as one
 // batch of two, or in turn as diffusers runs them), flow UniPC, and the
-// Wan causal 3D VAE.
+// Wan causal 3D VAE. A WanDMDPipeline (FastVideo's distilled FastWan,
+// e.g. FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers) samples in three
+// steps without guidance instead (see DMD).
 type Wan struct {
 	TextEncoder  *models.T5Encoder
 	Tok          tokenizer.Tokenizer // nil when the folder has none (WanOptions.PromptIDs then)
@@ -56,6 +59,11 @@ type Wan struct {
 	// in_channels = 2 · z + 4): an image is required, and conditions every
 	// step through extra input channels.
 	ImageConcat bool
+	// DMD is a WanDMDPipeline's timesteps (FastVideo's dmd_denoising_steps,
+	// 1000, 757, 522): at each the DiT's v gives the clean latents
+	// x0 = x − σ(t)·v, then x = (1 − σ(t'))·x0 + σ(t')·noise for the next,
+	// σ from a flow-match table at shift 8 (wanDMDSigma). Nil otherwise.
+	DMD []int64
 
 	promptMemo
 	encDev device.Device
@@ -126,8 +134,8 @@ func LoadWan(repo string, dev device.Device, o WanLoadOptions) (*Wan, error) {
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return nil, err
 	}
-	if idx.Class != "WanPipeline" && idx.Class != "WanImageToVideoPipeline" {
-		return nil, fmt.Errorf("wan: %s is a %s, not a WanPipeline or WanImageToVideoPipeline", repo, idx.Class)
+	if idx.Class != "WanPipeline" && idx.Class != "WanImageToVideoPipeline" && idx.Class != "WanDMDPipeline" {
+		return nil, fmt.Errorf("wan: %s is a %s, not a WanPipeline, WanImageToVideoPipeline or WanDMDPipeline", repo, idx.Class)
 	}
 	if len(idx.ImageEncoder) > 0 && idx.ImageEncoder[0] != nil {
 		return nil, fmt.Errorf("wan: %s has a CLIP image encoder (Wan2.1 image-to-video), which is not supported", repo)
@@ -138,6 +146,12 @@ func LoadWan(repo string, dev device.Device, o WanLoadOptions) (*Wan, error) {
 		p.encDev = o.EncoderDevice
 	}
 	two := len(idx.Transformer2) > 0 && idx.Transformer2[0] != nil
+	if idx.Class == "WanDMDPipeline" {
+		if two {
+			return nil, fmt.Errorf("wan: %s: a two-expert WanDMDPipeline is not supported", repo)
+		}
+		p.DMD = []int64{1000, 757, 522}
+	}
 	if idx.Boundary != nil && *idx.Boundary > 0 {
 		if !two {
 			return nil, fmt.Errorf("wan: boundary_ratio %v without a transformer_2", *idx.Boundary)
@@ -346,6 +360,10 @@ type WanOptions struct {
 	// SeparateCFG runs the conditional and unconditional DiT passes one
 	// after the other (as diffusers does) instead of as one batch of two.
 	SeparateCFG bool
+	// Renoise, with a DMD pipeline, replaces the noise drawn before each step
+	// after the first (len(DMD) − 1 tensors shaped as the latents), to match
+	// a reference run.
+	Renoise []*tensor.Tensor
 	// OnStep, when set, sees the latents after each step.
 	OnStep func(step int, x *tensor.Tensor)
 	// OnFrames, when set, receives the decoded frames (1, 3, f, H, W) in
@@ -363,8 +381,12 @@ type WanResult struct {
 }
 
 // DefaultSteps is the step count Generate uses for Steps 0: 40 for the
-// two-expert A14B pipelines (the Wan repo's sample_steps), else 50.
+// two-expert A14B pipelines (the Wan repo's sample_steps), a DMD
+// pipeline's timesteps, else 50.
 func (p *Wan) DefaultSteps() int {
+	if p.DMD != nil {
+		return len(p.DMD)
+	}
 	if p.Boundary > 0 {
 		return 40
 	}
@@ -373,9 +395,11 @@ func (p *Wan) DefaultSteps() int {
 
 // DefaultGuidance is the guidance Generate uses when both scales are 0:
 // the Wan repo's sample_guide_scale for A14B (text-to-video 4 high-noise,
-// 3 low-noise; image-to-video 3.5 and 3.5), else 5.
+// 3 low-noise; image-to-video 3.5 and 3.5), none for DMD, else 5.
 func (p *Wan) DefaultGuidance() (high, low float32) {
 	switch {
+	case p.DMD != nil:
+		return 1, 1
 	case p.Boundary > 0 && p.ImageConcat:
 		return 3.5, 3.5
 	case p.Boundary > 0:
@@ -513,6 +537,18 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if o.Guidance2 == 0 {
 		o.Guidance2 = o.Guidance
 	}
+	if p.DMD != nil {
+		switch {
+		case o.Steps != len(p.DMD):
+			return nil, fmt.Errorf("wan: this distilled pipeline samples in %d steps", len(p.DMD))
+		case o.Guidance > 1:
+			return nil, fmt.Errorf("wan: this distilled pipeline runs without guidance")
+		case o.Image != nil:
+			return nil, fmt.Errorf("wan: image-to-video with a WanDMDPipeline is not supported yet")
+		case o.Renoise != nil && len(o.Renoise) != len(p.DMD)-1:
+			return nil, fmt.Errorf("wan: %d re-noising tensors, want %d", len(o.Renoise), len(p.DMD)-1)
+		}
+	}
 	if o.MaxSequenceLength == 0 {
 		o.MaxSequenceLength = 512
 	}
@@ -571,14 +607,17 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if p.ImageConcat {
 		C = p.VAE.Cfg.ZDim
 	}
-	x := o.Latents
-	if x == nil {
-		rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
+	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
+	draw := func() (*tensor.Tensor, error) {
 		noise := make([]float32, C*F*h*w)
 		for i := range noise {
 			noise[i] = float32(rng.NormFloat64())
 		}
-		if x, err = tensor.New(noise, []int{1, C, F, h, w}, p.Dev); err != nil {
+		return tensor.New(noise, []int{1, C, F, h, w}, p.Dev)
+	}
+	x := o.Latents
+	if x == nil {
+		if x, err = draw(); err != nil {
 			return nil, err
 		}
 	}
@@ -628,10 +667,14 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 			return nil, err
 		}
 	}
-	p.Scheduler.SetTimesteps(o.Steps)
+	timesteps := p.DMD
+	if timesteps == nil {
+		p.Scheduler.SetTimesteps(o.Steps)
+		timesteps = p.Scheduler.Timesteps
+	}
 	var experts []int
 	streamStats := map[int]models.WanStreamStats{}
-	for i, t := range p.Scheduler.Timesteps {
+	for i, t := range timesteps {
 		k, g := p.ExpertAt(t), o.Guidance
 		if k == 2 {
 			g = o.Guidance2
@@ -668,7 +711,20 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 		if err != nil {
 			return nil, fmt.Errorf("wan step %d: %w", i, err)
 		}
-		if x, err = p.Scheduler.Step(v, x); err != nil {
+		if p.DMD != nil {
+			var noise *tensor.Tensor
+			if i+1 < len(timesteps) {
+				if o.Renoise != nil {
+					noise = o.Renoise[i]
+				} else if noise, err = draw(); err != nil {
+					return nil, err
+				}
+			}
+			x, err = wanDMDStep(x, v, t, timesteps[min(i+1, len(timesteps)-1)], noise)
+		} else {
+			x, err = p.Scheduler.Step(v, x)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("wan step %d: %w", i, err)
 		}
 		endProfile()
@@ -723,6 +779,36 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	}
 	pt.mark("decode", res.Video)
 	return res, nil
+}
+
+// wanDMDSigma is σ of the timestep nearest t in FastVideo's DMD training
+// schedule: FlowMatchEulerDiscreteScheduler(shift=8)'s 1000 entries
+// σ = 8s / (1 + 7s), s = k / 1000, timestep 1000σ, in float32 as there.
+func wanDMDSigma(t int64) float64 {
+	best, bestD := 0.0, math.Inf(1)
+	for k := 1000; k >= 1; k-- { // the table's order: the first of equals wins
+		s := float32(k) / 1000
+		s = 8 * s / (1 + 7*s)
+		if d := math.Abs(float64(s*1000) - float64(t)); d < bestD {
+			best, bestD = float64(s), d
+		}
+	}
+	return best
+}
+
+// wanDMDStep is one DMD step: the clean latents x0 = x − σ(t)·v, and
+// unless this is the last step (noise nil), x0 noised again to t':
+// (1 − σ(t'))·x0 + σ(t')·noise.
+func wanDMDStep(x, v *tensor.Tensor, t, next int64, noise *tensor.Tensor) (*tensor.Tensor, error) {
+	x0, err := axpy(x, float32(-wanDMDSigma(t)), v)
+	if err != nil || noise == nil {
+		return x0, err
+	}
+	s := wanDMDSigma(next)
+	if x0, err = ops.Affine(x0, 1-s, 0); err != nil {
+		return nil, err
+	}
+	return axpy(x0, float32(s), noise)
 }
 
 // guidedWan is one step's velocity of tr at timesteps tt (one, or one per
