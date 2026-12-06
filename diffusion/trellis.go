@@ -645,3 +645,8 @@ func trellisPixels(img image.Image, size int) ([]float32, *image.NRGBA, error) {
 	}
 	return px, out, nil
 }
+
+// MattePath resolves BiRefNet weights (a repo or folder holding
+// birefnet.safetensors or model.safetensors, or a .safetensors file) to a
+// local safetensors file, downloading it when needed.
+func MattePath(m string) (string, error) { return trellisMattePath(m) }
