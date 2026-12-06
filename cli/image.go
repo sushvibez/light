@@ -63,7 +63,8 @@ func cmdImage(args []string) error {
 	controlScale := fs.Float64("control-scale", 1, "ControlNet conditioning scale")
 	negative := fs.String("negative", "", "SD3 / SD3.5 / Krea 2: negative prompt for classifier-free guidance; FLUX.1 / Qwen-Image 2.1: for -true-cfg")
 	trueCFG := fs.Float64("true-cfg", 0, "FLUX.1 / Qwen-Image 2.1 / Qwen-Image-Edit (default 4 there): true classifier-free guidance scale (above 1: a second transformer pass per step on -negative, which may be empty; twice the cost). XLabs' IP-Adapter recipe: 4")
-	noTerminal := fs.Bool("no-shift-terminal", false, "Qwen-Image 2.1: drop the scheduler's stretch of the last step to its shift_terminal, as 4- and 8-step LoRAs need (with -steps 4 or 8 and no -true-cfg)")
+	noTerminal := fs.Bool("no-shift-terminal", false, "Qwen-Image 2.1 / Qwen-Image-Edit: drop the scheduler's stretch of the last step to its shift_terminal, as 4- and 8-step LoRAs need (with -steps 4 or 8 and no -true-cfg; Qwen-Image-Edit also -true-cfg 1 -shift 3)")
+	shift := fs.Float64("shift", 0, "Qwen-Image-Edit: one exponential time shift at every image size in place of the scheduler's size-dependent one; few-step LoRAs (lightx2v/Qwen-Image-Edit-2511-Lightning) are distilled at 3")
 	skipLayers := fs.String("skip-layers", "", "SD3.5: skip-layer guidance over these transformer blocks, comma-separated (SD3.5 Medium's recipe: 7,8,9; scale 2.8 over steps 1-20%)")
 	ipImage := fs.String("ip-image", "", "SD 1.5 / SDXL / FLUX.1: IP-Adapter image prompt (the generated image takes after it)")
 	ipScale := fs.Float64("ip-scale", 0.6, "IP-Adapter strength (diffusers' set_ip_adapter_scale; FLUX.1 default 1)")
@@ -77,7 +78,7 @@ func cmdImage(args []string) error {
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image / Qwen-Image-Edit: reference image for editing (repeatable; Qwen-Image-Edit: 1 to 3, \"picture 1\" ... in the prompt; FLUX.2 and Qwen-Image 2.1 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's (MiniMax-H3-Image: its shape, at about 2048x2048 pixels; Qwen-Image 2.1: the last one's shape, at about -output-resolution squared). A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB; lightx2v/Qwen-Image-Edit-2511-Lightning's 4-step LoRA, about 10 times faster: -lora lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -273,10 +274,10 @@ func cmdImage(args []string) error {
 		return err
 	}
 	switch mi.Class {
-	case "Flux2KleinPipeline", "Flux2Pipeline", "FluxPipeline", "FluxFillPipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline":
+	case "Flux2KleinPipeline", "Flux2Pipeline", "FluxPipeline", "FluxFillPipeline", "ZImagePipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "Krea2Pipeline", "QwenImageEditPlusPipeline":
 	default:
 		if len(loras) > 0 {
-			return fmt.Errorf("-lora: not supported for %s (FLUX.1, FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1 and Krea 2 only)", mi.Class)
+			return fmt.Errorf("-lora: not supported for %s (FLUX.1, FLUX.2, FLUX 3, Z-Image, Qwen-Image 2.1, Qwen-Image-Edit and Krea 2 only)", mi.Class)
 		}
 	}
 	if *ipImage != "" && (!strings.HasPrefix(mi.Class, "StableDiffusion") || mi.Class == "StableDiffusion3Pipeline") && mi.Class != "FluxPipeline" {
@@ -288,8 +289,11 @@ func cmdImage(args []string) error {
 	if *outRes != 0 && mi.Class != "QwenImage21Pipeline" {
 		return fmt.Errorf("-output-resolution: Qwen-Image 2.1 only (not %s)", mi.Class)
 	}
-	if *noTerminal && mi.Class != "QwenImage21Pipeline" {
-		return fmt.Errorf("-no-shift-terminal: Qwen-Image 2.1 only (not %s)", mi.Class)
+	if *noTerminal && mi.Class != "QwenImage21Pipeline" && mi.Class != "QwenImageEditPlusPipeline" {
+		return fmt.Errorf("-no-shift-terminal: Qwen-Image 2.1 and Qwen-Image-Edit only (not %s)", mi.Class)
+	}
+	if *shift != 0 && (mi.Class != "QwenImageEditPlusPipeline" || *shift < 0) {
+		return fmt.Errorf("-shift: a positive shift, for Qwen-Image-Edit only (not %s)", mi.Class)
 	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline", "ZImagePipeline", "FluxPipeline", "FluxFillPipeline", "Flux3ModularPipeline", "QwenImage21Pipeline", "QwenImageEditPlusPipeline", "Krea2Pipeline", diffusion.MiniMaxH3ImageClass, diffusion.MingImageClass:
@@ -770,18 +774,22 @@ func cmdImage(args []string) error {
 			return fmt.Errorf("%s: give 1 to 3 -image files to edit (got %d)", repo, n)
 		}
 		p, err := diffusion.LoadQwenImageEdit(repo, d, diffusion.QwenImageEditLoadOptions{Storage16: s16, Mixed16: s16, EncoderDevice: ed,
-			Stream: *stream, StreamEncoder: *streamEnc, Components: comp})
+			Stream: *stream, StreamEncoder: *streamEnc, Components: comp, Loras: loras})
 		if err != nil {
 			return loadErr(err, interactive) // the encoders and transformer load per edit, in turn
 		}
 		caps = imageCaps{refs: true}
 		qcfg, qneg := float32(*trueCFG), *negative
+		if len(loras) > 0 && *shift == 0 && !*noTerminal {
+			fmt.Fprintln(os.Stderr, "note: a few-step LoRA (Lightning) needs its schedule: -steps 4 (or 8) -true-cfg 1 -shift 3 -no-shift-terminal")
+		}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			if len(r.images) == 0 || len(r.images) > 3 {
 				return diffusion.Image{}, fmt.Errorf("Qwen-Image-Edit edits 1 to 3 images (/image FILE), not %d", len(r.images))
 			}
 			o := diffusion.QwenImageEditOptions{Prompt: r.prompt, Negative: qneg, TrueCFG: qcfg, Images: r.images,
-				Steps: r.steps, Width: r.width, Height: r.height, Seed: r.seed, OnStep: onStep}
+				Steps: r.steps, Width: r.width, Height: r.height, Seed: r.seed, OnStep: onStep,
+				Shift: *shift, NoShiftTerminal: *noTerminal}
 			res, err := p.Generate(o)
 			if err != nil {
 				return diffusion.Image{}, err

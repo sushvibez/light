@@ -815,4 +815,18 @@ func TestImageCommandTinyQwenImageEdit(t *testing.T) {
 	if err := cmdImage(a); err == nil || !strings.Contains(err.Error(), "-strength") {
 		t.Errorf("-strength: %v", err)
 	}
+	// A few-step LoRA on its schedule (Lightning's recipe).
+	lout := filepath.Join(dir, "lora.png")
+	a = []string{"-device", "cpu", "-width", "64", "-height", "48", "-seed", "3", "-o", lout,
+		"-lora", "../diffusion/testdata/qwenimage-edit-tiny-lora.safetensors", "-steps", "2", "-true-cfg", "1", "-shift", "3", "-no-shift-terminal"}
+	a = append(append(a, ims...), pipe, "put the stripes of picture 2 on picture 1")
+	if log, err := captureStderr(t, func() error { return cmdImage(a) }); err != nil {
+		t.Fatalf("lora: %v\n%s", err, log)
+	}
+	if _, err := os.Stat(lout); err != nil {
+		t.Errorf("lora: %v", err)
+	}
+	if err := cmdImage(append(append([]string{}, base...), "-shift", "3", "../diffusion/testdata/flux-fill-tiny-pipe", "x")); err == nil || !strings.Contains(err.Error(), "-shift") {
+		t.Errorf("-shift on another pipeline: %v", err)
+	}
 }
