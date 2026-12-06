@@ -3,13 +3,17 @@ package cli
 import (
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"light/device"
+	"light/diffusion"
 	"light/engine"
 	"light/hub"
+	"light/tensor"
 )
 
 // light tryon on the tiny SegFormer (models/testdata/segformer-tiny, whose
@@ -111,4 +115,74 @@ func maskImage(m []bool, w, h int) *image.Gray {
 		}
 	}
 	return g
+}
+
+// light tryon -model omnitry on the tiny Fill pipeline with the tiny
+// OmniTry pair (diffusion/testdata, scripts/verify/ref_omnitry.py): the
+// picture equals the pipeline's own run on the demo-prepared inputs.
+func TestTryOnOmniTryTiny(t *testing.T) {
+	dir := t.TempDir()
+	dd := "../diffusion/testdata/"
+	pipe := filepath.Join(dir, "fill")
+	copyTree(t, dd+"flux-fill-tiny-pipe", pipe)
+	for _, c := range []string{"text_encoder", "text_encoder_2", "tokenizer", "tokenizer_2"} {
+		copyTree(t, dd+"flux-tiny-pipe/"+c, filepath.Join(pipe, c))
+	}
+	lora := dd + "omnitry-tiny-lora.safetensors"
+	person, garment := dd+"flux2-ref.png", dd+"omnitry-garment.png"
+	out := filepath.Join(dir, "out.png")
+	base := []string{"-model", "omnitry", "-device", "cpu", "-steps", "2", "-seed", "5", "-o", out, "-repo", pipe, "-lora", lora}
+	if err := cmdTryOn(append(append([]string{}, base...), person, garment)); err == nil || !strings.Contains(err.Error(), "-class") {
+		t.Errorf("no -class: %v", err)
+	}
+	if err := cmdTryOn(append(append([]string{}, base...), "-class", "dress", "-mask", person, person, garment)); err == nil {
+		t.Error("-mask with omnitry accepted")
+	}
+	if err := cmdTryOn(append(append([]string{}, base...), "-class", "dress", person, garment)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := engine.LoadImage(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi, err := engine.LoadImage(person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi, err := engine.LoadImage(garment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := diffusion.LoadFluxOpts(pipe, device.CPU(), diffusion.FluxLoadOptions{PairLoRA: lora})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pp := diffusion.OmniTryPerson(pi)
+	W, H := pp.Bounds().Dx(), pp.Bounds().Dy()
+	res, err := p.Generate(diffusion.FluxOptions{Prompt: diffusion.OmniTryPrompts["dress"], Width: W, Height: H, Steps: 2, Guidance: 30, Seed: 5,
+		Garment: diffusion.OmniTryCanvas(gi, W, H), Img2Img: diffusion.Img2Img{Image: pp, Strength: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := res.Image.To(device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := tensor.MustSlice[float32](want)
+	b := got.Bounds()
+	if b.Dx() != W || b.Dy() != H {
+		t.Fatalf("output %dx%d, want %dx%d", b.Dx(), b.Dy(), W, H)
+	}
+	md := 0.0
+	for y := range H {
+		for x := range W {
+			c := color.RGBAModel.Convert(got.At(b.Min.X+x, b.Min.Y+y)).(color.RGBA)
+			for ch, v := range []uint8{c.R, c.G, c.B} {
+				md = math.Max(md, math.Abs(float64(v)/255-float64(px[ch*W*H+y*W+x])))
+			}
+		}
+	}
+	if md > 2.0/255 { // 8-bit rounding
+		t.Errorf("the command's picture differs from the pipeline's by %.4f", md)
+	}
 }

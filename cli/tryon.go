@@ -8,10 +8,12 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"light/diffusion"
 	"light/engine"
 	"light/models"
 )
@@ -25,6 +27,11 @@ const (
 	tryonLoRA   = "xocialize/tryon-FLUX.2-klein-4B-lora/tryon-klein-4b.safetensors"
 	tryonParser = "mattmdjaga/segformer_b2_clothes"
 	tryonPrompt = "TRYON a full-body photo of a person. Replace the outfit with the top and bottom as shown in the reference images. The final image is a full body shot."
+
+	// OmniTry: FLUX.1 Fill dev (FLUX.1 [dev] Non-Commercial License) with
+	// Kunbyte's LoRA pair (Apache 2.0); no mask, 20 steps at guidance 30.
+	omnitryRepo = "black-forest-labs/FLUX.1-Fill-dev"
+	omnitryLoRA = "Kunbyte/OmniTry/omnitry_v1_unified.safetensors"
 )
 
 // tryonClothes are the segformer_b2_clothes classes greyed out: upper
@@ -37,6 +44,9 @@ var tryonClothes = map[string]bool{"Upper-clothes": true, "Skirt": true, "Pants"
 // [person, top, bottom].
 func cmdTryOn(args []string) error {
 	fs := flag.NewFlagSet("tryon", flag.ContinueOnError)
+	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0) or omnitry (FLUX.1 Fill dev + OmniTry, non-commercial)")
+	class := fs.String("class", "", "omnitry: what is tried on (top clothes, bottom clothes, dress, shoe, earrings, bracelet, necklace, ring, sunglasses, glasses, belt, bag, hat, tie, bow tie)")
+	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30)")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "tryon.png", "output PNG")
 	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline")
@@ -50,11 +60,33 @@ func cmdTryOn(args []string) error {
 	steps := fs.Int("steps", 0, "denoising steps (default: the pipeline's)")
 	seed := fs.String("seed", "", "noise seed (default: random)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. Garments are product photos on a plain background.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. Garments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if *model == "omnitry" {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		for _, n := range []string{"prompt", "parser", "mask", "grow", "agnostic", "size"} {
+			if set[n] {
+				return fmt.Errorf("-%s is for -model klein", n)
+			}
+		}
+		if !set["repo"] {
+			*repo = omnitryRepo
+		}
+		if !set["lora"] {
+			*lora = omnitryLoRA
+		}
+		return tryOnOmni(fs, *repo, *lora, *class, *out, *dev, *steps, *guidance, *seed)
+	}
+	if *model != "klein" {
+		return fmt.Errorf("-model %q: klein or omnitry", *model)
+	}
+	if *class != "" || *guidance != 0 {
+		return fmt.Errorf("-class and -guidance are for -model omnitry")
 	}
 	if fs.NArg() != 2 && fs.NArg() != 3 {
 		fs.Usage()
@@ -159,6 +191,65 @@ func cmdTryOn(args []string) error {
 		im = append(im, "-seed", *seed)
 	}
 	return cmdImage(append(im, *repo, *prompt))
+}
+
+// tryOnOmni runs OmniTry: the person resized as the demo does (at most
+// 1024² pixels, sides multiples of 16), the object on a white canvas of
+// that size, FLUX.1 Fill with the LoRA pair.
+func tryOnOmni(fs *flag.FlagSet, repo, lora, class, out, dev string, steps int, guidance float64, seed string) error {
+	if fs.NArg() != 2 {
+		fs.Usage()
+		return fmt.Errorf("-model omnitry: want a person and one object")
+	}
+	prompt, ok := diffusion.OmniTryPrompts[class]
+	if !ok {
+		var cs []string
+		for c := range diffusion.OmniTryPrompts {
+			cs = append(cs, c)
+		}
+		sort.Strings(cs)
+		return fmt.Errorf("-class %q: one of %s", class, strings.Join(cs, ", "))
+	}
+	person, err := engine.LoadImage(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	obj, err := engine.LoadImage(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	p := diffusion.OmniTryPerson(person)
+	W, H := p.Bounds().Dx(), p.Bounds().Dy()
+	if W < 16 || H < 16 {
+		return fmt.Errorf("the person's picture is too small")
+	}
+	tmp, err := os.MkdirTemp("", "light-omnitry")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	pp, gp := filepath.Join(tmp, "person.png"), filepath.Join(tmp, "object.png")
+	if err := writePNG(pp, p); err != nil {
+		return err
+	}
+	if err := writePNG(gp, diffusion.OmniTryCanvas(obj, W, H)); err != nil {
+		return err
+	}
+	if steps == 0 {
+		steps = 20 // the demo's
+	}
+	if guidance == 0 {
+		guidance = 30
+	}
+	im := []string{"-o", out, "-image", pp, "-garment", gp, "-pair-lora", lora, "-width", strconv.Itoa(W), "-height", strconv.Itoa(H),
+		"-steps", strconv.Itoa(steps), "-guidance", strconv.FormatFloat(guidance, 'g', -1, 64)}
+	if dev != "" {
+		im = append(im, "-device", dev)
+	}
+	if seed != "" {
+		im = append(im, "-seed", seed)
+	}
+	return cmdImage(append(im, repo, prompt))
 }
 
 // fitSize scales w x h so the longer side is size, both multiples of 16.

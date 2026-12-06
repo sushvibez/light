@@ -54,6 +54,8 @@ func cmdImage(args []string) error {
 	cpuprof := fs.String("cpuprofile", "", "write a CPU profile (pprof) of the run to this file")
 	outRes := fs.Int("output-resolution", 0, "Qwen-Image 2.1: the side of the square whose area the reference images, and the default size, have (default 1024; less is faster and takes less memory)")
 	strength := fs.Float64("strength", 0.6, "image-to-image: the fraction of the schedule that runs (1 = ignore the image)")
+	garment := fs.String("garment", "", "FLUX.1 Fill with -pair-lora (OmniTry): the garment on a white canvas of the output size; -image is the person")
+	pairLoRA := fs.String("pair-lora", "", "an OmniTry LoRA <file or org/repo/file> (a person and a garment adapter) for -garment")
 	mask := fs.String("mask", "", "inpainting (SD 1.5 / SDXL, FLUX.1 Fill): mask image, white = repaint; needs -image. Strength defaults to the pipeline's (1; SDXL 0.9999)")
 	var controls, controlNets stringList
 	fs.Var(&controls, "control", "SD 1.5 / SDXL / FLUX.1 ControlNet: conditioning image (an edge / depth / pose map, preprocessed); repeatable, one per -controlnet")
@@ -373,6 +375,9 @@ func cmdImage(args []string) error {
 	if seq {
 		resident = "loading the text encoder and transformer in turn for each prompt (-keep-loaded=false): every image pays the loads"
 	}
+	if (*garment != "" || *pairLoRA != "") && mi.Class != "FluxFillPipeline" {
+		return fmt.Errorf("%s: -garment / -pair-lora are for FLUX.1 Fill (OmniTry)", repo)
+	}
 	switch mi.Class {
 	case "Flux2KleinPipeline", "Flux2Pipeline":
 		// -strength: -image is the init image (SDEdit), not a reference (a
@@ -461,11 +466,30 @@ func cmdImage(args []string) error {
 		if len(controls) != len(controlNets) {
 			return fmt.Errorf("%s: %d -control images for %d -controlnet repos", repo, len(controls), len(controlNets))
 		}
+		var garmentImg image.Image
+		pairPath := ""
+		if (*garment != "") != (*pairLoRA != "") {
+			return errors.New("-garment and -pair-lora go together (OmniTry)")
+		}
+		if *garment != "" {
+			if len(imgs) == 0 || *mask != "" || len(loras) > 0 {
+				return errors.New("-garment needs -image (the person), and no -mask or -lora")
+			}
+			if garmentImg, err = engine.LoadImageUpright(*garment); err != nil {
+				return err
+			}
+			if pairPath, err = resolveLoRA(*pairLoRA); err != nil {
+				return err
+			}
+			if !strengthSet {
+				initStrength = 1
+			}
+		}
 		// 16-bit weights (24 GB for the 12B DiT, 9.5 for T5-XXL), the
 		// encoders and the transformer loaded in turn: FLUX.1 fits a 40 GB card.
 		p, err := loadTwoModel(plan, func(inTurn bool) (*diffusion.Flux, error) {
 			return diffusion.LoadFluxOpts(repo, d, diffusion.FluxLoadOptions{Storage16: s16, EncoderDevice: ed,
-				Sequential: inTurn, Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras})
+				Sequential: inTurn, Mixed16: *mixed && s16, StreamBlocks: *stream, KeepFP8: fp8, Components: comp, Loras: loras, PairLoRA: pairPath})
 		})
 		if err != nil {
 			return loadErr(err, interactive)
@@ -511,7 +535,7 @@ func cmdImage(args []string) error {
 			}
 			res, err := p.Generate(diffusion.FluxOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
 				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i, Mask: maskImg, Controls: fctl,
-				TrueCFG: tcfg, NegativePrompt: neg, IPAdapter: ipA, IPImage: ipImg, IPScale: ipSc})
+				TrueCFG: tcfg, NegativePrompt: neg, IPAdapter: ipA, IPImage: ipImg, IPScale: ipSc, Garment: garmentImg})
 			if err != nil {
 				return diffusion.Image{}, err
 			}

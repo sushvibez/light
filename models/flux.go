@@ -58,6 +58,7 @@ type FluxTransformer struct {
 	Trace       func(kind string, i int, x, ctx *tensor.Tensor) error
 	firstDouble *fluxDoubleBlock // the block fluxDebug reports
 	ip          *fluxIP          // an attached IP-Adapter (SetIPAdapter)
+	pair        *fluxPair        // an attached OmniTry LoRA pair (SetPairLoRA)
 }
 
 // fluxStream is the streamed form of the blocks (FluxTransformerLoadOptions.
@@ -526,7 +527,11 @@ func attendBF16(q, k, v *tensor.Tensor) (*tensor.Tensor, bool, error) {
 			return nil, false, err
 		}
 	}
-	if !ops.FlashAttentionBF16OK(hm[0], hm[1], hm[2]) {
+	if k.Dim(1) != S { // more keys than queries (OmniTry's person row)
+		if !ops.FlashAttentionBF16CrossOK(x[0], x[1], x[2]) {
+			return nil, false, nil
+		}
+	} else if !ops.FlashAttentionBF16OK(hm[0], hm[1], hm[2]) {
 		return nil, false, nil
 	}
 	// The kernel reads and writes (B, S, H, Dh) directly: no permute copies.
@@ -700,10 +705,8 @@ func (m *FluxTransformer) ControlNetForward(in FluxInputs, scale float32) ([]*te
 
 // forward runs the transformer, or (c set) the ControlNet into c.
 func (m *FluxTransformer) forward(in FluxInputs, c *fluxCtl) (*tensor.Tensor, error) {
-	dev := in.Image.Device()
-
 	St := in.Text.Dim(1)
-	x, err := m.XEmbed.Forward(in.Image)
+	x, ctx, stemb, cos, sin, err := m.embedInputs(in)
 	if err != nil {
 		return nil, err
 	}
@@ -750,60 +753,6 @@ func (m *FluxTransformer) forward(in FluxInputs, c *fluxCtl) (*tensor.Tensor, er
 		}
 		return nil
 	}
-	ctx, err := m.ContextEmbed.Forward(in.Text)
-	if err != nil {
-		return nil, err
-	}
-	// temb = time(t·1000) [+ guidance(g·1000)] + text(pooled)
-	embed := func(vals []float32, l1, l2 *nn.Linear) (*tensor.Tensor, error) {
-		s := make([]float32, len(vals))
-		for i, v := range vals {
-			s[i] = v * 1000
-		}
-		p, err := timestepEmbedding(s, dev)
-		if err != nil {
-			return nil, err
-		}
-		return mlpSiLU(l1, l2, p)
-	}
-	temb, err := embed(in.Timestep, m.TimeL1, m.TimeL2)
-	if err != nil {
-		return nil, err
-	}
-	if m.GuideL1 != nil {
-		if in.Guidance == nil {
-			return nil, fmt.Errorf("flux: the model embeds guidance; FluxInputs.Guidance is nil")
-		}
-		g, err := embed(in.Guidance, m.GuideL1, m.GuideL2)
-		if err != nil {
-			return nil, err
-		}
-		if temb, err = ops.Add(temb, g); err != nil {
-			return nil, err
-		}
-	}
-	pt, err := mlpSiLU(m.TextL1, m.TextL2, in.Pooled)
-	if err != nil {
-		return nil, err
-	}
-	if temb, err = ops.Add(temb, pt); err != nil {
-		return nil, err
-	}
-	stemb, err := ops.SiLU(temb)
-	if err != nil {
-		return nil, err
-	}
-	if fluxDebug != nil {
-		fluxDebug("x_embed", x)
-		fluxDebug("ctx_embed", ctx)
-		fluxDebug("temb", temb)
-	}
-	ids := append(append([]float32{}, in.TxtIDs...), in.ImgIDs...)
-	cos, sin, err := m.fluxRoPE(ids, St+x.Dim(1), dev)
-	if err != nil {
-		return nil, err
-	}
-
 	var ipTok *tensor.Tensor
 	if m.ip != nil && in.IPTokens != nil && c == nil {
 		ipTok = in.IPTokens
@@ -882,7 +831,14 @@ func (m *FluxTransformer) forward(in FluxInputs, c *fluxCtl) (*tensor.Tensor, er
 	if c != nil {
 		return nil, nil
 	}
-	if x, err = h.Narrow(1, St, h.Dim(1)-St); err != nil {
+	return m.finishOutput(h, St, stemb)
+}
+
+// finishOutput is the final norm and projection of the joint sequence h's
+// image tokens (after St text tokens).
+func (m *FluxTransformer) finishOutput(h *tensor.Tensor, St int, stemb *tensor.Tensor) (*tensor.Tensor, error) {
+	x, err := h.Narrow(1, St, h.Dim(1)-St)
+	if err != nil {
 		return nil, err
 	}
 	mod, err := modulation(m.NormOut, stemb, 2) // scale, shift (in that order)
@@ -893,6 +849,71 @@ func (m *FluxTransformer) forward(in FluxInputs, c *fluxCtl) (*tensor.Tensor, er
 		return nil, err
 	}
 	return m.ProjOut.Forward(x)
+}
+
+// embedInputs is the transformer's input side: the image tokens x
+// (x_embedder), the text tokens ctx, SiLU(temb) and the RoPE tables.
+func (m *FluxTransformer) embedInputs(in FluxInputs) (x, ctx, stemb, cos, sin *tensor.Tensor, err error) {
+	dev := in.Image.Device()
+	St := in.Text.Dim(1)
+	if x, err = m.XEmbed.Forward(in.Image); err != nil {
+		return
+	}
+	ctx, err = m.ContextEmbed.Forward(in.Text)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	// temb = time(t·1000) [+ guidance(g·1000)] + text(pooled)
+	embed := func(vals []float32, l1, l2 *nn.Linear) (*tensor.Tensor, error) {
+		s := make([]float32, len(vals))
+		for i, v := range vals {
+			s[i] = v * 1000
+		}
+		p, err := timestepEmbedding(s, dev)
+		if err != nil {
+			return nil, err
+		}
+		return mlpSiLU(l1, l2, p)
+	}
+	temb, err := embed(in.Timestep, m.TimeL1, m.TimeL2)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if m.GuideL1 != nil {
+		if in.Guidance == nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("flux: the model embeds guidance; FluxInputs.Guidance is nil")
+		}
+		g, err := embed(in.Guidance, m.GuideL1, m.GuideL2)
+		if err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
+		if temb, err = ops.Add(temb, g); err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
+	}
+	pt, err := mlpSiLU(m.TextL1, m.TextL2, in.Pooled)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if temb, err = ops.Add(temb, pt); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	stemb, err = ops.SiLU(temb)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if fluxDebug != nil {
+		fluxDebug("x_embed", x)
+		fluxDebug("ctx_embed", ctx)
+		fluxDebug("temb", temb)
+	}
+	ids := append(append([]float32{}, in.TxtIDs...), in.ImgIDs...)
+	cos, sin, err = m.fluxRoPE(ids, St+x.Dim(1), dev)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+
+	return x, ctx, stemb, cos, sin, nil
 }
 
 func mlpSiLU(l1, l2 *nn.Linear, x *tensor.Tensor) (*tensor.Tensor, error) {
@@ -979,7 +1000,7 @@ func (m *FluxTransformer) doubleBlock(b *fluxDoubleBlock, i int, x, ctx, stemb, 
 	if err != nil {
 		return nil, nil, err
 	}
-	o, err := attendOpt(q, k, v, cos, sin, b.Img.Q.Mixed16) // BF16 flash attention under Mixed16
+	o, err := m.attendPair(q, k, v, cos, sin, b.Img.Q.Mixed16) // BF16 flash attention under Mixed16
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1064,7 +1085,7 @@ func (m *FluxTransformer) singleBlock(b *fluxSingleBlock, h, stemb, cos, sin *te
 	if err != nil {
 		return nil, err
 	}
-	a, err := attendOpt(q, k, v, cos, sin, b.Attn.Q.Mixed16)
+	a, err := m.attendPair(q, k, v, cos, sin, b.Attn.Q.Mixed16)
 	if err != nil {
 		return nil, err
 	}
