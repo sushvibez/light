@@ -143,3 +143,95 @@ func TestQwenImageEditTinyMatchesReference(t *testing.T) {
 		})
 	}
 }
+
+// TestQwenImageEditLoRATinyMatchesReference runs the tiny pipeline with a
+// few-step LoRA in Lightning's layout (every block linear, img_mod / txt_mod
+// included) on Lightning's schedule (shift 3, no terminal stretch, true CFG
+// 1, 2 steps) against diffusers' load_lora_weights
+// (scripts/verify/ref_qwenimage_edit_lora.py).
+func TestQwenImageEditLoRATinyMatchesReference(t *testing.T) {
+	raw, err := os.ReadFile("testdata/qwenimage-edit-tiny-lora.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Prompt               string
+		Width, Height, Steps int
+		Shift                float64
+		CondArea             int `json:"condition_area"`
+		VAEArea              int `json:"vae_area"`
+		Latents              []float32
+		LatentsShape         []int `json:"latents_shape"`
+		Sigmas               []float32
+		V0                   []float32 `json:"v0"`
+		Image                []float32
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	tj, err := hub.Download("Qwen/Qwen-Image-Edit-2509", "main", "processor/tokenizer.json")
+	if err != nil {
+		t.Skipf("tokenizer: %v", err)
+	}
+	var imgs []image.Image
+	for _, n := range []string{"testdata/edit-a.png", "testdata/edit-b.png"} {
+		f, err := os.Open(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, _, err := image.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		imgs = append(imgs, img)
+	}
+	for _, dev := range testDevices() {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadQwenImageEdit("testdata/qwenimage-edit-tiny-pipe", dev, QwenImageEditLoadOptions{TokenizerJSON: tj,
+				Loras: []FluxLoRA{{Path: "testdata/qwenimage-edit-tiny-lora.safetensors", Scale: 1}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lat, err := tensor.New(ref.Latents, ref.LatentsShape, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v0 []float32
+			res, err := p.Generate(QwenImageEditOptions{Prompt: ref.Prompt, Images: imgs, TrueCFG: 1, Steps: ref.Steps,
+				Width: ref.Width, Height: ref.Height, Latents: lat, ConditionArea: ref.CondArea, VAEArea: ref.VAEArea,
+				Shift: ref.Shift, NoShiftTerminal: true,
+				OnStep: func(step int, x, v *tensor.Tensor) {
+					if step == 0 {
+						c, _ := v.To(device.CPU())
+						v0 = tensor.MustSlice[float32](c)
+					}
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.NegEmb != nil {
+				t.Error("true CFG 1 encoded a negative prompt")
+			}
+			for i, sg := range ref.Sigmas {
+				if got := res.Sigmas[i]; math.Abs(float64(got-sg)) > 1e-6 {
+					t.Errorf("sigma %d: %g, want %g", i, got, sg)
+				}
+			}
+			w, s := maxDiff(v0, ref.V0)
+			t.Logf("velocity with the LoRA: max |diff| %.2g of values up to %.3g", w, s)
+			if w > 1e-4*math.Max(s, 1) {
+				t.Errorf("velocity: max |diff| %g", w)
+			}
+			c, err := res.Image.To(device.CPU())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, s = maxDiff(tensor.MustSlice[float32](c), ref.Image)
+			t.Logf("image: max |diff| %.2g of values up to %.3g", w, s)
+			if w > 2e-4*math.Max(s, 1) {
+				t.Errorf("image: max |diff| %g", w)
+			}
+		})
+	}
+}

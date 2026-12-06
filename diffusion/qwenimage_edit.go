@@ -38,7 +38,8 @@ type QwenImageEdit struct {
 	encDev device.Device
 	dir    string
 	opts   QwenImageEditLoadOptions
-	depth  int // the text encoder's decoder layers
+	depth  int                // the text encoder's decoder layers
+	loras  []*models.FluxLoRA // parsed once, applied at each transformer load
 }
 
 // QwenImageEditLoadOptions adjust LoadQwenImageEdit.
@@ -57,6 +58,11 @@ type QwenImageEditLoadOptions struct {
 	StreamEncoder bool
 	// Components replaces component folders ("transformer", "text_encoder").
 	Components map[string]string
+	// Loras are transformer adapters (models.LoadQwenImageEditLoRA's
+	// layouts), applied as side paths in order. A few-step one (Lightning)
+	// also wants its schedule: QwenImageEditOptions Shift, NoShiftTerminal,
+	// TrueCFG 1 and its step count.
+	Loras []FluxLoRA
 }
 
 // QwenImageEditOptions control one edit.
@@ -76,7 +82,14 @@ type QwenImageEditOptions struct {
 	// ConditionArea and VAEArea are the pixels each image is resized to for
 	// the vision tower and the VAE (default 384² and 1024²).
 	ConditionArea, VAEArea int
-	OnStep                 func(step int, x, v *tensor.Tensor)
+	// Shift, when above 0, replaces the scheduler's size-dependent shift by
+	// this one at every size (exponential, mu = ln Shift): few-step LoRAs
+	// such as Lightning are distilled at 3.
+	Shift float64
+	// NoShiftTerminal drops the scheduler's stretch of the last sigma to its
+	// shift_terminal, as few-step LoRAs are distilled without it.
+	NoShiftTerminal bool
+	OnStep          func(step int, x, v *tensor.Tensor)
 }
 
 // QwenImageEditResult is an edited image and what produced it.
@@ -480,6 +493,9 @@ func (p *QwenImageEdit) Generate(o QwenImageEditOptions) (*QwenImageEditResult, 
 	}); err != nil {
 		return nil, fmt.Errorf("qwen-image edit transformer: %w", err)
 	}
+	if err := applyLoadedLoras(tr.Flux, p.opts.Loras, &p.loras, models.LoadQwenImageEditLoRA); err != nil {
+		return nil, fmt.Errorf("qwen-image edit: %w", err)
+	}
 	pt.mark("load transformer", nil)
 	C := p.VAE.Cfg.ZDim
 	if tr.Cfg.InChannels != 4*C {
@@ -506,7 +522,14 @@ func (p *QwenImageEdit) Generate(o QwenImageEditOptions) (*QwenImageEditResult, 
 		return nil, fmt.Errorf("qwen-image edit: latents %v, want (1, %d, %d)", x.Shape(), S, 4*C)
 	}
 	shapes := append([][3]int{{1, h / 2, w / 2}}, condShapes...)
-	res.Sigmas = p.Scheduler.Sigmas(o.Steps, S)
+	sch := *p.Scheduler
+	if o.Shift > 0 {
+		sch.UseDynamicShifting, sch.BaseShift, sch.MaxShift = true, math.Log(o.Shift), math.Log(o.Shift)
+	}
+	if o.NoShiftTerminal {
+		sch.ShiftTerminal = nil
+	}
+	res.Sigmas = sch.Sigmas(o.Steps, S)
 	velocity := func(in *tensor.Tensor, text *tensor.Tensor, t float32) (*tensor.Tensor, error) {
 		v, err := tr.Forward(models.QwenImageInputs{Image: in, Shapes: shapes, Text: text, Timestep: t})
 		if err != nil {

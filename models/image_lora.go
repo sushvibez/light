@@ -358,3 +358,66 @@ func (m *QwenImage21Transformer) ApplyLoRA(ad *FluxLoRA, strength float32) error
 
 // ClearLoRAs removes every adapter ApplyLoRA added.
 func (m *QwenImage21Transformer) ClearLoRAs() { clearLoRAs(m.loraLinears()) }
+
+// ---- Qwen-Image (the Edit 2509 / 2511 transformer, run as FluxTransformer) ----
+
+var (
+	qwenImageEditArch = loraArch{"Qwen-Image-Edit", qwenEditKohyaToDotted, qwenEditLoRATargets}
+
+	// qwenEditBlock maps a block linear's Qwen-Image (diffusers) name to the
+	// FluxTransformer name its weight loads under (qwenImageFluxNames).
+	qwenEditBlock = map[string]string{
+		"attn.to_q": "attn.to_q", "attn.to_k": "attn.to_k", "attn.to_v": "attn.to_v", "attn.to_out.0": "attn.to_out.0",
+		"attn.add_q_proj": "attn.add_q_proj", "attn.add_k_proj": "attn.add_k_proj", "attn.add_v_proj": "attn.add_v_proj",
+		"attn.to_add_out":    "attn.to_add_out",
+		"img_mlp.net.0.proj": "ff.net.0.proj", "img_mlp.net.2": "ff.net.2",
+		"txt_mlp.net.0.proj": "ff_context.net.0.proj", "txt_mlp.net.2": "ff_context.net.2",
+		"img_mod.1": "norm1.linear", "txt_mod.1": "norm1_context.linear",
+	}
+	qwenEditKohyaBlock = kohyaTop(keySet(qwenEditBlock))
+	// qwenEditTop: the top-level linears, Qwen-Image name -> FluxTransformer's.
+	qwenEditTop = map[string]string{
+		"img_in": "x_embedder", "txt_in": "context_embedder", "proj_out": "proj_out", "norm_out.linear": "norm_out.linear",
+		"time_text_embed.timestep_embedder.linear_1": "time_text_embed.timestep_embedder.linear_1",
+		"time_text_embed.timestep_embedder.linear_2": "time_text_embed.timestep_embedder.linear_2",
+	}
+	qwenEditKohyaTop = kohyaTop(keySet(qwenEditTop))
+)
+
+// LoadQwenImageEditLoRA reads a Qwen-Image LoRA (diffusers / PEFT, kohya or
+// ComfyUI names; e.g. lightx2v's Qwen-Image-Edit-2511-Lightning) for the
+// Qwen-Image-Edit transformer, which Light runs as a FluxTransformer.
+func LoadQwenImageEditLoRA(path string) (*FluxLoRA, error) {
+	return loadFluxFamilyLoRA(path, qwenImageEditArch)
+}
+
+// ParseQwenImageEditLoRA groups a Qwen-Image-Edit LoRA state dict by module.
+func ParseQwenImageEditLoRA(ts map[string]*tensor.Tensor, meta map[string]string) (*FluxLoRA, error) {
+	return parseLoRA(ts, meta, qwenImageEditArch)
+}
+
+func qwenEditKohyaToDotted(m string) string {
+	if sm := reQIBlockU.FindStringSubmatch(m); sm != nil {
+		if d, ok := qwenEditKohyaBlock[sm[2]]; ok {
+			return "transformer_blocks." + sm[1] + "." + d
+		}
+		return m
+	}
+	if d, ok := qwenEditKohyaTop[m]; ok {
+		return d
+	}
+	return m
+}
+
+func qwenEditLoRATargets(mod string) ([]string, []int) {
+	if sm := reQIBlock.FindStringSubmatch(mod); sm != nil {
+		if d, ok := qwenEditBlock[sm[2]]; ok {
+			return []string{"transformer_blocks." + sm[1] + "." + d}, nil
+		}
+		return nil, nil
+	}
+	if d, ok := qwenEditTop[mod]; ok {
+		return []string{d}, nil
+	}
+	return nil, nil
+}

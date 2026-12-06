@@ -249,3 +249,38 @@ func TestImageLoRAMatchesDiffusers(t *testing.T) {
 		}
 	}
 }
+
+// TestParseQwenImageEditLoRANames maps Qwen-Image LoRA names (diffusers,
+// ComfyUI's diffusion_model. prefix, kohya's lora_unet_) onto the
+// FluxTransformer names the Edit transformer loads under.
+func TestParseQwenImageEditLoRANames(t *testing.T) {
+	w := func(r, c int) *tensor.Tensor { x, _ := tensor.Zeros(dtype.F32, []int{r, c}, device.CPU()); return x }
+	ad, err := ParseQwenImageEditLoRA(map[string]*tensor.Tensor{
+		"transformer_blocks.0.img_mlp.net.0.proj.lora_down.weight":         w(2, 4),
+		"transformer_blocks.0.img_mlp.net.0.proj.lora_up.weight":           w(8, 2),
+		"diffusion_model.transformer_blocks.1.txt_mlp.net.2.lora_A.weight": w(2, 8),
+		"diffusion_model.transformer_blocks.1.txt_mlp.net.2.lora_B.weight": w(4, 2),
+		"lora_unet_transformer_blocks_2_img_mod_1.lora_down.weight":        w(2, 4),
+		"lora_unet_transformer_blocks_2_img_mod_1.lora_up.weight":          w(24, 2),
+		"lora_unet_transformer_blocks_3_attn_to_add_out.lora_down.weight":  w(2, 4),
+		"lora_unet_transformer_blocks_3_attn_to_add_out.lora_up.weight":    w(4, 2),
+		"transformer.img_in.lora_A.weight":                                 w(2, 4),
+		"transformer.img_in.lora_B.weight":                                 w(4, 2),
+		"transformer_blocks.4.txt_mod.1.lora_down.weight":                  w(2, 4),
+		"transformer_blocks.4.txt_mod.1.lora_up.weight":                    w(24, 2),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"transformer_blocks.0.ff.net.0.proj", "transformer_blocks.1.ff_context.net.2",
+		"transformer_blocks.2.norm1.linear", "transformer_blocks.3.attn.to_add_out", "x_embedder",
+		"transformer_blocks.4.norm1_context.linear"} {
+		if ad.Modules[m] == nil {
+			var got []string
+			for k := range ad.Modules {
+				got = append(got, k)
+			}
+			t.Errorf("no module %s (got %v, skipped %v)", m, got, ad.Skipped)
+		}
+	}
+}
