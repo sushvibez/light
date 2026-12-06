@@ -154,7 +154,14 @@ func cmdVideo(args []string) error {
 	if *shift > 0 {
 		p.Scheduler.FlowShift = *shift
 	}
-	if err := planWanStream(p, d, &lo, *stream, *width, *height, *frames, *separate); err != nil {
+	g1, g2 := float32(*guidance), float32(*guidance2)
+	if g1 == 0 && g2 == 0 {
+		g1, g2 = p.DefaultGuidance()
+	}
+	if g2 == 0 {
+		g2 = g1
+	}
+	if err := planWanStream(p, d, &lo, *stream, *width, *height, *frames, *separate, g1 > 1 || g2 > 1); err != nil {
 		return err
 	}
 	if err := p.SetLoadOptions(lo); err != nil {
@@ -219,8 +226,10 @@ func cmdVideo(args []string) error {
 // planWanStream sets the block streaming of lo from -stream: off, a
 // resident block count, or auto (on CUDA: the largest expert's blocks that
 // fit next to the activations of one forward, streaming the rest), and
-// prints the plan.
-func planWanStream(p *diffusion.Wan, d device.Device, lo *diffusion.WanLoadOptions, mode string, w, h, frames int, separate bool) error {
+// prints the plan. guided: classifier-free guidance on, so a step is two
+// passes (one batch of two, or two in turn with separate); without it
+// (FastWan) a step is one pass of batch one.
+func planWanStream(p *diffusion.Wan, d device.Device, lo *diffusion.WanLoadOptions, mode string, w, h, frames int, separate, guided bool) error {
 	lo.StreamBlocks, lo.ResidentBlocks = false, 0
 	if mode == "off" {
 		return nil
@@ -241,7 +250,7 @@ func planWanStream(p *diffusion.Wan, d device.Device, lo *diffusion.WanLoadOptio
 	}
 	gb := func(b int64) float64 { return float64(b) / (1 << 30) }
 	batch := 2
-	if separate {
+	if separate || !guided {
 		batch = 1
 	}
 	act := diffusion.WanActivationBytes(cfg, w, h, frames, batch)
@@ -261,7 +270,7 @@ func planWanStream(p *diffusion.Wan, d device.Device, lo *diffusion.WanLoadOptio
 		if resident == size.Blocks {
 			return nil
 		}
-		if resident == 0 && !separate {
+		if resident == 0 && guided && !separate {
 			fmt.Fprintln(os.Stderr, "memory: tight even streamed; -separate-cfg halves the activations")
 		}
 	default:
@@ -294,7 +303,7 @@ func planWanStream(p *diffusion.Wan, d device.Device, lo *diffusion.WanLoadOptio
 	}
 	per := gb(int64(streamed) * size.PerBlock)
 	passes := 1.0
-	if separate {
+	if separate && guided {
 		passes = 2
 	}
 	fmt.Fprintf(os.Stderr, "memory: streaming %d of %d blocks per forward (%d resident): %.1f GiB uploaded per step, ~%.1f s at 5.8 GB/s (PCIe 4.0 x8), overlapped with compute\n",
