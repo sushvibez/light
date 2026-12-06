@@ -771,3 +771,48 @@ func TestImageCommandTinyMingImage(t *testing.T) {
 		t.Errorf("-gguf: %v", err)
 	}
 }
+
+// light image on the tiny Qwen-Image-Edit-2509 pipeline: two -image files
+// edited with true CFG into a picture of the asked size; no -image and
+// -strength are refused.
+func TestImageCommandTinyQwenImageEdit(t *testing.T) {
+	tj, err := hub.Download("Qwen/Qwen-Image-Edit-2509", "main", "processor/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	raw, err := os.ReadFile(tj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe, dir := filepath.Join(t.TempDir(), "pipe"), t.TempDir()
+	copyTree(t, "../diffusion/testdata/qwenimage-edit-tiny-pipe", pipe)
+	if err := os.WriteFile(filepath.Join(pipe, "processor", "tokenizer.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "edit.png")
+	base := []string{"-device", "cpu", "-steps", "2", "-width", "64", "-height", "48", "-seed", "3", "-o", out}
+	ims := []string{"-image", "../diffusion/testdata/edit-a.png", "-image", "../diffusion/testdata/edit-b.png"}
+	a := append(append(append([]string{}, base...), ims...), "-true-cfg", "4", pipe, "put the stripes of picture 2 on picture 1")
+	if log, err := captureStderr(t, func() error { return cmdImage(a) }); err != nil {
+		t.Fatalf("%v\n%s", err, log)
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, _, err := image.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 64 || b.Dy() != 48 {
+		t.Errorf("edited image %v, want 64x48", b)
+	}
+	if err := cmdImage(append(append([]string{}, base...), pipe, "no image")); err == nil || !strings.Contains(err.Error(), "1 to 3 -image") {
+		t.Errorf("no -image: %v", err)
+	}
+	a = append(append(append([]string{}, base...), ims[:2]...), "-strength", "0.5", pipe, "x")
+	if err := cmdImage(a); err == nil || !strings.Contains(err.Error(), "-strength") {
+		t.Errorf("-strength: %v", err)
+	}
+}
