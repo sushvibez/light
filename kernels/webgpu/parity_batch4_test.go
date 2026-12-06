@@ -13,7 +13,7 @@ import (
 	"light/tensor"
 )
 
-func toGPU(t *testing.T, x *tensor.Tensor, gpu device.Device) *tensor.Tensor {
+func toGPU1(t *testing.T, x *tensor.Tensor, gpu device.Device) *tensor.Tensor {
 	t.Helper()
 	g, err := x.To(gpu)
 	if err != nil {
@@ -47,7 +47,7 @@ func TestFlashAttentionParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := ops.FlashAttention(toGPU(t, q, gpu), toGPU(t, k, gpu), toGPU(t, v, gpu), causal)
+			got, err := ops.FlashAttention(toGPU1(t, q, gpu), toGPU1(t, k, gpu), toGPU1(t, v, gpu), causal)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,8 +64,8 @@ func TestAttnDecodeParity(t *testing.T) {
 	qAll := mustNew(t, randF32(B*H*3*D, 511), []int{B, H, 3, D}, cpu)
 	k := mustNew(t, randF32(B*H*Cap*D, 512), []int{B, H, Cap, D}, cpu)
 	v := mustNew(t, randF32(B*H*Cap*D, 513), []int{B, H, Cap, D}, cpu)
-	qG := toGPU(t, qAll, gpu)
-	kG, vG := toGPU(t, k, gpu), toGPU(t, v, gpu)
+	qG := toGPU1(t, qAll, gpu)
+	kG, vG := toGPU1(t, k, gpu), toGPU1(t, v, gpu)
 	for _, n := range []int{1, 63, 70} {
 		q, err := qAll.Narrow(2, 1, 1)
 		if err != nil {
@@ -103,7 +103,7 @@ func TestSortTopKParity(t *testing.T) {
 			}
 		}
 		a := mustNew(t, data, []int{c.rows, c.cols}, cpu)
-		aG := toGPU(t, a, gpu)
+		aG := toGPU1(t, a, gpu)
 		for _, desc := range []bool{false, true} {
 			wv, wi, err := ops.Sort(a, desc)
 			if err != nil {
@@ -172,11 +172,11 @@ func TestMatMulMixedParity(t *testing.T) {
 			}
 			var bG *tensor.Tensor
 			if b.IsContiguous() {
-				bG = toGPU(t, b, gpu)
+				bG = toGPU1(t, b, gpu)
 			} else {
-				bG, _ = toGPU(t, w16, gpu).Transpose(0, 1)
+				bG, _ = toGPU1(t, w16, gpu).Transpose(0, 1)
 			}
-			got, err := ops.MatMulMixed(toGPU(t, a, gpu), bG)
+			got, err := ops.MatMulMixed(toGPU1(t, a, gpu), bG)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -185,7 +185,7 @@ func TestMatMulMixedParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got2, err := ops.MatMulMixedF32Out(toGPU(t, a16, gpu), bG)
+			got2, err := ops.MatMulMixedF32Out(toGPU1(t, a16, gpu), bG)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -213,9 +213,9 @@ func TestMatMulF8Int8Parity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w8G := toGPU(t, w8, gpu)
+	w8G := toGPU1(t, w8, gpu)
 	w8GT, _ := w8G.Transpose(0, 1)
-	got, err := ops.MatMulF8(toGPU(t, a8, gpu), w8GT, as, ws, dtype.F32)
+	got, err := ops.MatMulF8(toGPU1(t, a8, gpu), w8GT, as, ws, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestMatMulF8Int8Parity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = ops.MatMulInt8(toGPU(t, a, gpu), toGPU(t, q, gpu), toGPU(t, sc, gpu))
+	got, err = ops.MatMulInt8(toGPU1(t, a, gpu), toGPU1(t, q, gpu), toGPU1(t, sc, gpu))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestMoEGemmParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := ops.MoEGemm(toGPU(t, in, gpu), toGPU(t, w, gpu), rg, wg, topk)
+		got, err := ops.MoEGemm(toGPU1(t, in, gpu), toGPU1(t, w, gpu), rg, wg, topk)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -294,7 +294,7 @@ func TestEinsumParity(t *testing.T) {
 		}
 		g := make([]*tensor.Tensor, len(c.ops))
 		for i, o := range c.ops {
-			g[i] = toGPU(t, o, gpu)
+			g[i] = toGPU1(t, o, gpu)
 		}
 		got, err := ops.Einsum(c.eq, g...)
 		if err != nil {
