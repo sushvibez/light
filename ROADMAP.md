@@ -48,7 +48,7 @@ Code done and tiny-verified; a real run against the reference is left.
 
 | Model | What is left |
 |-------|--------------|
-| CatVTON | First real try-on |
+| CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |
 | FastWan 2.2 | Quality check against FastVideo |
 | Qwen-Image-Edit | FP8 weights (lightx2v's scaled FP8) |
 | Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, MiniMax-H3-Image, Ming-Image | Real weights vs the reference, speed and memory on a 16 GB card |
@@ -74,7 +74,7 @@ Code done and tiny-verified; a real run against the reference is left.
 ## 4. Backends
 
 - **WebGPU:** BF16 / F16 arithmetic; memory on the Intel iGPU (klein 4B runs out); Q8_0 GEMV speed; remaining per-token cost.
-- **CUDA:** a fused 16-bit GEMM for `matmul_w16`; faster GGUF decode; tensor-core MoE GEMM; paged and varlen attention; F64 einsum on the device; strided unary inputs.
+- **CUDA:** run the new `im2col1d` kernel's parity test on a CUDA build; a fused 16-bit GEMM for `matmul_w16`; faster GGUF decode; tensor-core MoE GEMM; paged and varlen attention; F64 einsum on the device; strided unary inputs.
 - **CPU:** small-op prefill cost; row decoders for the remaining GGUF formats; Qwen3.5's delta rule.
 - **Other:** IQ / TQ GGUF types, `Unique`, a benchmark harness against Candle / vLLM / llama.cpp, the CUDA column of the kernel matrix (needs a CUDA build), Metal, an ONNX importer.
 
