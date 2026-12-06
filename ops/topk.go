@@ -43,9 +43,11 @@ func TopK(a *tensor.Tensor, k int, largest bool) (*tensor.Tensor, *tensor.Tensor
 	if err != nil {
 		return nil, nil, err
 	}
-	if device.IsCUDA(a.Device()) && a.DType() == dtype.F32 && k <= cudaTopKMaxFused {
-		// Single-block kernel: the k best entries per row without sorting
-		// the row (a sampler's top-k over a 250k vocabulary).
+	webgpu := a.Device().Kind() == device.KindWebGPU
+	if (device.IsCUDA(a.Device()) && a.DType() == dtype.F32 && k <= cudaTopKMaxFused) || (webgpu && a.DType() == dtype.F32) {
+		// CUDA: a single-block kernel, the k best entries per row without
+		// sorting the row (a sampler's top-k over a 250k vocabulary).
+		// WebGPU: the row's bitonic sort, keeping the first k.
 		outDims := append([]int{}, a.Shape().Dims()...)
 		outDims[len(outDims)-1] = k
 		vals, err := tensor.Empty(dtype.F32, outDims, a.Device())
@@ -56,7 +58,7 @@ func TopK(a *tensor.Tensor, k int, largest bool) (*tensor.Tensor, *tensor.Tensor
 		if err != nil {
 			return nil, nil, err
 		}
-		kernelFn, err := registry.Lookup(registry.Key{Op: "topk", Dev: device.KindCUDA, DType: dtype.F32})
+		kernelFn, err := registry.Lookup(registry.Key{Op: "topk", Dev: a.Device().Kind(), DType: dtype.F32})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -66,7 +68,7 @@ func TopK(a *tensor.Tensor, k int, largest bool) (*tensor.Tensor, *tensor.Tensor
 		}
 		return vals, idx, nil
 	}
-	if device.IsCUDA(a.Device()) {
+	if device.IsCUDA(a.Device()) || webgpu {
 		// Device path: full row sort (bitonic kernel) then narrow to k.
 		vals, idx, err := Sort(a, largest)
 		if err != nil {

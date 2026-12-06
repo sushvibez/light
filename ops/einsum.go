@@ -119,6 +119,8 @@ func (p *einsumPlan) outDims() []int {
 //     have CUDA kernels. Anything else (3+ operands, diagonals) is computed
 //     on the host and the result copied back — a deliberate, documented
 //     fallback rather than a device kernel.
+//   - WebGPU: the general kernel as a shader for F32 with up to four
+//     operands; F64 and more operands run on the host.
 func Einsum(notation string, operands ...*tensor.Tensor) (*tensor.Tensor, error) {
 	if len(operands) == 0 {
 		return nil, fmt.Errorf("Einsum: at least one operand required")
@@ -146,11 +148,16 @@ func Einsum(notation string, operands ...*tensor.Tensor) (*tensor.Tensor, error)
 			return nil, err
 		}
 	}
-	if device.IsCUDA(dev) {
-		if dt == dtype.F32 {
+	webgpu := dev.Kind() == device.KindWebGPU
+	if webgpu && dt == dtype.F32 && len(contig) <= 4 {
+		return einsumKernel(plan, contig)
+	}
+	if device.IsCUDA(dev) || webgpu {
+		if device.IsCUDA(dev) && dt == dtype.F32 {
 			return einsumCUDA(plan, contig)
 		}
-		// Host fallback: the batched CUDA matmul is F32-only.
+		// Host fallback: the batched CUDA matmul is F32-only; the WebGPU
+		// shader is F32 with at most four operands.
 		hosts := make([]*tensor.Tensor, len(contig))
 		for i, t := range contig {
 			if hosts[i], err = t.To(device.CPU()); err != nil {
@@ -167,11 +174,16 @@ func Einsum(notation string, operands ...*tensor.Tensor) (*tensor.Tensor, error)
 }
 
 func einsumCPU(plan *einsumPlan, operands []*tensor.Tensor) (*tensor.Tensor, error) {
+	return einsumKernel(plan, operands)
+}
+
+// einsumKernel runs the registered general kernel of the operands' device.
+func einsumKernel(plan *einsumPlan, operands []*tensor.Tensor) (*tensor.Tensor, error) {
 	out, err := tensor.Zeros(operands[0].DType(), plan.outDims(), operands[0].Device())
 	if err != nil {
 		return nil, err
 	}
-	k, err := registry.Lookup(registry.Key{Op: "einsum", Dev: device.KindCPU, DType: operands[0].DType()})
+	k, err := registry.Lookup(registry.Key{Op: "einsum", Dev: operands[0].Device().Kind(), DType: operands[0].DType()})
 	if err != nil {
 		return nil, err
 	}
