@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"light/tensor"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,9 +84,10 @@ func cropKept(img image.Image, kept []bool, w, h int) image.Image {
 // [person, top, bottom].
 func cmdTryOn(args []string) error {
 	fs := flag.NewFlagSet("tryon", flag.ContinueOnError)
-	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0) or omnitry (FLUX.1 Fill dev + OmniTry, non-commercial)")
+	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial) or catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only)")
+	catWeights := fs.String("weights", "mix-48k-1024", "catvton: the attention weights, mix-48k-1024 (default; any clothes), vitonhd-16k-512 (tops) or dresscode-16k-512")
 	class := fs.String("class", "", "omnitry: what is tried on (top clothes, bottom clothes, dress, shoe, earrings, bracelet, necklace, ring, sunglasses, glasses, belt, bag, hat, tie, bow tie)")
-	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30)")
+	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton: classifier-free guidance on the garment (default 2.5)")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "tryon.png", "output PNG")
 	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline")
@@ -122,11 +125,24 @@ func cmdTryOn(args []string) error {
 		}
 		return tryOnOmni(fs, *repo, *lora, *class, *out, *dev, *steps, *guidance, *seed)
 	}
-	if *model != "klein" {
-		return fmt.Errorf("-model %q: klein or omnitry", *model)
+	catvton := *model == "catvton"
+	if *model != "klein" && !catvton {
+		return fmt.Errorf("-model %q: klein, omnitry or catvton", *model)
 	}
-	if *class != "" || *guidance != 0 {
-		return fmt.Errorf("-class and -guidance are for -model omnitry")
+	if *class != "" || (*guidance != 0 && !catvton) {
+		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry and catvton")
+	}
+	if catvton {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		for _, n := range []string{"prompt", "lora", "repo"} {
+			if set[n] {
+				return fmt.Errorf("-%s is for -model klein", n)
+			}
+		}
+		if fs.NArg() != 2 {
+			return fmt.Errorf("-model catvton: a person and one garment")
+		}
 	}
 	if fs.NArg() != 2 && fs.NArg() != 3 {
 		fs.Usage()
@@ -276,6 +292,9 @@ func cmdTryOn(args []string) error {
 	}
 	if err := writePNG(agnPath, agn); err != nil {
 		return err
+	}
+	if catvton {
+		return tryOnCatVTON(img, top, clothes, *catWeights, *out, *dev, *size, *steps, *guidance, *seed)
 	}
 	ow, oh := fitSize(w, h, *size)
 	im := []string{"-o", *out, "-lora", *lora, "-image", agnPath, "-image", top, "-image", bottom,
@@ -509,4 +528,55 @@ func coverBottoms(clothes, kept []bool, w, h int, frac float64) int {
 		}
 	}
 	return n
+}
+
+// tryOnCatVTON runs CatVTON on the person with clothes (true: repaint) at
+// 3:4, size pixels tall (default 1024; the person is centre-cropped to 3:4,
+// the garment fitted on white), and writes the PNG.
+func tryOnCatVTON(person image.Image, garmentPath string, clothes []bool, weights, out, dev string, size, steps int, guidance float64, seed string) error {
+	d, err := engine.PickDevice(dev)
+	if err != nil {
+		return err
+	}
+	garment, err := engine.LoadImage(garmentPath)
+	if err != nil {
+		return err
+	}
+	var sd uint64
+	if seed != "" {
+		if sd, err = strconv.ParseUint(seed, 10, 64); err != nil {
+			return fmt.Errorf("-seed %q: %w", seed, err)
+		}
+	} else {
+		sd = uint64(time.Now().UnixNano())
+	}
+	H := size / 8 * 8
+	W := H * 3 / 4 / 8 * 8
+	t0 := time.Now()
+	c, err := models.LoadCatVTON(models.CatVTONLoadOptions{Version: weights}, d)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded CatVTON (%s) in %.1f s\n", weights, time.Since(t0).Seconds())
+	t1 := time.Now()
+	res, err := c.Generate(models.CatVTONOptions{Person: person, Garment: garment, Mask: clothes, Width: W, Height: H,
+		Steps: steps, Guidance: float32(guidance), Seed: sd,
+		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return err
+	}
+	pix := tensor.MustSlice[float32](res.Image)
+	im := image.NewRGBA(image.Rect(0, 0, W, H))
+	for i := range W * H {
+		for ch := range 3 {
+			im.Pix[4*i+ch] = uint8(math.Round(float64(pix[3*i+ch]) * 255))
+		}
+		im.Pix[4*i+3] = 255
+	}
+	if err := writePNG(out, im); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "generated in %.1f s; wrote %s\n", time.Since(t1).Seconds(), out)
+	return nil
 }

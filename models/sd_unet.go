@@ -92,6 +92,9 @@ type basicTransformerBlock struct {
 	qkv, kv sdFused
 	// ip is an IP-Adapter's image cross-attention (nil without one).
 	ip *sdIPBlock
+	// noCross replaces the cross-attention by CatVTON's SkipAttnProcessor,
+	// which returns its input: the block adds norm2(x) there.
+	noCross bool
 }
 
 func newBasicTransformerBlock(dim, numHeads, ctxDim int, wdt dtype.DType, dev device.Device) (*basicTransformerBlock, error) {
@@ -141,6 +144,12 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 	if err != nil {
 		return nil, err
 	}
+	if b.noCross {
+		if x, err = autograd.Add(x, n2); err != nil {
+			return nil, err
+		}
+		return b.feedForward(x)
+	}
 	h, err = b.attend(b.Attn2, n2, ctx, &b.kv)
 	if err != nil {
 		return nil, err
@@ -154,8 +163,12 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 	if err != nil {
 		return nil, err
 	}
-	// FF
-	h, err = b.N3.Forward(x)
+	return b.feedForward(x)
+}
+
+// feedForward is the block's last part: x + FF(norm3(x)).
+func (b *basicTransformerBlock) feedForward(x *tensor.Tensor) (*tensor.Tensor, error) {
+	h, err := b.N3.Forward(x)
 	if err != nil {
 		return nil, err
 	}

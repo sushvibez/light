@@ -173,3 +173,36 @@ func ddimAxBy(xt, eps *tensor.Tensor, a, b float32) (*tensor.Tensor, error) {
 	}
 	return tensor.New(out, xt.Shape().Dims(), xt.Device())
 }
+
+// StepEta is diffusers' DDIMScheduler.step with eta > 0 (eta 1: DDPM-like
+// ancestral sampling, as CatVTON runs it): with σ = eta · sqrt((1 − ᾱ_prev)
+// / (1 − ᾱ_t) · (1 − ᾱ_t / ᾱ_prev)),
+//
+//	x_{t-1} = sqrt(ᾱ_prev) · x0_pred + sqrt(1 − ᾱ_prev − σ²) · ε + σ · z
+//
+// z is standard normal noise shaped as xt (the step's variance_noise).
+// eta 0 is Step.
+func (s *DDIMScheduler) StepEta(step int, xt, eps *tensor.Tensor, eta float64, z *tensor.Tensor) (*tensor.Tensor, error) {
+	if eta == 0 {
+		return s.Step(step, xt, eps)
+	}
+	if step < 0 || step >= len(s.Timesteps) {
+		return nil, fmt.Errorf("DDIMScheduler.StepEta: step %d out of range [0, %d)", step, len(s.Timesteps))
+	}
+	alphaT := s.AlphasCumprod[s.Timesteps[step]]
+	alphaPrev := s.FinalAlphaCumprod
+	if step+1 < len(s.Timesteps) {
+		alphaPrev = s.AlphasCumprod[s.Timesteps[step+1]]
+	}
+	sigma := eta * math.Sqrt((1-alphaPrev)/(1-alphaT)*(1-alphaT/alphaPrev))
+	a := math.Sqrt(alphaPrev / alphaT)
+	b := math.Sqrt(math.Max(1-alphaPrev-sigma*sigma, 0)) - a*math.Sqrt(1-alphaT)
+	next, err := ddimAxBy(xt, eps, float32(a), float32(b))
+	if err != nil {
+		return nil, err
+	}
+	if z == nil {
+		return nil, fmt.Errorf("DDIMScheduler.StepEta: eta %g needs noise", eta)
+	}
+	return ddimAxBy(next, z, 1, float32(sigma))
+}
