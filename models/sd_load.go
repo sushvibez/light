@@ -83,11 +83,21 @@ func loadSDUNetRepo(repo, subdir, variant string, def SDUNetConfig, wdt dtype.DT
 // loadSDVAERepo loads the pipeline's AutoencoderKL (decoder, and encoder
 // when present) with its config.
 func loadSDVAERepo(repo, variant string, defScale float32, wdt dtype.DType, dev device.Device) (*VAEDecoder, *VAEEncoder, sdVAEInfo, error) {
-	cfg, quant, scale, err := sdVAEConfigFromRepo(repo, defScale)
+	return loadSDVAEAt(repo, "vae", variant, defScale, wdt, dev)
+}
+
+// loadSDVAEAt loads an AutoencoderKL from the repo's sub folder ("": its
+// root, a VAE-only repo such as stabilityai/sd-vae-ft-mse).
+func loadSDVAEAt(repo, sub, variant string, defScale float32, wdt dtype.DType, dev device.Device) (*VAEDecoder, *VAEEncoder, sdVAEInfo, error) {
+	cfgFile := "config.json"
+	if sub != "" {
+		cfgFile = sub + "/config.json"
+	}
+	cfg, quant, scale, err := sdVAEConfigAt(repo, cfgFile, defScale)
 	if err != nil {
 		return nil, nil, sdVAEInfo{}, err
 	}
-	weights, err := loadComponentSafetensorsVariant(repo, "vae", variant, dev)
+	weights, err := loadComponentSafetensorsVariant(repo, sub, variant, dev)
 	if err != nil {
 		return nil, nil, sdVAEInfo{}, err
 	}

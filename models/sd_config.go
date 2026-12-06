@@ -177,8 +177,13 @@ type sdVAEJSON struct {
 // whether the encoder has quant_conv, and the scaling factor (def's layout
 // and defScale when the repo has no config).
 func sdVAEConfigFromRepo(repo string, defScale float32) (VAEDecoderConfig, bool, float32, error) {
+	return sdVAEConfigAt(repo, "vae/config.json", defScale)
+}
+
+// sdVAEConfigAt is sdVAEConfigFromRepo for the config file at file.
+func sdVAEConfigAt(repo, file string, defScale float32) (VAEDecoderConfig, bool, float32, error) {
 	var j sdVAEJSON
-	if err := readRepoJSON(repo, "vae/config.json", &j); err != nil {
+	if err := readRepoJSON(repo, file, &j); err != nil {
 		if repoNotFound(err) {
 			return VAEDecoderSD15(), true, defScale, nil
 		}
