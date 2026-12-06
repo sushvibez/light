@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"image"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"light/engine"
+	"light/hub"
+)
+
+// light tryon on the tiny SegFormer (models/testdata/segformer-tiny, whose
+// random weights call the image's lower part Pants, a clothes class) and the
+// tiny FLUX.2 klein pipeline with its LoRA: the clothes are greyed out (and
+// widened), the edit starts with [person, garment, garment] and stops at
+// the tiny text encoder as the other klein CLI tests do. -mask replaces
+// the parser. Also fitSize and dilate.
+func TestTryOnTiny(t *testing.T) {
+	if w, h := fitSize(800, 1200, 1024); w != 688 || h != 1024 {
+		t.Errorf("fitSize: %dx%d", w, h)
+	}
+	m := make([]bool, 25)
+	m[12] = true
+	n := 0
+	for _, v := range dilate(m, 5, 5, 1) {
+		if v {
+			n++
+		}
+	}
+	if n != 9 {
+		t.Errorf("dilate: %d pixels", n)
+	}
+
+	tok, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	dd, md := "../diffusion/testdata/", "../models/testdata/"
+	pipe := filepath.Join(dir, "flux2")
+	copyTree(t, dd+"flux2-tiny-pipe", pipe)
+	b, err := os.ReadFile(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(pipe, "tokenizer"), 0o755)
+	if err := os.WriteFile(filepath.Join(pipe, "tokenizer", "tokenizer.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	person := md + "segformer-tiny/image.png"
+	agn := filepath.Join(dir, "agnostic.png")
+	grey := func() float64 {
+		img, err := engine.LoadImage(agn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bb := img.Bounds()
+		g := 0
+		for y := bb.Min.Y; y < bb.Max.Y; y++ {
+			for x := bb.Min.X; x < bb.Max.X; x++ {
+				if c := color.RGBAModel.Convert(img.At(x, y)).(color.RGBA); c.R == 128 && c.G == 128 && c.B == 128 {
+					g++
+				}
+			}
+		}
+		return float64(g) / float64(bb.Dx()*bb.Dy())
+	}
+	run := func(extra ...string) error {
+		args := append([]string{"-device", "cpu", "-steps", "1", "-size", "64", "-o", filepath.Join(dir, "out.png"),
+			"-repo", pipe, "-lora", dd + "flux2-tiny-lora/bfl.safetensors", "-agnostic", agn}, extra...)
+		return cmdTryOn(append(args, person, dd+"flux2-ref.png"))
+	}
+	err = run("-parser", md+"segformer-tiny")
+	if err == nil || strings.Contains(err.Error(), "lora") || strings.Contains(err.Error(), "clothes") {
+		t.Errorf("tryon: %v (want only the tiny encoder's error)", err)
+	}
+	// The parser's Pants are 3105 of 4480 pixels (69%); widened by 2.
+	if g := grey(); g < 0.69 || g > 0.9 {
+		t.Errorf("greyed %.2f of the person", g)
+	}
+	// A mask of the top half instead.
+	mask := filepath.Join(dir, "mask.png")
+	img, err := engine.LoadImage(person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mw, mh := img.Bounds().Dx(), img.Bounds().Dy()
+	half := make([]bool, mw*mh)
+	for i := range mw * mh / 2 {
+		half[i] = true
+	}
+	if err := writePNG(mask, maskImage(half, mw, mh)); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("-mask", mask, "-grow", "1"); err == nil || strings.Contains(err.Error(), "mask") {
+		t.Errorf("tryon -mask: %v", err)
+	}
+	if g := grey(); g < 0.5 || g > 0.55 {
+		t.Errorf("-mask greyed %.2f of the person", g)
+	}
+}
+
+func maskImage(m []bool, w, h int) *image.Gray {
+	g := image.NewGray(image.Rect(0, 0, w, h))
+	for i, v := range m {
+		if v {
+			g.Pix[i] = 255
+		}
+	}
+	return g
+}

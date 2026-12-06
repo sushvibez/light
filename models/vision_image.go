@@ -72,6 +72,11 @@ func DefaultImageProcessor(family string) ImageProcessorConfig {
 		c.Type = "DPTImageProcessor"
 		c.Size = map[string]int{"height": 384, "width": 384}
 		c.ImageMean, c.ImageStd = imagenetStdMean, imagenetStdMean
+	case "segformer":
+		c.Type = "SegformerImageProcessor"
+		c.Size = map[string]int{"height": 512, "width": 512}
+		c.Resample = &bil
+		c.ImageMean, c.ImageStd = imagenetDefMean, imagenetDefStd
 	case "sam":
 		c.Type = "SamImageProcessor"
 		c.Size, c.PadSize = map[string]int{"longest_edge": 1024}, map[string]int{"height": 1024, "width": 1024}
