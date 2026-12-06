@@ -37,6 +37,13 @@ func (m *Llama) qwen3VLMRoPETables(pos [3][]int64, dev device.Device) (*tensor.T
 		inv := float32(1 / math.Pow(m.Cfg.RopeBase, float64(2*j)/float64(rot)))
 		s := 0
 		switch {
+		case m.Cfg.MRoPEContiguous: // Qwen2.5-VL: t, then h, then w
+			if j >= sec[0] {
+				s = 1
+			}
+			if j >= sec[0]+sec[1] {
+				s = 2
+			}
 		case j%3 == 1 && j < 3*sec[1]:
 			s = 1
 		case j%3 == 2 && j < 3*sec[2]:

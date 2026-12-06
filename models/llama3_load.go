@@ -413,7 +413,7 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	switch hf.ModelType {
 	case "llama", "mistral":
 		return loadLlama3(repo, dev, weightDT)
-	case "qwen2", "qwen2_5", "qwen3", "qwen3_moe", "mellum", "sdar", "mimo", "qwen3_vl", "Dream":
+	case "qwen2", "qwen2_5", "qwen3", "qwen3_moe", "mellum", "sdar", "mimo", "qwen3_vl", "qwen2_5_vl", "Dream":
 		return loadQwen2(repo, dev, weightDT)
 	case "qwen3_vl_moe":
 		return loadQwen3VLMoE(repo, dev, weightDT)

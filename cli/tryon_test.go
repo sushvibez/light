@@ -85,6 +85,37 @@ func TestTryOnTiny(t *testing.T) {
 	if g := grey(); g < 0.69 || g > 0.9 {
 		t.Errorf("greyed %.2f of the person", g)
 	}
+	// -part: the tiny parser finds only Pants, so a top has nothing to
+	// replace and a bottom no top to keep.
+	if err := run("-parser", md+"segformer-tiny", "-part", "top"); err == nil || !strings.Contains(err.Error(), "no clothes to replace") {
+		t.Errorf("-part top: %v", err)
+	}
+	if err := run("-parser", md+"segformer-tiny", "-part", "bottom"); err == nil || !strings.Contains(err.Error(), "other clothes were not found") {
+		t.Errorf("-part bottom: %v", err)
+	}
+	if err := run("-part", "shoes"); err == nil || !strings.Contains(err.Error(), "top or bottom") {
+		t.Errorf("-part shoes: %v", err)
+	}
+	// cropKept: the box around the kept pixels plus a tenth, the rest white.
+	src := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	kept := make([]bool, 40*40)
+	for y := 10; y < 30; y++ {
+		for x := 15; x < 25; x++ {
+			kept[y*40+x] = true
+			src.SetRGBA(x, y, color.RGBA{200, 10, 10, 255})
+		}
+	}
+	src.SetRGBA(14, 9, color.RGBA{0, 0, 255, 255}) // inside the margin, not kept
+	c := cropKept(src, kept, 40, 40)
+	if cb := c.Bounds(); cb.Dx() != 14 || cb.Dy() != 24 {
+		t.Errorf("cropKept: %v", cb)
+	}
+	if r := color.RGBAModel.Convert(c.At(1, 1)).(color.RGBA); r != (color.RGBA{255, 255, 255, 255}) {
+		t.Errorf("cropKept: an unkept pixel is %v, want white", r)
+	}
+	if r := color.RGBAModel.Convert(c.At(7, 12)).(color.RGBA); r != (color.RGBA{200, 10, 10, 255}) {
+		t.Errorf("cropKept centre %v", r)
+	}
 	// A mask of the top half instead.
 	mask := filepath.Join(dir, "mask.png")
 	img, err := engine.LoadImage(person)

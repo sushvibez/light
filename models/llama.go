@@ -88,6 +88,9 @@ type LlamaConfig struct {
 	// the three position streams agree.
 	MRoPESection []int
 	ImageTokenID int64
+	// MRoPEContiguous: Qwen2.5-VL's sections take consecutive frequencies
+	// (t first, then h, then w) instead of interleaving them.
+	MRoPEContiguous bool
 	// HiddenOnly builds a text encoder: no LM head (logit forwards error;
 	// HiddenStates only). HostEmbedding keeps the token embedding in host
 	// memory on any device (rows gathered on the host, then uploaded).

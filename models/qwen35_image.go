@@ -10,6 +10,12 @@ import (
 type Qwen35ImageConfig struct {
 	PatchSize, TemporalPatchSize, MergeSize int
 	MinPixels, MaxPixels                    int
+	// Mean and Std normalise each channel (Qwen2-VL: CLIP's); nil is
+	// Qwen3.5's 0.5 / 0.5.
+	Mean, Std []float64
+	// TorchResize resizes as torchvision's antialiased bicubic on uint8
+	// (transformers 5's torch image processors) instead of Pillow's.
+	TorchResize bool
 }
 
 // ImageConfig is the processor geometry matching the vision tower
@@ -198,10 +204,21 @@ func Qwen35ImagePatches(img image.Image, c Qwen35ImageConfig) ([]float32, [3]int
 		return nil, [3]int{}, err
 	}
 	if rh != h || rw != w {
-		rgb = pilResizeRGB(rgb, w, h, rw, rh)
+		if c.TorchResize {
+			rgb = TorchResizeRGB(rgb, w, h, rw, rh, true)
+		} else {
+			rgb = pilResizeRGB(rgb, w, h, rw, rh)
+		}
 	}
 	gh, gw := rh/P, rw/P
 	dim := 3 * T * P * P
+	var sub, div [3]float32 // (v - mean·255) / (std·255), as the fast processor fuses them
+	for ch := range 3 {
+		sub[ch], div[ch] = 127.5, 127.5
+		if c.Mean != nil {
+			sub[ch], div[ch] = float32(c.Mean[ch]*255), float32(c.Std[ch]*255)
+		}
+	}
 	out := make([]float32, gh*gw*dim)
 	n := 0
 	for bh := range gh / M {
@@ -215,7 +232,7 @@ func Qwen35ImagePatches(img image.Image, c Qwen35ImageConfig) ([]float32, [3]int
 							for y := range P {
 								for x := range P {
 									v := float32(rgb[((py0+y)*rw+px0+x)*3+ch])
-									o[((ch*T+t)*P+y)*P+x] = (v - 127.5) / 127.5
+									o[((ch*T+t)*P+y)*P+x] = (v - sub[ch]) / div[ch]
 								}
 							}
 						}

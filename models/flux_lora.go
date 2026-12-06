@@ -506,8 +506,10 @@ func (b *fluxSingleBlock) linears(i int) map[string]*nn.Linear {
 
 func (m *FluxTransformer) topLinears() map[string]*nn.Linear {
 	ls := map[string]*nn.Linear{"x_embedder": m.XEmbed, "context_embedder": m.ContextEmbed, "proj_out": m.ProjOut, "norm_out.linear": m.NormOut,
-		"time_text_embed.timestep_embedder.linear_1": m.TimeL1, "time_text_embed.timestep_embedder.linear_2": m.TimeL2,
-		"time_text_embed.text_embedder.linear_1": m.TextL1, "time_text_embed.text_embedder.linear_2": m.TextL2}
+		"time_text_embed.timestep_embedder.linear_1": m.TimeL1, "time_text_embed.timestep_embedder.linear_2": m.TimeL2}
+	if m.TextL1 != nil {
+		ls["time_text_embed.text_embedder.linear_1"], ls["time_text_embed.text_embedder.linear_2"] = m.TextL1, m.TextL2
+	}
 	if m.GuideL1 != nil {
 		ls["time_text_embed.guidance_embedder.linear_1"], ls["time_text_embed.guidance_embedder.linear_2"] = m.GuideL1, m.GuideL2
 	}
