@@ -68,12 +68,12 @@ func LoadCausalLMFromHFOpts(repo string, dev device.Device, weightDT dtype.DType
 	switch mt {
 	case "llama", "mistral":
 		return loadLlama3Opts(repo, dev, weightDT, o)
-	case "qwen2", "qwen2_5", "qwen3", "qwen3_vl":
+	case "qwen2", "qwen2_5", "qwen3", "qwen3_vl", "qwen2_5_vl":
 		return loadQwen2Opts(repo, dev, weightDT, o)
 	case "mistral3", "ministral3", "ministral":
 		return loadMinistral(repo, dev, weightDT, o)
 	}
-	return nil, fmt.Errorf("LoadCausalLMFromHFOpts: encoder options are not supported for model_type %q (llama, mistral, qwen2, qwen3, qwen3_vl, mistral3)", mt)
+	return nil, fmt.Errorf("LoadCausalLMFromHFOpts: encoder options are not supported for model_type %q (llama, mistral, qwen2, qwen3, qwen3_vl, qwen2_5_vl, mistral3)", mt)
 }
 
 // decoderLayerKey matches a decoder layer's tensors under the prefixes the

@@ -185,7 +185,8 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 	var mropeSection []int
 	var imageToken int64
 	vl := hf.ModelType == "qwen3_vl_text" || hf.ModelType == "qwen3_vl_moe_text"
-	if vl {
+	vl25 := hf.ModelType == "qwen2_5_vl" || hf.ModelType == "qwen2_5_vl_text"
+	if vl || vl25 {
 		switch {
 		case hf.RopeParameters != nil && len(hf.RopeParameters.MRoPESection) == 3:
 			mropeSection = hf.RopeParameters.MRoPESection
@@ -208,7 +209,7 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 	// plus multi-token-prediction layers that the forward pass never runs
 	// (their `model.mtp_layers.*` weights are ignored here).
 	qkvBias := hf.AttentionBias
-	if hf.ModelType == "qwen2" || hf.ModelType == "qwen2_5" || hf.ModelType == "mimo" || hf.ModelType == "Dream" {
+	if hf.ModelType == "qwen2" || hf.ModelType == "qwen2_5" || hf.ModelType == "mimo" || hf.ModelType == "Dream" || vl25 {
 		qkvBias = true
 	}
 	return LlamaConfig{
@@ -234,6 +235,7 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 		MLPOnlyLayers:       hf.MLPOnlyLayers,
 		MRoPESection:        mropeSection,
 		ImageTokenID:        imageToken,
+		MRoPEContiguous:     vl25 && mropeSection != nil,
 	}, nil
 }
 

@@ -59,6 +59,7 @@ type FluxTransformer struct {
 	firstDouble *fluxDoubleBlock // the block fluxDebug reports
 	ip          *fluxIP          // an attached IP-Adapter (SetIPAdapter)
 	pair        *fluxPair        // an attached OmniTry LoRA pair (SetPairLoRA)
+	tokenMod    *tokenMod        // Qwen-Image's zero_cond_t, during a forward
 }
 
 // fluxStream is the streamed form of the blocks (FluxTransformerLoadOptions.
@@ -201,7 +202,10 @@ func newFluxTransformer(cfg FluxConfig, dev device.Device, mode fluxWeightMode) 
 	}
 	m := &FluxTransformer{Cfg: cfg,
 		XEmbed: lin(cfg.InChannels*cfg.PatchSize*cfg.PatchSize, D), ContextEmbed: lin(cfg.JointDim, D),
-		TimeL1: lin(256, D), TimeL2: lin(D, D), TextL1: lin(cfg.PooledDim, D), TextL2: lin(D, D)}
+		TimeL1: lin(256, D), TimeL2: lin(D, D)}
+	if cfg.PooledDim > 0 { // Qwen-Image has no pooled text
+		m.TextL1, m.TextL2 = lin(cfg.PooledDim, D), lin(D, D)
+	}
 	if cfg.controlNet {
 		m.CtlXEmbed = lin(cfg.InChannels*cfg.PatchSize*cfg.PatchSize, D)
 		for range cfg.NumLayers {
@@ -891,12 +895,14 @@ func (m *FluxTransformer) embedInputs(in FluxInputs) (x, ctx, stemb, cos, sin *t
 			return nil, nil, nil, nil, nil, err
 		}
 	}
-	pt, err := mlpSiLU(m.TextL1, m.TextL2, in.Pooled)
-	if err != nil {
-		return nil, nil, nil, nil, nil, err
-	}
-	if temb, err = ops.Add(temb, pt); err != nil {
-		return nil, nil, nil, nil, nil, err
+	if m.TextL1 != nil {
+		pt, err := mlpSiLU(m.TextL1, m.TextL2, in.Pooled)
+		if err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
+		if temb, err = ops.Add(temb, pt); err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
 	}
 	stemb, err = ops.SiLU(temb)
 	if err != nil {
@@ -941,7 +947,7 @@ func (m *FluxTransformer) doubleBlock(b *fluxDoubleBlock, i int, x, ctx, stemb, 
 			fluxDebug(name, t)
 		}
 	}
-	mi, err := modulation(b.Norm1, stemb, 6) // shift, scale, gate (attn); shift, scale, gate (mlp)
+	mi, err := m.imageModulation(b.Norm1, stemb) // shift, scale, gate (attn); shift, scale, gate (mlp)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1135,6 +1141,11 @@ func LoadFluxTransformerOpts(dir string, dev device.Device, o FluxTransformerLoa
 	if err != nil {
 		return nil, err
 	}
+	return fluxFromTensors(cfg, hf, dev, o)
+}
+
+// fluxFromTensors builds the transformer from a diffusers-named state dict.
+func fluxFromTensors(cfg FluxConfig, hf map[string]*tensor.Tensor, dev device.Device, o FluxTransformerLoadOptions) (*FluxTransformer, error) {
 	if o.ControlNet {
 		if o.Stream {
 			return nil, fmt.Errorf("flux controlnet: streamed blocks not supported")
@@ -1183,8 +1194,10 @@ func LoadFluxTransformerOpts(dir string, dev device.Device, o FluxTransformerLoa
 		lin(m.GuideL1, "time_text_embed.guidance_embedder.linear_1")
 		lin(m.GuideL2, "time_text_embed.guidance_embedder.linear_2")
 	}
-	lin(m.TextL1, "time_text_embed.text_embedder.linear_1")
-	lin(m.TextL2, "time_text_embed.text_embedder.linear_2")
+	if m.TextL1 != nil {
+		lin(m.TextL1, "time_text_embed.text_embedder.linear_1")
+		lin(m.TextL2, "time_text_embed.text_embedder.linear_2")
+	}
 	for i, b := range m.Double {
 		loadFluxDouble(b, i, lin, norm)
 	}

@@ -38,6 +38,41 @@ const (
 // clothes, skirt, pants, dress, belt, scarf.
 var tryonClothes = map[string]bool{"Upper-clothes": true, "Skirt": true, "Pants": true, "Dress": true, "Belt": true, "Scarf": true}
 
+// tryonParts are the parser classes for -part top / bottom: those greyed
+// out, and those kept and cropped as the other reference image.
+var tryonParts = map[string]struct{ replace, keep map[string]bool }{
+	"top":    {map[string]bool{"Upper-clothes": true, "Scarf": true}, map[string]bool{"Pants": true, "Skirt": true}},
+	"bottom": {map[string]bool{"Pants": true, "Skirt": true, "Belt": true}, map[string]bool{"Upper-clothes": true}},
+}
+
+// cropKept is the person's kept clothes as a product shot: the box around
+// them with a margin, everything else white.
+func cropKept(img image.Image, kept []bool, w, h int) image.Image {
+	x0, y0, x1, y1 := w, h, 0, 0
+	for y := range h {
+		for x := range w {
+			if kept[y*w+x] {
+				x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x+1), max(y1, y+1)
+			}
+		}
+	}
+	m := max(x1-x0, y1-y0) / 10
+	x0, y0, x1, y1 = max(0, x0-m), max(0, y0-m), min(w, x1+m), min(h, y1+m)
+	b := img.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, x1-x0, y1-y0))
+	white := color.RGBA{255, 255, 255, 255}
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if kept[y*w+x] {
+				out.Set(x-x0, y-y0, img.At(b.Min.X+x, b.Min.Y+y))
+			} else {
+				out.SetRGBA(x-x0, y-y0, white)
+			}
+		}
+	}
+	return out
+}
+
 // cmdTryOn dresses a person in a garment (or a top and a bottom): the
 // person's clothes are greyed out (clothing-agnostic, as the LoRA was
 // trained), then FLUX.2 klein edits with the LoRA from the references
@@ -59,8 +94,9 @@ func cmdTryOn(args []string) error {
 	size := fs.Int("size", 1024, "the output's longer side (multiples of 16; the person's aspect ratio)")
 	steps := fs.Int("steps", 0, "denoising steps (default: the pipeline's)")
 	seed := fs.String("seed", "", "noise seed (default: random)")
+	part := fs.String("part", "", "with one garment: top or bottom replaces only that part and keeps the person's other clothes (cropped from the photo as the other reference); default: the garment is the whole outfit (a dress, a saree)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. Garments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -69,7 +105,7 @@ func cmdTryOn(args []string) error {
 	if *model == "omnitry" {
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-		for _, n := range []string{"prompt", "parser", "mask", "grow", "agnostic", "size"} {
+		for _, n := range []string{"prompt", "parser", "mask", "grow", "agnostic", "size", "part"} {
 			if set[n] {
 				return fmt.Errorf("-%s is for -model klein", n)
 			}
@@ -95,6 +131,15 @@ func cmdTryOn(args []string) error {
 	person, top, bottom := fs.Arg(0), fs.Arg(1), fs.Arg(1)
 	if fs.NArg() == 3 {
 		bottom = fs.Arg(2)
+	}
+	pt, partial := tryonParts[*part]
+	switch {
+	case *part != "" && !partial:
+		return fmt.Errorf("-part %q: top or bottom", *part)
+	case partial && fs.NArg() == 3:
+		return fmt.Errorf("-part is for one garment (two are already a top and a bottom)")
+	case partial && *mask != "":
+		return fmt.Errorf("-part needs the clothes parser, not -mask")
 	}
 	img, err := engine.LoadImage(person)
 	if err != nil {
@@ -137,17 +182,48 @@ func cmdTryOn(args []string) error {
 		if err != nil {
 			return err
 		}
+		replace := tryonClothes
+		if partial {
+			replace = pt.replace
+		}
 		clothes = make([]bool, w*h)
-		found := 0
+		kept := make([]bool, w*h)
+		found, nkept := 0, 0
 		for i, l := range labels {
-			if int(l) < len(seg.Labels) && tryonClothes[seg.Labels[l]] {
+			if int(l) >= len(seg.Labels) {
+				continue
+			}
+			if replace[seg.Labels[l]] {
 				clothes[i] = true
 				found++
+			} else if partial && pt.keep[seg.Labels[l]] {
+				kept[i] = true
+				nkept++
 			}
 		}
 		fmt.Fprintf(os.Stderr, "clothes parsed in %.1f s: %.0f%% of the picture\n", time.Since(t0).Seconds(), 100*float64(found)/float64(w*h))
 		if found == 0 {
-			return fmt.Errorf("no clothes found on the person (give -mask)")
+			return fmt.Errorf("no clothes to replace found on the person (give -mask, or leave out -part)")
+		}
+		if partial {
+			if nkept < w*h/200 {
+				return fmt.Errorf("-part %s: the person's other clothes were not found (a dress?); leave out -part", *part)
+			}
+			tmp, err := os.MkdirTemp("", "light-tryon")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmp)
+			own := filepath.Join(tmp, "own.png")
+			if err := writePNG(own, cropKept(img, kept, w, h)); err != nil {
+				return err
+			}
+			if *part == "top" {
+				bottom = own
+			} else {
+				top = own
+			}
+			fmt.Fprintf(os.Stderr, "keeping the person's own %s\n", map[string]string{"top": "bottoms", "bottom": "top"}[*part])
 		}
 	}
 	r := *grow

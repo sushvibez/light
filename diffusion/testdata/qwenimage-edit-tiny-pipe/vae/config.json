@@ -1,0 +1,33 @@
+{
+  "_class_name": "AutoencoderKLQwenImage",
+  "_diffusers_version": "0.42.1",
+  "attn_scales": [],
+  "base_dim": 4,
+  "dim_mult": [
+    1,
+    2,
+    2,
+    2
+  ],
+  "dropout": 0.0,
+  "input_channels": 3,
+  "latents_mean": [
+    0.08010728657245636,
+    0.1554393172264099,
+    -0.08154843002557755,
+    -0.0932510569691658
+  ],
+  "latents_std": [
+    1.143595576286316,
+    1.1346567869186401,
+    1.0595474243164062,
+    1.0786858797073364
+  ],
+  "num_res_blocks": 1,
+  "temperal_downsample": [
+    false,
+    true,
+    true
+  ],
+  "z_dim": 4
+}
