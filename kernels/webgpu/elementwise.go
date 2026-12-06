@@ -12,12 +12,13 @@ import (
 	"light/shape"
 )
 
-var binaryOp = map[string]uint32{"add": 0, "sub": 1, "mul": 2, "div": 3, "pow": 4}
+var binaryOp = map[string]uint32{"add": 0, "sub": 1, "mul": 2, "div": 3, "pow": 4, "maximum": 5, "minimum": 6}
 
 var unaryOp = map[string]uint32{
 	"relu": 0, "sigmoid": 1, "tanh": 2, "neg": 3, "exp": 4, "log": 5, "sqrt": 6,
 	"gelu": 7, "silu": 8, "abs": 9, "sin": 10, "cos": 11, "tan": 12,
 	"floor": 13, "ceil": 14, "round": 15, "softplus": 16, "gelu_erf": 17, "sqr": 21,
+	"erf": 22, "recip": 23, "mish": 24, "hard_sigmoid": 25, "hard_swish": 26, "sign": 27,
 }
 
 func init() {
@@ -30,11 +31,13 @@ func init() {
 	registry.Register(registry.Key{Op: "clamp", Dev: device.KindWebGPU, DType: dtype.F32}, makeUnaryParam(18))
 	registry.Register(registry.Key{Op: "affine", Dev: device.KindWebGPU, DType: dtype.F32}, makeUnaryParam(19))
 	registry.Register(registry.Key{Op: "leaky_relu", Dev: device.KindWebGPU, DType: dtype.F32}, makeUnaryParam(20))
+	registry.Register(registry.Key{Op: "elu", Dev: device.KindWebGPU, DType: dtype.F32}, makeUnaryParam(28))
+	registry.Register(registry.Key{Op: "powf", Dev: device.KindWebGPU, DType: dtype.F32}, makeUnaryParam(29))
 }
 
 // makeUnaryParam: a two-parameter unary op with p0, p1 in the params' last
 // two slots: ops.Clamp (18; ±Inf bounds pass through), ops.Affine (19),
-// ops.LeakyReLU (20).
+// ops.LeakyReLU (20), ops.ELU (28), ops.PowF (29).
 func makeUnaryParam(code uint32) registry.Kernel {
 	return func(ctx *registry.Context) error { return unaryParamF32(ctx, code) }
 }

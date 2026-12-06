@@ -38,6 +38,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         case 2u: { out[idx] = x * y; }
         case 3u: { out[idx] = x / y; }
         case 4u: { out[idx] = pow(x, y); }
+        case 5u: { out[idx] = max(x, y); }
+        case 6u: { out[idx] = min(x, y); }
         default: {}
     }
 }
