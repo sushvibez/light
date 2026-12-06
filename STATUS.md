@@ -16,112 +16,116 @@ Contents: [1. Models](#1-models) · [2. Features](#2-features) ·
 ## 1. Models
 
 Each model has a one-call loader in `models/`; language models are routed by
-`model_type` (safetensors) or `general.architecture` (GGUF). **Verified**: real
-weights match the reference implementation. **Done**: implemented and checked
-on tiny weights, by training, or by loading, but not yet against the reference
-on real weights. The numbers behind each row are in its commits.
+`model_type` (safetensors) or `general.architecture` (GGUF). The numbers
+behind each row are in its commits.
+
+- **✅ Verified:** run on the real released weights, and the output matches the
+  reference implementation (transformers, diffusers or the authors' code).
+- **Done:** implemented and working, but checked only on tiny random weights
+  against the reference, by training, or by loading; the real-weight check is
+  still to do (listed in ROADMAP.md).
 
 ### 1.1 Language models
 
 | Model | Status | Notes |
 |-------|--------|-------|
-| GPT-2 (small, medium) | Verified | Greedy output matches PyTorch on CPU, CUDA and WebGPU. |
+| GPT-2 (small, medium) | ✅ Verified | Greedy output matches PyTorch on CPU, CUDA and WebGPU. |
 | GPT-2 large, xl | Done | Same loader, not run on real weights. |
-| Qwen2, Qwen2.5 | Verified | Matches transformers, including GGUF, GPTQ and AWQ weights. |
-| Qwen3 (dense) | Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
+| Qwen2, Qwen2.5 | ✅ Verified | Matches transformers, including GGUF, GPTQ and AWQ weights. |
+| Qwen3 (dense) | ✅ Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
 | Qwen3-MoE | Done | Matches transformers on tiny weights, both expert layouts. |
-| Qwen3.5, 3.6, 3.8 text | Verified | 0.8B, 9B and 27B match transformers, with image input. |
+| Qwen3.5, 3.6, 3.8 text | ✅ Verified | 0.8B, 9B and 27B match transformers, with image input. |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next | Done | Matches the reference on tiny weights. |
-| Qwen3-VL (dense, MoE) | Verified | Text and image input match transformers. |
-| Llama 3, 3.1, 3.2 | Verified | Llama-3.2-1B matches transformers, including GGUF and GPTQ. |
-| Mistral 7B | Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
-| Granite 3.x, 4.0 (attention) | Verified | granite-4.0-micro matches transformers; Mamba layers not supported. |
-| Ministral 3 (text) | Verified | The 3B FP8 checkpoint matches transformers. |
+| Qwen3-VL (dense, MoE) | ✅ Verified | Text and image input match transformers. |
+| Llama 3, 3.1, 3.2 | ✅ Verified | Llama-3.2-1B matches transformers, including GGUF and GPTQ. |
+| Mistral 7B | ✅ Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
+| Granite 3.x, 4.0 (attention) | ✅ Verified | granite-4.0-micro matches transformers; Mamba layers not supported. |
+| Ministral 3 (text) | ✅ Verified | The 3B FP8 checkpoint matches transformers. |
 | Mixtral | Done | Sliding window works; the HF model type is not routed yet. |
-| Phi-3, Phi-3.5 | Verified | Phi-3.5-mini matches transformers. |
-| Phi-4-mini | Verified | Matches transformers. |
+| Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
+| Phi-4-mini | ✅ Verified | Matches transformers. |
 | Phi-4 (14B) | Done | Same code as Phi-4-mini, not run on real weights. |
-| Gemma 2 | Verified | 2B matches transformers. |
-| Gemma 3 (text) | Verified | 1B matches transformers. |
-| Gemma 4 (text and image) | Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
-| Muse Glimmer 30B (text) | Verified | The 30B GGUF Q4 checkpoint matches the reference. |
-| Mellum 2.1 12B-A2.5B | Verified | Matches transformers. |
-| DeepSeek-V2, V3 | Verified | V2-Lite-Chat matches transformers; V3 routing checked on tiny weights. |
+| Gemma 2 | ✅ Verified | 2B matches transformers. |
+| Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
+| Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
+| Muse Glimmer 30B (text) | ✅ Verified | The 30B GGUF Q4 checkpoint matches the reference. |
+| Mellum 2.1 12B-A2.5B | ✅ Verified | Matches transformers. |
+| DeepSeek-V2, V3 | ✅ Verified | V2-Lite-Chat matches transformers; V3 routing checked on tiny weights. |
 | DeepSeek-V4.1 Flash (text) | Done | Matches the reference on tiny weights. |
-| GLM-4 | Verified | GLM-4-9B-0414 matches transformers. |
-| GLM-5.3, GLM-5.3-Flash | Verified | Tiny and truncated real weights match the reference. |
+| GLM-4 | ✅ Verified | GLM-4-9B-0414 matches transformers. |
+| GLM-5.3, GLM-5.3-Flash | ✅ Verified | Tiny and truncated real weights match the reference. |
 | Kimi K3.1 (text) | Done | Matches the reference on tiny weights. |
-| Energraft-EBT-Qwen3-1.7B | Verified | Energy-refined tokens match the release's code. |
-| Nemotron | Verified | Nemotron-4-Mini 4B matches transformers. |
+| Energraft-EBT-Qwen3-1.7B | ✅ Verified | Energy-refined tokens match the release's code. |
+| Nemotron | ✅ Verified | Nemotron-4-Mini 4B matches transformers. |
 | Nemotron-H | Done | The Mamba-2 hybrid matches transformers on tiny weights. |
-| MiMo-7B | Verified | Matches transformers, with speculative decoding through its MTP head. |
+| MiMo-7B | ✅ Verified | Matches transformers, with speculative decoding through its MTP head. |
 | MiniMax-Text-01 | Done | Matches transformers on tiny weights. |
-| Spark-X 2.5, 2.6 | Verified | 2.6-4B matches a PyTorch port of the remote code. |
-| LFM3 | Verified | 1.7B matches a PyTorch port of the model code. |
-| Falcon | Verified | falcon-rw-1b and 7b match transformers. |
-| SDAR-1.7B-Chat | Verified | Block-diffusion decoding matches transformers. |
-| LLaDA-8B, Dream-7B | Verified | Masked-diffusion decoding matches the reference code. |
+| Spark-X 2.5, 2.6 | ✅ Verified | 2.6-4B matches a PyTorch port of the remote code. |
+| LFM3 | ✅ Verified | 1.7B matches a PyTorch port of the model code. |
+| Falcon | ✅ Verified | falcon-rw-1b and 7b match transformers. |
+| SDAR-1.7B-Chat | ✅ Verified | Block-diffusion decoding matches transformers. |
+| LLaDA-8B, Dream-7B | ✅ Verified | Masked-diffusion decoding matches the reference code. |
 | MercyLM | Done | A 15M GPT-style model that chats in `examples/38_mercy_chat`. |
-| T5 encoders (T5, v1.1, Flan, UMT5) | Verified | t5-v1_1-small matches transformers; UMT5 checked on tiny weights. |
-| BERT | Verified | bge-small-en-v1.5 embeddings match PyTorch. |
-| EmbeddingGemma 2 | Verified | Embeddings match transformers. |
+| T5 encoders (T5, v1.1, Flan, UMT5) | ✅ Verified | t5-v1_1-small matches transformers; UMT5 checked on tiny weights. |
+| BERT | ✅ Verified | bge-small-en-v1.5 embeddings match PyTorch. |
+| EmbeddingGemma 2 | ✅ Verified | Embeddings match transformers. |
 
 ### 1.2 Speech and audio
 
 | Model | Status | Notes |
 |-------|--------|-------|
-| Whisper (tiny to large-v3) | Verified | Transcripts match transformers. |
-| Qwen3-ASR (0.6B, 1.7B) | Verified | 1.7B matches transformers. |
-| Mimi (codec) | Verified | Codes and decoded audio match the reference. |
-| Moshi (speech to speech) | Verified | Matches the reference and runs in real time on an L4. |
-| Kokoro-82M (TTS) | Verified | Audio matches kokoro with the same noise. |
-| Indic Parler-TTS | Verified | Matches parler_tts. |
+| Whisper (tiny to large-v3) | ✅ Verified | Transcripts match transformers. |
+| Qwen3-ASR (0.6B, 1.7B) | ✅ Verified | 1.7B matches transformers. |
+| Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
+| Moshi (speech to speech) | ✅ Verified | Matches the reference and runs in real time on an L4. |
+| Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
+| Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
 
 ### 1.3 Diffusion, video and 3D
 
 | Model | Status | Notes |
 |-------|--------|-------|
-| Stable Diffusion 1.5 | Verified | Text to image and img2img match diffusers. |
-| SDXL base | Verified | Matches diffusers. |
-| SD3, SD3.5 (Large, Large Turbo, Medium) | Verified | Medium and Large Turbo match diffusers. |
-| FLUX.1 (schnell, dev) | Verified | Matches diffusers, with LoRAs. |
-| FLUX.2 (dev, klein) | Verified | Text to image and multi-reference editing match diffusers. |
+| Stable Diffusion 1.5 | ✅ Verified | Text to image and img2img match diffusers. |
+| SDXL base | ✅ Verified | Matches diffusers. |
+| SD3, SD3.5 (Large, Large Turbo, Medium) | ✅ Verified | Medium and Large Turbo match diffusers. |
+| FLUX.1 (schnell, dev) | ✅ Verified | Matches diffusers, with LoRAs. |
+| FLUX.2 (dev, klein) | ✅ Verified | Text to image and multi-reference editing match diffusers. |
 | FLUX 3 Image Klein | Done | Matches the reference on tiny weights. |
-| Z-Image (Turbo) | Verified | Matches diffusers, with LoRAs. |
+| Z-Image (Turbo) | ✅ Verified | Matches diffusers, with LoRAs. |
 | Qwen-Image 2.1 | Done | Matches the reference on tiny weights. |
-| Qwen-Image-Edit 2509, 2511 | Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. |
+| Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. |
 | Krea 2 (Turbo, Raw) | Done | Matches diffusers on tiny weights. |
 | MiniMax-H3-Image | Done | Matches the reference on tiny weights. |
 | Ming-Image-0.2-Design | Done | RGBA text to image, matches the reference on tiny weights. |
-| Jeveration | Verified | One-pass text to image matches the released pipeline. |
-| Image editing (img2img, inpainting, ControlNet, IP-Adapter) | Verified | SD 1.5 matches diffusers; the other models on tiny weights. |
-| Wan 2.1, 2.2 TI2V-5B, A14B | Verified | Text and image to video match diffusers. |
+| Jeveration | ✅ Verified | One-pass text to image matches the released pipeline. |
+| Image editing (img2img, inpainting, ControlNet, IP-Adapter) | ✅ Verified | SD 1.5 matches diffusers; the other models on tiny weights. |
+| Wan 2.1, 2.2 TI2V-5B, A14B | ✅ Verified | Text and image to video match diffusers. |
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
-| LTX-2 | Verified | Video with sound matches diffusers, one model load for many clips. |
-| MiniMax-H3 (video with sound) | Verified | Matches the reference. |
+| LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
+| MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
 | Virtual try-on (klein 4B, OmniTry, CatVTON) | Done | `light tryon` with a clothes parser; all three match their code on tiny weights. |
-| BiRefNet cut-outs | Verified | `light matte` makes transparent or white-background product shots. |
-| Idol, TripoSplat (image to 3D Gaussians) | Verified | Match their release code. |
-| TRELLIS-image-large (image to 3D) | Verified | Gaussians and meshes match the release code. |
-| AniGen (image to rigged 3D) | Verified | Matches the release code. |
+| BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
+| Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
+| TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
+| AniGen (image to rigged 3D) | ✅ Verified | Matches the release code. |
 
 ### 1.4 Vision
 
 | Model | Status | Notes |
 |-------|--------|-------|
-| DINOv2, DINOv3 | Verified | Checked inside Depth-Anything, TRELLIS and Idol. |
-| CLIP, SigLIP | Verified | Zero-shot classification matches transformers. |
+| DINOv2, DINOv3 | ✅ Verified | Checked inside Depth-Anything, TRELLIS and Idol. |
+| CLIP, SigLIP | ✅ Verified | Zero-shot classification matches transformers. |
 | SegFormer (clothes parser) | Done | Matches transformers on tiny weights. |
-| Depth-Anything V2 | Verified | V2-Small matches transformers. |
-| SAM | Verified | sam-vit-base masks match transformers. |
+| Depth-Anything V2 | ✅ Verified | V2-Small matches transformers. |
+| SAM | ✅ Verified | sam-vit-base masks match transformers. |
 | LeNet-5 | Done | Trains to 98% on MNIST. |
 | AlexNet | Done | Trains in `examples/21_train_alexnet`. |
 | VGG 11, 13, 16, 19 | Done | Runs on CPU and CUDA. |
 | ResNet (CIFAR 20 to 56, ResNet9) | Done | Trains on CIFAR-10. |
-| ResNet 18 to 152 | Verified | torchvision weights match PyTorch. |
-| MobileNetV2 | Verified | Pretrained weights match the reference. |
-| ViT-B/16, L/16, H/14 | Verified | Pretrained weights match the reference. |
+| ResNet 18 to 152 | ✅ Verified | torchvision weights match PyTorch. |
+| MobileNetV2 | ✅ Verified | Pretrained weights match the reference. |
+| ViT-B/16, L/16, H/14 | ✅ Verified | Pretrained weights match the reference. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
 
 ---
@@ -341,130 +345,142 @@ on real weights. The numbers behind each row are in its commits.
 **Generated, not hand-edited:** run `go run ./scripts/opmatrix -md` and paste
 the table here after adding kernels.
 
-Current table (113 registered ops): the CPU and WebGPU columns were regenerated (`CGO_ENABLED=0 go run ./scripts/opmatrix -md` on Windows, where the CUDA kernels are not linked); the CUDA column is the last CUDA-build run plus the CUDA registrations added since, read from `kernels/cuda/*.go` (`gated_delta_rule`, `causal_conv1d_depthwise`, `softplus`, `int4_*`, `kv_ring_write`, `attn_decode`, `fp8_block_*`, BF16/F16 `gelu_erf`). Rerun the generator on a CUDA build to refresh that column. Rows list the dtypes with a registered kernel per device.
+Current table (119 registered ops): the CPU and WebGPU columns come from
+`CGO_ENABLED=0 go run ./scripts/opmatrix -md`; the CUDA column from the last
+CUDA build plus the CUDA registrations added since. Rows list the dtypes with
+a registered kernel per device.
 
-`adaptive_avgpool2d` and `batchnorm_eval` are composed from other ops on
-CPU/CUDA and only appear as native kernels on WebGPU.
+**Not gaps:** `adaptive_avgpool2d` and `batchnorm_eval` are composed from
+other ops on the CPU and CUDA; `dequant` is WebGPU-only (the CPU and CUDA
+decode inside their quantized matmuls). On CUDA, F32 `einsum` and `lpnorm`
+run on the device through other kernels, and FP8 weights use the fused
+dequantize + GEMM path instead of `matmul_w8`.
 
-**CUDA parity:** every op runs on the device. `sort` has bitonic kernels (F32/F64/I32/I64); `topk` lowers to sort + narrow; `einsum` F32 runs fully on CUDA (diagonals via `AsStrided`, N operands pairwise, pairs via batched matmul; F64 einsum still falls back to the host); `lpnorm` lowers to abs/pow/sum. The rows without a CUDA kernel entry are these lowered ops (and the WebGPU-only `dequant`), not gaps. `moe_gemm_q`, `geglu` and the `fp8_block_*` ops are CUDA-only kernels; on other devices `ops` takes dequantize + reference paths. `matmul_q` has CPU (AVX2), CUDA and WebGPU kernels.
-
-**WebGPU:** F32 activations only (no F16/BF16/F64 arithmetic; BF16 / F16 weights are stored and widened inside `matmul_w16`); no `conv1d`, `gather`, `cumsum`, compare, `groupnorm`, `where`, `flash_attention` or MoE kernels. LLM inference works for Llama-family, Gemma 3 / 4, Qwen3.5 (Gated DeltaNet), Phi-4-mini, Granite and Ministral checkpoints with 16-bit or F32 weights, GPTQ / AWQ 4-bit and GGUF (Q4_0 / Q5_0 / Q8_0 / Q4_K / Q6_K).
+**WebGPU:** every op has a kernel. Activations are F32 (no F16 / BF16 / F64
+arithmetic; 16-bit and FP8 weights are widened inside the matmuls); compare
+and logical ops also take integer and U8 tensors.
 
 | Op | CPU | CUDA | WebGPU |
 |----|-----|------|--------|
-| `abs` | F16 BF16 F32 F64 U8 I64 I8 I32 | F32 F64 | F32 |
+| `abs` | F16 BF16 F32 F64 U8 I8 I32 I64 | F32 F64 | F32 |
+| `adamw_update` | F32 | F32 | F32 |
 | `adaptive_avgpool2d` | — | — | F32 |
-| `add` | F16 BF16 F32 F64 U8 I64 I8 I32 | F16 BF16 F32 F64 I64 I32 | F32 |
-| `affine` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
-| `all` | U8 | U8 | — |
-| `any` | U8 | U8 | — |
-| `argmax` | F32 F64 I64 I32 | F32 | — |
-| `argmin` | F32 F64 I64 I32 | F32 | — |
-| `attn_decode` | F32 | F32 | — |
+| `add` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
+| `affine` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `all` | U8 | U8 | U8 |
+| `any` | U8 | U8 | U8 |
+| `argmax` | F32 F64 I32 I64 | F32 | F32 I32 I64 |
+| `argmin` | F32 F64 I32 I64 | F32 | F32 I32 I64 |
+| `attn_decode` | F32 | F32 | F32 |
 | `avgpool2d` | F32 F64 | F32 | F32 |
 | `batchnorm_eval` | — | — | F32 |
-| `cast` | F16 BF16 F32 F64 U8 U32 I64 I16 F8E4M3 U64 U16 I8 I32 | F16 BF16 F32 F64 U8 U32 I64 I8 I16 F8E4M3 U64 I32 U16 | F32 U32 I64 I32 |
-| `causal_conv1d_depthwise` | F32 | F32 | — |
+| `cast` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 F8E4M3 | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 F8E4M3 | F16 BF16 F32 U32 I32 I64 |
+| `causal_conv1d_depthwise` | F32 | F32 | F32 |
 | `ceil` | F16 BF16 F32 F64 | F32 F64 | F32 |
-| `clamp` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
-| `concat` | F16 BF16 F32 F64 U8 U32 I64 U16 I32 I8 U64 I16 | F16 BF16 F32 F64 U8 U32 I64 I32 I8 U16 I16 U64 | F32 F64 U32 I64 U64 I32 |
-| `conv1d` | F32 F64 | F32 | — |
+| `clamp` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `concat` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | F32 F64 U32 I32 I64 U64 |
+| `conv1d` | F32 F64 | F32 | F32 |
 | `conv2d` | F32 F64 | BF16 F32 | F32 |
-| `conv3d` | F32 F64 | F16 BF16 F32 | — |
-| `conv_transpose2d` | F32 F64 | BF16 F32 | — |
+| `conv3d` | F16 BF16 F32 F64 | F16 BF16 F32 | F32 |
+| `conv_transpose2d` | F32 F64 | BF16 F32 | F32 |
 | `cos` | F16 BF16 F32 F64 | F32 F64 | F32 |
-| `cumprod` | F32 F64 I64 I32 | F32 | — |
-| `cumsum` | F32 F64 I64 I32 | F32 | — |
+| `cumprod` | F32 F64 I32 I64 | F32 | F32 I32 I64 |
+| `cumsum` | F32 F64 I32 I64 | F32 | F32 I32 I64 |
 | `dequant` | — | — | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
-| `div` | F16 BF16 F32 F64 U8 I64 I8 I32 | F16 BF16 F32 F64 | F32 |
-| `dropout` | F32 F64 | F32 | — |
-| `einsum` | F32 F64 | — | — |
-| `elu` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
-| `eq` | F16 BF16 F32 F64 U8 U32 I64 I32 I8 I16 U16 U64 | BF16 F32 F64 U8 I64 I32 | — |
-| `erf` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
+| `div` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
+| `dropout` | F32 F64 | F32 | F32 |
+| `einsum` | F32 F64 | — | F32 |
+| `elu` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `eq` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
+| `erf` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
 | `exp` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `flash_attention` | F32 F64 | F32 | — |
-| `flip` | F32 F64 U8 I64 I32 I8 | F32 | — |
+| `flash_attention` | F32 F64 | F32 | F32 |
+| `flip` | F32 F64 U8 I8 I32 I64 | F32 | F32 |
 | `floor` | F16 BF16 F32 F64 | F32 F64 | F32 |
-| `fp8_block_dequant` | — | F32 BF16 | — |
-| `fp8_block_gemv` | — | F32 BF16 | — |
-| `gated_delta_rule` | F32 | F32 | — |
-| `gather` | F16 BF16 F32 F64 I64 I32 | F16 BF16 F32 F64 I64 I32 | — |
-| `ge` | F16 BF16 F32 F64 U8 U32 I64 U64 U16 I32 I16 I8 | BF16 F32 F64 U8 I64 I32 | — |
-| `geglu` | — | BF16 F32 | — |
+| `fp8_block_dequant` | BF16 F32 | BF16 F32 | BF16 F32 |
+| `fp8_block_gemv` | BF16 F32 | BF16 F32 | F32 |
+| `gated_delta_rule` | F32 | F32 | F32 |
+| `gather` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
+| `ge` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
+| `geglu` | BF16 F32 | BF16 F32 | F32 |
 | `gelu` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
-| `gelu_erf` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | — |
-| `groupnorm` | F32 F64 | BF16 F32 | — |
-| `gt` | F16 BF16 F32 F64 U8 U32 I64 U16 I16 I32 U64 I8 | BF16 F32 F64 U8 I64 I32 | — |
-| `hard_sigmoid` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
-| `hard_swish` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
-| `index_add` | F16 BF16 F32 F64 I64 I32 | F16 BF16 F32 F64 I64 I32 | — |
-| `index_select` | F16 BF16 F32 F64 U8 U32 I64 Q8_0 I8 Q3_K I16 F8E4M3 Q6_K Q4_K Q2_K Q8_K U16 Q5_K Q5_1 Q5_0 Q4_1 I32 Q4_0 U64 Q8_1 | F16 BF16 F32 U8 U32 I8 Q5_0 Q8_1 Q4_K Q5_K U64 Q2_K Q5_1 Q4_0 Q6_K Q3_K F8E4M3 I16 Q4_1 U16 Q8_K Q8_0 | F32 F64 U32 I64 Q6_K Q4_0 I32 Q5_0 Q8_0 Q4_K U64 |
-| `int4_dequant` | BF16 F32 | F32 BF16 | F32 |
-| `int4_gemv` | F32 | F32 BF16 | F32 |
-| `kv_ring_write` | F32 | F32 | — |
-| `l2norm` | F32 F64 | F32 F64 | — |
+| `gelu_erf` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
+| `groupnorm` | F32 F64 | BF16 F32 | F32 |
+| `gt` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
+| `hard_sigmoid` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `hard_swish` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `im2col1d` | F32 | F32 | F32 |
+| `index_add` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
+| `index_select` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 F8E4M3 Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K | F16 BF16 F32 U8 U16 U32 I8 I16 U64 F8E4M3 Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K | F16 BF16 F32 F64 U32 I32 I64 U64 Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
+| `int4_dequant` | BF16 F32 | BF16 F32 | F32 |
+| `int4_gemv` | F32 | BF16 F32 | F32 |
+| `kv_ring_write` | F32 | F32 | F32 |
+| `l2norm` | F32 F64 | F32 F64 | F32 |
 | `layernorm` | BF16 F32 F64 | BF16 F32 | F32 |
-| `le` | F16 BF16 F32 F64 U8 U32 I64 I8 I16 I32 U16 U64 | BF16 F32 F64 U8 I64 I32 | — |
-| `leaky_relu` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
+| `le` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
+| `leaky_relu` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
 | `log` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `logical_and` | U8 | U8 | — |
-| `logical_not` | U8 | U8 | — |
-| `logical_or` | U8 | U8 | — |
+| `logical_and` | U8 | U8 | U8 |
+| `logical_not` | U8 | U8 | U8 |
+| `logical_or` | U8 | U8 | U8 |
 | `logsoftmax` | F32 F64 | F32 | F32 |
-| `lpnorm` | F32 F64 | — | — |
-| `lt` | F16 BF16 F32 F64 U8 U32 I64 I16 I32 U16 U64 I8 | BF16 F32 F64 U8 I64 I32 | — |
-| `matmul` | F16 BF16 F32 F64 I64 I32 | F16 BF16 F32 F64 | F32 |
+| `lpnorm` | F32 F64 | — | F32 |
+| `lt` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
+| `mamba2_conv` | F32 | F32 | F32 |
+| `mamba2_scan` | F32 | F32 | F32 |
+| `matmul` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 | F32 |
 | `matmul_batched` | F16 BF16 F32 F64 | F16 BF16 F32 | F32 |
-| `matmul_f8` | F16 BF16 F32 | F16 BF16 F32 | — |
-| `matmul_int8` | F32 | F32 | — |
-| `matmul_mixed` | F16 BF16 F32 | F16 BF16 F32 | — |
-| `matmul_q` | Q6_K Q4_K Q5_0 Q4_0 Q8_0 | Q5_0 Q8_0 Q5_K Q4_0 Q4_K Q6_K | Q5_0 Q4_K Q6_K Q4_0 Q8_0 |
-| `max` | F32 F64 I64 I32 | F32 F64 | F32 |
-| `maximum` | F16 BF16 F32 F64 U8 I64 I8 I32 | BF16 F32 F64 I64 I32 | — |
+| `matmul_f8` | F16 BF16 F32 | F16 BF16 F32 | F32 |
+| `matmul_int8` | F32 | F32 | F32 |
+| `matmul_mixed` | F16 BF16 F32 | F16 BF16 F32 | F32 |
+| `matmul_q` | Q4_0 Q4_K Q5_0 Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
+| `matmul_w16` | F16 BF16 | F16 BF16 | F16 BF16 |
+| `matmul_w8` | F8E4M3 | — | F8E4M3 |
+| `max` | F32 F64 I32 I64 | F32 F64 | F32 |
+| `maximum` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 I32 I64 | F32 |
 | `maxpool2d` | F32 F64 | F32 | F32 |
 | `mean` | F32 F64 | F32 F64 | F32 |
-| `min` | F32 F64 I64 I32 | F32 F64 | F32 |
-| `minimum` | F16 BF16 F32 F64 U8 I64 I32 I8 | BF16 F32 F64 I64 I32 | — |
-| `mish` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
-| `moe_gemm` | F16 BF16 F32 | F16 BF16 F32 | — |
-| `moe_gemm_q` | — | Q6_K Q4_K Q5_0 Q4_0 Q8_0 Q5_K | — |
-| `mul` | F16 BF16 F32 F64 U8 I64 I8 I32 | F16 BF16 F32 F64 | F32 |
-| `ne` | F16 BF16 F32 F64 U8 U32 I64 I16 U16 U64 I32 I8 | BF16 F32 F64 U8 I64 I32 | — |
-| `neg` | F16 BF16 F32 F64 U8 I64 I32 I8 | F16 BF16 F32 F64 | F32 |
-| `pad` | F32 F64 U8 I64 I32 I8 | F32 | — |
-| `pow` | F16 BF16 F32 F64 U8 I64 I32 I8 | F32 F64 | F32 |
-| `powf` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
-| `prod` | F32 F64 I64 I32 | F32 F64 | F32 |
-| `recip` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
+| `min` | F32 F64 I32 I64 | F32 F64 | F32 |
+| `minimum` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 I32 I64 | F32 |
+| `mish` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `moe_gemm` | F16 BF16 F32 | F16 BF16 F32 | F32 |
+| `moe_gemm_q` | Q4_0 Q4_K Q5_0 Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
+| `mul` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
+| `ne` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
+| `neg` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
+| `pad` | F32 F64 U8 I8 I32 I64 | F32 | F32 |
+| `pow` | F16 BF16 F32 F64 U8 I8 I32 I64 | F32 F64 | F32 |
+| `powf` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `prod` | F32 F64 I32 I64 | F32 F64 | F32 |
+| `recip` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
 | `relu` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `rmsnorm` | BF16 F32 F64 | BF16 F32 | F32 |
-| `roll` | F32 F64 U8 I64 I8 I32 | F32 | — |
+| `roll` | F32 F64 U8 I8 I32 I64 | F32 | F32 |
 | `rope` | BF16 F32 F64 | BF16 F32 | F32 |
 | `rope_i` | BF16 F32 F64 | BF16 F32 F64 | F32 |
-| `rope_scaled` | F32 F64 | BF16 F32 | F32 |
+| `rope_scaled` | BF16 F32 F64 | BF16 F32 | F32 |
 | `round` | F16 BF16 F32 F64 | F32 F64 | F32 |
-| `scatter` | F16 BF16 F32 F64 I64 I32 | F16 BF16 F32 F64 I64 I32 | — |
-| `scatter_add` | F16 BF16 F32 F64 I64 I32 | F16 BF16 F32 F64 I64 I32 | — |
+| `scatter` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
+| `scatter_add` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
 | `sigmoid` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `sign` | F16 BF16 F32 F64 U8 I64 I32 I8 | BF16 F32 F64 I64 I32 | — |
+| `sign` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 I32 I64 | F32 |
 | `silu` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `sin` | F16 BF16 F32 F64 | F32 F64 | F32 |
 | `softmax` | BF16 F32 F64 | BF16 F32 F64 | F32 |
-| `softplus` | F16 BF16 F32 F64 | F32 | — |
-| `sort` | F32 F64 I64 I32 | F32 F64 I64 I32 | — |
-| `sqr` | F16 BF16 F32 F64 | BF16 F32 F64 | — |
+| `softplus` | F16 BF16 F32 F64 | F32 | F32 |
+| `sort` | F32 F64 I32 I64 | F32 F64 I32 I64 | F32 I32 I64 |
+| `sqr` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
 | `sqrt` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `sub` | F16 BF16 F32 F64 U8 I64 I8 I32 | F16 BF16 F32 F64 | F32 |
-| `sum` | F16 BF16 F32 F64 I64 I32 | F32 F64 | F32 |
+| `sub` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
+| `sum` | F16 BF16 F32 F64 I32 I64 | F32 F64 | F32 |
 | `tan` | F16 BF16 F32 F64 | F32 F64 | F32 |
 | `tanh` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `topk` | F32 F64 I64 I32 | — | — |
-| `tril` | F32 F64 | F32 | — |
-| `triu` | F32 F64 | F32 | — |
-| `upsample_bilinear2d` | F32 F64 | BF16 F32 | — |
-| `upsample_nearest` | F32 F64 | BF16 F32 | — |
-| `where` | F16 BF16 F32 F64 U8 I64 I8 I32 | BF16 F32 F64 U8 I64 I32 | — |
+| `topk` | F32 F64 I32 I64 | F32 | F32 |
+| `tril` | F32 F64 | F32 | F32 |
+| `triu` | F32 F64 | F32 | F32 |
+| `upsample_bilinear2d` | F32 F64 | BF16 F32 | F32 |
+| `upsample_nearest` | F32 F64 | BF16 F32 | F32 |
+| `where` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 U8 I32 I64 | F32 U32 I32 I64 |
 
 ---
 
