@@ -59,6 +59,7 @@ func init() {
 		{"anigen", "<image>", "one image of a character or object to a rigged mesh: a GLB with a skeleton and skin weights (VAST-AI/AniGen)", cmdAniGen, []Positional{{Name: "image", Kind: "image"}}},
 		{"energraft", "<prompt>", "continue a prompt with Energraft-EBT, an energy-based LM (gradient-refined next tokens)", cmdEnergraft, []Positional{{Name: "prompt", Kind: "prompt"}}},
 		{"classify", "-labels a,b <model> <image>", "zero-shot image classification (CLIP, SigLIP)", cmdClassify, []Positional{{Name: "model", Kind: "repo", Help: "CLIP or SigLIP repo or folder"}, {Name: "image", Kind: "image"}}},
+		{"tryon", "<person> <garment> [bottom]", "virtual try-on: the person redrawn wearing the garment (FLUX.2 klein 4B + a try-on LoRA; clothes parsed with SegFormer)", cmdTryOn, []Positional{{Name: "person", Kind: "image"}, {Name: "garment", Kind: "image"}, {Name: "bottom", Kind: "image", Optional: true}}},
 		{"depth", "<image>", "monocular relative depth into a PNG (Depth-Anything V2)", cmdDepth, []Positional{{Name: "image", Kind: "image"}}},
 		{"segment", "-point x,y | -box .. <image>", "promptable segmentation into a mask PNG + overlay (SAM)", cmdSegment, []Positional{{Name: "image", Kind: "image"}}},
 		{"commands", "[-json]", "every command with its flags (JSON: what Light Studio builds its forms from)", cmdCommands, nil},
