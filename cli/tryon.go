@@ -39,9 +39,11 @@ const (
 var tryonClothes = map[string]bool{"Upper-clothes": true, "Skirt": true, "Pants": true, "Dress": true, "Belt": true, "Scarf": true}
 
 // tryonParts are the parser classes for -part top / bottom: those greyed
+// out (a top takes the arms too, so its own sleeves can be drawn: bare
+// arms kept from a T-shirt made a long-sleeved kurta short-sleeved),
 // out, and those kept and cropped as the other reference image.
 var tryonParts = map[string]struct{ replace, keep map[string]bool }{
-	"top":    {map[string]bool{"Upper-clothes": true, "Scarf": true}, map[string]bool{"Pants": true, "Skirt": true}},
+	"top":    {map[string]bool{"Upper-clothes": true, "Scarf": true, "Left-arm": true, "Right-arm": true}, map[string]bool{"Pants": true, "Skirt": true}},
 	"bottom": {map[string]bool{"Pants": true, "Skirt": true, "Belt": true}, map[string]bool{"Upper-clothes": true}},
 }
 
