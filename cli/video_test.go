@@ -182,3 +182,48 @@ func TestVideoProbesQuiet(t *testing.T) {
 		t.Errorf("probes printed:\n%s", out)
 	}
 }
+
+func TestReadLTX2Jobs(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "clips.jsonl")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	def := ltx2Job{Out: "ad.mp4", Seed: 7, Frames: 121, Width: 768, Height: 512}
+	write("# the ad\n{\"prompt\": \"a studio shot\", \"image\": \"a.png\", \"frames\": 481}\n\n{\"prompt\": \"a cafe\", \"o\": \"cafe.mp4\", \"seed\": 3}\n{\"prompt\": \"a street\"}\n")
+	jobs, err := readLTX2Jobs(p, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 3 {
+		t.Fatalf("%d jobs", len(jobs))
+	}
+	if j := jobs[0]; j.Out != "ad_001.mp4" || j.Image != "a.png" || j.Frames != 481 || j.Seed != 7 || j.Width != 768 {
+		t.Errorf("job 1: %+v", j)
+	}
+	if j := jobs[1]; j.Out != "cafe.mp4" || j.Seed != 3 || j.Frames != 121 || j.Image != "" {
+		t.Errorf("job 2: %+v", j)
+	}
+	if j := jobs[2]; j.Out != "ad_003.mp4" {
+		t.Errorf("job 3: %+v", j)
+	}
+	for bad, want := range map[string]string{
+		"{\"prompt\": \"x\", \"fps\": 30}\n": "unknown field",
+		"{\"o\": \"x.mp4\"}\n":               "no prompt",
+		"{\"prompt\": \"a\", \"o\": \"x.mp4\"}\n{\"prompt\": \"b\", \"o\": \"x.mp4\"}\n": "also line 1",
+		"# nothing\n": "no clips",
+	} {
+		write(bad)
+		if _, err := readLTX2Jobs(p, def); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", bad, err, want)
+		}
+	}
+	// -batch takes the repo only.
+	write("{\"prompt\": \"x\"}\n")
+	if err := cmdVideoLTX2([]string{"-batch", p, "../diffusion/testdata/ltx2-tiny-pipe", "extra prompt"}); err == nil || !strings.Contains(err.Error(), "repo only") {
+		t.Errorf("-batch with a prompt: %v", err)
+	}
+}

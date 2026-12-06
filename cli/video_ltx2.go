@@ -35,6 +35,7 @@ type ltx2Flags struct {
 	modality, rescale                  *float64
 	seed                               *uint64
 	distilled, keep, noAudio, separate *bool
+	batch                              *string
 }
 
 func newLTX2Flags() *ltx2Flags {
@@ -68,9 +69,10 @@ func newLTX2Flags() *ltx2Flags {
 	f.upsampler = fs.String("upsampler", "", "with -upscale: latent upsampler folder (default: the pipeline's latent_upsampler/, ~1 GB)")
 	f.adain = fs.Float64("adain", 0, "with -upscale: AdaIN of the upsampled latents toward the first stage's statistics (0: off)")
 	f.toneMap = fs.Float64("tone-map", 0, "with -upscale: tone-map compression of the upsampled latents, 0-1 (0: off)")
+	f.batch = fs.String("batch", "", "make several clips with one model load: a JSON-lines file, one clip a line: prompt, o and optionally image, seed, frames, width, height, negative (left out: the flags' values); with -keep-loaded nothing reloads between clips")
 	f.maxSeq = fs.Int("max-sequence-length", 1024, "text sequence length (a multiple of the connectors' 128 registers)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline): 768 x 512 x 121 at 24 fps by default; the 19B DiT at BF16\n(FP8 folders kept at 8 bits), blocks streamed when it does not fit;\nrootonchair/LTX-2-19b-distilled (or its transformer as -transformer) runs\nthe 8-step distilled schedule.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n       light video -batch clips.jsonl [flags] <LTX-2 repo or folder>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline): 768 x 512 x 121 at 24 fps by default; the 19B DiT at BF16\n(FP8 folders kept at 8 bits), blocks streamed when it does not fit;\nrootonchair/LTX-2-19b-distilled (or its transformer as -transformer) runs\nthe 8-step distilled schedule.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -117,19 +119,34 @@ func cmdVideoLTX2(args []string) error {
 	if err := parseFlags(f.fs, args); err != nil {
 		return err
 	}
-	if f.fs.NArg() != 2 {
+	one := ltx2Job{Out: *f.out, Image: *f.img, Negative: *f.neg, Seed: *f.seed, Frames: *f.frames, Width: *f.width, Height: *f.height}
+	var jobs []ltx2Job
+	switch {
+	case *f.batch != "":
+		if f.fs.NArg() != 1 {
+			f.fs.Usage()
+			return errors.New("with -batch: the pipeline repo only (the prompts are in the file)")
+		}
+		var err error
+		if jobs, err = readLTX2Jobs(*f.batch, one); err != nil {
+			return err
+		}
+	case f.fs.NArg() != 2:
 		f.fs.Usage()
 		return errors.New("need a pipeline repo and a prompt")
+	default:
+		one.Prompt = f.fs.Arg(1)
+		jobs = []ltx2Job{one}
 	}
-	repo, prompt := f.fs.Arg(0), f.fs.Arg(1)
+	repo := f.fs.Arg(0)
+	// The memory plan covers the largest clip.
+	pw, ph, pf := 0, 0, 0
+	for _, j := range jobs {
+		pw, ph, pf = max(pw, j.Width), max(ph, j.Height), max(pf, j.Frames)
+	}
 	d, err := engine.PickDevice(*f.dev)
 	if err != nil {
 		return err
-	}
-	path := *f.out
-	if e := strings.ToLower(filepath.Ext(path)); (e == ".mp4" || e == ".mkv" || e == ".mov") && !video.HaveFFmpeg() {
-		path = strings.TrimSuffix(path, filepath.Ext(path)) + ".avi"
-		fmt.Fprintf(os.Stderr, "ffmpeg not found: writing %s (and a .wav) instead\n", path)
 	}
 	distilled := *f.distilled || strings.Contains(strings.ToLower(repo+" "+*f.tr), "distill")
 	t0 := time.Now()
@@ -148,7 +165,7 @@ func cmdVideoLTX2(args []string) error {
 			return err
 		}
 	}
-	if err := planLTX2Stream(repo, d, &lo, *f.stream, *f.width, *f.height, *f.frames, *f.separate, distilled); err != nil {
+	if err := planLTX2Stream(repo, d, &lo, *f.stream, pw, ph, pf, *f.separate, distilled); err != nil {
 		return err
 	}
 	p, err := diffusion.LoadLTX2(repo, d, lo)
@@ -156,98 +173,111 @@ func cmdVideoLTX2(args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(t0).Seconds())
-	o := diffusion.LTX2Options{Prompt: prompt, NegativePrompt: *f.neg, Width: *f.width, Height: *f.height,
-		Frames: *f.frames, FPS: *f.fps, Steps: *f.steps, Seed: *f.seed, SeparateCFG: *f.separate,
-		MaxSequenceLength: *f.maxSeq, DecodeAudio: !*f.noAudio}
-	if *f.guidance != 0 {
-		o.Guidance, o.AudioGuidance = float32(*f.guidance), float32(*f.audioGuidance)
-		o.Modality, o.Rescale = float32(*f.modality), float32(*f.rescale)
-	}
-	if distilled {
-		if *f.steps == 0 {
-			o.Sigmas = diffusion.LTX2DistilledSigmas
+	clip := func(j ltx2Job) error {
+		o := diffusion.LTX2Options{Prompt: j.Prompt, NegativePrompt: j.Negative, Width: j.Width, Height: j.Height,
+			Frames: j.Frames, FPS: *f.fps, Steps: *f.steps, Seed: j.Seed, SeparateCFG: *f.separate,
+			MaxSequenceLength: *f.maxSeq, DecodeAudio: !*f.noAudio}
+		if *f.guidance != 0 {
+			o.Guidance, o.AudioGuidance = float32(*f.guidance), float32(*f.audioGuidance)
+			o.Modality, o.Rescale = float32(*f.modality), float32(*f.rescale)
 		}
-		if *f.guidance == 0 {
-			o.Guidance, o.Modality = 1, 1
+		if distilled {
+			if *f.steps == 0 {
+				o.Sigmas = diffusion.LTX2DistilledSigmas
+			}
+			if *f.guidance == 0 {
+				o.Guidance, o.Modality = 1, 1
+			}
+			// The distilled checkpoint's scheduler has no shifting: its sigmas
+			// run as given whichever pipeline's scheduler is loaded.
+			o.NoShift = o.Sigmas != nil
+			fmt.Fprintln(os.Stderr, "distilled: 8-step schedule, no guidance")
 		}
-		// The distilled checkpoint's scheduler has no shifting: its sigmas
-		// run as given whichever pipeline's scheduler is loaded.
-		o.NoShift = o.Sigmas != nil
-		fmt.Fprintln(os.Stderr, "distilled: 8-step schedule, no guidance")
-	}
-	if *f.upscale {
-		if *f.width%64 != 0 || *f.height%64 != 0 {
-			return fmt.Errorf("-upscale: -width and -height must be multiples of 64 (the first stage runs at half size)")
-		}
-		fmt.Fprintf(os.Stderr, "two stages: %d x %d, 2x latent upsampler, %d refinement steps at %d x %d\n",
-			*f.width/2, *f.height/2, len(diffusion.LTX2Stage2Sigmas), *f.width, *f.height)
-		if !distilled {
-			fmt.Fprintln(os.Stderr, "note: Lightricks refines with the distilled LoRA on the base model (not supported here yet); the distilled transformer (-transformer) refines as intended")
-		}
-	}
-	nsteps := o.Steps
-	if o.Sigmas != nil {
-		nsteps = len(o.Sigmas)
-	} else if nsteps == 0 {
-		nsteps = 40
-	}
-	var tStep time.Time
-	t1 := time.Now()
-	stage := 0
-	o.OnStep = func(i int, _, _ *tensor.Tensor) {
-		now := time.Now()
-		if stage == 2 {
-			fmt.Fprintf(os.Stderr, "refine %d/%d  %.1f s\n", i+1, len(diffusion.LTX2Stage2Sigmas), now.Sub(tStep).Seconds())
-			tStep = now
-			return
-		}
-		if i == 0 {
-			fmt.Fprintf(os.Stderr, "step 1/%d  %.1f s (with the prompt encoding and the DiT load)\n", nsteps, now.Sub(t1).Seconds())
-		} else {
-			fmt.Fprintf(os.Stderr, "step %d/%d  %.1f s\n", i+1, nsteps, now.Sub(tStep).Seconds())
-		}
-		tStep = now
-	}
-	if *f.img != "" {
-		if o.Image, err = engine.LoadImage(*f.img); err != nil {
-			return err
-		}
-		o.ImageCRF = *f.crf
-		if o.ImageCRF < 0 {
-			o.ImageCRF = 0
-			if video.HaveFFmpeg() {
-				o.ImageCRF = 33
-			} else {
-				fmt.Fprintln(os.Stderr, "ffmpeg not found: the image is not H.264 re-compressed (-image-crf)")
+		if *f.upscale {
+			if j.Width%64 != 0 || j.Height%64 != 0 {
+				return fmt.Errorf("-upscale: -width and -height must be multiples of 64 (the first stage runs at half size)")
+			}
+			fmt.Fprintf(os.Stderr, "two stages: %d x %d, 2x latent upsampler, %d refinement steps at %d x %d\n",
+				j.Width/2, j.Height/2, len(diffusion.LTX2Stage2Sigmas), j.Width, j.Height)
+			if !distilled {
+				fmt.Fprintln(os.Stderr, "note: Lightricks refines with the distilled LoRA on the base model (not supported here yet); the distilled transformer (-transformer) refines as intended")
 			}
 		}
-	}
-	var res *diffusion.LTX2Result
-	if *f.upscale {
-		res, err = p.GenerateTwoStage(o, diffusion.LTX2TwoStage{
-			Upsample: diffusion.LTX2UpsampleOptions{AdaIN: float32(*f.adain), ToneMap: float32(*f.toneMap)},
-			OnStage: func(s int) {
-				stage = s
-				if s == 2 {
-					tStep = time.Now()
-					fmt.Fprintln(os.Stderr, "upsampled; refining at full size")
+		nsteps := o.Steps
+		if o.Sigmas != nil {
+			nsteps = len(o.Sigmas)
+		} else if nsteps == 0 {
+			nsteps = 40
+		}
+		var tStep time.Time
+		t1 := time.Now()
+		stage := 0
+		o.OnStep = func(i int, _, _ *tensor.Tensor) {
+			now := time.Now()
+			if stage == 2 {
+				fmt.Fprintf(os.Stderr, "refine %d/%d  %.1f s\n", i+1, len(diffusion.LTX2Stage2Sigmas), now.Sub(tStep).Seconds())
+				tStep = now
+				return
+			}
+			if i == 0 {
+				fmt.Fprintf(os.Stderr, "step 1/%d  %.1f s (with the prompt encoding and the DiT load)\n", nsteps, now.Sub(t1).Seconds())
+			} else {
+				fmt.Fprintf(os.Stderr, "step %d/%d  %.1f s\n", i+1, nsteps, now.Sub(tStep).Seconds())
+			}
+			tStep = now
+		}
+		if j.Image != "" {
+			if o.Image, err = engine.LoadImage(j.Image); err != nil {
+				return err
+			}
+			o.ImageCRF = *f.crf
+			if o.ImageCRF < 0 {
+				o.ImageCRF = 0
+				if video.HaveFFmpeg() {
+					o.ImageCRF = 33
+				} else {
+					fmt.Fprintln(os.Stderr, "ffmpeg not found: the image is not H.264 re-compressed (-image-crf)")
 				}
-			}})
-	} else {
-		res, err = p.Generate(o)
+			}
+		}
+		var res *diffusion.LTX2Result
+		if *f.upscale {
+			res, err = p.GenerateTwoStage(o, diffusion.LTX2TwoStage{
+				Upsample: diffusion.LTX2UpsampleOptions{AdaIN: float32(*f.adain), ToneMap: float32(*f.toneMap)},
+				OnStage: func(s int) {
+					stage = s
+					if s == 2 {
+						tStep = time.Now()
+						fmt.Fprintln(os.Stderr, "upsampled; refining at full size")
+					}
+				}})
+		} else {
+			res, err = p.Generate(o)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "decoded in %.1f s; generated in %.1f s\n", time.Since(tStep).Seconds(), time.Since(t1).Seconds())
+		files, err := diffusion.SaveLTX2(ltx2OutPath(j.Out), res, *f.fps)
+		if err != nil {
+			return err
+		}
+		for _, fl := range files {
+			abs, _ := filepath.Abs(fl)
+			fmt.Fprintln(os.Stderr, "wrote", abs)
+		}
+		return nil
 	}
-	if err != nil {
-		return err
+	if *f.batch == "" {
+		return clip(jobs[0])
 	}
-	fmt.Fprintf(os.Stderr, "decoded in %.1f s; generated in %.1f s\n", time.Since(tStep).Seconds(), time.Since(t1).Seconds())
-	files, err := diffusion.SaveLTX2(path, res, *f.fps)
-	if err != nil {
-		return err
+	for i, j := range jobs {
+		fmt.Fprintf(os.Stderr, "== clip %d/%d: %s\n", i+1, len(jobs), j.Out)
+		if err := clip(j); err != nil {
+			return fmt.Errorf("clip %d (%s): %w", i+1, j.Out, err)
+		}
 	}
-	for _, fl := range files {
-		abs, _ := filepath.Abs(fl)
-		fmt.Fprintln(os.Stderr, "wrote", abs)
-	}
+	fmt.Fprintf(os.Stderr, "%d clips in %.1f s\n", len(jobs), time.Since(t0).Seconds())
 	return nil
 }
 
@@ -329,4 +359,68 @@ func planLTX2Stream(repo string, d device.Device, lo *diffusion.LTX2LoadOptions,
 	fmt.Fprintf(os.Stderr, "memory: streaming %d of %d blocks per forward (%d resident): %.1f GiB uploaded per forward\n",
 		streamed, cfg.NumLayers, resident, gb(int64(streamed)*size.PerBlock))
 	return nil
+}
+
+// ltx2Job is one clip of a -batch file (or the command line's one clip).
+type ltx2Job struct {
+	Prompt   string `json:"prompt"`
+	Out      string `json:"o"`
+	Image    string `json:"image"`
+	Negative string `json:"negative"`
+	Seed     uint64 `json:"seed"`
+	Frames   int    `json:"frames"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+}
+
+// readLTX2Jobs reads a JSON-lines clip list; a field a line leaves out
+// takes def's (the flags'), and a missing output is numbered after def's.
+// Blank lines and lines starting with # are skipped.
+func readLTX2Jobs(path string, def ltx2Job) ([]ltx2Job, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var jobs []ltx2Job
+	outs := map[string]int{}
+	for n, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		j := def
+		j.Out = ""
+		dec := json.NewDecoder(strings.NewReader(line))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&j); err != nil {
+			return nil, fmt.Errorf("%s line %d: %w", path, n+1, err)
+		}
+		if strings.TrimSpace(j.Prompt) == "" {
+			return nil, fmt.Errorf("%s line %d: no prompt", path, n+1)
+		}
+		if j.Out == "" {
+			ext := filepath.Ext(def.Out)
+			j.Out = fmt.Sprintf("%s_%03d%s", strings.TrimSuffix(def.Out, ext), len(jobs)+1, ext)
+		}
+		if k, dup := outs[j.Out]; dup {
+			return nil, fmt.Errorf("%s line %d: output %s is also line %d's", path, n+1, j.Out, k)
+		}
+		outs[j.Out] = n + 1
+		jobs = append(jobs, j)
+	}
+	if len(jobs) == 0 {
+		return nil, fmt.Errorf("%s: no clips", path)
+	}
+	return jobs, nil
+}
+
+// ltx2OutPath falls back to an .avi (and a .wav) when an .mp4 / .mkv /
+// .mov needs ffmpeg and there is none.
+func ltx2OutPath(path string) string {
+	if e := strings.ToLower(filepath.Ext(path)); (e == ".mp4" || e == ".mkv" || e == ".mov") && !video.HaveFFmpeg() {
+		avi := strings.TrimSuffix(path, filepath.Ext(path)) + ".avi"
+		fmt.Fprintf(os.Stderr, "ffmpeg not found: writing %s (and a .wav) instead\n", avi)
+		return avi
+	}
+	return path
 }
