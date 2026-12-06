@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,6 +98,7 @@ func cmdTryOn(args []string) error {
 	steps := fs.Int("steps", 0, "denoising steps (default: the pipeline's)")
 	seed := fs.String("seed", "", "noise seed (default: random)")
 	part := fs.String("part", "", "with one garment: top or bottom replaces only that part and keeps the person's other clothes (cropped from the photo as the other reference); default: the garment is the whole outfit (a dress, a saree)")
+	length := fs.String("length", "auto", "-part top: how far down the new top reaches over the person's bottoms: hip, thigh, knee, or auto (from the garment photo's shape: a tall one, like a kurta, reaches the knee)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\nflags:")
 		fs.PrintDefaults()
@@ -107,7 +109,7 @@ func cmdTryOn(args []string) error {
 	if *model == "omnitry" {
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-		for _, n := range []string{"prompt", "parser", "mask", "grow", "agnostic", "size", "part"} {
+		for _, n := range []string{"prompt", "parser", "mask", "grow", "agnostic", "size", "part", "length"} {
 			if set[n] {
 				return fmt.Errorf("-%s is for -model klein", n)
 			}
@@ -142,6 +144,13 @@ func cmdTryOn(args []string) error {
 		return fmt.Errorf("-part is for one garment (two are already a top and a bottom)")
 	case partial && *mask != "":
 		return fmt.Errorf("-part needs the clothes parser, not -mask")
+	}
+	reach, ok := tryonLengths[*length]
+	if !ok && *length != "auto" {
+		return fmt.Errorf("-length %q: hip, thigh, knee or auto", *length)
+	}
+	if *length != "auto" && *part != "top" {
+		return fmt.Errorf("-length is for -part top")
 	}
 	img, err := engine.LoadImage(person)
 	if err != nil {
@@ -221,6 +230,18 @@ func cmdTryOn(args []string) error {
 				return err
 			}
 			if *part == "top" {
+				name := *length
+				if name == "auto" {
+					g, err := engine.LoadImage(top)
+					if err != nil {
+						return err
+					}
+					name = garmentLength(g)
+					reach = tryonLengths[name]
+				}
+				if n := coverBottoms(clothes, kept, w, h, reach); n > 0 {
+					fmt.Fprintf(os.Stderr, "the top reaches the %s: %.0f%% more of the picture greyed\n", name, 100*float64(n)/float64(w*h))
+				}
 				bottom = own
 			} else {
 				top = own
@@ -378,4 +399,114 @@ func writePNG(path string, img image.Image) error {
 		return err
 	}
 	return f.Close()
+}
+
+// tryonLengths: how far down a top reaches, as a fraction of the person's
+// bottoms from the waist (their topmost row) to their lowest row.
+var tryonLengths = map[string]float64{"hip": 0, "thigh": 0.3, "knee": 0.55}
+
+// garmentLength guesses a top's length from its product photo: the height
+// of what differs from the background (the corners' colour) over the
+// body's width, the median width of the rows from 60% to 90% of the way
+// down, below where the sleeves of a flat-laid top end. T-shirts, shirts
+// and jackets are about as tall as their body is wide; tunics and kurtas
+// are clearly taller.
+func garmentLength(img image.Image) string {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w < 4 || h < 4 {
+		return "hip"
+	}
+	at := func(x, y int) [3]int {
+		r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+		return [3]int{int(r >> 8), int(g >> 8), int(bl >> 8)}
+	}
+	var bg [3]int
+	for _, c := range [][2]int{{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}} {
+		p := at(c[0], c[1])
+		for k := range bg {
+			bg[k] += p[k] / 4
+		}
+	}
+	rowW := make([]int, h) // pixels of the garment in each row
+	y0, y1 := -1, -1
+	for y := range h {
+		for x := range w {
+			p := at(x, y)
+			if max(abs(p[0]-bg[0]), abs(p[1]-bg[1]), abs(p[2]-bg[2])) > 40 {
+				rowW[y]++
+			}
+		}
+		if rowW[y] > w/50 {
+			if y0 < 0 {
+				y0 = y
+			}
+			y1 = y
+		}
+	}
+	if y0 < 0 {
+		return "hip"
+	}
+	gh := y1 - y0 + 1
+	var lower []int
+	for y := y0 + gh*6/10; y <= y0+gh*9/10; y++ {
+		lower = append(lower, rowW[y])
+	}
+	slices.Sort(lower)
+	body := lower[len(lower)/2]
+	if body == 0 {
+		return "hip"
+	}
+	switch r := float64(gh) / float64(body); {
+	case r >= 1.6:
+		return "knee"
+	case r >= 1.3:
+		return "thigh"
+	}
+	return "hip"
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// coverBottoms greys the top of the person's bottoms (kept) down to frac of
+// their height, each row across the span of the clothes in it (a long top
+// is wider than the legs under it). Returns the pixels added.
+func coverBottoms(clothes, kept []bool, w, h int, frac float64) int {
+	if frac <= 0 {
+		return 0
+	}
+	y0, y1 := -1, -1
+	for i, k := range kept {
+		if k {
+			if y0 < 0 {
+				y0 = i / w
+			}
+			y1 = i / w
+		}
+	}
+	if y0 < 0 {
+		return 0
+	}
+	end := y0 + int(frac*float64(y1-y0)+0.5)
+	n := 0
+	for y := y0; y <= end && y < h; y++ {
+		x0, x1 := w, -1
+		for x := range w {
+			if kept[y*w+x] || clothes[y*w+x] {
+				x0, x1 = min(x0, x), max(x1, x)
+			}
+		}
+		for x := x0; x <= x1; x++ {
+			if !clothes[y*w+x] {
+				clothes[y*w+x] = true
+				n++
+			}
+		}
+	}
+	return n
 }

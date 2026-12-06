@@ -96,6 +96,12 @@ func TestTryOnTiny(t *testing.T) {
 	if err := run("-part", "shoes"); err == nil || !strings.Contains(err.Error(), "top or bottom") {
 		t.Errorf("-part shoes: %v", err)
 	}
+	if err := run("-part", "top", "-length", "ankle"); err == nil || !strings.Contains(err.Error(), "hip, thigh, knee") {
+		t.Errorf("-length ankle: %v", err)
+	}
+	if err := run("-length", "knee"); err == nil || !strings.Contains(err.Error(), "-part top") {
+		t.Errorf("-length without -part top: %v", err)
+	}
 	// cropKept: the box around the kept pixels plus a tenth, the rest white.
 	src := image.NewRGBA(image.Rect(0, 0, 40, 40))
 	kept := make([]bool, 40*40)
@@ -215,5 +221,50 @@ func TestTryOnOmniTryTiny(t *testing.T) {
 	}
 	if md > 2.0/255 { // 8-bit rounding
 		t.Errorf("the command's picture differs from the pipeline's by %.4f", md)
+	}
+}
+
+func TestTryOnLongTops(t *testing.T) {
+	shape := func(gw, gh int) image.Image {
+		im := image.NewNRGBA(image.Rect(0, 0, 100, 140))
+		for y := range 140 {
+			for x := range 100 {
+				c := color.NRGBA{250, 250, 250, 255}
+				if x >= 50-gw/2 && x < 50+gw/2 && y >= 70-gh/2 && y < 70+gh/2 {
+					c = color.NRGBA{150, 20, 40, 255}
+				}
+				im.Set(x, y, c)
+			}
+		}
+		return im
+	}
+	for _, c := range []struct {
+		w, h int
+		want string
+	}{{80, 70, "hip"}, {60, 84, "thigh"}, {50, 120, "knee"}} {
+		if got := garmentLength(shape(c.w, c.h)); got != c.want {
+			t.Errorf("%dx%d garment: %s, want %s", c.w, c.h, got, c.want)
+		}
+	}
+	// Bottoms on rows 10-29 (legs at x 2-3 and 6-7), the top above them.
+	w, h := 10, 30
+	clothes, kept := make([]bool, w*h), make([]bool, w*h)
+	for y := range 10 {
+		for x := 2; x < 8; x++ {
+			clothes[y*w+x] = true
+		}
+	}
+	for y := 10; y < 30; y++ {
+		for _, x := range []int{2, 3, 6, 7} {
+			kept[y*w+x] = true
+		}
+	}
+	if n := coverBottoms(clothes, kept, w, h, 0); n != 0 {
+		t.Errorf("hip length added %d", n)
+	}
+	n := coverBottoms(clothes, kept, w, h, 0.5)
+	// Rows 10 to 20 (10 + 0.5 x 19, rounded), x 2-7 each: 11 rows x 6.
+	if n != 66 || !clothes[20*w+4] || clothes[21*w+2] {
+		t.Errorf("knee length: %d added; row 20 gap %v, row 21 %v", n, clothes[20*w+4], clothes[21*w+2])
 	}
 }
