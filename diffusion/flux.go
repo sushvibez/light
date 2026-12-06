@@ -36,6 +36,7 @@ type Flux struct {
 	cfg      models.FluxConfig // the transformer's, known before it loads
 	encDev   device.Device
 	loras    []*models.FluxLoRA // parsed once, applied per transformer load
+	pair     *models.FluxPairLoRA
 	residency
 }
 
@@ -81,6 +82,9 @@ type FluxLoadOptions struct {
 	Components map[string]string
 	// Loras are adapters applied to the transformer, in order.
 	Loras []FluxLoRA
+	// PairLoRA is an OmniTry LoRA file (a person and a garment adapter) for
+	// FluxOptions.Garment runs; not with Loras.
+	PairLoRA string
 	// EncoderDevice runs CLIP and T5 elsewhere (nil: dev); they run once
 	// per image, so the CPU can free the GPU for the transformer.
 	EncoderDevice device.Device
@@ -146,6 +150,16 @@ func (p *Flux) loadTransformer() error {
 			}
 			if err := p.Transformer.ApplyLoRA(p.loras[i], l.Scale); err != nil {
 				return fmt.Errorf("flux lora %s: %w", filepath.Base(l.Path), err)
+			}
+		}
+		if p.opts.PairLoRA != "" {
+			if p.pair == nil {
+				if p.pair, err = models.LoadFluxPairLoRA(p.opts.PairLoRA); err != nil {
+					return fmt.Errorf("omnitry lora %s: %w", filepath.Base(p.opts.PairLoRA), err)
+				}
+			}
+			if err := p.Transformer.SetPairLoRA(p.pair); err != nil {
+				return fmt.Errorf("omnitry lora %s: %w", filepath.Base(p.opts.PairLoRA), err)
 			}
 		}
 		return nil
@@ -255,6 +269,14 @@ type FluxOptions struct {
 	IPAdapter *models.IPAdapter
 	IPImage   image.Image
 	IPScale   float32
+	// Garment runs OmniTry (FluxLoadOptions.PairLoRA, a Fill checkpoint):
+	// Img2Img.Image is the person, Garment the garment already on a white
+	// canvas of the output size (OmniTryCanvas), the mask all black; both
+	// rows are denoised from noise, the garment's from GarmentNoise
+	// (unpacked, seeded after the person's when nil), and the person's is
+	// the result.
+	Garment      image.Image
+	GarmentNoise *tensor.Tensor
 	// OnStep, when set, sees the packed latents after each step and the
 	// velocity the transformer predicted (for comparisons against a
 	// reference run).
@@ -424,6 +446,18 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	}
 	C := outC / 4
 	fill := cfg.InChannels > outC
+	tryOn := o.Garment != nil
+	if tryOn {
+		if !fill || p.opts.PairLoRA == "" {
+			return nil, fmt.Errorf("flux: a try-on needs a FLUX.1 Fill checkpoint and an OmniTry LoRA")
+		}
+		if o.Img2Img.Image == nil || len(o.Controls) > 0 || o.IPAdapter != nil {
+			return nil, fmt.Errorf("flux: a try-on needs the person's picture, and no ControlNet or IP-Adapter")
+		}
+		if o.Mask == nil {
+			o.Mask = image.NewGray(image.Rect(0, 0, 1, 1)) // all black: nothing masked
+		}
+	}
 	if fill && (o.Mask == nil || o.Img2Img.Image == nil) {
 		return nil, fmt.Errorf("flux: a Fill transformer (%d input channels) needs an image and a mask", cfg.InChannels)
 	}
@@ -438,11 +472,11 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	S := (h / 2) * (w / 2)
 	sigmas := p.Scheduler.Sigmas(o.Steps, S)
 	first := 0
+	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
 	x := o.Latents
 	if x == nil {
 		n := o.Noise
 		if n == nil {
-			rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
 			noise := make([]float32, C*h*w)
 			for i := range noise {
 				noise[i] = float32(rng.NormFloat64())
@@ -483,6 +517,29 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 	var fillCond *tensor.Tensor // Fill: packed masked-image latents ⊕ packed mask
 	if fill {
 		if fillCond, err = p.fillCondition(o.Img2Img.Image, o.Mask, w*p.vaeScale, h*p.vaeScale, C, cfg.InChannels-outC); err != nil {
+			return nil, err
+		}
+	}
+	// OmniTry's garment row: its noise and its condition.
+	var gx, gCond *tensor.Tensor
+	if tryOn {
+		n := o.GarmentNoise
+		if n == nil {
+			noise := make([]float32, C*h*w)
+			for i := range noise {
+				noise[i] = float32(rng.NormFloat64())
+			}
+			if n, err = tensor.New(noise, []int{1, C, h, w}, p.Dev); err != nil {
+				return nil, err
+			}
+		}
+		if gx, err = packLatents(n); err != nil {
+			return nil, err
+		}
+		if gx.Dim(1) != S || gx.Dim(2) != 4*C {
+			return nil, fmt.Errorf("flux: garment noise %v, want (1, %d, %d, %d)", n.Shape(), C, h, w)
+		}
+		if gCond, err = p.fillCondition(o.Garment, o.Mask, w*p.vaeScale, h*p.vaeScale, C, cfg.InChannels-outC); err != nil {
 			return nil, err
 		}
 	}
@@ -543,12 +600,34 @@ func (p *Flux) Generate(o FluxOptions) (*FluxResult, error) {
 				return nil, err
 			}
 		}
-		v, err := p.Transformer.Forward(models.FluxInputs{
+		var v *tensor.Tensor
+		if tryOn {
+			gin, err := ops.Concat([]*tensor.Tensor{gx, gCond}, 2)
+			if err != nil {
+				return nil, err
+			}
+			pv, gv, err := p.Transformer.ForwardPair(
+				models.FluxInputs{Image: in, Text: embeds, Pooled: pooled, Timestep: []float32{t / 1000}, Guidance: guidance, ImgIDs: imgIDs, TxtIDs: txtIDs},
+				models.FluxInputs{Image: gin, Text: embeds, Pooled: pooled, Timestep: []float32{t / 1000}, Guidance: guidance, ImgIDs: imgIDs, TxtIDs: txtIDs})
+			if err != nil {
+				return nil, fmt.Errorf("flux step %d: %w", i, err)
+			}
+			dt, err := p.scalar(sigmas[i+1] - sigmas[i])
+			if err != nil {
+				return nil, err
+			}
+			if gv, err = ops.Mul(gv, dt); err != nil {
+				return nil, err
+			}
+			if gx, err = ops.Add(gx, gv); err != nil {
+				return nil, err
+			}
+			v = pv
+		} else if v, err = p.Transformer.Forward(models.FluxInputs{
 			Image: in, Text: embeds, Pooled: pooled,
 			Timestep: []float32{t / 1000}, Guidance: guidance,
 			ImgIDs: imgIDs, TxtIDs: txtIDs, ControlDouble: cd, ControlSingle: cs, IPTokens: ipPos,
-		})
-		if err != nil {
+		}); err != nil {
 			return nil, fmt.Errorf("flux step %d: %w", i, err)
 		}
 		if trueCFG {
