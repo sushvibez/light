@@ -118,6 +118,9 @@ func cmdImage(args []string) error {
 	if err != nil {
 		return err
 	}
+	if diffusion.IsTwinFlow(repo) {
+		return runTwinFlow(repo, prompt, d, *out, *width, *height, *steps, *seed, !*f32, *stream)
+	}
 	if diffusion.IsHiDreamO1(repo) {
 		guide := -1.0
 		if *guidance != 0 {

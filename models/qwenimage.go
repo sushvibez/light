@@ -48,6 +48,9 @@ type QwenImageTransformer struct {
 	Cfg     QwenImageConfig
 	Flux    *FluxTransformer // the blocks, embedders and output layers
 	TxtNorm *tensor.Tensor   // RMSNorm weight on the text states, (joint_attention_dim,)
+	// Time2L1, Time2L2 are TwinFlow's second timestep embedder
+	// (time_text_embed_2), nil in other checkpoints.
+	Time2L1, Time2L2 *nn.Linear
 }
 
 // QwenImageInputs are one call's inputs (batch 1).
@@ -61,6 +64,9 @@ type QwenImageInputs struct {
 	Text   *tensor.Tensor // (1, L, joint_attention_dim) text encoder states
 	// Timestep is t in [0, 1] (the pipeline's timestep / 1000).
 	Timestep float32
+	// Target, for TwinFlow (a checkpoint with time_text_embed_2), is the
+	// target time tt: temb = emb(t) + emb2(tt)·(t − tt).
+	Target float32
 }
 
 // QwenImageConfigAt reads dir/config.json.
@@ -97,16 +103,23 @@ func QwenImageConfigAt(dir string) (QwenImageConfig, error) {
 
 // qwenImageFluxNames renames a Qwen-Image state dict to FluxTransformer's
 // names; txt_norm.weight is returned apart.
-func qwenImageFluxNames(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor, *tensor.Tensor, error) {
+func qwenImageFluxNames(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor, map[string]*tensor.Tensor, *tensor.Tensor, error) {
 	rep := strings.NewReplacer(
 		".img_mod.1.", ".norm1.linear.", ".txt_mod.1.", ".norm1_context.linear.",
 		".img_mlp.", ".ff.", ".txt_mlp.", ".ff_context.")
 	out := make(map[string]*tensor.Tensor, len(hf))
+	var time2 map[string]*tensor.Tensor
 	var txtNorm *tensor.Tensor
 	for k, t := range hf {
 		switch {
 		case k == "txt_norm.weight":
 			txtNorm = t
+			continue
+		case strings.HasPrefix(k, "time_text_embed_2."):
+			if time2 == nil {
+				time2 = map[string]*tensor.Tensor{}
+			}
+			time2[k] = t
 			continue
 		case strings.HasPrefix(k, "img_in."):
 			k = "x_embedder." + strings.TrimPrefix(k, "img_in.")
@@ -118,9 +131,9 @@ func qwenImageFluxNames(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor
 		out[k] = t
 	}
 	if txtNorm == nil {
-		return nil, nil, fmt.Errorf("qwen-image: no txt_norm.weight")
+		return nil, nil, nil, fmt.Errorf("qwen-image: no txt_norm.weight")
 	}
-	return out, txtNorm, nil
+	return out, time2, txtNorm, nil
 }
 
 // LoadQwenImageTransformer loads a transformer folder (config.json and its
@@ -141,7 +154,7 @@ func LoadQwenImageTransformer(dir string, dev device.Device, o FluxTransformerLo
 }
 
 func qwenImageFromTensors(cfg QwenImageConfig, hf map[string]*tensor.Tensor, dev device.Device, o FluxTransformerLoadOptions) (*QwenImageTransformer, error) {
-	hf, txtNorm, err := qwenImageFluxNames(hf)
+	hf, time2, txtNorm, err := qwenImageFluxNames(hf)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +178,23 @@ func qwenImageFromTensors(cfg QwenImageConfig, hf map[string]*tensor.Tensor, dev
 			return nil, err
 		}
 	}
-	return &QwenImageTransformer{Cfg: cfg, Flux: f, TxtNorm: w}, nil
+	q := &QwenImageTransformer{Cfg: cfg, Flux: f, TxtNorm: w}
+	if time2 != nil {
+		D := cfg.NumHeads * cfg.HeadDim
+		if q.Time2L1, err = nn.NewLinearEmpty(256, D, true, dtype.F32, dev); err != nil {
+			return nil, err
+		}
+		if q.Time2L2, err = nn.NewLinearEmpty(D, D, true, dtype.F32, dev); err != nil {
+			return nil, err
+		}
+		if err = loadFluxLinear(q.Time2L1, time2, "time_text_embed_2.timestep_embedder.linear_1", dev, false); err != nil {
+			return nil, err
+		}
+		if err = loadFluxLinear(q.Time2L2, time2, "time_text_embed_2.timestep_embedder.linear_2", dev, false); err != nil {
+			return nil, err
+		}
+	}
+	return q, nil
 }
 
 // QwenImagePositions are the RoPE positions (QwenEmbedRope, scale_rope):
@@ -271,6 +300,27 @@ func (q *QwenImageTransformer) Forward(in QwenImageInputs) (*tensor.Tensor, erro
 		e, err := mlpSiLU(m.TimeL1, m.TimeL2, p)
 		if err != nil {
 			return nil, err
+		}
+		if q.Time2L1 != nil {
+			// TwinFlow: + emb2(tt)·(t − tt)
+			p2, err := qwenTimestepEmbedding(in.Target, dev)
+			if err != nil {
+				return nil, err
+			}
+			e2, err := mlpSiLU(q.Time2L1, q.Time2L2, p2)
+			if err != nil {
+				return nil, err
+			}
+			k, err := tensor.New([]float32{t - in.Target}, []int{1}, dev)
+			if err != nil {
+				return nil, err
+			}
+			if e2, err = ops.Mul(e2, k); err != nil {
+				return nil, err
+			}
+			if e, err = ops.Add(e, e2); err != nil {
+				return nil, err
+			}
 		}
 		return ops.SiLU(e)
 	}
