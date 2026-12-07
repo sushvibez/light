@@ -27,6 +27,11 @@ type FlowUniPC struct {
 	LowerOrderFinal   bool    `json:"lower_order_final"`
 	DisableCorrector  []int   `json:"disable_corrector"`
 	WanSpacing        bool    `json:"-"`
+	// InitShift, with WanSpacing, is the shift the repo scheduler's
+	// constructor already applied to its training sigmas (HiDream-O1 builds
+	// it with its shift; Wan with 1): sigma_max is the shifted first one,
+	// and SetTimesteps shifts the spaced sigmas again.
+	InitShift float64 `json:"-"`
 
 	Sigmas    []float32 // n+1, the last 0 (set by SetTimesteps)
 	Timesteps []int64   // n, the model's timesteps (sigma·T, truncated)
@@ -99,8 +104,13 @@ func (s *FlowUniPC) SetTimesteps(n int) {
 	T := float64(s.NumTrainTimesteps)
 	var sig []float64
 	if s.WanSpacing {
-		// sigma_max = float32(1 − 1/T) (the init schedule's first sigma), sigma_min 0.
-		sig = linspace(float64(float32(1-1/T)), 0, n+1)[:n]
+		// sigma_max = float32(1 − 1/T) (the init schedule's first sigma,
+		// shifted in F32 by InitShift), sigma_min 0.
+		smax := float32(1 - 1/T)
+		if is := float32(s.InitShift); is > 0 && is != 1 {
+			smax = is * smax / (1 + (is-1)*smax)
+		}
+		sig = linspace(float64(smax), 0, n+1)[:n]
 	} else {
 		sig = linspace(1, 1/T, n+1)[:n]
 	}

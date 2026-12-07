@@ -15,7 +15,7 @@ Analysis open-weights arena where listed (Qwen-Image 911, FLUX.1 dev 808).
 
 | # | Model | Family | Quality | What is needed | Licence |
 |---|-------|--------|---------|----------------|---------|
-| 1 | HiDream-O1-Image (8B, + Dev) | Unified pixel-space flow transformer, no VAE, no text encoder | Arena 978, editing, 2048 px | Qwen3-VL-style decoder (in Light), pixel patch embedding, the flow sampler | MIT |
+| 1 | HiDream-O1-Image (8B, + Dev) | Unified pixel-space flow transformer, no VAE, no text encoder | Arena 978, editing, 2048 px | Ported and tiny-verified; the real-weight run and `light image` remain | MIT |
 | 2 | TwinFlow-Qwen-Image | 1 to 2-step Qwen-Image | Near Qwen-Image at 1 to 2 steps | Mostly a weight swap on the Qwen-Image path | Apache 2.0 |
 | 3 | GLM-Image | Autoregressive (GLM-4 9B over VQ tokens) + DiT decoder | Arena 888, best text rendering, editing | GLM-4 decoder, X-Omni VQ tokenizer, CogView4-style DiT with a glyph encoder | MIT |
 | 4 | BitDance-14B | Autoregressive with binary tokens and a small diffusion head | GenEval 0.86, DPG 88.3 (about Qwen-Image) | Qwen3-14B (in Light), binary tokenizer, binary diffusion head | Apache 2.0 |
@@ -28,6 +28,12 @@ Analysis open-weights arena where listed (Qwen-Image 911, FLUX.1 dev 808).
 Held: HunyuanImage 3.0 (80B, licence excludes EU / UK / KR); GANs, Meissonic,
 Switti (below SDXL). Already in Light and at the top of the arena, waiting
 for real-weight runs (§2): Ming-Image-0.2-Design, MiniMax-H3-Image, Qwen-Image 2.1.
+
+Sampling tricks, not models: FreeLong++ (training-free, plugs into Wan and
+LTX-Video; longer clips with better consistency by fusing a long window's
+low frequencies with a short window's detail) is worth one test on Wan past
+its trained length. FreeInit is not planned: it re-runs the whole sampling
+2 to 3 times and was shown only on older U-Net video models.
 
 ### 1.2 Other models
 
