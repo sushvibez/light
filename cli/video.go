@@ -34,6 +34,9 @@ func cmdVideo(args []string) error {
 	if isMiniMaxH3Video(args) { // a MiniMax-H3 pipeline: cli/video_minimax.go
 		return cmdVideoMiniMaxH3(args)
 	}
+	if isKandinsky6Video(args) { // a Kandinsky 6 pipeline: cli/video_kandinsky6.go
+		return cmdVideoKandinsky6(args)
+	}
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")
@@ -59,8 +62,8 @@ func cmdVideo(args []string) error {
 	keep := fs.Bool("keep-loaded", false, "hold the text encoder, DiT and VAE together (default: load the encoder and DiT in turn)")
 	tok := fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
 	lightning := fs.Bool("lightning", false, "A14B: 4 steps without guidance with lightx2v's Wan2.2-Lightning LoRAs (Apache-2.0; T2V Seko-V1.1, I2V Seko-V1; downloaded, about 1.2 GB), Euler at shift 5")
-	lora := fs.String("lora", "", "a Wan LoRA (.safetensors) merged into the transformer (A14B: the high-noise expert)")
-	lora2 := fs.String("lora2", "", "A14B: a LoRA merged into the low-noise expert (transformer_2)")
+	lora := fs.String("lora", "", "a Wan LoRA (.safetensors) for the transformer (A14B: the high-noise expert); merged into F32 weights, a side path with -bf16")
+	lora2 := fs.String("lora2", "", "A14B: a LoRA for the low-noise expert (transformer_2)")
 	loraScale := fs.Float64("lora-scale", 1, "strength of -lora / -lora2")
 	eulerShift := fs.Float64("euler-shift", 0, "sample with flow-match Euler on Wan2.2-Lightning's schedule at this shift instead of the pipeline's UniPC (-lightning: 5)")
 	separate := fs.Bool("separate-cfg", false, "run the conditional and unconditional DiT passes one after the other (default: one batch of two)")
@@ -69,7 +72,7 @@ func cmdVideo(args []string) error {
 		fs.PrintDefaults()
 	}
 	if describing != nil { // every pipeline's flags, by variant
-		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs})
+		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs})
 	}
 	if err := h3OnlyFlags(args); err != nil {
 		return err

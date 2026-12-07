@@ -50,8 +50,8 @@ type WanTransformerLoadOptions struct {
 	// Costs the streamed blocks' 16-bit size in host RAM; the results are
 	// the same bit for bit.
 	HostCast bool
-	// LoRAs are merged into the weights before the model is built
-	// (WanLoRA), on dev.
+	// LoRAs adapt the DiT (WanLoRA): merged into F32 weights, a side
+	// path on dev for 16-bit and FP8 ones.
 	LoRAs []WanLoRA
 }
 
@@ -364,7 +364,14 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 	if err != nil {
 		return nil, err
 	}
-	if err := mergeWanLoRAs(hf, o.LoRAs, dev); err != nil {
+	wdt, mixed := nn.WeightStorage(cfg.inner())
+	var side map[string]*nn.LoRA
+	if wdt == dtype.F32 && !o.KeepFP8 {
+		err = mergeWanLoRAs(hf, o.LoRAs, dev)
+	} else {
+		side, err = wanSideLoRAs(hf, o.LoRAs, dev)
+	}
+	if err != nil {
 		return nil, err
 	}
 	resident := cfg.NumLayers
@@ -381,7 +388,6 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 			return nil, err
 		}
 	}
-	wdt, mixed := nn.WeightStorage(cfg.inner())
 	stream := o.Stream && resident < cfg.NumLayers
 	var lerr error
 	cp := func(dst *tensor.Tensor, name string) {
@@ -395,6 +401,7 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 	lin := func(l *nn.Linear, name string) {
 		if lerr == nil {
 			lerr = wanLinear(l, hf, name, dev, wdt, mixed, o.KeepFP8, !stream)
+			l.LoRA = side[name+".weight"]
 		}
 	}
 	lin(m.PatchEmbed, "patch_embedding")
@@ -412,7 +419,7 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 		return nil, fmt.Errorf("LoadWanTransformer: %w", lerr)
 	}
 	if stream {
-		if err := m.streamBlocks(hf, dev, wdt, mixed, o); err != nil {
+		if err := m.streamBlocks(hf, side, dev, wdt, mixed, o); err != nil {
 			return nil, err
 		}
 	}
@@ -421,7 +428,7 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 
 // streamBlocks sets blocks len(m.Blocks).. up to be built from hf per
 // forward pass.
-func (m *WanTransformer) streamBlocks(hf map[string]*tensor.Tensor, dev device.Device, wdt dtype.DType, mixed bool, o WanTransformerLoadOptions) error {
+func (m *WanTransformer) streamBlocks(hf map[string]*tensor.Tensor, side map[string]*nn.LoRA, dev device.Device, wdt dtype.DType, mixed bool, o WanTransformerLoadOptions) error {
 	slots := o.Slots
 	if slots <= 0 {
 		slots = 2
@@ -464,6 +471,7 @@ func (m *WanTransformer) streamBlocks(hf map[string]*tensor.Tensor, dev device.D
 		loadWanBlock(b, i, func(l *nn.Linear, name string) {
 			if lerr == nil {
 				lerr = wanLinear(l, hf, name, dev, s.wdt, s.mixed, s.keep8, false)
+				l.LoRA = side[name+".weight"]
 			}
 		}, func(dst *tensor.Tensor, name string) {
 			if lerr == nil {

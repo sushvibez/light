@@ -6,15 +6,19 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/nn"
 	"light/ops"
 	"light/safetensors"
 	"light/tensor"
 )
 
-// WanLoRA is a Wan DiT adapter to merge into the weights at load:
-// W += Scale · (alpha / rank) · up · down, as lightx2v's Wan2.2-Lightning
-// code merges its 4-step LoRAs (load_and_merge_lora_weight). Merged weights
-// keep Wan's fused CUDA path and work with streamed blocks.
+// WanLoRA is a Wan DiT adapter: W + Scale · (alpha / rank) · up · down.
+// With F32 weights it is merged into them at load. With 16-bit or FP8
+// weights it runs as a side path (nn.LoRA, BF16 factors), as diffusers'
+// PEFT layers run it: merging into 16-bit weights rounds away every part
+// of the update smaller than half a BF16 step of the weight, which for
+// Wan2.2-Lightning's rank-64 adapters is most of it. Both ways keep Wan's
+// fused CUDA path and work with streamed blocks.
 type WanLoRA struct {
 	Path  string  // a .safetensors adapter
 	Scale float32 // strength (0: 1)
@@ -94,12 +98,24 @@ func scalarF32(t *tensor.Tensor) (float32, error) {
 
 // mergeWanLoRAs adds the adapters into hf's weights (diffusers names, on
 // the host), computing each update on dev in F32 and storing it back at
-// the weight's dtype.
+// the weight's dtype (F32 weights: exact).
 func mergeWanLoRAs(hf map[string]*tensor.Tensor, loras []WanLoRA, dev device.Device) error {
+	_, err := wanLoRAsFor(hf, loras, dev, true)
+	return err
+}
+
+// wanSideLoRAs builds the adapters as side paths on dev, per diffusers
+// weight name, chained where several adapt one weight.
+func wanSideLoRAs(hf map[string]*tensor.Tensor, loras []WanLoRA, dev device.Device) (map[string]*nn.LoRA, error) {
+	return wanLoRAsFor(hf, loras, dev, false)
+}
+
+func wanLoRAsFor(hf map[string]*tensor.Tensor, loras []WanLoRA, dev device.Device, merge bool) (map[string]*nn.LoRA, error) {
+	side := map[string]*nn.LoRA{}
 	for _, l := range loras {
 		pairs, err := wanLoRAPairs(l.Path)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		s := l.Scale
 		if s == 0 {
@@ -108,23 +124,38 @@ func mergeWanLoRAs(hf map[string]*tensor.Tensor, loras []WanLoRA, dev device.Dev
 		for name, p := range pairs {
 			w, ok := hf[name]
 			if !ok {
-				return fmt.Errorf("wan lora %s: the model has no %s", l.Path, name)
-			}
-			if w.DType() != dtype.F32 && w.DType() != dtype.BF16 && w.DType() != dtype.F16 {
-				return fmt.Errorf("wan lora %s: %s is %v (merging into FP8 weights is not supported)", l.Path, name, w.DType())
+				return nil, fmt.Errorf("wan lora %s: the model has no %s", l.Path, name)
 			}
 			down, up, scale := p[0].(*tensor.Tensor), p[1].(*tensor.Tensor), p[2].(float32)*s
 			if up.Dim(0) != w.Dim(0) || down.Dim(1) != w.Dim(1) {
-				return fmt.Errorf("wan lora %s: %s is %v, the adapter %d x %d", l.Path, name, w.Shape(), up.Dim(0), down.Dim(1))
+				return nil, fmt.Errorf("wan lora %s: %s is %v, the adapter %d x %d", l.Path, name, w.Shape(), up.Dim(0), down.Dim(1))
+			}
+			if !merge {
+				ad, err := nn.NewLoRA16(down, up, float64(scale), dev)
+				if err != nil {
+					return nil, fmt.Errorf("wan lora %s: %s: %w", l.Path, name, err)
+				}
+				if last := side[name]; last != nil {
+					for last.Next != nil {
+						last = last.Next
+					}
+					last.Next = ad
+				} else {
+					side[name] = ad
+				}
+				continue
+			}
+			if w.DType() != dtype.F32 && w.DType() != dtype.BF16 && w.DType() != dtype.F16 {
+				return nil, fmt.Errorf("wan lora %s: %s is %v (merging into FP8 weights is not supported)", l.Path, name, w.DType())
 			}
 			nw, err := mergeOne(w, down, up, scale, dev)
 			if err != nil {
-				return fmt.Errorf("wan lora %s: %s: %w", l.Path, name, err)
+				return nil, fmt.Errorf("wan lora %s: %s: %w", l.Path, name, err)
 			}
 			hf[name] = nw
 		}
 	}
-	return nil
+	return side, nil
 }
 
 // mergeOne is w + scale · up · down at w's dtype, on the host.
