@@ -82,7 +82,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Qwen-Image-Edit | FP8 weights (lightx2v's scaled FP8) |
 | Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, MiniMax-H3-Image, Ming-Image | Real weights vs the reference, speed and memory on a 16 GB card |
 | FLUX.1 Fill, IP-Adapter (h94, XLabs) | Real runs |
-| Wan 2.2 A14B, Lightning 4-step | Rerun the real check with the LoRA side path (the BF16 merge differed from diffusers by 0.8% after step 1, growing to 70%) |
+| Wan 2.2 A14B, Lightning 4-step | Real check still off: the velocity differs from diffusers by about 10% at step 1 (latents 0.8%, 69% after step 4), the same with the LoRA merged or as a side path, so rounding is not the cause; next, compare one step with and without the LoRA on both sides |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Nemotron-H | Real weights and CUDA |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
 | Qwen3 dense, GLM (`glm`), GPT-2 large, Qwen3-VL-2B | Standalone logit check |
