@@ -14,6 +14,7 @@ import (
 	"light/device"
 	"light/diffusion"
 	"light/engine"
+	"light/hub"
 	"light/models"
 	"light/tensor"
 	"light/video"
@@ -57,6 +58,11 @@ func cmdVideo(args []string) error {
 	encDev := fs.String("encoder-device", "cpu", "UMT5 text encoder device (it is 22 GB at F32, 11 GB with -bf16)")
 	keep := fs.Bool("keep-loaded", false, "hold the text encoder, DiT and VAE together (default: load the encoder and DiT in turn)")
 	tok := fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
+	lightning := fs.Bool("lightning", false, "A14B: 4 steps without guidance with lightx2v's Wan2.2-Lightning LoRAs (Apache-2.0; T2V Seko-V1.1, I2V Seko-V1; downloaded, about 1.2 GB), Euler at shift 5")
+	lora := fs.String("lora", "", "a Wan LoRA (.safetensors) merged into the transformer (A14B: the high-noise expert)")
+	lora2 := fs.String("lora2", "", "A14B: a LoRA merged into the low-noise expert (transformer_2)")
+	loraScale := fs.Float64("lora-scale", 1, "strength of -lora / -lora2")
+	eulerShift := fs.Float64("euler-shift", 0, "sample with flow-match Euler on Wan2.2-Lightning's schedule at this shift instead of the pipeline's UniPC (-lightning: 5)")
 	separate := fs.Bool("separate-cfg", false, "run the conditional and unconditional DiT passes one after the other (default: one batch of two)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers,\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image),\nWan-AI/Wan2.2-T2V-A14B-Diffusers; image-to-video with\nWan-AI/Wan2.2-I2V-A14B-Diffusers -image <file>. FastWan in 3 steps\n(a WanDMDPipeline): FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers.\n\nflags:")
@@ -118,6 +124,40 @@ func cmdVideo(args []string) error {
 	} else if *keep {
 		fmt.Fprintln(os.Stderr, "A14B: the experts load in turn (-keep-loaded is ignored)")
 	}
+	if *lightning {
+		if !a14b {
+			return fmt.Errorf("-lightning needs a Wan2.2 A14B pipeline (Wan-AI/Wan2.2-T2V-A14B-Diffusers or -I2V-)")
+		}
+		folder := "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V1.1"
+		if p.ImageConcat {
+			folder = "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1"
+		}
+		if *lora, err = hub.Download("lightx2v/Wan2.2-Lightning", "main", folder+"/high_noise_model.safetensors"); err != nil {
+			return err
+		}
+		if *lora2, err = hub.Download("lightx2v/Wan2.2-Lightning", "main", folder+"/low_noise_model.safetensors"); err != nil {
+			return err
+		}
+		if *steps == 0 {
+			*steps = 4
+		}
+		if *guidance == 0 && *guidance2 == 0 {
+			*guidance, *guidance2 = 1, 1
+		}
+		if *eulerShift == 0 {
+			*eulerShift = 5
+		}
+		fmt.Fprintf(os.Stderr, "lightning: %s, %d steps, Euler at shift %g, no guidance\n", folder, *steps, *eulerShift)
+	}
+	if *lora != "" {
+		lo.LoRAs = []models.WanLoRA{{Path: *lora, Scale: float32(*loraScale)}}
+	}
+	if *lora2 != "" {
+		if !a14b {
+			return fmt.Errorf("-lora2 needs a two-expert A14B pipeline")
+		}
+		lo.LoRAs2 = []models.WanLoRA{{Path: *lora2, Scale: float32(*loraScale)}}
+	}
 	var first image.Image
 	if *img != "" {
 		if !p.ExpandTimesteps && !p.ImageConcat {
@@ -177,6 +217,7 @@ func cmdVideo(args []string) error {
 	t1 := time.Now()
 	_, err = p.Generate(diffusion.WanOptions{Prompt: prompt, NegativePrompt: *neg, Image: first, LastImage: lastFrame, Width: *width, Height: *height,
 		Frames: *frames, Steps: *steps, Guidance: float32(*guidance), Guidance2: float32(*guidance2), Seed: *seed, SeparateCFG: *separate,
+		EulerShift: *eulerShift,
 		OnStep: func(i int, _ *tensor.Tensor) {
 			now := time.Now()
 			if i == 0 {
