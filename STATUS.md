@@ -93,6 +93,7 @@ behind each row are in its commits.
 | FLUX 3 Image Klein | Done | Matches the reference on tiny weights. |
 | Z-Image (Turbo) | ✅ Verified | Matches diffusers, with LoRAs. |
 | Qwen-Image 2.1 | Done | Matches the reference on tiny weights. |
+| HiDream-O1-Image (Dev) | ✅ Verified | Text to image and editing match the authors' code on the real Dev weights. |
 | Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. |
 | Krea 2 (Turbo, Raw) | Done | Matches diffusers on tiny weights. |
 | MiniMax-H3-Image | Done | Matches the reference on tiny weights. |
