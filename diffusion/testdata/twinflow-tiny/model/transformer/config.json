@@ -1,0 +1,17 @@
+{
+  "_class_name": "QwenImageTransformer2DModelWrapper",
+  "_diffusers_version": "0.35.2",
+  "attention_head_dim": 16,
+  "axes_dims_rope": [
+    4,
+    6,
+    6
+  ],
+  "guidance_embeds": false,
+  "in_channels": 16,
+  "joint_attention_dim": 16,
+  "num_attention_heads": 2,
+  "num_layers": 2,
+  "out_channels": 4,
+  "patch_size": 2
+}
