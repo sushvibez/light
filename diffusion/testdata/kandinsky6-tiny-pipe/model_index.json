@@ -1,0 +1,1 @@
+{"_class_name": "Kandinsky6TI2VAPipeline", "scheduler": ["diffusers", "PiflowScheduler"], "transformer": ["diffusers", "Kandinsky6Transformer3DModel"]}

@@ -179,7 +179,14 @@ func loadCLIPTextSD15(repo string, dev device.Device) (*CLIPText, error) {
 // loadCLIPTextWeights fills te from an HF CLIPTextModel(WithProjection)
 // checkpoint.
 func loadCLIPTextWeights(te *CLIPText, weights map[string]*tensor.Tensor) error {
+	// transformers before v5 saved CLIPTextModel under text_model.; v5 (and
+	// some exports, as Kandinsky 6's) without it.
 	prefix := "text_model."
+	if _, ok := weights[prefix+"embeddings.token_embedding.weight"]; !ok {
+		if _, ok := weights["embeddings.token_embedding.weight"]; ok {
+			prefix = ""
+		}
+	}
 	if err := copyExactCast(te.TokenEmb.Weight, weights, prefix+"embeddings.token_embedding.weight"); err != nil {
 		return err
 	}

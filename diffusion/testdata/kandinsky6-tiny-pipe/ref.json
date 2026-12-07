@@ -1,0 +1,19 @@
+{
+ "prompt": "a red fox walks through deep snow, the camera tracks it",
+ "steps": 3,
+ "width": 48,
+ "height": 32,
+ "frames": 9,
+ "cases": [
+  {
+   "name": "t2v",
+   "image": false,
+   "guidance": 1.0
+  },
+  {
+   "name": "i2v",
+   "image": true,
+   "guidance": 2.0
+  }
+ ]
+}

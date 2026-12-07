@@ -73,7 +73,8 @@ cfg = dict(sampling_steps=2, stochast_ratio=1.0, extrapol_ratio=0.0, sampling_or
 with torch.no_grad():
     traj = us.UnifiedSampler().sampling_loop(noise.cuda(), model_fn, c=[emb, mask], **cfg)
     lat = traj[-1].cuda().float()
-    tr.to("cpu")
+    del gen, tr
+    pipe.transformer = None
     gc.collect()
     torch.cuda.empty_cache()
     vae = pipe.vae.to("cuda", torch.float32)

@@ -1,0 +1,45 @@
+{
+  "_class_name": "Kandinsky6Transformer3DModel",
+  "_diffusers_version": "0.42.1",
+  "audio_freqs_scaling": 0.144,
+  "axes_dims": [
+    2,
+    2,
+    4
+  ],
+  "axes_dims_a": [
+    2,
+    2,
+    4
+  ],
+  "ca_rope": true,
+  "cross_gates": true,
+  "ff_dim": 32,
+  "ff_dim_a": 24,
+  "fix_modulation": true,
+  "in_audio_dim": 6,
+  "in_text_dim": 24,
+  "in_text_dim2": 12,
+  "in_visual_dim": 4,
+  "model_dim": 16,
+  "model_dim_a": 16,
+  "num_text_blocks": 1,
+  "num_visual_blocks": 2,
+  "out_audio_dim": 12,
+  "out_visual_dim": 8,
+  "patch_size": [
+    1,
+    2,
+    2
+  ],
+  "scale_factor": [
+    1.0,
+    2.0,
+    2.0
+  ],
+  "text_token_padding": true,
+  "time_dim": 16,
+  "time_dim_a": 12,
+  "visual_cond": true,
+  "visual_token_type_num_embeddings": 2
+}
