@@ -118,6 +118,13 @@ func cmdImage(args []string) error {
 	if err != nil {
 		return err
 	}
+	if diffusion.IsHiDreamO1(repo) {
+		guide := -1.0
+		if *guidance != 0 {
+			guide = *guidance
+		}
+		return runHiDreamO1(repo, prompt, refs, d, *out, *width, *height, *steps, guide, *shift, *seed, *f32)
+	}
 	// How the two-model pipelines hold their text encoder and transformer.
 	plan := memPlan{start: diffusion.Resident, msg: os.Stderr, swap: d.Kind() == device.KindCUDA,
 		auto: interactive && !keepSet && !*hostCache && !*streamEnc}
