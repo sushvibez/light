@@ -50,6 +50,9 @@ type WanTransformerLoadOptions struct {
 	// Costs the streamed blocks' 16-bit size in host RAM; the results are
 	// the same bit for bit.
 	HostCast bool
+	// LoRAs are merged into the weights before the model is built
+	// (WanLoRA), on dev.
+	LoRAs []WanLoRA
 }
 
 // wanBlockStream builds blocks first.. of a streamed model on demand.
@@ -359,6 +362,9 @@ func wanCheckpoint(path, configDir string) (map[string]*tensor.Tensor, WanConfig
 func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadOptions) (*WanTransformer, error) {
 	hf, cfg, err := wanCheckpoint(dir, o.ConfigDir)
 	if err != nil {
+		return nil, err
+	}
+	if err := mergeWanLoRAs(hf, o.LoRAs, dev); err != nil {
 		return nil, err
 	}
 	resident := cfg.NumLayers

@@ -108,6 +108,10 @@ type WanLoadOptions struct {
 	// Notes, when set, receives one-line notices (expert switches, reused
 	// prompt embeddings).
 	Notes io.Writer
+	// LoRAs and LoRAs2 are merged into transformer and transformer_2 at
+	// load (models.WanLoRA): for Wan2.2-Lightning's 4-step adapters, the
+	// high-noise one on transformer, the low-noise one on transformer_2.
+	LoRAs, LoRAs2 []models.WanLoRA
 }
 
 // LoadWan loads a WanPipeline folder (or Hub repo) such as
@@ -294,7 +298,11 @@ func (p *Wan) loadExpert(k int) error {
 		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
 	}
 	o := models.WanTransformerLoadOptions{KeepFP8: p.opts.KeepFP8, Stream: p.opts.StreamBlocks,
-		Resident: p.opts.ResidentBlocks, Slots: p.opts.StreamSlots, ConfigDir: p.ExpertConfigDir(k), HostCast: p.opts.HostCast}
+		Resident: p.opts.ResidentBlocks, Slots: p.opts.StreamSlots, ConfigDir: p.ExpertConfigDir(k), HostCast: p.opts.HostCast,
+		LoRAs: p.opts.LoRAs}
+	if k == 2 {
+		o.LoRAs = p.opts.LoRAs2
+	}
 	return load(func() error {
 		m, err := models.LoadWanTransformerOpts(p.ExpertDir(k), p.Dev, o)
 		if err != nil {
@@ -364,6 +372,13 @@ type WanOptions struct {
 	// after the first (len(DMD) − 1 tensors shaped as the latents), to match
 	// a reference run.
 	Renoise []*tensor.Tensor
+	// EulerShift, above 0, samples with plain flow-match Euler on
+	// Wan2.2-Lightning's schedule instead of the pipeline's scheduler:
+	// σ_i = shift(1 − i/Steps) (σ' = s·σ / (1 + (s − 1)·σ)), timesteps
+	// σ_i · 1000 (fractional), x += (σ_{i+1} − σ_i)·v; the experts switch
+	// at t < boundary · 1000 as before. Lightning: 4 steps, shift 5, no
+	// guidance.
+	EulerShift float64
 	// OnStep, when set, sees the latents after each step.
 	OnStep func(step int, x *tensor.Tensor)
 	// OnFrames, when set, receives the decoded frames (1, 3, f, H, W) in
@@ -668,14 +683,36 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 		}
 	}
 	timesteps := p.DMD
-	if timesteps == nil {
+	var tf, esig []float32 // the steps' timesteps; Euler's sigmas
+	switch {
+	case o.EulerShift > 0:
+		if p.DMD != nil {
+			return nil, fmt.Errorf("wan: EulerShift with a distilled (DMD) pipeline")
+		}
+		esig = WanEulerSigmas(o.Steps, o.EulerShift)
+		for i := range o.Steps {
+			tf = append(tf, esig[i]*1000)
+			timesteps = append(timesteps, int64(esig[i]*1000))
+		}
+	case timesteps == nil:
 		p.Scheduler.SetTimesteps(o.Steps)
 		timesteps = p.Scheduler.Timesteps
+	}
+	if tf == nil {
+		for _, t := range timesteps {
+			tf = append(tf, float32(t))
+		}
 	}
 	var experts []int
 	streamStats := map[int]models.WanStreamStats{}
 	for i, t := range timesteps {
 		k, g := p.ExpertAt(t), o.Guidance
+		if esig != nil {
+			k = 1
+			if p.Boundary > 0 && float64(tf[i]) < p.Boundary*float64(p.Scheduler.NumTrainTimesteps) {
+				k = 2
+			}
+		}
 		if k == 2 {
 			g = o.Guidance2
 		}
@@ -696,11 +733,11 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		ts := []float32{float32(t)}
+		ts := []float32{tf[i]}
 		if cond != nil { // one per latent frame: the conditioning frame at 0
 			ts = make([]float32, F)
 			for f := 1; f < F; f++ {
-				ts[f] = float32(t)
+				ts[f] = tf[i]
 			}
 		}
 		uncond, pair := negEmbeds, both
@@ -721,6 +758,14 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 				}
 			}
 			x, err = wanDMDStep(x, v, t, timesteps[min(i+1, len(timesteps)-1)], noise)
+		} else if esig != nil {
+			var dt *tensor.Tensor
+			if dt, err = tensor.New([]float32{esig[i+1] - esig[i]}, []int{1}, p.Dev); err == nil {
+				var d *tensor.Tensor
+				if d, err = ops.Mul(v, dt); err == nil {
+					x, err = ops.Add(x, d)
+				}
+			}
 		} else {
 			x, err = p.Scheduler.Step(v, x)
 		}
@@ -1002,4 +1047,17 @@ func SaveWanVideo(path string, clip *tensor.Tensor, fps float64) error {
 		return err
 	}
 	return video.Save(path, frames, fps)
+}
+
+// WanEulerSigmas is Wan2.2-Lightning's EulerScheduler schedule: steps + 1
+// sigmas from linspace(1000, 0, steps + 1) / 1000, each shifted as
+// s·σ / (1 + (s − 1)·σ), in F32 as the reference computes them.
+func WanEulerSigmas(steps int, shift float64) []float32 {
+	sh := float32(shift)
+	sig := make([]float32, steps+1)
+	for i := range sig {
+		s := float32(1000-1000*float64(i)/float64(steps)) / 1000
+		sig[i] = sh * s / (1 + (sh-1)*s)
+	}
+	return sig
 }
