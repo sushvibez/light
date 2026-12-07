@@ -8,6 +8,29 @@ reference implementation.
 
 ## 1. Next models
 
+### 1.1 New generator families (first)
+
+Strongest open models outside the plain latent DiT, ranked on the Artificial
+Analysis open-weights arena where listed (Qwen-Image 911, FLUX.1 dev 808).
+
+| # | Model | Family | Quality | What is needed | Licence |
+|---|-------|--------|---------|----------------|---------|
+| 1 | HiDream-O1-Image (8B, + Dev) | Unified pixel-space flow transformer, no VAE, no text encoder | Arena 978, editing, 2048 px | Qwen3-VL-style decoder (in Light), pixel patch embedding, the flow sampler | MIT |
+| 2 | TwinFlow-Qwen-Image | 1 to 2-step Qwen-Image | Near Qwen-Image at 1 to 2 steps | Mostly a weight swap on the Qwen-Image path | Apache 2.0 |
+| 3 | GLM-Image | Autoregressive (GLM-4 9B over VQ tokens) + DiT decoder | Arena 888, best text rendering, editing | GLM-4 decoder, X-Omni VQ tokenizer, CogView4-style DiT with a glyph encoder | MIT |
+| 4 | BitDance-14B | Autoregressive with binary tokens and a small diffusion head | GenEval 0.86, DPG 88.3 (about Qwen-Image) | Qwen3-14B (in Light), binary tokenizer, binary diffusion head | Apache 2.0 |
+| 5 | Lumina-DiMOO | Masked discrete diffusion on LLaDA | GenEval 0.88, editing and understanding | LLaDA (in Light), its VQ tokenizer | Apache 2.0 |
+| 6 | Helios (14B, distilled) | Causal real-time video on Wan | Minute-long video at 17 to 19 FPS on an H100 | Wan VAE and UMT5 (in Light), pyramid and DMD schedulers | Apache 2.0 (to confirm) |
+| 7 | LongLive-H3 | Causal few-step MiniMax-H3 (LoRAs) | Streams the top open video model | H3 (in Light), causal attention, the LoRAs | H3 licence |
+| 8 | NextStep-1.1 (+ Large-Edit) | Autoregressive with a flow head | Best of its kind per its paper | 14B decoder, 157M flow head, its VAE | Apache 2.0 |
+| 9 | Emu3.5-Image | Pure next-token image generation, 34B | Claims Nano Banana level; slow | Its VQ tokenizer, the 34B decoder | Apache 2.0 |
+
+Held: HunyuanImage 3.0 (80B, licence excludes EU / UK / KR); GANs, Meissonic,
+Switti (below SDXL). Already in Light and at the top of the arena, waiting
+for real-weight runs (§2): Ming-Image-0.2-Design, MiniMax-H3-Image, Qwen-Image 2.1.
+
+### 1.2 Other models
+
 In order. "Licence" is the weights' licence; non-commercial models are for
 comparison only.
 
