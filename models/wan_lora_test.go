@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"light/device"
+	"light/dtype"
+	"light/nn"
+	"light/ops"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -104,5 +107,107 @@ func TestWanLoRAMerge(t *testing.T) {
 	g.Close()
 	if _, err := LoadWanTransformerOpts(dir, device.CPU(), WanTransformerLoadOptions{LoRAs: []WanLoRA{{Path: bad}}}); err == nil {
 		t.Error("a LoRA for a missing block loaded")
+	}
+}
+
+// TestWanLoRASidePath16 loads the tiny Wan model with BF16 weights and an
+// adapter: the weights stay as loaded (no rounded merge), the adapted
+// linears carry a side path, and their output is x (W + (alpha / rank)
+// up down)ᵀ + b up to BF16 rounding.
+func TestWanLoRASidePath16(t *testing.T) {
+	const dir = "testdata/wan-tiny/transformer"
+	rng := rand.New(rand.NewPCG(3, 4))
+	randT := func(r, c int, s float64) *tensor.Tensor {
+		d := make([]float32, r*c)
+		for i := range d {
+			d[i] = float32(rng.NormFloat64() * s)
+		}
+		x, err := tensor.New(d, []int{r, c}, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	const rank, alpha, D = 4, 2, 24
+	down, up := randT(rank, D, 0.1), randT(D, rank, 0.1)
+	a, err := tensor.New([]int64{alpha}, []int{}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad := map[string]*tensor.Tensor{
+		"diffusion_model.blocks.0.self_attn.q.lora_down.weight": down,
+		"diffusion_model.blocks.0.self_attn.q.lora_up.weight":   up,
+		"diffusion_model.blocks.0.self_attn.q.alpha":            a,
+	}
+	path := filepath.Join(t.TempDir(), "lora.safetensors")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := safetensors.Write(f, ad, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	var base, m *WanTransformer
+	if err := nn.WithWeightStorage16(dtype.BF16, func() error {
+		var err error
+		if base, err = LoadWanTransformer(dir, device.CPU()); err != nil {
+			return err
+		}
+		m, err = LoadWanTransformerOpts(dir, device.CPU(), WanTransformerLoadOptions{LoRAs: []WanLoRA{{Path: path}}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q, q0 := m.Blocks[0].Attn1.Q, base.Blocks[0].Attn1.Q
+	if q.W.DType() != dtype.BF16 {
+		t.Fatalf("weights are %v, want BF16 storage", q.W.DType())
+	}
+	if q.LoRA == nil || m.Blocks[0].Attn1.K.LoRA != nil || m.Blocks[1].Attn1.Q.LoRA != nil {
+		t.Fatal("side path not on exactly the adapted linear")
+	}
+	w32 := func(x *tensor.Tensor) []float32 {
+		c, err := ops.Cast(x, dtype.F32)
+		if err == nil {
+			c, err = c.Contiguous()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tensor.MustSlice[float32](c)
+	}
+	wq, wq0 := w32(q.W), w32(q0.W)
+	for i := range wq {
+		if wq[i] != wq0[i] {
+			t.Fatal("the BF16 weight was changed (merged) instead of keeping a side path")
+		}
+	}
+	const rows = 5
+	x := randT(rows, D, 1)
+	y, err := q.Forward(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := w32(y)
+	xs, dn, un, bs := tensor.MustSlice[float32](x), tensor.MustSlice[float32](down), tensor.MustSlice[float32](up), w32(q0.B)
+	var num, den float64
+	for r := range rows {
+		for o := range D {
+			s := float64(bs[o])
+			for i := range D {
+				var dw float64
+				for k := range rank {
+					dw += float64(un[o*rank+k]) * float64(dn[k*D+i])
+				}
+				s += float64(xs[r*D+i]) * (float64(wq0[o*D+i]) + alpha/float64(rank)*dw)
+			}
+			e := float64(got[r*D+o]) - s
+			num += e * e
+			den += s * s
+		}
+	}
+	if rel := math.Sqrt(num / den); rel > 1e-2 {
+		t.Errorf("adapted output off by relative RMS %.3g", rel)
 	}
 }

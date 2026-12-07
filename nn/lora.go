@@ -84,6 +84,16 @@ func NewLoRA16(a, b *tensor.Tensor, scale float64, dev device.Device) (*LoRA, er
 	return l, nil
 }
 
+// AddLoRAOutput is y + the side path for x (rows or any leading shape,
+// with y the base product of x at the matching shape); y itself when l has
+// no adapter. For callers that run l's GEMM themselves.
+func (l *Linear) AddLoRAOutput(x, y *tensor.Tensor) (*tensor.Tensor, error) {
+	if l.LoRA == nil {
+		return y, nil
+	}
+	return l.LoRA.add(x, y)
+}
+
 func (a *LoRA) features() (in, out int) {
 	if a.A16 != nil {
 		return a.A16.Dim(1), a.B16.Dim(0)

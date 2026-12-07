@@ -108,8 +108,8 @@ type WanLoadOptions struct {
 	// Notes, when set, receives one-line notices (expert switches, reused
 	// prompt embeddings).
 	Notes io.Writer
-	// LoRAs and LoRAs2 are merged into transformer and transformer_2 at
-	// load (models.WanLoRA): for Wan2.2-Lightning's 4-step adapters, the
+	// LoRAs and LoRAs2 adapt transformer and transformer_2 (models.WanLoRA:
+	// merged into F32 weights, a side path for 16-bit ones): for Wan2.2-Lightning's 4-step adapters, the
 	// high-noise one on transformer, the low-noise one on transformer_2.
 	LoRAs, LoRAs2 []models.WanLoRA
 }

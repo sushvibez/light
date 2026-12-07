@@ -57,7 +57,7 @@ func (m *WanTransformer) fusedDType(x *tensor.Tensor) (dtype.DType, bool) {
 	}
 	for _, b := range blocks {
 		for _, l := range []*nn.Linear{b.Attn1.Q, b.Attn1.K, b.Attn1.V, b.Attn1.Out, b.Attn2.Q, b.Attn2.K, b.Attn2.V, b.Attn2.Out, b.FF1, b.FF2} {
-			if l == nil || l.W == nil || l.W4 != nil || l.LoRA != nil || l.B == nil || l.WBlockScale != nil {
+			if l == nil || l.W == nil || l.W4 != nil || l.B == nil || l.WBlockScale != nil {
 				return 0, false
 			}
 			var d dtype.DType
@@ -132,6 +132,9 @@ func (f *wanFused) gemm(l *nn.Linear, x *tensor.Tensor) *tensor.Tensor {
 			y, err = ops.MatMulMixedF32Out(flat, wT)
 		}
 		if err != nil {
+			return nil, err
+		}
+		if y, err = l.AddLoRAOutput(flat, y); err != nil { // a side-path adapter, before the bias as in PEFT
 			return nil, err
 		}
 		return y.Reshape(B, S, l.W.Dim(0))
