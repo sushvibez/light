@@ -71,7 +71,7 @@ func LoadMiniMaxH3AudioVAE(dir string, dev device.Device) (*MiniMaxH3AudioVAE, e
 	if err != nil {
 		return nil, err
 	}
-	return loadMiniMaxH3AudioDecoder(cfg, hf, dev)
+	return loadBigVGANDecoder(cfg, hf, "decoder.", "dec_in_proj.", dev)
 }
 
 // ReadMiniMaxH3AudioConfig reads an audio_vae folder's config.json over
@@ -90,7 +90,10 @@ func ReadMiniMaxH3AudioConfig(dir string) (MiniMaxH3AudioConfig, error) {
 	return cfg, nil
 }
 
-func loadMiniMaxH3AudioDecoder(cfg MiniMaxH3AudioConfig, hf map[string]*tensor.Tensor, dev device.Device) (*MiniMaxH3AudioVAE, error) {
+// loadBigVGANDecoder loads a BigVGAN-v2 generator whose tensors are named
+// prefix+conv_pre..., with an optional 1x1 input projection (inProj+, ""
+// for none). Shared by MiniMax-H3's audio VAE and MMAudio's vocoder.
+func loadBigVGANDecoder(cfg MiniMaxH3AudioConfig, hf map[string]*tensor.Tensor, prefix, inProj string, dev device.Device) (*MiniMaxH3AudioVAE, error) {
 	var err error
 	kl := &kokoroLoader{dev: dev}
 	host := func(name string) ([]float32, []int, error) {
@@ -209,22 +212,24 @@ func loadMiniMaxH3AudioDecoder(cfg MiniMaxH3AudioConfig, hf map[string]*tensor.T
 		return out, err
 	}
 	m := &MiniMaxH3AudioVAE{Cfg: cfg}
-	if m.inProj, err = conv("dec_in_proj.", 0, 1); err != nil {
-		return nil, err
+	if inProj != "" {
+		if m.inProj, err = conv(inProj, 0, 1); err != nil {
+			return nil, err
+		}
 	}
-	if m.pre, err = conv("decoder.conv_pre.", 3, 1); err != nil {
+	if m.pre, err = conv(prefix+"conv_pre.", 3, 1); err != nil {
 		return nil, err
 	}
 	nk := len(cfg.ResKernels)
 	for i, r := range cfg.DecoderRates {
 		k := cfg.DecoderKernels[i]
-		u, err := convT(fmt.Sprintf("decoder.ups.%d.0.", i), r, (k-r)/2)
+		u, err := convT(fmt.Sprintf("%sups.%d.0.", prefix, i), r, (k-r)/2)
 		if err != nil {
 			return nil, err
 		}
 		m.ups = append(m.ups, u)
 		for j, rk := range cfg.ResKernels {
-			p := fmt.Sprintf("decoder.resblocks.%d.", i*nk+j)
+			p := fmt.Sprintf("%sresblocks.%d.", prefix, i*nk+j)
 			b := &h3AMP{}
 			for n, d := range cfg.ResDilations[j] {
 				c1, err := conv(fmt.Sprintf("%sconvs1.%d.", p, n), (rk*d-d)/2, d)
@@ -247,16 +252,16 @@ func loadMiniMaxH3AudioDecoder(cfg MiniMaxH3AudioConfig, hf map[string]*tensor.T
 			m.res = append(m.res, b)
 		}
 	}
-	if m.post, err = act("decoder.activation_post."); err != nil {
+	if m.post, err = act(prefix + "activation_post."); err != nil {
 		return nil, err
 	}
-	if m.postCnv, err = conv("decoder.conv_post.", 3, 1); err != nil {
+	if m.postCnv, err = conv(prefix+"conv_post.", 3, 1); err != nil {
 		return nil, err
 	}
-	if m.up, _, err = host("decoder.activation_post.upsample.filter"); err != nil {
+	if m.up, _, err = host(prefix + "activation_post.upsample.filter"); err != nil {
 		return nil, err
 	}
-	if m.dn, _, err = host("decoder.activation_post.downsample.lowpass.filter"); err != nil {
+	if m.dn, _, err = host(prefix + "activation_post.downsample.lowpass.filter"); err != nil {
 		return nil, err
 	}
 	if len(m.up) != 12 || len(m.dn) != 12 {
@@ -432,8 +437,10 @@ func (m *MiniMaxH3AudioVAE) Decode(z *tensor.Tensor) (*tensor.Tensor, error) {
 		if x, err = x.Contiguous(); err != nil {
 			return nil, err
 		}
-		if x, err = m.inProj.forward(x); err != nil {
-			return nil, err
+		if m.inProj != nil {
+			if x, err = m.inProj.forward(x); err != nil {
+				return nil, err
+			}
 		}
 		if x, err = m.pre.forward(x); err != nil {
 			return nil, err

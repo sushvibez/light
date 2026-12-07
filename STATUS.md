@@ -95,15 +95,18 @@ behind each row are in its commits.
 | Qwen-Image 2.1 | Done | Matches the reference on tiny weights. |
 | HiDream-O1-Image (Dev) | ✅ Verified | Text to image and editing match the authors' code on the real Dev weights. |
 | Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. |
+| TwinFlow-Qwen-Image | ✅ Verified | 2-step images match TwinFlow's code on the real weights. |
 | Krea 2 (Turbo, Raw) | Done | Matches diffusers on tiny weights. |
 | MiniMax-H3-Image | Done | Matches the reference on tiny weights. |
 | Ming-Image-0.2-Design | Done | RGBA text to image, matches the reference on tiny weights. |
 | Jeveration | ✅ Verified | One-pass text to image matches the released pipeline. |
 | Image editing (img2img, inpainting, ControlNet, IP-Adapter) | ✅ Verified | SD 1.5 matches diffusers; the other models on tiny weights. |
 | Wan 2.1, 2.2 TI2V-5B, A14B | ✅ Verified | Text and image to video match diffusers. |
+| Wan 2.2 A14B Lightning (4 steps) | Done | Sampling matches on tiny weights; real weights pending. |
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
 | MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
+| Kandinsky 6.0 (video with sound, distilled) | Done | Text and image to video with sound match diffusers on tiny weights. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
 | Virtual try-on (klein 4B, OmniTry, CatVTON) | Done | `light tryon` with a clothes parser; all three match their code on tiny weights. |
 | BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
