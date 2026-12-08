@@ -34,7 +34,25 @@ low frequencies with a short window's detail) is worth one test on Wan past
 its trained length. FreeInit is not planned: it re-runs the whole sampling
 2 to 3 times and was shown only on older U-Net video models.
 
-### 1.2 Other models
+### 1.2 Breadth: new kinds of model
+
+Light is a general inference framework: any promising model is worth queuing,
+and one of a new kind tests how far Light reaches. In order.
+
+| # | Model | What it is | What it tests in Light | Licence |
+|---|-------|------------|------------------------|---------|
+| 1 | Steppe-H3-Video (260M) | 4-step latent upscaler for MiniMax-H3: 2x resolution and / or frame rate before decoding | A small flow model on another model's latents; cheap H3 at low resolution | H3 licence |
+| 2 | Vidu S3 Editing Mini (12.8B + 6.5B refiner), then Avatar Mini | Video editing from text and reference images (outfit, props, background); talking avatars | Video-to-video, a backbone + refiner chain, streaming output | Vidu S3 licence: commercial outside EU / UK / US / KR, under $1M revenue |
+| 3 | NeDO | Learned solver inside cloth and soft-body simulation | Physics stepping in a loop, mesh in and out, WebGPU | Apache 2.0 |
+| 4 | LoopMap (Meta) | Structure-from-motion by looping one transformer | Iterative refinement over many images, camera and point outputs | Non-commercial, gated |
+| 5 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
+| 6 | MeshFM | Per-point features on meshes and point clouds, distilled from 2D models | Point-cloud encoders, feature-field queries | No licence yet |
+| 7 | Span-02 | Open-weight model that scores and classifies LLM outputs | Classification heads on a language model | Check |
+
+Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
+OrthoSLAM (drone SLAM, mostly geometry). Not found yet: Span-03, MoLT.
+
+### 1.3 Other models
 
 In order. "Licence" is the weights' licence; non-commercial models are for
 comparison only.
