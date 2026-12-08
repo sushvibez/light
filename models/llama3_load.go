@@ -92,6 +92,11 @@ func (p *hfRopeParams) scaling(origFallback, maxPositions int) (*RopeScaling, er
 		}, nil
 	case "", "default":
 		return nil, nil
+	case "mrope":
+		// Qwen2.5-VL: plain RoPE frequencies; the MRoPE section split is
+		// read by the Qwen loader (qwen_load.go), and for text-only
+		// positions it is plain RoPE.
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("rope type %q not supported", typ)
 	}
