@@ -10,7 +10,7 @@ import (
 )
 
 // TestHunyuanVideoVAETinyMatchesDiffusers decodes 9 latent frames (three
-// framewise chunks, blended) and encodes one image with the tiny random VAE
+// framewise chunks, blended) and 7 (a last single-frame chunk) and encodes one image with the tiny random VAE
 // from scripts/verify/ref_hunyuanvideo_vae_tiny.py.
 func TestHunyuanVideoVAETinyMatchesDiffusers(t *testing.T) {
 	const dir = "testdata/hunyuanvideo-vae-tiny"
@@ -55,6 +55,11 @@ func TestHunyuanVideoVAETinyMatchesDiffusers(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("decoded", d)
+		z7, _ := ref["z7"].To(dev)
+		if d, err = v.Decode(z7); err != nil {
+			t.Fatal(err)
+		}
+		check("decoded7", d)
 		img, _ := ref["image"].To(dev)
 		m, err := v.EncodeMean(img)
 		if err != nil {
