@@ -78,11 +78,11 @@ Code done and tiny-verified; a real run against the reference is left.
 |-------|--------------|
 | CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |
 | FastWan 2.2 | Quality check against FastVideo |
-| Kandinsky 6.0 Pro distilled | Real weights vs diffusers (BF16, about 60 GB on a 96 GB card) |
+| Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
 | Qwen-Image-Edit | FP8 weights (lightx2v's scaled FP8) |
 | Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, MiniMax-H3-Image, Ming-Image | Real weights vs the reference, speed and memory on a 16 GB card |
 | FLUX.1 Fill, IP-Adapter (h94, XLabs) | Real runs |
-| Wan 2.2 A14B, Lightning 4-step | Real check still off: the velocity differs from diffusers by about 10% at step 1 (latents 0.8%, 69% after step 4), the same with the LoRA merged or as a side path, so rounding is not the cause; next, compare one step with and without the LoRA on both sides |
+| Wan 2.2 A14B, Lightning 4-step | Real check still off: without the LoRAs step 1 matches (0.07%), with them block 0 is already 0.92% off; diffusers attaches all 400 adapters with the same 0.125 scale as Light, so the cause is elsewhere in the LoRA path |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Nemotron-H | Real weights and CUDA |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
 | GPT-2 large | Standalone check: the engine does not load model_type gpt2 yet (TestLLMRealGreedy) |
