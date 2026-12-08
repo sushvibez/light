@@ -10,6 +10,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/models"
 	"light/nn"
 	"light/ops"
@@ -61,7 +62,7 @@ func makeFP8Encoder(t *testing.T, src string) string {
 			t.Fatal(err)
 		}
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	f, err := os.Create(filepath.Join(dir, "model.safetensors"))
 	if err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/ops"
 	"light/safetensors"
 	"light/tensor"
@@ -93,7 +94,7 @@ func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 				StreamBlocks: true, Resident: 1, Slots: 1}},
 			// light video's: each stage loaded for its phase alone.
 			run{dev, dev.String() + "/sequential", MiniMaxH3LoadOptions{TokenizerJSON: tj, StreamEncoder: true, Sequential: true}},
-			run{dev, dev.String() + "/fit", MiniMaxH3LoadOptions{TokenizerJSON: tj, Sequential: true, FitDevice: true, HostAdaLN: true, AdaLNCache: t.TempDir()}})
+			run{dev, dev.String() + "/fit", MiniMaxH3LoadOptions{TokenizerJSON: tj, Sequential: true, FitDevice: true, HostAdaLN: true, AdaLNCache: testtmp.Dir(t)}})
 	}
 	for _, rn := range runs {
 		dev := rn.dev

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/models"
 	"light/safetensors"
 	"light/tensor"
@@ -62,8 +63,8 @@ func jevEqual(t *testing.T, name string, got, want *tensor.Tensor) {
 // the tensors the released-file loaders build; a valid snapshot is reused,
 // and a changed source or damaged output makes it stale and rewritten.
 func TestJeverationConvertedSnapshot(t *testing.T) {
-	t.Setenv("LIGHT_JEVERATION_CACHE", t.TempDir())
-	src := t.TempDir()
+	t.Setenv("LIGHT_JEVERATION_CACHE", testtmp.Dir(t))
+	src := testtmp.Dir(t)
 	o := JeverationOptions{Weights: filepath.Join(src, "w"), Tokenizer: filepath.Join(src, "tok"), CLIP: filepath.Join(src, "clip")}
 	for _, d := range []string{o.Weights, o.Tokenizer, o.CLIP} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

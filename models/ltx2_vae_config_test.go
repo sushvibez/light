@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 )
 
 // Lightricks/LTX-2's vae/config.json has no upsample_type /
@@ -25,7 +26,7 @@ func TestLTX2VAEConfigDefaults(t *testing.T) {
 	}
 	delete(m, "upsample_type")
 	delete(m, "downsample_type")
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	out, _ := json.Marshal(m)
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), out, 0o644); err != nil {
 		t.Fatal(err)

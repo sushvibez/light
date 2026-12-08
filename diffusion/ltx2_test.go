@@ -14,6 +14,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/models"
 	"light/ops"
 	"light/safetensors"
@@ -277,7 +278,7 @@ func TestLTX2TinyStreamedAndFP8(t *testing.T) {
 		t.Logf("streamed: latents max diff %.3g", md)
 	}
 	// FP8 copy of the transformer.
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	src, _, err := safetensors.LoadFiles([]string{"testdata/ltx2-tiny-pipe/transformer/diffusion_pytorch_model.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

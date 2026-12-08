@@ -11,6 +11,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/gguf"
+	"light/internal/testtmp"
 	"light/ops"
 	"light/quant"
 	"light/tensor"
@@ -170,7 +171,7 @@ func writeTinyQwen35GGUF(t *testing.T, linDT dtype.DType) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "tiny-qwen35-"+linDT.String()+".gguf")
+	path := filepath.Join(testtmp.Dir(t), "tiny-qwen35-"+linDT.String()+".gguf")
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -33,7 +34,7 @@ func TestEncoderTrimmedCheckpoint(t *testing.T) {
 		}
 		out[k] = v
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	f, err := os.Create(filepath.Join(dir, "model.safetensors"))
 	if err != nil {
 		t.Fatal(err)

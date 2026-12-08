@@ -8,11 +8,12 @@ import (
 	"testing"
 
 	"light/hub"
+	"light/internal/testtmp"
 )
 
 // -lora specs: strength suffixes, Windows drive letters, local files.
 func TestParseLoRAs(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	f := filepath.Join(dir, "a.safetensors")
 	if err := os.WriteFile(f, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -41,7 +42,7 @@ func TestParseLoRAs(t *testing.T) {
 // loads onto the transformer and a FLUX.1 LoRA is refused; Z-Image refuses
 // -lora.
 func TestImageCommandTinyLoRA(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	dd := "../diffusion/testdata/"
 	run := func(name string, extra ...string) []byte {
 		t.Helper()

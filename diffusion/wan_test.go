@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/tensor"
 )
 
@@ -79,7 +80,7 @@ func TestWanPipelineTinyMatchesDiffusers(t *testing.T) {
 			} else {
 				t.Logf("video: max diff %.3g over %d values", md, len(ref.Video))
 			}
-			out := filepath.Join(t.TempDir(), "wan.gif")
+			out := filepath.Join(testtmp.Dir(t), "wan.gif")
 			if err := SaveWanVideo(out, res.Video, 16); err != nil {
 				t.Fatal(err)
 			}

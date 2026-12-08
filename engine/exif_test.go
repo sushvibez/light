@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,7 +58,7 @@ func TestLoadImageUpright(t *testing.T) {
 		seg := append([]byte("Exif\x00\x00"), tiff...)
 		file := append([]byte{0xff, 0xd8, 0xff, 0xe1}, binary.BigEndian.AppendUint16(nil, uint16(len(seg)+2))...)
 		file = append(append(file, seg...), plain[2:]...)
-		path := filepath.Join(t.TempDir(), "a.jpg")
+		path := filepath.Join(testtmp.Dir(t), "a.jpg")
 		if err := os.WriteFile(path, file, 0o644); err != nil {
 			t.Fatal(err)
 		}

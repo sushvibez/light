@@ -14,6 +14,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -76,7 +77,7 @@ func TestMalformedHeadersError(t *testing.T) {
 		"bad dtype":          `{"x":{"dtype":"Q9","shape":[1],"data_offsets":[0,4]}}`,
 		"size mismatch":      `{"x":{"dtype":"F32","shape":[2],"data_offsets":[0,4]}}`,
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	i := 0
 	for name, header := range cases {
 		file := rawFile(header, []byte{1, 2, 3, 4})
@@ -125,7 +126,7 @@ func TestMappedRoundTrip(t *testing.T) {
 	if err := safetensors.Write(&buf, map[string]*tensor.Tensor{"a": a, "e": e}, nil); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "ok.safetensors")
+	path := filepath.Join(testtmp.Dir(t), "ok.safetensors")
 	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestMappedMisaligned(t *testing.T) {
 	binary.Write(&buf, binary.LittleEndian, uint64(len(hdr)))
 	buf.Write(hdr)
 	buf.Write(vals)
-	path := filepath.Join(t.TempDir(), "odd.safetensors")
+	path := filepath.Join(testtmp.Dir(t), "odd.safetensors")
 	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestWriteAlignsForMapping(t *testing.T) {
 	if hlen%8 != 0 {
 		t.Fatalf("header length %d not a multiple of 8", hlen)
 	}
-	path := filepath.Join(t.TempDir(), "aligned.safetensors")
+	path := filepath.Join(testtmp.Dir(t), "aligned.safetensors")
 	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}

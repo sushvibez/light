@@ -9,6 +9,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/nn"
 	"light/safetensors"
 	"light/tensor"
@@ -69,7 +70,7 @@ func TestWanTransformerOriginalSingleFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	out["scaled_fp8"] = marker
-	file := filepath.Join(t.TempDir(), "wan_tiny_high_noise_fp8_scaled.safetensors")
+	file := filepath.Join(testtmp.Dir(t), "wan_tiny_high_noise_fp8_scaled.safetensors")
 	f, err := os.Create(file)
 	if err != nil {
 		t.Fatal(err)

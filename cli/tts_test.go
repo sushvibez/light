@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"light/audio"
+	"light/internal/testtmp"
 )
 
 // The interactive mode speaks each line into numbered WAV files and applies
 // /voice, /speed, /phonemes and /o to the following lines.
 func TestTTSSession(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	var got []ttsReq
 	speak := func(r ttsReq) ([]float32, error) {
 		got = append(got, r)

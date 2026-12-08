@@ -2,6 +2,7 @@ package engine
 
 import (
 	"io"
+	"light/internal/testtmp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,7 +24,7 @@ func writeCacheFile(t *testing.T, p, body string) {
 // fakeCache lays out an HF cache with a complete repo, a sharded repo
 // missing a shard, and a config-only repo.
 func fakeCache(t *testing.T) string {
-	home := t.TempDir()
+	home := testtmp.Dir(t)
 	t.Setenv("HF_HOME", home)
 	t.Setenv("HF_HUB_OFFLINE", "1") // nothing in these tests may reach the network
 	hubDir := filepath.Join(home, "hub")
@@ -47,7 +48,7 @@ func fakeCache(t *testing.T) string {
 // AllowDownload is set.
 func TestMayLoad(t *testing.T) {
 	fakeCache(t)
-	local := t.TempDir()
+	local := testtmp.Dir(t)
 	gguf := filepath.Join(local, "m.gguf")
 	writeCacheFile(t, gguf, "x")
 	var lim Limits

@@ -16,6 +16,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/models"
 	"light/nn"
 	"light/safetensors"
@@ -238,7 +239,7 @@ func TestMiniMaxH3ImagePipeline(t *testing.T) {
 // h3ImageFP8 is the tiny DiT as light convert casts it.
 func h3ImageFP8(t *testing.T) string {
 	t.Helper()
-	tr := filepath.Join(t.TempDir(), "fp8")
+	tr := filepath.Join(testtmp.Dir(t), "fp8")
 	if _, err := convert.FP8(convert.Options{Source: h3ImageTD + "pipe", Out: tr}); err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +390,7 @@ func TestMiniMaxH3ImageDownloads(t *testing.T) {
 		{"own encoder cached", nil, true, []string{tr, vae}},
 		{"converted folders", map[string]string{"text_encoder": h3ImageTD + "pipe/text_encoder", "transformer": h3ImageTD + "pipe/transformer_diffusers"}, false, []string{vae}},
 	} {
-		t.Setenv("HF_HOME", t.TempDir())
+		t.Setenv("HF_HOME", testtmp.Dir(t))
 		if c.cached {
 			if _, err := hub.Download("MiniMaxAI/MiniMax-H3-Image", "main", strings.TrimPrefix(te, "/")); err != nil {
 				t.Fatal(err)

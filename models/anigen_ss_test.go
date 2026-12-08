@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -100,7 +101,7 @@ func TestAniGenReleaseConfigLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	wrapped := `{"models": ` + string(raw) + `, "dataset": {"name": "AniGenSparseStructure", "args": {}}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(wrapped), 0o644); err != nil {
 		t.Fatal(err)

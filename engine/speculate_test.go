@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"light/internal/testtmp"
 	"light/models"
 )
 
@@ -15,7 +16,7 @@ import (
 // Qwen3.5 of models/testdata under tiny-chat's tokenizer.
 func tinyMTPChat(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	for _, f := range []string{"../models/testdata/qwen35/tiny-mtp/config.json", "../models/testdata/qwen35/tiny-mtp/model.safetensors",
 		"testdata/tiny-chat/tokenizer.json", "testdata/tiny-chat/tokenizer_config.json"} {
 		b, err := os.ReadFile(f)

@@ -11,6 +11,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/models"
 	"light/safetensors"
 	"light/tensor"
@@ -22,7 +23,7 @@ import (
 // Wan2.1 VAE fixtures of models/testdata.
 func wan22A14BTinyPipe(t *testing.T, name string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	src := filepath.Join("testdata", name)
 	md := filepath.Join("..", "models", "testdata")
 	copies := map[string]string{

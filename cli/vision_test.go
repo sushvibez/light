@@ -3,6 +3,7 @@ package cli
 import (
 	"image/png"
 	"io"
+	"light/internal/testtmp"
 	"os"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestClassifyCommandTiny(t *testing.T) {
 
 // light depth on the tiny Depth-Anything: a grayscale PNG at the image's size.
 func TestDepthCommandTiny(t *testing.T) {
-	o := t.TempDir() + "/d.png"
+	o := testtmp.Dir(t) + "/d.png"
 	for _, deep := range []string{"-16bit=false", "-16bit"} {
 		runLight(t, cmdDepth, "-device", "cpu", deep, "-o", o, "-model", "../models/testdata/depth-tiny/relative",
 			"../models/testdata/vision-pre/a.png")
@@ -63,7 +64,7 @@ func TestDepthCommandTiny(t *testing.T) {
 
 // light segment on the tiny SAM: a mask and an overlay PNG at the image's size.
 func TestSegmentCommandTiny(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	out := runLight(t, cmdSegment, "-device", "cpu", "-model", "../models/testdata/sam-tiny", "-point", "20,15", "-neg", "40,30",
 		"-box", "5,6,50,40", "-o", dir+"/m_mask.png", "../models/testdata/vision-pre/a.png")
 	t.Log(out)

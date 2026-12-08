@@ -9,6 +9,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/tensor"
 )
 
@@ -42,7 +43,7 @@ func writeEncoderGGUF(t *testing.T, dir string, q dtype.DType) string {
 	if err := WriteEncoderGGUF(dir, &buf, q, nil); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(t.TempDir(), "enc-"+q.String()+".gguf")
+	p := filepath.Join(testtmp.Dir(t), "enc-"+q.String()+".gguf")
 	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}

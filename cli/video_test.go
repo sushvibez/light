@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,7 @@ import (
 // UMT5) with a small Unigram tokenizer: 2 guided steps at 64 x 64 x 9
 // frames on the CPU, written as GIF and AVI.
 func TestVideoCommandTiny(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	var b strings.Builder
 	b.WriteString(`{"version":"1.0","model":{"type":"Unigram","unk_id":2,"byte_fallback":false,"vocab":[["<pad>",0.0],["</s>",0.0],["<unk>",0.0],["▁",-3.0]`)
 	for i, w := range []string{"a", "fox", "in", "the", "snow", "blurry"} {
@@ -90,7 +91,7 @@ func TestVideoCommandTiny(t *testing.T) {
 // experts with one block resident and the other streamed; image-to-video
 // without -image is an error.
 func TestVideoCommandA14BTiny(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	md := "../models/testdata"
 	pipe := func(name string) string {
 		dst := filepath.Join(dir, name)
@@ -170,7 +171,7 @@ func TestVideoProbesQuiet(t *testing.T) {
 	}
 	old := os.Stderr
 	os.Stderr = w
-	args := []string{"-transformer2", t.TempDir(), "-shift", "12", t.TempDir(), "a fox"}
+	args := []string{"-transformer2", testtmp.Dir(t), "-shift", "12", testtmp.Dir(t), "a fox"}
 	ltx, mm := isLTX2Video(args), isMiniMaxH3Video(args)
 	os.Stderr = old
 	w.Close()
@@ -184,7 +185,7 @@ func TestVideoProbesQuiet(t *testing.T) {
 }
 
 func TestReadLTX2Jobs(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	p := filepath.Join(dir, "clips.jsonl")
 	write := func(s string) {
 		t.Helper()

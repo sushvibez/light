@@ -9,6 +9,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/gguf"
+	"light/internal/testtmp"
 	"light/ops"
 	"light/quant"
 	"light/tensor"
@@ -99,7 +100,7 @@ func writeTinyQwen3MoEGGUF(t *testing.T, expDT dtype.DType) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "tiny-qwen3moe-"+expDT.String()+".gguf")
+	path := filepath.Join(testtmp.Dir(t), "tiny-qwen3moe-"+expDT.String()+".gguf")
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}

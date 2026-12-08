@@ -10,6 +10,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/pth"
 	"light/safetensors"
 	"light/tensor"
@@ -37,7 +38,7 @@ func jevSameTensor(t *testing.T, name string, got, want *tensor.Tensor) {
 // jevConvert writes entries to a file and maps it back.
 func jevConvert(t *testing.T, entries []safetensors.Entry) map[string]*tensor.Tensor {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "converted.safetensors")
+	path := filepath.Join(testtmp.Dir(t), "converted.safetensors")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)

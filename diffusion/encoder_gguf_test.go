@@ -11,6 +11,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/models"
 	"light/tensor"
 )
@@ -49,7 +50,7 @@ func TestZImageGGUFTextEncoder(t *testing.T) {
 		if err := models.WriteEncoderGGUF("testdata/zimage-tiny-pipe/text_encoder", &buf, q, nil); err != nil {
 			t.Fatal(err)
 		}
-		files[q] = filepath.Join(t.TempDir(), q.String()+".gguf")
+		files[q] = filepath.Join(testtmp.Dir(t), q.String()+".gguf")
 		if err := os.WriteFile(files[q], buf.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}

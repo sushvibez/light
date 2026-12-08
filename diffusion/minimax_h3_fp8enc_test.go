@@ -16,6 +16,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/ops"
 	"light/safetensors"
 	"light/tensor"
@@ -27,7 +28,7 @@ import (
 func h3FP8Encoder(t *testing.T) (fp8, wide string) {
 	t.Helper()
 	const src = "testdata/minimax-h3-tiny-pipe"
-	fp8, wide = filepath.Join(t.TempDir(), "fp8"), filepath.Join(t.TempDir(), "wide")
+	fp8, wide = filepath.Join(testtmp.Dir(t), "fp8"), filepath.Join(testtmp.Dir(t), "wide")
 	if _, err := convert.FP8(convert.Options{Source: src, Component: convert.TextEncoder, Out: fp8}); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +213,7 @@ func TestMiniMaxH3SkipsReplacedDownloads(t *testing.T) {
 		w.Write([]byte("{}"))
 	}))
 	defer srv.Close()
-	t.Setenv("HF_HOME", t.TempDir())
+	t.Setenv("HF_HOME", testtmp.Dir(t))
 	t.Setenv("HF_ENDPOINT", srv.URL)
 	t.Setenv("HF_HUB_OFFLINE", "")
 	const pipe = "testdata/minimax-h3-tiny-pipe/"

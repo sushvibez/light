@@ -12,6 +12,7 @@ import (
 	"light/convert"
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -90,7 +91,7 @@ func (r *krea2Ref) check(t *testing.T, what, name string, x *tensor.Tensor, res 
 // krea2Raw copies the fixture with is_distilled false.
 func krea2Raw(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join(krea2Dir, "pipe"))); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestKrea2PipelineTinyMatchesDiffusers(t *testing.T) {
 // streamed) and widened at load; with the FP8 text encoder beside it.
 func TestKrea2PipelineTinyFP8(t *testing.T) {
 	r := loadKrea2Ref(t)
-	src, out := filepath.Join(krea2Dir, "pipe"), t.TempDir()
+	src, out := filepath.Join(krea2Dir, "pipe"), testtmp.Dir(t)
 	tr, te := filepath.Join(out, "tr"), filepath.Join(out, "te")
 	res, err := convert.FP8(convert.Options{Source: src, Component: convert.Transformer, Out: tr})
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -136,7 +137,7 @@ func writeQwen35FP8MoE(t *testing.T, dir string, widened bool) {
 // logits of the same experts widened to F32 at load, over a prefill and
 // greedy decode steps.
 func TestQwen35FP8MoEMatchesWidened(t *testing.T) {
-	fp8Dir, refDir := t.TempDir(), t.TempDir()
+	fp8Dir, refDir := testtmp.Dir(t), testtmp.Dir(t)
 	writeQwen35FP8MoE(t, fp8Dir, false)
 	writeQwen35FP8MoE(t, refDir, true)
 	devs := []device.Device{device.CPU()} // WebGPU has no top-k routing kernel (MoE layers cannot run there)

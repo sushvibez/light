@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"light/internal/testtmp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,7 +58,7 @@ func newSlowHub(t *testing.T, repo string) *slowHub {
 		}
 	}))
 	t.Cleanup(func() { close(stop); srv.Close() })
-	home := t.TempDir()
+	home := testtmp.Dir(t)
 	t.Setenv("HF_HOME", home)
 	t.Setenv("HF_ENDPOINT", srv.URL)
 	t.Setenv("HF_HUB_OFFLINE", "")
@@ -185,7 +186,7 @@ func TestLoadContextCancelDuringDownload(t *testing.T) {
 // resumes it and gets the model.
 func TestOpenAIChatLoadCanceledByClient(t *testing.T) {
 	h := newSlowHub(t, "org/slow-chat")
-	t.Setenv("LIGHT_GGUF_DIR", t.TempDir()) // the catalog scans only the fake cache
+	t.Setenv("LIGHT_GGUF_DIR", testtmp.Dir(t)) // the catalog scans only the fake cache
 	rt := NewRuntime()
 	rt.loadFn = prefetchThenFake
 	rt.genFn = fakeRuntime(nil).genFn

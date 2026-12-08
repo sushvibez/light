@@ -15,6 +15,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/registry"
+	"light/internal/testtmp"
 	"light/nn"
 	"light/ops"
 	"light/safetensors"
@@ -268,7 +269,7 @@ func h3WideDir(t *testing.T, fp8 bool) string {
 			}
 		}
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	raw, err := json.Marshal(c)
 	if err == nil {
 		err = os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644)

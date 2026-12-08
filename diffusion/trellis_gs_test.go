@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/splat"
 	"light/tensor"
@@ -105,7 +106,7 @@ func TestTrellisPipelineTinyGaussians(t *testing.T) {
 			cmp(t, "decoder outputs", host(t, feats), f32("dec.feats"))
 			cmp(t, "save_ply rows", splat.PLYRows(gs), f32("gs.ply"))
 
-			path := filepath.Join(t.TempDir(), "tiny.ply")
+			path := filepath.Join(testtmp.Dir(t), "tiny.ply")
 			if err := splat.WritePLY(path, gs); err != nil {
 				t.Fatal(err)
 			}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"light/hub"
+	"light/internal/testtmp"
 )
 
 // Prompt rewriting in light image with a tiny random chat model
@@ -22,7 +23,7 @@ func TestImageRewriteTinyChat(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	pipe := filepath.Join(dir, "pipe")
 	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
 	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))
