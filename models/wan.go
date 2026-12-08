@@ -504,6 +504,10 @@ func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.T
 // which its pipelines set per frame, the conditioning first frame at 0) —
 // given text states (B, L, text_dim): Wan's UMT5 states, zero-padded to the
 // pipeline's max_sequence_length.
+// WanBlockHook, when set, sees the residual stream after each transformer
+// block (reference checks only: per-block comparisons against diffusers).
+var WanBlockHook func(i int, x *tensor.Tensor)
+
 func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, text *tensor.Tensor) (*tensor.Tensor, error) {
 	cfg := m.Cfg
 	if latents.Rank() != 5 || latents.Dim(1) != cfg.InChannels {
@@ -582,6 +586,9 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 		var err error
 		if x, err = m.block(b, x, ctx, tproj, cos, sin); err != nil {
 			return fmt.Errorf("wan block %d: %w", i, err)
+		}
+		if WanBlockHook != nil {
+			WanBlockHook(i, x)
 		}
 		return nil
 	})

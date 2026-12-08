@@ -3,6 +3,8 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"light/dtype"
+	"light/ops"
 	"math"
 	"os"
 	"path/filepath"
@@ -116,6 +118,23 @@ func TestWanLightningRealMatchesReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The residual stream after the blocks the reference hooked, in the first
+	// forward (step 1, with the LoRAs unless LIGHT_WAN_LIGHTNING_NOLORA).
+	blocks := map[int]*tensor.Tensor{}
+	forwards := 0
+	models.WanBlockHook = func(i int, x *tensor.Tensor) {
+		if i == 0 {
+			forwards++
+		}
+		if _, ok := ref[fmt.Sprintf("blk%d", i)]; ok && forwards == 1 {
+			if c, err := x.To(device.CPU()); err == nil {
+				if c, err = ops.Cast(c, dtype.F32); err == nil {
+					blocks[i] = c
+				}
+			}
+		}
+	}
+	defer func() { models.WanBlockHook = nil }()
 	var steps []*tensor.Tensor
 	t0 := time.Now()
 	res, err := p.Generate(WanOptions{PromptIDs: ids, Width: meta.Width, Height: meta.Height, Frames: meta.Frames,
@@ -131,6 +150,17 @@ func TestWanLightningRealMatchesReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("generate (loads, encode, %d steps, decode) %v; reference step seconds %v", meta.Steps, time.Since(t0), meta.StepSeconds)
+	if !noLoRA {
+		for i := range 40 {
+			if c, ok := blocks[i]; ok {
+				want := ref[fmt.Sprintf("blk%d", i)]
+				if c.Rank() == 2 && want.Rank() == 3 {
+					c, _ = c.Reshape(want.Shape().Dims()...)
+				}
+				rel(fmt.Sprintf("step 1, after block %d", i), c, want)
+			}
+		}
+	}
 	if noLoRA {
 		if want, ok := ref["x0_nolora"]; !ok {
 			t.Fatal("the reference has no x0_nolora")

@@ -73,6 +73,15 @@ with torch.no_grad():
     refs["x0_nolora"] = (x.float() + (sig[1] - sig[0]).item() * v.float()).cpu().contiguous()
     pipe.enable_lora()
     print("step 0 without LoRAs done", flush=True)
+    # The residual stream after some blocks in the first step with the
+    # LoRAs (blk<i>), for a per-block comparison.
+    BLOCKS = [0, 1, 2, 5, 10, 20, 30, 39]
+    hooks = []
+    for bi in BLOCKS:
+        def hook(mod, inp, out, bi=bi):
+            if f"blk{bi}" not in refs:
+                refs[f"blk{bi}"] = (out[0] if isinstance(out, tuple) else out).float().cpu().contiguous()
+        hooks.append(pipe.transformer.blocks[bi].register_forward_hook(hook))
     for i in range(STEPS):
         t = sig[i] * 1000
         model = pipe.transformer if t >= BOUNDARY else pipe.transformer_2
@@ -83,6 +92,9 @@ with torch.no_grad():
         x = x.float() + (sig[i + 1] - sig[i]).item() * v.float()
         torch.cuda.synchronize(); secs.append(time.time() - t0)
         refs[f"x{i}"] = x.detach().cpu().contiguous()
+        for h in hooks:
+            h.remove()
+        hooks = []
         print(f"step {i}: t {t.item():.2f}, expert {experts[-1]}, {secs[-1]:.1f}s", flush=True)
     mean = torch.tensor(pipe.vae.config.latents_mean).view(1, -1, 1, 1, 1).to(dev)
     std = torch.tensor(pipe.vae.config.latents_std).view(1, -1, 1, 1, 1).to(dev)

@@ -248,6 +248,9 @@ func (m *WanTransformer) forwardFused(dt dtype.DType, x, tproj, temb, ctx, cos, 
 			next = ops.WanLN{Mod: mods[i+1], Scale: 1, Shift: 0, Eps: eps, Out: dt}
 		}
 		x, n = f.block(b, x, n, ctx, mods[i], next)
+		if WanBlockHook != nil && o.err == nil {
+			WanBlockHook(i, x)
+		}
 		return o.err
 	})
 	if err != nil {
