@@ -114,7 +114,11 @@ func TestKandinsky6TinyPipeMatchesDiffusers(t *testing.T) {
 			cmp(t, name+" latents", last, f(c.Name+"_latents"), 2e-4)
 			cmp(t, name+" audio latents", lastA, f(c.Name+"_alatents"), 2e-4)
 			v, _ := host(r.Video)
-			cmp(t, name+" video", v, f(c.Name+"_video"), 5e-4)
+			wv := append([]float32(nil), f(c.Name+"_video")...) // the decoder's [-1, 1] to the result's [0, 1]
+			for i, x := range wv {
+				wv[i] = min(max((x+1)/2, 0), 1)
+			}
+			cmp(t, name+" video", v, wv, 5e-4)
 			cmp(t, name+" waveform", r.Audio, f(c.Name+"_wav"), 5e-4)
 		}
 	}
