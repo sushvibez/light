@@ -109,6 +109,7 @@ type MiniMaxH3Transformer struct {
 	hostAda          *h3HostAdaLN // nil: each block has its AdaLN linear
 	loras            []h3LoRAUse  // applied adapters (minimax_h3_lora.go)
 	pi               *h3Pi        // an applied pi-H3 adapter
+	anyflow          *h3AnyFlow   // an applied AnyFlow adapter's output heads
 	scratch          *h3Scratch   // the fused path's buffers, kept between steps
 }
 

@@ -1203,9 +1203,17 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		}
 		pt.mark("host adaln", nil)
 	}
+	if p.Transformer.AnyFlow() != smp.AnyFlow {
+		return nil, fmt.Errorf("minimax-h3: an AnyFlow adapter samples with its own schedule only (adapter %v, schedule %q)", p.Transformer.AnyFlow(), smp.Name)
+	}
 	for i := 0; i+1 < len(sig); i++ {
 		tv, ta, tc := stepTimes(i)
 		minimaxRowTimesteps(l, ncond, ncondA, tv, ta, tc)
+		if smp.AnyFlow {
+			if err := p.Transformer.SetAnyFlowStep(tv, 1-sig[i+1], ta, 1-asig[i+1]); err != nil {
+				return nil, err
+			}
+		}
 		endProfile := stepProfile(i, p.Dev)
 		xv := gen
 		if cond != nil {

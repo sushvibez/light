@@ -34,6 +34,9 @@ type MiniMaxH3Sampling struct {
 	// Task is the checkpoint the adapter was trained for: "fl2va"
 	// (transformer: text and keyframes), "ref2va" (transformer_ref) or "".
 	Task string
+	// AnyFlow: an AnyFlow 2.0 adapter, whose output heads are set for each
+	// step (MiniMaxH3Transformer.SetAnyFlowStep).
+	AnyFlow bool
 }
 
 // MiniMaxH3Schedules are the names Schedule takes.
@@ -96,6 +99,31 @@ func MiniMaxH3LoRASampling(path string, ad *models.MiniMaxH3LoRA) (*MiniMaxH3Sam
 	name := filepath.Base(path)
 	label := filepath.Base(filepath.Dir(path)) + "/" + name
 	switch {
+	case ad.AnyFlow():
+		// NVlabs/AnyFlow (Apache-2.0) H3-*/inference.yml and
+		// H3FlowMapDiscreteScheduler: raw times 1 − i / (n − 1 + final scale),
+		// then 0, shifted by 12 (video) and 3 (audio), no guidance. The file's
+		// metadata (sfumato-ai's conversion) has the steps and the final scale;
+		// the name says the checkpoint.
+		n := 4
+		if v, err := strconv.Atoi(ad.Meta["horizon_steps"]); err == nil && v > 0 {
+			n = v
+		}
+		fs, err := strconv.ParseFloat(ad.Meta["horizon_final_step_scale"], 64)
+		if err != nil || fs <= 0 {
+			return nil, fmt.Errorf("an AnyFlow adapter without horizon_final_step_scale in its metadata: use sfumato-ai/AnyFlow2-H3-safetensors' files")
+		}
+		task := ""
+		switch low := strings.ToLower(name); {
+		case strings.Contains(low, "ref2va"):
+			task = "ref2va"
+		case strings.Contains(low, "t2va"):
+			task = "fl2va"
+		default:
+			return nil, fmt.Errorf("an AnyFlow adapter, but %s does not say whether it is for t2va or ref2va: keep its published name", name)
+		}
+		return &MiniMaxH3Sampling{Name: fmt.Sprintf("AnyFlow 2.0, %d steps", n), Schedule: "pi", Forwards: n, VideoShift: 12, AudioShift: 3,
+			MaxT: 1, FinalStep: fs, Task: task, AnyFlow: true}, nil
 	case ad.Pi():
 		// Lakonik/pi-H3's card and LakonLab's demo/example_pih3_vae_pipeline.py
 		// (Apache-2.0): shifts 12 / 3; 1.5 starts at 1 with a last step of 0.5,
@@ -194,7 +222,7 @@ func loadH3Adapters(o MiniMaxH3LoadOptions) (*h3Adapters, error) {
 				return nil, fmt.Errorf("lora %s: %w", name, err)
 			}
 		}
-		if s != nil && (r.sampling == nil || ad.Pi()) {
+		if s != nil && (r.sampling == nil || ad.Pi() || ad.AnyFlow()) {
 			r.sampling = s
 		}
 		r.ads, r.scales = append(r.ads, ad), append(r.scales, l.Scale)
