@@ -82,6 +82,24 @@ func TestKandinsky6RealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("LIGHT_K6_DECODE_REF") == "1" {
+		// diffusers' final latents through Light's decoders: splits a decoder
+		// problem from a denoising one.
+		d, err := p.DecodeLatents(Kandinsky6Options{Width: c.W, Height: c.H, Frames: c.Frames}, f("latents"), f("alatents"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dv, _ := host(d.Video)
+		for i, x := range dv {
+			dv[i] = min(max((x+1)/2, 0), 1)
+		}
+		rel("frames from diffusers' latents", dv, f("video"), 0.05)
+		rel("waveform from diffusers' latents", d.Audio, f("wav"), 0.1)
+		if err := SaveWanVideo(filepath.Join(refDir, "k6_decode_ref.mp4"), d.Video, c.FPS); err != nil {
+			t.Log(err)
+		}
+		return
+	}
 	o := Kandinsky6Options{Prompt: c.Prompt, Width: c.W, Height: c.H, Frames: c.Frames, FPS: c.FPS,
 		Steps: c.Steps, Guidance: c.Guidance, Noise: f("noise"), AudioNoise: f("anoise")}
 	var last, lastA []float32
