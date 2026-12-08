@@ -583,8 +583,16 @@ func (p *Kandinsky6) Generate(o Kandinsky6Options) (*Kandinsky6Result, error) {
 	releaseMemory()
 
 	// 5. Decode.
-	var err error
-	if vae, err = models.LoadHunyuanVideoVAE(p.sub("vae"), p.Dev); err != nil {
+	return p.decode(res, x[:T*frame], a, T, h, w, L)
+}
+
+// decode turns final video latents (1, T, h, w, C) and audio latents (L, Ca)
+// into frames and a waveform.
+func (p *Kandinsky6) decode(res *Kandinsky6Result, x, a []float32, T, h, w, L int) (*Kandinsky6Result, error) {
+	C, Ca := p.Cfg.InVisualDim, p.Cfg.InAudioDim
+	frame := h * w * C
+	vae, err := models.LoadHunyuanVideoVAE(p.sub("vae"), p.Dev)
+	if err != nil {
 		return nil, fmt.Errorf("kandinsky6 vae: %w", err)
 	}
 	zl := make([]float32, T*frame)
@@ -643,6 +651,18 @@ func (p *Kandinsky6) Generate(o Kandinsky6Options) (*Kandinsky6Result, error) {
 		res.SampleRate = dec.SampleRate
 	}
 	return res, nil
+}
+
+// DecodeLatents decodes given final latents, skipping the denoising
+// (reference checks: diffusers' latents through Light's decoders).
+func (p *Kandinsky6) DecodeLatents(o Kandinsky6Options, video, audio []float32) (*Kandinsky6Result, error) {
+	T := (o.Frames-1)/p.VAETime + 1
+	h, w := o.Height/p.VAESpace, o.Width/p.VAESpace
+	L := 0
+	if audio != nil {
+		L = len(audio) / p.Cfg.InAudioDim
+	}
+	return p.decode(&Kandinsky6Result{SampleRate: 44100}, video, audio, T, h, w, L)
 }
 
 func randnF32(rng *rand.Rand, n int) []float32 {
