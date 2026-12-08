@@ -98,7 +98,7 @@ type Kandinsky6Options struct {
 
 // Kandinsky6Result is one clip.
 type Kandinsky6Result struct {
-	Video      *tensor.Tensor // (1, 3, F, H, W) in [−1, 1], on the CPU
+	Video      *tensor.Tensor // (1, 3, F, H, W) in [0, 1], on the CPU
 	Audio      []float32      // mono samples, nil without
 	SampleRate int
 	Embeds     *tensor.Tensor
@@ -612,7 +612,7 @@ func (p *Kandinsky6) decode(res *Kandinsky6Result, x, a []float32, T, h, w, L in
 	if err != nil {
 		return nil, fmt.Errorf("kandinsky6 vae decode: %w", err)
 	}
-	if res.Video, err = v.To(device.CPU()); err != nil {
+	if res.Video, err = toUnitRange(v); err != nil { // [0, 1], as SaveWanVideo and Image expect
 		return nil, err
 	}
 	vae, v, z = nil, nil, nil

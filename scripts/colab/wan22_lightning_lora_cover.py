@@ -27,7 +27,7 @@ print("converted:", len(targets), "lora_A/lora_B pairs")
 cfg = WanTransformer3DModel.load_config(REPO, subfolder="transformer")
 with init_empty_weights():
     model = WanTransformer3DModel.from_config(cfg)
-model.load_lora_adapter(conv, adapter_name="high", prefix=None)
+model.load_lora_adapter(conv, adapter_name="high", prefix="transformer")
 have = sorted({n[: -len(".lora_A.high")] for n, _ in model.named_modules() if n.endswith(".lora_A.high")})
 print("adapters in the model:", len(have))
 
