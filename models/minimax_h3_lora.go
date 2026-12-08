@@ -39,8 +39,9 @@ type MiniMaxH3LoRA struct {
 	*FluxLoRA
 	Meta map[string]string // the file's safetensors metadata
 	// Ref: the file's keys name transformer_ref (ref2va).
-	Ref bool
-	pi  *h3PiAdapter
+	Ref     bool
+	pi      *h3PiAdapter
+	anyflow h3AnyFlowAdapter
 }
 
 // Pi reports a pi-H3 adapter, which needs a MiniMaxH3PiBase and strength 1.
@@ -139,6 +140,11 @@ func ParseMiniMaxH3LoRA(ts map[string]*tensor.Tensor, meta map[string]string) (*
 		alphas = alphas || strings.HasSuffix(k, ".alpha")
 		in[k] = v
 	}
+	af, err := takeH3AnyFlow(in)
+	if err != nil {
+		return nil, err
+	}
+	ad.anyflow = af
 	pi, err := takeH3Pi(in)
 	if err != nil {
 		return nil, err
@@ -433,6 +439,19 @@ func (m *MiniMaxH3Transformer) ApplyLoRA(ad *MiniMaxH3LoRA, strength float32, ba
 			return fmt.Errorf("lora: %s reads %d inputs, not %d: it was trained on an AdaLN-pruned checkpoint, which Light does not load", n, mod.A.Dim(1), m.Cfg.TimeDim)
 		}
 	}
+	if ad.AnyFlow() || m.anyflow != nil {
+		switch {
+		case ad.AnyFlow() && m.anyflow != nil:
+			return fmt.Errorf("lora: two AnyFlow adapters set the same output heads")
+		case replaced:
+			return fmt.Errorf("lora: AnyFlow and pi-H3 both replace the output heads")
+		}
+		for _, u := range append([]h3LoRAUse{{ad, strength}}, m.loras...) {
+			if u.ad.Modules["proj_out"] != nil || u.ad.Modules["audio_proj_out"] != nil {
+				return fmt.Errorf("lora: AnyFlow sets the output heads, which another adapter changes")
+			}
+		}
+	}
 	if ad.Pi() {
 		switch {
 		case m.pi != nil:
@@ -447,6 +466,9 @@ func (m *MiniMaxH3Transformer) ApplyLoRA(ad *MiniMaxH3LoRA, strength float32, ba
 	err := m.applyLoaded(m.loras[len(old):])
 	if err == nil && ad.Pi() {
 		m.pi, err = m.newPi(ad.pi, base)
+	}
+	if err == nil && ad.AnyFlow() {
+		m.anyflow, err = m.newAnyFlow(ad.anyflow, strength)
 	}
 	if err != nil {
 		m.loras = old
@@ -526,6 +548,6 @@ func (m *MiniMaxH3Transformer) ClearLoRAs() {
 	if p := m.pi; p != nil {
 		m.NormOut, m.ProjOut, m.AudioProjOut, m.pi = p.norm, p.po, p.apo, nil
 	}
-	m.loras = nil
+	m.loras, m.anyflow = nil, nil
 	m.loraChanged()
 }
