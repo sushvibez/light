@@ -1,0 +1,64 @@
+package engine
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestLLMRealGreedy checks any causal LM against
+// scripts/colab/llm_greedy_check.py: the prompt's token ids (Light's
+// tokenizer, with the model's BOS as PromptIDs adds it) and the greedy
+// continuation of the reference's ids, as text. Runs when LIGHT_LLM_REF names
+// the script's <out_dir>; LIGHT_LLM_DEVICE=cuda (default cpu), LIGHT_LLM_DTYPE
+// (f32, the default, or w16).
+func TestLLMRealGreedy(t *testing.T) {
+	dir := os.Getenv("LIGHT_LLM_REF")
+	if dir == "" {
+		t.Skip("LIGHT_LLM_REF not set (scripts/colab/llm_greedy_check.py output)")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "ref.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Repo     string  `json:"repo"`
+		Prompt   string  `json:"prompt"`
+		IDs      []int32 `json:"ids"`
+		Greedy   []int64 `json:"greedy"`
+		GreedyTx string  `json:"greedy_text"`
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	dev := "cpu"
+	if os.Getenv("LIGHT_LLM_DEVICE") == "cuda" {
+		dev = "gpu"
+	}
+	dt := "f32"
+	if os.Getenv("LIGHT_LLM_DTYPE") == "w16" {
+		dt = "w16"
+	}
+	m, err := Load(Spec{ID: ref.Repo, Repo: ref.Repo, DType: dt, Device: dev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := m.Tok.Encode(ref.Prompt)
+	if m.hasBOS && (len(ids) == 0 || int64(ids[0]) != m.bos) {
+		ids = append([]int32{int32(m.bos)}, ids...)
+	}
+	if !slices.Equal(ids, ref.IDs) {
+		t.Errorf("prompt ids differ:\n got %v\nwant %v", ids, ref.IDs)
+	}
+	text, _, err := m.GenerateTokens(t.Context(), ref.IDs, GenOpts{Temperature: 0, MaxTokens: len(ref.Greedy)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s (%s, %s): %q", ref.Repo, dev, dt, text)
+	if strings.TrimSpace(text) != strings.TrimSpace(ref.GreedyTx) {
+		t.Errorf("greedy text differs:\n got %q\nwant %q", text, ref.GreedyTx)
+	}
+}
