@@ -103,6 +103,9 @@ func sdFlashOn(x *tensor.Tensor, headDim int) bool {
 // projection. ok false when it does not apply (the caller runs a.Forward).
 func sdAttention(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fused *sdFused) (*tensor.Tensor, bool, error) {
 	C := a.QProj.OutFeatures()
+	if x.DType() == dtype.BF16 {
+		return sdAttentionBF16(a, heads, x, ctx, fused)
+	}
 	if !sdFlashOn(x, C/heads) {
 		return nil, false, nil
 	}
@@ -149,6 +152,89 @@ func sdAttention(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fused *
 	}
 	o, err := ops.SDFlashAttention(q, k, v, heads)
 	if err != nil {
+		return nil, false, err
+	}
+	o, err = a.OProj.Forward(o)
+	return o, err == nil, err
+}
+
+// sdAttentionBF16 is sdAttention for a UNet running at BF16 (SDXL on
+// CUDA): the projections as one GEMM, attention on the BF16 flash kernel in
+// the projections' (B, S, heads, D) layout, the result rounded back to BF16
+// for the output projection. Without it the BF16 UNet fell back to
+// a.Forward, which builds every head's full score matrix (4096 x 4096 at
+// 1024²). ok false when the kernel does not take these operands.
+func sdAttentionBF16(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fused *sdFused) (*tensor.Tensor, bool, error) {
+	C := a.QProj.OutFeatures()
+	if os.Getenv("LIGHT_SD_ATTN") == "gemm" || !device.IsCUDA(x.Device()) || x.Rank() != 3 || C%heads != 0 ||
+		(ctx != nil && ctx.DType() != dtype.BF16) {
+		return nil, false, nil
+	}
+	B, S, D := x.Dim(0), x.Dim(1), C/heads
+	var q, k, v *tensor.Tensor
+	split := func(t *tensor.Tensor, off int) (*tensor.Tensor, error) {
+		n, err := t.Narrow(2, off, C)
+		if err != nil {
+			return nil, err
+		}
+		if n, err = n.Contiguous(); err != nil {
+			return nil, err
+		}
+		return n.Reshape(t.Dim(0), t.Dim(1), heads, D)
+	}
+	var err error
+	if ctx == nil {
+		lin, err := fused.get(a.QProj, a.KProj, a.VProj)
+		if err != nil || lin == nil {
+			return nil, false, err
+		}
+		qkv, err := lin.Forward(x)
+		if err != nil {
+			return nil, false, err
+		}
+		if q, err = split(qkv, 0); err != nil {
+			return nil, false, err
+		}
+		if k, err = split(qkv, C); err != nil {
+			return nil, false, err
+		}
+		if v, err = split(qkv, 2*C); err != nil {
+			return nil, false, err
+		}
+	} else {
+		lin, err := fused.get(a.KProj, a.VProj)
+		if err != nil || lin == nil {
+			return nil, false, err
+		}
+		qf, err := a.QProj.Forward(x)
+		if err != nil {
+			return nil, false, err
+		}
+		if q, err = split(qf, 0); err != nil {
+			return nil, false, err
+		}
+		kv, err := lin.Forward(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		if k, err = split(kv, 0); err != nil {
+			return nil, false, err
+		}
+		if v, err = split(kv, C); err != nil {
+			return nil, false, err
+		}
+	}
+	if q.DType() != dtype.BF16 || !ops.FlashAttentionBF16CrossOK(q, k, v) {
+		return nil, false, nil
+	}
+	o, err := ops.FlashAttentionBF16SeqMajor(q, k, v, false) // (B, S, heads, D) F32
+	if err != nil {
+		return nil, false, err
+	}
+	if o, err = o.Reshape(B, S, C); err != nil {
+		return nil, false, err
+	}
+	if o, err = ops.Cast(o, dtype.BF16); err != nil {
 		return nil, false, err
 	}
 	o, err = a.OProj.Forward(o)
