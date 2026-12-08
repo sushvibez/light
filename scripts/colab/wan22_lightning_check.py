@@ -65,6 +65,14 @@ e = emb.to(dev, torch.bfloat16)
 refs = {"ids": ids.long(), "embeds": emb.contiguous(), "init": init.contiguous(), "sigmas": sig.clone()}
 experts, secs = [], []
 with torch.no_grad():
+    # The first step without the LoRAs (x0_nolora), so a mismatch can be
+    # pinned on the base model or on the adapters.
+    pipe.disable_lora()
+    v = pipe.transformer(hidden_states=x.to(torch.bfloat16), timestep=(sig[0] * 1000).reshape(1).to(dev),
+                         encoder_hidden_states=e, return_dict=False)[0]
+    refs["x0_nolora"] = (x.float() + (sig[1] - sig[0]).item() * v.float()).cpu().contiguous()
+    pipe.enable_lora()
+    print("step 0 without LoRAs done", flush=True)
     for i in range(STEPS):
         t = sig[i] * 1000
         model = pipe.transformer if t >= BOUNDARY else pipe.transformer_2
