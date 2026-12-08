@@ -51,6 +51,7 @@ def step(p, i, t, kw):
     torch.cuda.synchronize()
     secs.append(time.time() - t0[0])
     refs[f"step{i}"] = kw["latents"][:, :T].float().cpu().contiguous()
+    refs[f"astep{i}"] = kw["audio_latents"].permute(0, 2, 1).float().cpu().contiguous()
     print(f"step {i}: t {float(t):.1f}, {secs[-1]:.1f} s", flush=True)
     t0[0] = time.time()
     return {}
@@ -59,7 +60,7 @@ with torch.no_grad():
     lat, alat = pipe(prompt=PROMPT, height=H, width=W, num_frames=F, frame_rate=FPS, num_inference_steps=STEPS,
                      guidance_scale=G, latents=noise.permute(0, 4, 1, 2, 3), audio_latents=anoise.permute(0, 2, 1),
                      output_type="latent", return_dict=False, callback_on_step_end=step,
-                     callback_on_step_end_tensor_inputs=["latents"])
+                     callback_on_step_end_tensor_inputs=["latents", "audio_latents"])
     refs["latents"] = lat.permute(0, 2, 3, 4, 1).float().cpu().contiguous()
     refs["alatents"] = alat.permute(0, 2, 1).float().cpu().contiguous()
     t1 = time.time()

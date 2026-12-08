@@ -103,10 +103,24 @@ func TestKandinsky6RealMatchesDiffusers(t *testing.T) {
 	o := Kandinsky6Options{Prompt: c.Prompt, Width: c.W, Height: c.H, Frames: c.Frames, FPS: c.FPS,
 		Steps: c.Steps, Guidance: c.Guidance, Noise: f("noise"), AudioNoise: f("anoise")}
 	var last, lastA []float32
+	// LIGHT_K6_FORCE=1: after each step, continue from diffusers' latents
+	// (teacher forcing), so each step's error is measured on its own.
+	force := os.Getenv("LIGHT_K6_FORCE") == "1"
 	o.OnStep = func(i int, v, a []float32) {
 		last, lastA = append([]float32(nil), v...), append([]float32(nil), a...)
 		if s, ok := ref["step"+strconv.Itoa(i)]; ok {
-			rel("latents after step "+strconv.Itoa(i+1), v, tensor.MustSlice[float32](s), 1)
+			want := tensor.MustSlice[float32](s)
+			rel("latents after step "+strconv.Itoa(i+1), v, want, 1)
+			if force && len(want) == len(v) {
+				copy(v, want)
+			}
+		}
+		if s, ok := ref["astep"+strconv.Itoa(i)]; ok {
+			want := tensor.MustSlice[float32](s)
+			rel("audio latents after step "+strconv.Itoa(i+1), a, want, 1)
+			if force && len(want) == len(a) {
+				copy(a, want)
+			}
 		}
 	}
 	r, err := p.Generate(o)
