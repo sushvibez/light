@@ -492,6 +492,9 @@ func (v *HunyuanVideoVAE) Decode(z *tensor.Tensor) (*tensor.Tensor, error) {
 			return nil, err
 		}
 		if i > 0 {
+			if d.Dim(2) <= 1 { // a last single-frame chunk: nothing after the trim (121-frame videos)
+				break
+			}
 			if d, err = narrowContig(d, 2, 1, d.Dim(2)-1); err != nil {
 				return nil, err
 			}
