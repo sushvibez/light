@@ -84,9 +84,15 @@ func TestWanLightningRealMatchesReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := LoadWan(filepath.Join(dir, "pipe"), dev, WanLoadOptions{Storage16: true, EncoderF32: true,
-		EncoderDevice: device.CPU(), Sequential: true,
-		LoRAs: []models.WanLoRA{{Path: high}}, LoRAs2: []models.WanLoRA{{Path: low}}})
+	// LIGHT_WAN_LIGHTNING_NOLORA=1 loads the experts without the LoRAs and
+	// checks only the first step against the reference's x0_nolora.
+	noLoRA := os.Getenv("LIGHT_WAN_LIGHTNING_NOLORA") == "1"
+	lo := WanLoadOptions{Storage16: true, EncoderF32: true, EncoderDevice: device.CPU(), Sequential: true,
+		LoRAs: []models.WanLoRA{{Path: high}}, LoRAs2: []models.WanLoRA{{Path: low}}}
+	if noLoRA {
+		lo.LoRAs, lo.LoRAs2 = nil, nil
+	}
+	p, err := LoadWan(filepath.Join(dir, "pipe"), dev, lo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +131,14 @@ func TestWanLightningRealMatchesReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("generate (loads, encode, %d steps, decode) %v; reference step seconds %v", meta.Steps, time.Since(t0), meta.StepSeconds)
+	if noLoRA {
+		if want, ok := ref["x0_nolora"]; !ok {
+			t.Fatal("the reference has no x0_nolora")
+		} else if r := rel("latents after step 1 without LoRAs", steps[0], want); r > 0.002 {
+			t.Errorf("step 1 without LoRAs differs (relative RMS %.3g)", r)
+		}
+		return
+	}
 	if !slices.Equal(res.Experts, meta.Experts) {
 		t.Errorf("experts %v, reference %v", res.Experts, meta.Experts)
 	}
