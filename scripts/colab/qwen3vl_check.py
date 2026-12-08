@@ -42,7 +42,7 @@ torch.set_grad_enabled(False)
 torch.backends.cuda.matmul.allow_tf32 = False
 torch.backends.cudnn.allow_tf32 = False
 dev = "cuda" if torch.cuda.is_available() else "cpu"
-proc = AutoProcessor.from_pretrained(REPO)
+proc = AutoProcessor.from_pretrained(REPO, use_fast=False)  # PIL resizing, as Light and the original processor
 model = Qwen3VLForConditionalGeneration.from_pretrained(REPO, dtype=torch.float32, attn_implementation="eager",
                                                         device_map=dev).eval()
 
