@@ -314,7 +314,8 @@ func readPrompt(r *bufio.Reader, more func()) (sessionInput, error) {
 			}
 		}
 		return sessionInput{text: strings.Join(parts, " ")}, nil
-	case strings.HasPrefix(line, "/"):
+	case strings.HasPrefix(line, "/") && !isFile(line):
+		// An absolute path (Linux, macOS) to a prompt file is a prompt.
 		return sessionInput{text: line, command: true}, nil
 	}
 	for strings.HasSuffix(line, `\`) && !eof {
@@ -664,4 +665,10 @@ func (s *imageSession) generate(prompt string) {
 			fmt.Fprintln(s.msg, oomHint)
 		}
 	}
+}
+
+// isFile reports whether path names a regular file.
+func isFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
 }
