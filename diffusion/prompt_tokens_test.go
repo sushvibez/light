@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"light/internal/testtmp"
 	"os"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestPromptTokens(t *testing.T) {
 			}
 		}
 	}
-	if _, err := PromptTokens(t.TempDir(), "", "x"); err == nil {
+	if _, err := PromptTokens(testtmp.Dir(t), "", "x"); err == nil {
 		t.Error("a folder without a pipeline must be an error")
 	}
 }

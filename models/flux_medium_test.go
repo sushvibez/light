@@ -9,6 +9,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/nn"
 	"light/tensor"
 )
@@ -43,7 +44,7 @@ func TestFluxMediumGeometryMatchesDiffusers(t *testing.T) {
 	}
 	// noaxes: FLUX.1's own config.json has no axes_dims_rope; the default
 	// (16, 56, 56) must survive the streamed loader too.
-	noaxes := filepath.Join(t.TempDir(), "noaxes")
+	noaxes := filepath.Join(testtmp.Dir(t), "noaxes")
 	os.MkdirAll(noaxes, 0o755)
 	weights, err := os.ReadFile(filepath.Join(dir, "diffusion_pytorch_model.safetensors"))
 	if err != nil {

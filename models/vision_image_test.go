@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"image/png"
+	"light/internal/testtmp"
 	"math"
 	"os"
 	"testing"
@@ -34,7 +35,7 @@ func TestVisionPreprocessMatchesTransformers(t *testing.T) {
 		}
 		cfg := DefaultImageProcessor(fam)
 		// The dumped config is complete: take it as preprocessor_config.json.
-		tmp := t.TempDir()
+		tmp := testtmp.Dir(t)
 		if err := os.WriteFile(tmp+"/preprocessor_config.json", r["config"], 0o644); err != nil {
 			t.Fatal(err)
 		}

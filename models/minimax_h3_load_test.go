@@ -10,6 +10,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/ops"
 	"light/safetensors"
 	"light/tensor"
@@ -50,7 +51,7 @@ func h3FP8Copy(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	dir := filepath.Join(t.TempDir(), "transformer")
+	dir := filepath.Join(testtmp.Dir(t), "transformer")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/models"
 	"light/safetensors"
 	"light/tensor"
@@ -151,7 +152,7 @@ func (r *qwen21Ref) check(t *testing.T, name string, x *tensor.Tensor, res *Qwen
 // file has the released model's configuration).
 func comfyFolder(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	for from, to := range map[string]string{"transformer/config.json": "config.json", "comfy-fp8.safetensors": "diffusion_pytorch_model.safetensors"} {
 		raw, err := os.ReadFile(filepath.Join(qwen21Dir, filepath.FromSlash(from)))
 		if err != nil {
@@ -205,7 +206,7 @@ func TestQwenImage21ResidenciesMatchDiffusers(t *testing.T) {
 // the FP8 text encoder beside them.
 func TestQwenImage21FP8MatchesDiffusers(t *testing.T) {
 	r := loadQwen21Ref(t)
-	out := t.TempDir()
+	out := testtmp.Dir(t)
 	tr, te := filepath.Join(out, "tr"), filepath.Join(out, "te")
 	res, err := convert.FP8(convert.Options{Source: filepath.Join(qwen21Dir, "transformer"), Component: convert.Transformer, Out: tr})
 	if err != nil {
@@ -292,7 +293,7 @@ func TestQwenImage21FP8MatchesDiffusers(t *testing.T) {
 // stretch.
 func TestQwenImage21FewStepsMatchDiffusers(t *testing.T) {
 	r := loadQwen21Ref(t)
-	turbo := t.TempDir()
+	turbo := testtmp.Dir(t)
 	if err := os.CopyFS(turbo, os.DirFS(qwen21Pipe)); err != nil {
 		t.Fatal(err)
 	}

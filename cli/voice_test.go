@@ -13,13 +13,14 @@ import (
 
 	"light/audio"
 	"light/engine"
+	"light/internal/testtmp"
 )
 
 // A voice turn chains STT → chat → TTS and speaks each sentence while the
 // reply is still streaming: the fake chat model holds its second sentence
 // until the first one has been spoken.
 func TestVoiceTurnStreamsSentences(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	in := filepath.Join(dir, "turn.wav")
 	var wav bytes.Buffer
 	if err := audio.WriteWAV16(&wav, make([]float32, 1600), 16000); err != nil {
@@ -109,7 +110,7 @@ func TestVoiceTurnStreamsSentences(t *testing.T) {
 }
 
 func TestVoiceSessionCommands(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	var n int
 	deps := voiceDeps{
 		transcribe: func(string) (string, error) { return "", fmt.Errorf("unused") },
@@ -153,7 +154,7 @@ func TestVoiceTurnSkipsThinking(t *testing.T) {
 		rate:  44100,
 	}
 	var out, msg bytes.Buffer
-	v := &voiceSession{deps: deps, outDir: t.TempDir(), out: &out, msg: &msg}
+	v := &voiceSession{deps: deps, outDir: testtmp.Dir(t), out: &out, msg: &msg}
 	if _, err := v.doTurn(context.Background(), "hi"); err != nil {
 		t.Fatal(err)
 	}

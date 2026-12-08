@@ -10,6 +10,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/gguf"
+	"light/internal/testtmp"
 	"light/ops"
 	"light/quant"
 	"light/tensor"
@@ -136,7 +137,7 @@ func writeTinyMuseGlimmerGGUF(t *testing.T, linDT dtype.DType) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "tiny-muse-glimmer-"+linDT.String()+".gguf")
+	path := filepath.Join(testtmp.Dir(t), "tiny-muse-glimmer-"+linDT.String()+".gguf")
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}

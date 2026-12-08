@@ -12,6 +12,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/nn"
 	"light/safetensors"
 	"light/tensor"
@@ -173,7 +174,7 @@ func TestMingTransformerMatchesReference(t *testing.T) {
 // A layer-decomposition checkpoint and other language models are refused.
 func TestMingRefusesOtherCheckpoints(t *testing.T) {
 	edit := func(sub, from, to string) string {
-		dir := t.TempDir()
+		dir := testtmp.Dir(t)
 		if err := os.CopyFS(dir, os.DirFS(filepath.Join(mingDir, "repo", sub))); err != nil {
 			t.Fatal(err)
 		}

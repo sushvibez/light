@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/models"
 	"light/tensor"
 )
@@ -15,7 +16,7 @@ import (
 // are not used for other weights, adapters or timesteps.
 func TestH3AdaLNCache(t *testing.T) {
 	const tdir = "testdata/minimax-h3-tiny-pipe/transformer"
-	cache := t.TempDir()
+	cache := testtmp.Dir(t)
 	sets := [][]float32{{0, 0.1, 0.999}, {0, 0.4, 0.999}, {0, 0.1, 0.999}}
 	load := func(dir string, sets [][]float32) map[string][]*tensor.Tensor {
 		m, err := models.LoadMiniMaxH3TransformerOpts(tdir, device.CPU(), models.MiniMaxH3TransformerLoadOptions{HostAdaLN: true})
@@ -63,7 +64,7 @@ func TestH3AdaLNCache(t *testing.T) {
 			zero[k] = append(zero[k], z)
 		}
 	}
-	other := filepath.Join(t.TempDir(), filepath.Base(files[0]))
+	other := filepath.Join(testtmp.Dir(t), filepath.Base(files[0]))
 	if err := writeH3AdaRows(other, zero); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestH3AdaLNCache(t *testing.T) {
 		t.Fatal("the file was not used")
 	}
 	// A broken one is computed again.
-	bad := filepath.Join(t.TempDir(), filepath.Base(files[0]))
+	bad := filepath.Join(testtmp.Dir(t), filepath.Base(files[0]))
 	if err := os.WriteFile(bad, []byte("not a safetensors file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestH3AdaLNCache(t *testing.T) {
 		t.Fatal("a broken file changed the rows")
 	}
 
-	lora := filepath.Join(t.TempDir(), "a.safetensors")
+	lora := filepath.Join(testtmp.Dir(t), "a.safetensors")
 	if err := os.WriteFile(lora, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}

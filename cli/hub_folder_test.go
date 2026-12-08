@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"light/internal/testtmp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,8 +42,8 @@ func TestResolveFolder(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("HF_ENDPOINT", srv.URL)
-	t.Setenv("HF_HOME", t.TempDir())
-	t.Setenv("HF_HUB_CACHE", t.TempDir())
+	t.Setenv("HF_HOME", testtmp.Dir(t))
+	t.Setenv("HF_HUB_CACHE", testtmp.Dir(t))
 
 	dir, err := resolveFolder("me/fp8/tr-fp8")
 	if err != nil {

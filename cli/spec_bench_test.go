@@ -9,6 +9,7 @@ import (
 
 	"light/device"
 	"light/engine"
+	"light/internal/testtmp"
 	"light/ops"
 	"light/safetensors"
 	"light/tensor"
@@ -18,8 +19,8 @@ import (
 // and setting, and tokens equal to plain decoding's; a model without a head
 // is an error.
 func TestBenchSpec(t *testing.T) {
-	t.Setenv("LIGHT_PERF_FILE", filepath.Join(t.TempDir(), "perf.json"))
-	dir := t.TempDir()
+	t.Setenv("LIGHT_PERF_FILE", filepath.Join(testtmp.Dir(t), "perf.json"))
+	dir := testtmp.Dir(t)
 	const src = "../models/testdata/qwen35/tiny-mtp/"
 	for _, f := range []string{src + "config.json", "../engine/testdata/tiny-chat/tokenizer.json", "../engine/testdata/tiny-chat/tokenizer_config.json"} {
 		b, err := os.ReadFile(f)

@@ -8,6 +8,7 @@ import (
 
 	"light/chattemplate"
 	"light/gguf"
+	"light/internal/testtmp"
 	"light/tokenizer"
 )
 
@@ -20,7 +21,7 @@ const fakeSHA = "0123abcd0123abcd0123abcd0123abcd0123abcd"
 // fixture, so hub.Download resolves them offline.
 func fakeHFCache(t *testing.T, repos map[string]string) {
 	t.Helper()
-	home := t.TempDir()
+	home := testtmp.Dir(t)
 	t.Setenv("HF_HOME", home)
 	for repo, fixture := range repos {
 		repoDir := filepath.Join(home, "hub", "models--"+strings.ReplaceAll(repo, "/", "--"))
@@ -117,7 +118,7 @@ func TestJinjaTemplateFromGGUF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "tiny.gguf")
+	path := filepath.Join(testtmp.Dir(t), "tiny.gguf")
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestBuiltinTemplateSource(t *testing.T) {
 	w.AddStringArray("tokenizer.ggml.tokens", []string{"a", "<|im_start|>", "<|im_end|>"})
 	w.AddStringArray("tokenizer.ggml.merges", []string{})
 	raw, _ := w.Bytes()
-	path := filepath.Join(t.TempDir(), "notpl.gguf")
+	path := filepath.Join(testtmp.Dir(t), "notpl.gguf")
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}

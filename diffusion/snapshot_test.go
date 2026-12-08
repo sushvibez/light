@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"light/internal/testtmp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,7 +48,7 @@ func TestSnapshotModularRepo(t *testing.T) {
 		w.Write([]byte(b))
 	}))
 	defer srv.Close()
-	t.Setenv("HF_HOME", t.TempDir())
+	t.Setenv("HF_HOME", testtmp.Dir(t))
 	t.Setenv("HF_ENDPOINT", srv.URL)
 	t.Setenv("HF_HUB_OFFLINE", "")
 	dir, err := Snapshot("org/f3")

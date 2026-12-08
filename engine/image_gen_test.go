@@ -5,6 +5,7 @@ import (
 	"light/convert"
 	"light/diffusion"
 	"light/hub"
+	"light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 	if _, err := os.Stat(repo + "/model_index.json"); err != nil {
 		t.Skip(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
 	fp8Dir := filepath.Join(dir, "flux-tiny-transformer-fp8")
 	var last *ImageResult
@@ -196,7 +197,7 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 // converted FP8 components, a LoRA; a reference image is refused.
 func TestGenerateImageKrea2Tiny(t *testing.T) {
 	repo := "../diffusion/testdata/krea2-tiny/pipe"
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
 	run := func(o ImageOptions) *ImageResult {
 		t.Helper()
@@ -259,7 +260,7 @@ func TestGenerateImageQwenImage21Tiny(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, dir := filepath.Join(t.TempDir(), "pipe"), t.TempDir()
+	repo, dir := filepath.Join(testtmp.Dir(t), "pipe"), testtmp.Dir(t)
 	if err := os.CopyFS(repo, os.DirFS("../diffusion/testdata/qwenimage21-tiny-pipe")); err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +354,7 @@ func TestGenerateImageMingTiny(t *testing.T) {
 	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Negative: "y"}); err == nil {
 		t.Error("a negative prompt was accepted")
 	}
-	root := t.TempDir()
+	root := testtmp.Dir(t)
 	if err := os.CopyFS(filepath.Join(root, "models--org--ming", "snapshots", "0"), os.DirFS(repo)); err != nil {
 		t.Fatal(err)
 	}

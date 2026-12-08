@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"light/hub"
+	"light/internal/testtmp"
 )
 
 // light convert on the tiny FLUX.2 pipeline, then light image -fp8 with
@@ -18,7 +19,7 @@ func TestConvertThenImageFP8AcrossMemoryModes(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	pipe := filepath.Join(dir, "pipe")
 	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
 	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))

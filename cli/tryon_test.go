@@ -13,6 +13,7 @@ import (
 	"light/diffusion"
 	"light/engine"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/tensor"
 )
 
@@ -42,7 +43,7 @@ func TestTryOnTiny(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	dd, md := "../diffusion/testdata/", "../models/testdata/"
 	pipe := filepath.Join(dir, "flux2")
 	copyTree(t, dd+"flux2-tiny-pipe", pipe)
@@ -165,7 +166,7 @@ func maskImage(m []bool, w, h int) *image.Gray {
 // OmniTry pair (diffusion/testdata, scripts/verify/ref_omnitry.py): the
 // picture equals the pipeline's own run on the demo-prepared inputs.
 func TestTryOnOmniTryTiny(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	dd := "../diffusion/testdata/"
 	pipe := filepath.Join(dir, "fill")
 	copyTree(t, dd+"flux-fill-tiny-pipe", pipe)

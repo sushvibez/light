@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"light/internal/testtmp"
 	"light/models"
 	"light/tokenizer"
 )
@@ -134,7 +135,7 @@ func TestQwen4Chat(t *testing.T) {
 // an image.
 func tinyQwen4(t *testing.T, src string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	for from, to := range map[string]string{"../models/testdata/qwen4/" + src + "/config.json": "config.json",
 		"../models/testdata/qwen4/" + src + "/model.safetensors": "model.safetensors"} {
 		b, err := os.ReadFile(from)
@@ -281,7 +282,7 @@ func TestQwen4EngineImage(t *testing.T) {
 
 // The catalog finds a Qwen4 snapshot by its tokenizer-compat folder.
 func TestQwen4InCatalog(t *testing.T) {
-	home := t.TempDir()
+	home := testtmp.Dir(t)
 	t.Setenv("HF_HOME", home)
 	snap := filepath.Join(home, "hub", "models--Qwen--Qwen4-35B-A3B-FP8", "snapshots", "abc")
 	if err := os.MkdirAll(filepath.Dir(snap), 0o755); err != nil {

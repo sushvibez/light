@@ -11,6 +11,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/gguf"
+	"light/internal/testtmp"
 	"light/quant"
 	"light/safetensors"
 	"light/tensor"
@@ -30,7 +31,7 @@ func TestFluxGGUFMatchesDequantized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	w := gguf.NewWriter()
 	w.AddString("general.architecture", "flux")
 	deq := map[string]*tensor.Tensor{}

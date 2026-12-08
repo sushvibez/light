@@ -7,13 +7,14 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
 
 // The library lists safetensors by folder and reads what the keys say.
 func TestLibraryFiles(t *testing.T) {
-	root := t.TempDir()
+	root := testtmp.Dir(t)
 	t.Setenv("LIGHT_MODELS_DIR", root)
 	write := func(kind, name string, keys map[string]dtype.DType) {
 		ts := map[string]*tensor.Tensor{}
@@ -88,7 +89,7 @@ func TestLibraryFiles(t *testing.T) {
 
 // A spec with every slot from the same repo resolves to that repo's folders.
 func TestFluxComponentsFromRepo(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	for _, sub := range []string{"transformer", "vae", "text_encoder", "text_encoder_2"} {
 		os.MkdirAll(filepath.Join(dir, sub), 0o755)
 	}
@@ -135,7 +136,7 @@ func TestPipelineSpecRun(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	f := filepath.Join(t.TempDir(), "p.json")
+	f := filepath.Join(testtmp.Dir(t), "p.json")
 	os.WriteFile(f, []byte(`{"family":"flux","run":{"target":"local/gpu"},"stages":{"text_encode":{"target":"local/cpu"}},
 		"transformer":{"repo":"black-forest-labs/FLUX.1-schnell","sub":"transformer"},"loras":[{"path":"x.safetensors","scale":0.8}]}`), 0o644)
 	p, err := LoadPipelineSpec(f)

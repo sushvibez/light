@@ -9,10 +9,11 @@ import (
 	"testing"
 
 	"light/hub"
+	"light/internal/testtmp"
 )
 
 func TestJeverationAssetsOfflineCache(t *testing.T) {
-	home := t.TempDir()
+	home := testtmp.Dir(t)
 	t.Setenv("HF_HOME", home)
 	t.Setenv("HF_HUB_OFFLINE", "1")
 	put := func(repo, rev, name, body string) {
@@ -58,9 +59,9 @@ func TestJeverationAssetsOfflineCache(t *testing.T) {
 }
 
 func TestJeverationAssetsLocalAndCancellation(t *testing.T) {
-	t.Setenv("HF_HOME", t.TempDir())
+	t.Setenv("HF_HOME", testtmp.Dir(t))
 	t.Setenv("HF_HUB_OFFLINE", "1")
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	for _, name := range []string{"vocab.json", "merges.txt"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0644); err != nil {
 			t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 	"light/device"
 	"light/diffusion"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/tensor"
 )
 
@@ -51,7 +52,7 @@ func copyTree(t *testing.T, src, dst string) {
 // (with true CFG) with an IP-Adapter image prompt. Checks that each
 // run writes a PNG of the expected size.
 func TestImageCommandTiny(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	md, dd := "../models/testdata/", "../diffusion/testdata/"
 	// FLUX.1 Fill / ControlNet pipelines: the tiny parts over tiny-flux-pipe.
 	fill := filepath.Join(dir, "fill")
@@ -108,7 +109,7 @@ func TestImageCommandTiny(t *testing.T) {
 // pipelines (their tokenizers copied in from the Hub cache): the FP8
 // transformer replaces the repo's and the run writes a PNG of the size asked.
 func TestImageCommandTinyFP8Transformer(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	dd := "../diffusion/testdata/"
 	f3tok, err := hub.Download("Qwen/Qwen3-VL-4B-Instruct", "main", "tokenizer.json")
 	if err != nil {
@@ -183,7 +184,7 @@ func TestImageCommandTinyFP8Transformer(t *testing.T) {
 // apply to the next images: each image matches the one-shot run with the
 // same settings.
 func TestImageCommandTinyInteractive(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	pipe := "../diffusion/testdata/flux-tiny-pipe"
 	out := filepath.Join(dir, "image.png")
 	taken := filepath.Join(dir, "image_001.png")
@@ -255,7 +256,7 @@ func TestImageCommandTinyInteractive(t *testing.T) {
 // The session survives a failing image: an out-of-memory error is reported
 // with the memory hint, a panic as an error, and the next prompt still runs.
 func TestImageSessionErrors(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	calls := 0
 	pix, err := tensor.New(make([]float32, 3*16*16), []int{1, 3, 16, 16}, device.CPU())
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"light/diffusion"
 	"light/hub"
+	"light/internal/testtmp"
 )
 
 // The schedule a run gets: the adapter's, the flags on top of it.
@@ -57,7 +58,7 @@ func TestVideoCommandMiniMaxH3LoRA(t *testing.T) {
 	}
 	dd := "../diffusion/testdata/"
 	lora := dd + "minimax-h3-lora/pika/pika_h3_flex_turbo_2step_fl2va_lite_r32.safetensors"
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	run := func(name string, extra ...string) ([]byte, string) {
 		t.Helper()
 		out := filepath.Join(dir, name+".gif")
@@ -122,7 +123,7 @@ func TestVideoCommandMiniMaxH3FP8(t *testing.T) {
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	pipe, lib := filepath.Join(dir, "pipe"), filepath.Join(dir, "lib")
 	copyTree(t, "../diffusion/testdata/minimax-h3-tiny-pipe", pipe)
 	t.Setenv("LIGHT_MODELS_DIR", lib)

@@ -15,6 +15,7 @@ import (
 	"light/device"
 	"light/diffusion"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -108,7 +109,7 @@ func TestLoadTwoModelFallback(t *testing.T) {
 // session once (one notice) and retries the same image, which is written;
 // later images run in the new mode without another notice.
 func TestImageSessionOOMFallback(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	pix, err := tensor.New(make([]float32, 3*16*16), []int{1, 3, 16, 16}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +264,7 @@ func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	pipe := filepath.Join(dir, "pipe")
 	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
 	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))
@@ -346,7 +347,7 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 			if c.tokErr != nil {
 				t.Skip(c.tokErr)
 			}
-			dir := t.TempDir()
+			dir := testtmp.Dir(t)
 			pipe := filepath.Join(dir, "pipe")
 			copyTree(t, c.src, pipe)
 			raw, err := os.ReadFile(c.tok)
@@ -415,7 +416,7 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 // `light convert` and -fp8; -guidance; the flags Krea 2 does not take.
 func TestImageCommandTinyKrea2(t *testing.T) {
 	const pipe = "../diffusion/testdata/krea2-tiny/pipe"
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	sz, err := diffusion.Krea2Footprint(pipe, diffusion.Krea2LoadOptions{Storage16: true, KeepFP8: true})
 	if err != nil {
 		t.Fatal(err)
@@ -505,7 +506,7 @@ func qwen21TinyPipe(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pipe := filepath.Join(t.TempDir(), "pipe")
+	pipe := filepath.Join(testtmp.Dir(t), "pipe")
 	copyTree(t, "../diffusion/testdata/qwenimage21-tiny-pipe", pipe)
 	if err := os.MkdirAll(filepath.Join(pipe, "processor"), 0o755); err != nil {
 		t.Fatal(err)
@@ -550,7 +551,7 @@ func qwen21TinyLoRA(t *testing.T, dir string) string {
 // images, -fp8 finds what light convert leaves, few steps with a LoRA, and
 // -image is a reference image but for -strength.
 func TestImageCommandTinyQwenImage21(t *testing.T) {
-	pipe, dir := qwen21TinyPipe(t), t.TempDir()
+	pipe, dir := qwen21TinyPipe(t), testtmp.Dir(t)
 	sz, err := diffusion.QwenImage21Footprint(pipe, diffusion.QwenImage21LoadOptions{Storage16: true, KeepFP8: true})
 	if err != nil {
 		t.Fatal(err)
@@ -653,7 +654,7 @@ func TestImageCommandTinyQwenImage21(t *testing.T) {
 // one-shot run's image and encodes an unchanged prompt once, -fp8 finds the
 // folders light convert leaves, and what the model does not take is refused.
 func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	pipe, lib := filepath.Join(dir, "pipe"), filepath.Join(dir, "lib")
 	copyTree(t, "../diffusion/testdata/minimax-h3-image-tiny/pipe", pipe)
 	t.Setenv("LIGHT_MODELS_DIR", lib)
@@ -713,7 +714,7 @@ func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 // asked for, a prompt from a file, a session that encodes an unchanged prompt
 // once, -fp8 with the folders light convert leaves, and the refusals.
 func TestImageCommandTinyMingImage(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	repo, lib := filepath.Join(dir, "repo"), filepath.Join(dir, "lib")
 	copyTree(t, "../diffusion/testdata/ming-image-tiny/repo", repo)
 	t.Setenv("LIGHT_MODELS_DIR", lib)
@@ -784,7 +785,7 @@ func TestImageCommandTinyQwenImageEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pipe, dir := filepath.Join(t.TempDir(), "pipe"), t.TempDir()
+	pipe, dir := filepath.Join(testtmp.Dir(t), "pipe"), testtmp.Dir(t)
 	copyTree(t, "../diffusion/testdata/qwenimage-edit-tiny-pipe", pipe)
 	if err := os.WriteFile(filepath.Join(pipe, "processor", "tokenizer.json"), raw, 0o644); err != nil {
 		t.Fatal(err)

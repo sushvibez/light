@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/tensor"
 )
 
@@ -97,7 +98,7 @@ func TestFlowUniPCMatchesDiffusers(t *testing.T) {
 // The Wan2.1 / Wan2.2 Diffusers scheduler_config.json parses to the
 // settings above.
 func TestLoadFlowUniPC(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	cfg := `{"_class_name": "UniPCMultistepScheduler", "beta_end": 0.02, "beta_schedule": "linear", "disable_corrector": [],
 	"final_sigmas_type": "zero", "flow_shift": 5.0, "lower_order_final": true, "num_train_timesteps": 1000, "predict_x0": true,
 	"prediction_type": "flow_prediction", "solver_order": 2, "solver_p": null, "solver_type": "bh2", "thresholding": false,

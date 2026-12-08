@@ -11,6 +11,7 @@ import (
 
 	"light/engine"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/models"
 )
 
@@ -154,7 +155,7 @@ func TestShellCommands(t *testing.T) {
 // The perf table keeps one row per (model, device) for this host, updates
 // it from loads and replies, and prints it.
 func TestPerfTable(t *testing.T) {
-	t.Setenv("LIGHT_PERF_FILE", filepath.Join(t.TempDir(), "perf.json"))
+	t.Setenv("LIGHT_PERF_FILE", filepath.Join(testtmp.Dir(t), "perf.json"))
 	updatePerf(func(h *perfHost) {
 		e := entryFor(h, "Qwen/Qwen2.5-0.5B-Instruct", "webgpu")
 		e.DType, e.LoadS, e.RAMMB, e.GPUMB = "f32", 3.0, 3800, 1960
@@ -173,7 +174,7 @@ func TestPerfTable(t *testing.T) {
 	if e := h.Entries["Qwen/Qwen2.5-0.5B-Instruct|webgpu"]; e.LoadS != 3.0 || e.DecodeTPS != 11.3 || e.PromptTokens != 71 {
 		t.Errorf("webgpu row %+v", e)
 	}
-	out, err := os.CreateTemp(t.TempDir(), "perf")
+	out, err := os.CreateTemp(testtmp.Dir(t), "perf")
 	if err != nil {
 		t.Fatal(err)
 	}

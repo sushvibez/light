@@ -16,6 +16,7 @@ import (
 	"light/convert"
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -154,7 +155,7 @@ func TestMingImagePipelineMatchesReference(t *testing.T) {
 // the transformer against the reference on the same scaled E4M3 values.
 func TestMingImageFP8MatchesReference(t *testing.T) {
 	r := loadMingRef(t)
-	repo, out := filepath.Join(mingDir, "repo"), t.TempDir()
+	repo, out := filepath.Join(mingDir, "repo"), testtmp.Dir(t)
 	dirs := map[string]string{}
 	for c, want := range map[string]int{convert.Transformer: r.FP8, convert.TextEncoder: r.FP8Enc} {
 		dirs[c] = filepath.Join(out, c)
@@ -318,7 +319,7 @@ func TestMingImageDownloads(t *testing.T) {
 		w.Write(b)
 	}))
 	defer srv.Close()
-	t.Setenv("HF_HOME", t.TempDir())
+	t.Setenv("HF_HOME", testtmp.Dir(t))
 	t.Setenv("HF_ENDPOINT", srv.URL)
 	t.Setenv("HF_HUB_OFFLINE", "")
 
@@ -328,7 +329,7 @@ func TestMingImageDownloads(t *testing.T) {
 	if slices.ContainsFunc(fetched, func(n string) bool { return strings.HasSuffix(n, ".safetensors") }) {
 		t.Fatalf("recognising it fetched %v", fetched)
 	}
-	out := t.TempDir()
+	out := testtmp.Dir(t)
 	comp := map[string]string{}
 	for _, c := range []string{convert.Transformer, convert.TextEncoder} {
 		comp[c] = filepath.Join(out, c)
@@ -359,7 +360,7 @@ func TestMingImageDownloads(t *testing.T) {
 // apart.
 func TestMingImageRefuses(t *testing.T) {
 	repo := filepath.Join(mingDir, "repo")
-	if IsMingImage(filepath.Join(krea2Dir, "pipe")) || IsMingImage(t.TempDir()) {
+	if IsMingImage(filepath.Join(krea2Dir, "pipe")) || IsMingImage(testtmp.Dir(t)) {
 		t.Error("another folder is taken for Ming-Image")
 	}
 	p, err := LoadMingImage(repo, device.CPU(), MingImageLoadOptions{})
@@ -382,7 +383,7 @@ func TestMingImageRefuses(t *testing.T) {
 		t.Error("another model's transformer was taken")
 	}
 	// Ming-Image-0.1-Design-Layer pads with learned tokens and gives several layers.
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	if err := os.CopyFS(dir, os.DirFS(repo)); err != nil {
 		t.Fatal(err)
 	}

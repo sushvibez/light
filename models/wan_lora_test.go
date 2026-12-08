@@ -9,6 +9,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/nn"
 	"light/ops"
 	"light/safetensors"
@@ -47,7 +48,7 @@ func TestWanLoRAMerge(t *testing.T) {
 	add("blocks.0.self_attn.q", D, D)
 	add("blocks.1.cross_attn.o", D, D)
 	add("blocks.1.ffn.2", D, Fd)
-	path := filepath.Join(t.TempDir(), "lora.safetensors")
+	path := filepath.Join(testtmp.Dir(t), "lora.safetensors")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +100,7 @@ func TestWanLoRAMerge(t *testing.T) {
 	// A key naming no weight is an error.
 	ad["diffusion_model.blocks.9.self_attn.q.lora_down.weight"] = randT(rank, D)
 	ad["diffusion_model.blocks.9.self_attn.q.lora_up.weight"] = randT(D, rank)
-	bad := filepath.Join(t.TempDir(), "bad.safetensors")
+	bad := filepath.Join(testtmp.Dir(t), "bad.safetensors")
 	g, _ := os.Create(bad)
 	if err := safetensors.Write(g, ad, nil); err != nil {
 		t.Fatal(err)
@@ -139,7 +140,7 @@ func TestWanLoRASidePath16(t *testing.T) {
 		"diffusion_model.blocks.0.self_attn.q.lora_up.weight":   up,
 		"diffusion_model.blocks.0.self_attn.q.alpha":            a,
 	}
-	path := filepath.Join(t.TempDir(), "lora.safetensors")
+	path := filepath.Join(testtmp.Dir(t), "lora.safetensors")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)

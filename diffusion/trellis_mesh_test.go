@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/mesh"
 	"light/models"
 	"light/safetensors"
@@ -79,7 +80,7 @@ func TestTrellisPipelineTinyMesh(t *testing.T) {
 				}
 			}
 
-			path := filepath.Join(t.TempDir(), "tiny.obj")
+			path := filepath.Join(testtmp.Dir(t), "tiny.obj")
 			if err := mesh.Write(path, m.YUp()); err != nil {
 				t.Fatal(err)
 			}

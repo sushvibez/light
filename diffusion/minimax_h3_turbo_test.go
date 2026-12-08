@@ -10,6 +10,7 @@ import (
 
 	"light/device"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/models"
 	"light/safetensors"
 	"light/tensor"
@@ -165,7 +166,7 @@ func TestMiniMaxH3LoRALoadRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := filepath.Join(t.TempDir(), name)
+		p := filepath.Join(testtmp.Dir(t), name)
 		if err := os.WriteFile(p, raw, 0o644); err != nil {
 			t.Fatal(err)
 		}

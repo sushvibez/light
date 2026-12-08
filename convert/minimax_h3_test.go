@@ -14,6 +14,7 @@ import (
 
 	"light/dtype"
 	"light/hub"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -95,11 +96,11 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 		w.Write(b)
 	}))
 	defer srv.Close()
-	t.Setenv("HF_HOME", t.TempDir())
+	t.Setenv("HF_HOME", testtmp.Dir(t))
 	t.Setenv("HF_ENDPOINT", srv.URL)
 	t.Setenv("HF_HUB_OFFLINE", "")
 
-	local := filepath.Join(t.TempDir(), "local")
+	local := filepath.Join(testtmp.Dir(t), "local")
 	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Component: TextEncoder, Out: local}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 		return len(n)
 	}
 
-	out := filepath.Join(t.TempDir(), "kept")
+	out := filepath.Join(testtmp.Dir(t), "kept")
 	res, err := FP8(Options{Source: "org/h3", Component: "text-encoder", Out: out})
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +171,7 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 	}
 
 	// Interrupted after the first file, then resumed, deleting as it goes.
-	out = filepath.Join(t.TempDir(), "deleted")
+	out = filepath.Join(testtmp.Dir(t), "deleted")
 	broken = "text_encoder/model-00002-of-00004.safetensors"
 	o := Options{Source: "org/h3", Component: TextEncoder, Out: out, DeleteSource: true}
 	if err := removeCached(filepath.Join(os.Getenv("HF_HOME"), "hub", "models--org--h3", "snapshots", sha, filepath.FromSlash(broken))); err != nil {
@@ -196,7 +197,7 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 	if _, err := FP8(o); err == nil || !strings.Contains(err.Error(), "-force") {
 		t.Errorf("converting again: %v", err)
 	}
-	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Component: TextEncoder, Out: t.TempDir(), DeleteSource: true}); err == nil {
+	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Component: TextEncoder, Out: testtmp.Dir(t), DeleteSource: true}); err == nil {
 		t.Error("deleting a folder's files was accepted")
 	}
 }
@@ -205,7 +206,7 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 // text encoder counts as MiniMax-H3's, whichever repo is named.
 func TestFP8MiniMaxH3Image(t *testing.T) {
 	const video, img = "MiniMaxAI/MiniMax-H3", "MiniMaxAI/MiniMax-H3-Image"
-	out := filepath.Join(t.TempDir(), "tr")
+	out := filepath.Join(testtmp.Dir(t), "tr")
 	res, err := FP8(Options{Source: td + "minimax-h3-image-tiny/pipe", Out: out})
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +236,7 @@ func TestFP8MiniMaxH3Image(t *testing.T) {
 	if f, _, ok := Match(img, Transformer, found); ok {
 		t.Errorf("the video DiT %+v matched the image model", f)
 	}
-	t.Setenv("HF_HOME", t.TempDir())
+	t.Setenv("HF_HOME", testtmp.Dir(t))
 	if r := TextEncoderSource(img); r != video {
 		t.Errorf("nothing cached: text encoder from %s", r)
 	}
@@ -248,7 +249,7 @@ func TestFP8MiniMaxH3Image(t *testing.T) {
 // as scripts/verify/make_minimax_h3_fp8_real.py does; its fixture is that
 // script's output.
 func TestFP8MiniMaxH3Transformer(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "out")
+	out := filepath.Join(testtmp.Dir(t), "out")
 	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Out: out}); err != nil {
 		t.Fatal(err)
 	}

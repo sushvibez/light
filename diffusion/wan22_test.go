@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -19,7 +20,7 @@ import (
 // tiny UMT5, DiT and Wan2.2 VAE fixtures of models/testdata.
 func wan22TinyPipe(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	md := filepath.Join("..", "models", "testdata")
 	copies := map[string]string{
 		"model_index.json":                                "testdata/wan22-tiny-pipe/model_index.json",

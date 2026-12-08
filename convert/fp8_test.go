@@ -9,6 +9,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -53,7 +54,7 @@ func TestFP8MatchesTorchFixtures(t *testing.T) {
 					scale = "on"
 				}
 			}
-			out := filepath.Join(t.TempDir(), "out")
+			out := filepath.Join(testtmp.Dir(t), "out")
 			res, err := FP8(Options{Source: td + name, Out: out, Scale: scale})
 			if err != nil {
 				t.Fatal(err)
@@ -92,7 +93,7 @@ func TestFP8MatchesTorchFixtures(t *testing.T) {
 			if _, err := FP8(Options{Source: td + name, Out: out}); err == nil || !strings.Contains(err.Error(), "-force") {
 				t.Errorf("second conversion into the same folder: %v", err)
 			}
-			if _, err := FP8(Options{Source: out, Out: filepath.Join(t.TempDir(), "again")}); err == nil || !strings.Contains(err.Error(), "already FP8") {
+			if _, err := FP8(Options{Source: out, Out: filepath.Join(testtmp.Dir(t), "again")}); err == nil || !strings.Contains(err.Error(), "already FP8") {
 				t.Errorf("converting FP8 weights: %v", err)
 			}
 		})
@@ -106,7 +107,7 @@ func TestFP8Flux2TransformerAndEncoder(t *testing.T) {
 	if _, err := os.Stat(src); err != nil {
 		t.Skip(err)
 	}
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	tr, err := FP8(Options{Source: src, Out: filepath.Join(dir, "tr"), ShardBytes: 64 << 10})
 	if err != nil {
 		t.Fatal(err)

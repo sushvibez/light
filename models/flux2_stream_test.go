@@ -11,6 +11,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/nn"
 	"light/ops"
 	"light/safetensors"
@@ -41,7 +42,7 @@ func TestFlux2StreamedAndFP8MatchResident(t *testing.T) {
 		}
 		fp8[k] = v
 	}
-	fdir := filepath.Join(t.TempDir(), "fp8")
+	fdir := filepath.Join(testtmp.Dir(t), "fp8")
 	os.MkdirAll(fdir, 0o755)
 	var buf bytes.Buffer
 	if err := safetensors.Write(&buf, fp8, nil); err != nil {

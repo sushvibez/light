@@ -13,6 +13,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/tensor"
 )
 
@@ -200,7 +201,7 @@ func toF32(v []float64) []float32 {
 // keep mrope_section under text_config.rope_scaling, not rope_parameters:
 // the loader must still see a Qwen3-VL decoder.
 func TestQwen3VLHubConfig(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	const cfg = `{"architectures": ["Qwen3VLForConditionalGeneration"], "image_token_id": 151655, "model_type": "qwen3_vl",
  "text_config": {"head_dim": 128, "hidden_size": 2048, "intermediate_size": 6144, "max_position_embeddings": 262144,
   "model_type": "qwen3_vl_text", "num_attention_heads": 16, "num_hidden_layers": 28, "num_key_value_heads": 8,
