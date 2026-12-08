@@ -102,7 +102,11 @@ func TestKandinsky6RealMatchesDiffusers(t *testing.T) {
 	rel("video latents", last, f("latents"), 0.1)
 	rel("audio latents", lastA, f("alatents"), 0.1)
 	v, _ := host(r.Video)
-	rel("frames", v, f("video"), 0.1)
+	v01 := make([]float32, len(v)) // Light's frames are in [-1, 1], diffusers' in [0, 1]
+	for i, x := range v {
+		v01[i] = min(max((x+1)/2, 0), 1)
+	}
+	rel("frames", v01, f("video"), 0.1)
 	rel("waveform", r.Audio, f("wav"), 0.3)
 	if err := SaveWanVideo(filepath.Join(refDir, "k6_light.mp4"), r.Video, c.FPS); err != nil {
 		t.Log(err)
