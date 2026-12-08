@@ -15,6 +15,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -300,6 +301,14 @@ func TestQwen4ImagePromptMatchesReference(t *testing.T) {
 		for _, dev := range mtpTestDevices(t) {
 			t.Run(fmt.Sprintf("%s/%v", filepath.Base(dir), dev), func(t *testing.T) {
 				m, tol := loadQwen4(t, dir, dev, dtype.F32), qwen4Tol(dev)
+				logitTol := tol
+				if device.IsCPU(dev) {
+					// Through the vision tower and the text model the CPU
+					// sums in an order that follows the thread count: the
+					// logits (|logit| up to 1.35) land 1.1e-5 to 3.7e-5 from
+					// the reference as GOMAXPROCS goes from 1 to 16.
+					logitTol = 5e-5
+				}
 				v, err := LoadQwen35VisionFromHF(dir, dev)
 				if err != nil {
 					t.Fatal(err)
@@ -342,8 +351,8 @@ func TestQwen4ImagePromptMatchesReference(t *testing.T) {
 				}
 				d := maxAbsDiff(got, want)
 				t.Logf("logits: largest difference %.3g", d)
-				if len(got) != len(want) || d > tol {
-					t.Errorf("%d logits differ by up to %g, want %d within %g", len(got), d, len(want), tol)
+				if len(got) != len(want) || d > logitTol {
+					t.Errorf("%d logits differ by up to %g, want %d within %g", len(got), d, len(want), logitTol)
 				}
 			})
 		}
@@ -433,19 +442,21 @@ func TestQwen4SparseMasks(t *testing.T) {
 
 // What a config may not ask for.
 func TestQwen4Config(t *testing.T) {
-	raw, err := os.ReadFile(qwen4Tiny + "/config.json")
+	b, err := os.ReadFile(qwen4Tiny + "/config.json")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A Windows checkout with core.autocrlf has CRLF line ends here.
+	raw := strings.ReplaceAll(string(b), "\r\n", "\n")
 	for want, edit := range map[string][2]string{
 		"which is not a linear-attention layer": {"   2,\n   5\n", "   3\n"},
 		"2 key heads":                           {`"indexer_kv_heads": 1`, `"indexer_kv_heads": 2`},
 		`output gate "tanh"`:                    {`"output_gate_type": "sigmoid"`, `"output_gate_type": "tanh"`},
 		"no eos_token_id":                       {"\"eos_token_id\": 5,\n  \"", "\""},
 	} {
-		dir := t.TempDir()
-		s := strings.Replace(string(raw), edit[0], edit[1], 1)
-		if s == string(raw) {
+		dir := testtmp.Dir(t)
+		s := strings.Replace(raw, edit[0], edit[1], 1)
+		if s == raw {
 			t.Fatalf("%q is not in the config", edit[0])
 		}
 		if err := os.WriteFile(dir+"/config.json", []byte(s), 0o644); err != nil {
@@ -637,7 +648,7 @@ func dimText(dims []int) string {
 
 // An MLX checkpoint has its norms stored otherwise: it is refused, not misread.
 func TestQwen4RefusesMLX(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	for _, f := range []string{"config.json", "model.safetensors"} {
 		b, err := os.ReadFile(qwen4Tiny + "/" + f)
 		if err != nil {
