@@ -102,6 +102,16 @@ func TestKandinsky6RealMatchesDiffusers(t *testing.T) {
 	}
 	o := Kandinsky6Options{Prompt: c.Prompt, Width: c.W, Height: c.H, Frames: c.Frames, FPS: c.FPS,
 		Steps: c.Steps, Guidance: c.Guidance, Noise: f("noise"), AudioNoise: f("anoise")}
+	// LIGHT_K6_REFEMB=1: diffusers' prompt encodings in place of Light's
+	// (separates the text encoders from the denoiser).
+	if os.Getenv("LIGHT_K6_REFEMB") == "1" {
+		if o.Embeds, err = ref["embeds"].To(dev); err != nil {
+			t.Fatal(err)
+		}
+		if o.Pooled, err = ref["pooled"].To(dev); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var last, lastA []float32
 	// LIGHT_K6_FORCE=1: after each step, continue from diffusers' latents
 	// (teacher forcing), so each step's error is measured on its own.
@@ -116,6 +126,15 @@ func TestKandinsky6RealMatchesDiffusers(t *testing.T) {
 			}
 		}
 		if s, ok := ref["astep"+strconv.Itoa(i)]; ok {
+			if al := ref["alatents"]; s.Rank() == 3 && al.Rank() == 3 && s.Dim(1) != al.Dim(1) {
+				// The callback's audio latents are (1, C, L): to Light's (1, L, C).
+				if s, err = s.Transpose(1, 2); err == nil {
+					s, err = s.Contiguous()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			want := tensor.MustSlice[float32](s)
 			rel("audio latents after step "+strconv.Itoa(i+1), a, want, 1)
 			if force && len(want) == len(a) {
