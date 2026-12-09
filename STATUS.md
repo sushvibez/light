@@ -100,7 +100,7 @@ behind each row are in its commits.
 | MiniMax-H3-Image | Done | Matches the reference on tiny weights. |
 | Ming-Image-0.2-Design | Done | RGBA text to image, matches the reference on tiny weights. |
 | Jeveration | ✅ Verified | One-pass text to image matches the released pipeline. |
-| Image editing (img2img, inpainting, ControlNet, IP-Adapter) | ✅ Verified | SD 1.5 matches diffusers; the other models on tiny weights. |
+| Image editing (img2img, inpainting, ControlNet, IP-Adapter) | ✅ Verified | SD 1.5 and SDXL with h94's IP-Adapter match diffusers; the other models on tiny weights. |
 | Wan 2.1, 2.2 TI2V-5B, A14B | ✅ Verified | Text and image to video match diffusers. |
 | Wan 2.2 A14B Lightning (4 steps) | Done | Sampling matches on tiny weights; real weights pending. |
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
