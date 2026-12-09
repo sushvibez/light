@@ -69,7 +69,7 @@ comparison only.
 | 14 | Mirage | Image understanding and extraction | Identify the architecture first | Apache 2.0 |
 | 15 | TimesFM | Time-series forecasting | A forecasting API | Apache 2.0 |
 | 16 | Jais 3, Apertus 1.5 | Language models | Their architectures | Apache 2.0 |
-| 17 | TRELLIS.2, Pixal3D | Image to 3D | Sparse ops (FlexGEMM, CuMesh-style) | MIT |
+| 17 | Pixal3D | Image to 3D | Check its architecture (TRELLIS.2's sparse ops are in) | MIT |
 | 18 | PixelGen, Ideogram 4.0, Breeze TTS 2 | Image and speech | Check architectures and licences | Varies |
 | 19 | Torchvision catalogue (not started) | Classic vision models | See below | BSD |
 | 20 | Candle modules not ported | phi 1 / 2, gemma v1, starcoder2, mpt, olmo 2, stable_lm, SmolLM3, mamba, rwkv, llava, moondream, paligemma, pixtral, marian | Loaders on existing blocks; SSM scans | Varies |
@@ -88,6 +88,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Model | What is left |
 |-------|--------------|
 | MeshFM | The released .pth (Google Drive) against MeshFM's own code (WebGPU passes on tiny weights) |
+| TRELLIS.2 | TRELLIS.2-4B (4 x 1.3B flows, gated DINOv3) against its own code on a GPU; speed and memory with up to 49k voxel tokens and millions of output voxels; CuMesh remeshing and to_glb's UV bake are not ported |
 | CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |
 | Leffa | The real virtual_tryon.pth (7.2 GB) vs Leffa's code; a DensePose map and Leffa's agnostic mask (SCHP parser + OpenPose) are not made in Light yet |
 | Vidu S3 Editing Mini | A real edit vs Vidu's code (BF16 backbone + W8A8 refiner, 38 GB of weights; T5Gemma 9B encoder, 18 GB); check T5Gemma's tokenizer adds the same special tokens. Avatar Mini is not ported |
