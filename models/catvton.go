@@ -154,7 +154,10 @@ type CatVTONOptions struct {
 	Person, Garment image.Image
 	// Mask marks the person's pixels to repaint (true), row-major at the
 	// person image's size.
-	Mask          []bool
+	Mask []bool
+	// CropMask, if set, replaces Mask: the mask already on the person's
+	// crop at Width x Height (as CatVTON's AutoMasker makes it).
+	CropMask      []bool
 	Width, Height int // default 768 x 1024, multiples of 8
 	Steps         int // default 50
 	Guidance      float32
@@ -203,19 +206,32 @@ func (c *CatVTON) Generate(o CatVTONOptions) (*CatVTONResult, error) {
 		return nil, fmt.Errorf("catvton: %d x %d is not a multiple of %d", o.Width, o.Height, f)
 	}
 	pb := o.Person.Bounds()
-	if len(o.Mask) != pb.Dx()*pb.Dy() {
+	W, H := o.Width, o.Height
+	if o.CropMask != nil && len(o.CropMask) != W*H {
+		return nil, fmt.Errorf("catvton: a crop mask of %d values for %d x %d", len(o.CropMask), W, H)
+	}
+	if o.CropMask == nil && len(o.Mask) != pb.Dx()*pb.Dy() {
 		return nil, fmt.Errorf("catvton: a mask of %d values for a %d x %d person", len(o.Mask), pb.Dx(), pb.Dy())
 	}
-	W, H := o.Width, o.Height
 	pr, _, _ := rgbBytes(o.Person)
 	person := catvtonCrop(pr, pb.Dx(), pb.Dy(), W, H)
-	mk := make([]uint8, 3*len(o.Mask))
-	for i, v := range o.Mask {
-		if v {
-			mk[3*i], mk[3*i+1], mk[3*i+2] = 255, 255, 255
+	var maskPix []uint8
+	if o.CropMask != nil {
+		maskPix = make([]uint8, 3*W*H)
+		for i, v := range o.CropMask {
+			if v {
+				maskPix[3*i] = 255
+			}
 		}
+	} else {
+		mk := make([]uint8, 3*len(o.Mask))
+		for i, v := range o.Mask {
+			if v {
+				mk[3*i], mk[3*i+1], mk[3*i+2] = 255, 255, 255
+			}
+		}
+		maskPix = catvtonCrop(mk, pb.Dx(), pb.Dy(), W, H)
 	}
-	maskPix := catvtonCrop(mk, pb.Dx(), pb.Dy(), W, H)
 	gb := o.Garment.Bounds()
 	gr, _, _ := rgbBytes(o.Garment)
 	garment := catvtonPad(gr, gb.Dx(), gb.Dy(), W, H)
@@ -406,17 +422,23 @@ func scaleTensor(x *tensor.Tensor, s float32) (*tensor.Tensor, error) {
 	return ops.Mul(x, k)
 }
 
-// catvtonCrop is CatVTON's resize_and_crop: a centred crop to the target's
-// aspect ratio, then a Lanczos resize to tw x th.
-func catvtonCrop(rgb []uint8, w, h, tw, th int) []uint8 {
+// CatVTONCropBox is the part of a w x h picture that resize_and_crop keeps
+// for tw x th: the centred box of the target's aspect ratio, [x0, x1) x
+// [y0, y1).
+func CatVTONCropBox(w, h, tw, th int) (x0, y0, x1, y1 int) {
 	nw, nh := w, h
 	if w*th < tw*h { // w / h < tw / th
 		nh = w * th / tw
 	} else {
 		nw = h * tw / th
 	}
-	x0, y0 := (w-nw)/2, (h-nh)/2
-	x1, y1 := (w+nw)/2, (h+nh)/2
+	return (w - nw) / 2, (h - nh) / 2, (w + nw) / 2, (h + nh) / 2
+}
+
+// catvtonCrop is CatVTON's resize_and_crop: a centred crop to the target's
+// aspect ratio, then a Lanczos resize to tw x th.
+func catvtonCrop(rgb []uint8, w, h, tw, th int) []uint8 {
+	x0, y0, x1, y1 := CatVTONCropBox(w, h, tw, th)
 	cw, ch := x1-x0, y1-y0
 	crop := make([]uint8, 3*cw*ch)
 	for y := range ch {

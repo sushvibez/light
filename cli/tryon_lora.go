@@ -69,7 +69,7 @@ func qwenTryOnSize(w, h int) (int, int) {
 // tryonLoRAArgs checks the flags for one of tryonLoRAModels (set: the
 // flags given) and returns the person and garment paths.
 func tryonLoRAArgs(fs *flag.FlagSet, name string, m tryonLoRAModel, set map[string]bool) (string, []string, error) {
-	for _, n := range []string{"weights", "class", "parser", "mask", "grow", "agnostic", "part", "length", "densepose", "ref-once", "pose", "clip"} {
+	for _, n := range []string{"weights", "class", "parser", "mask", "grow", "agnostic", "part", "length", "mask-style", "densepose", "ref-once", "pose", "clip"} {
 		if set[n] {
 			return "", nil, fmt.Errorf("-%s is not for -model %s (the person goes in as photographed)", n, name)
 		}
