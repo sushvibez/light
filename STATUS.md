@@ -139,6 +139,7 @@ behind each row are in its commits.
 | Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
 | TRELLIS.2 (image to textured 3D mesh) | Done | `light trellis2` matches TRELLIS.2's own code on tiny weights (CPU and WebGPU); vertex PBR colours instead of its baked-texture GLB. |
+| Pixal3D (image to textured 3D mesh, pixel-aligned TRELLIS.2) | Done | `light pixal3d`; tested against Pixal3D's own code (proj-mode flows, projected DINOv3 + NAF features, its cascade rounding) on tiny weights, CPU and WebGPU; the camera field of view is a flag (MoGe-2 estimation not ported); vertex PBR colours as for TRELLIS.2. |
 | AniGen (image to rigged 3D) | ✅ Verified | Matches the release code. |
 | LoopMap (structure from motion) | Done | `light loopmap` turns photos of one scene into cameras and a point cloud; tested against LoopMap's code on tiny weights. |
 | NeDO (learned cloth solver) | ✅ Verified | `light nedo` drops and drapes cloth with its learned solver; matches NeDO's code with its released checkpoint. |
