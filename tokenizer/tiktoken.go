@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// GLM4PreTokenPattern is ChatGLM4Tokenizer's pat_str (the Llama 3 split).
+const GLM4PreTokenPattern = reLlama3
+
 // LoadTiktoken reads a tiktoken BPE file (one "base64-token rank" per
 // line, as tiktoken.model / *.tiktoken) into a byte-level BPE whose ids
 // are the ranks. The merges are recovered as transformers'
