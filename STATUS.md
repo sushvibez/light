@@ -87,10 +87,10 @@ behind each row are in its commits.
 | Qwen2.5-Omni (7B, 3B) | Done | Audio, image and video in; text and speech out. Matches transformers on tiny weights. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
-| SNAC 24 kHz (codec: encoder, multi-scale quantizer, decoder) | ✅ Verified | Codes and audio match snac on the real snac_24khz; the 32 / 44 kHz layout (local attention) matches on tiny weights. |
-| EnCodec 24 kHz (codec) | ✅ Verified | Codes and audio match transformers on the real encodec_24khz at 6 kbps; the 48 kHz layout (stereo, normalized chunks) matches on tiny weights. |
-| Vocos mel 24 kHz (vocoder and its log mel features) | ✅ Verified | Mel and audio match Vocos on the real vocos-mel-24khz. Not wired into a CLI yet (it is IndicF5's and indic-speak's vocoder). |
-| Veena (Hindi / English TTS: Llama-3.2-3B writing SNAC codes; `light tts -model maya-research/Veena`) | Done | Token contract, generation and SNAC decoding match the model card's code on tiny weights; the tokenizer matches transformers. |
+| SNAC 24 kHz (codec: encoder, multi-scale quantizer, decoder) | ✅ Verified | Codes and audio match snac on the real snac_24khz (CPU and WebGPU); the 32 / 44 kHz layout (local attention) matches on tiny weights. |
+| EnCodec 24 kHz (codec) | ✅ Verified | Codes and audio match transformers on the real encodec_24khz at 6 kbps (CPU and WebGPU); the 48 kHz layout (stereo, normalized chunks) matches on tiny weights. |
+| Vocos mel 24 kHz (vocoder and its log mel features) | ✅ Verified | Mel and audio match Vocos on the real vocos-mel-24khz (CPU and WebGPU). Not wired into a CLI yet (it is IndicF5's and indic-speak's vocoder). |
+| Veena (Hindi / English TTS: Llama-3.2-3B writing SNAC codes; `light tts -model maya-research/Veena`) | Done | Token contract, generation and SNAC decoding match the model card's code on tiny weights (CPU and WebGPU); the tokenizer matches transformers. |
 | GLM-4-Voice (speech tokenizer, 9B LM, flow decoder + HiFT; `light glm4-voice`) | Done | Matches GLM-4-Voice's own code on tiny weights. Weights: glm-4-voice licence, academic use free, commercial use after registering with Zhipu AI; credit "Built with glm-4". |
 
 ### 1.3 Diffusion, video and 3D
