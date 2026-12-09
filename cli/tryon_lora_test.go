@@ -46,7 +46,14 @@ func TestTryOnLoRAModels(t *testing.T) {
 		{[]string{"-model", "qwen-edit-tryon", person, top, top, top, top, top}, "1 to 4 garments"},
 		{[]string{"-model", "qwen-edit-tryon", "-size", "512", person, top}, "-size is not for"},
 		{[]string{"-model", "qwen-edit-tryon", "-agnostic", "a.png", person, top}, "-agnostic is not for"},
+		{[]string{"-model", "qwen-edit-tryon", "-densepose", person, person, top}, "-densepose is not for"},
+		{[]string{"-model", "klein9b-fal", "-pose", person, person, top}, "-pose is not for"},
+		{[]string{"-model", "klein9b-fal", "-ref-once", person, top}, "-ref-once is not for"},
+		{[]string{"-model", "qwen-edit-tryon", "-clip", "x", person, top}, "-clip is not for"},
+		{[]string{"-model", "klein9b-fal", "-weights", "viton_hd", person, top}, "-weights is not for"},
+		{[]string{"-model", "qwen-edit-tryon", "-ckpt", "x.ckpt", person, top}, "-ckpt is for -model stableviton"},
 		{[]string{"-subject", "woman", person, top}, "-subject is for"},
+		{[]string{"-model", "fitdit", "-subject", "woman", person, top}, "-subject is for"},
 		{[]string{"-model", "klein9b", person, top}, "klein9b-fal"},
 	} {
 		if err := cmdTryOn(c.args); err == nil || !strings.Contains(err.Error(), c.want) {

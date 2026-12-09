@@ -442,14 +442,14 @@ func (p *QwenImageEdit) Generate(o QwenImageEditOptions) (*QwenImageEditResult, 
 	if o.TrueCFG == 0 {
 		o.TrueCFG = 4
 	}
+	if o.VAEArea == 0 {
+		o.VAEArea = 1024 * 1024
+	}
 	if o.ConditionArea == 0 {
 		o.ConditionArea = 384 * 384
 		if p.Single { // the vision tower sees the VAE's image
-			o.ConditionArea = 1024 * 1024
+			o.ConditionArea = o.VAEArea
 		}
-	}
-	if o.VAEArea == 0 {
-		o.VAEArea = 1024 * 1024
 	}
 	if o.Negative == "" {
 		o.Negative = " "
