@@ -1,0 +1,15 @@
+{
+ "hidden_size": 128,
+ "video_channels": 16,
+ "num_attention_heads": 4,
+ "num_layers": 2,
+ "ffn_hidden_size": 64,
+ "gemm_backend": "bf16",
+ "task": "avatar",
+ "text_dim": 32,
+ "caption_length": 24,
+ "dac_channels": 8,
+ "rope_interpolate_factor": 8.333333333333334,
+ "speech_channels": 32,
+ "reference_embeddings": 4
+}

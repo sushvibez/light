@@ -125,7 +125,7 @@ behind each row are in its commits.
 | MiniMax-H3 AnyFlow 2.0 (4 steps) | ✅ Verified | NVIDIA's 4-step adapters match AnyFlow's own pipeline on the real weights (text to video); Ref2VA runs too. |
 | Steppe-H3-Video (latent upscaler) | ✅ Verified | Doubles H3's resolution and / or frame rate before decoding; matches Steppe's own code on the real weights. |
 | Kandinsky 6.0 (video with sound, distilled) | Done | Text and image to video with sound match diffusers on tiny weights. |
-| Vidu S3 Editing Mini (video editing) | Done | Edits a video from a text prompt and up to two reference images, checked against Vidu's own code on tiny weights. |
+| Vidu S3 Editing Mini, Avatar Mini (video editing, talking avatar) | Done | Edits a video from a text prompt and up to two reference images; Avatar Mini makes a portrait speak a voice track (DAC + wav2vec2 audio, audio muxed in). Both checked against Vidu's own code on tiny weights. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
 | Virtual try-on (klein 4B, OmniTry, CatVTON, Leffa, OOTDiffusion, FitDiT) | Done | `light tryon` with a clothes parser; all six match their code on tiny weights. Leffa also takes a DensePose map you supply; FitDiT needs a DWPose image of the person (`-pose`). |
 | StableVITON try-on | Done | `light tryon -model stableviton -densepose <map>` (CC BY-NC-SA 4.0); matches its code on tiny weights. |

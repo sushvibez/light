@@ -1,0 +1,47 @@
+{
+ "channels": 16,
+ "backbone": {
+  "hidden_size": 128,
+  "video_channels": 16,
+  "num_attention_heads": 4,
+  "num_layers": 2,
+  "ffn_hidden_size": 64,
+  "gemm_backend": "bf16",
+  "task": "avatar",
+  "text_dim": 32,
+  "caption_length": 24,
+  "dac_channels": 8,
+  "rope_interpolate_factor": 8.333333333333334,
+  "speech_channels": 32,
+  "reference_embeddings": 4
+ },
+ "backbone_case": {
+  "chunks": 7,
+  "sink_frames": 4,
+  "cache_frames": 10,
+  "seed": 7
+ },
+ "refiner": {
+  "hidden_size": 128,
+  "video_channels": 16,
+  "num_attention_heads": 4,
+  "num_layers": 1,
+  "ffn_hidden_size": 64,
+  "gemm_backend": "int8",
+  "task": "avatar",
+  "upscaler_channels": 32,
+  "upscaler_blocks": 1,
+  "dac_channels": 8,
+  "rope_interpolate_factor": 8.333333333333334
+ },
+ "refiner_case": {
+  "seed": 5
+ },
+ "avatar": {
+  "seed": 11,
+  "duration": 1.0
+ },
+ "wav2vec": {
+  "hidden": 32
+ }
+}
