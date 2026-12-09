@@ -97,6 +97,9 @@ func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[str
 		case "language_model.lm_head.weight", "lm_head.weight":
 			return "lm_head.weight", true
 		}
+		if strings.HasPrefix(k, "language_model.") { // Mistral3Model saved without its LM head (Nemotron 3.5 Embed)
+			return "model." + strings.TrimPrefix(k, "language_model."), true
+		}
 		if strings.HasPrefix(k, "model.") && !strings.HasPrefix(k, "model.vision_tower.") && !strings.HasPrefix(k, "model.multi_modal_projector.") {
 			return k, true // a bare ministral3 text checkpoint
 		}

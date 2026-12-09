@@ -28,6 +28,10 @@ type BertConfig struct {
 	LayerNormEps     float64 // 1e-12 for BERT
 	HiddenAct        string  // "gelu" (exact erf, HF default) or "gelu_new" (tanh approximation)
 	PadTokenID       int
+	// PaddingPositions numbers positions as RoBERTa does: real tokens from
+	// PadTokenID+1 on, padding tokens (id == PadTokenID) at PadTokenID
+	// (transformers' create_position_ids_from_input_ids).
+	PaddingPositions bool
 }
 
 // BertBaseUncased is the config for bert-base-uncased (110M).
@@ -141,6 +145,18 @@ func NewBertModel(cfg BertConfig, withPooler bool, dev device.Device) (*BertMode
 // Device returns the device the parameters live on.
 func (m *BertModel) Device() device.Device { return m.dev }
 
+// maxTokens is the longest sequence the position table covers (RoBERTa
+// spends PadTokenID+1 rows before the first position).
+func (m *BertModel) maxTokens() int {
+	if m.Cfg.PaddingPositions {
+		return m.Cfg.MaxPosition - m.Cfg.PadTokenID - 1
+	}
+	return m.Cfg.MaxPosition
+}
+
+// MaxTokens is the longest sequence Forward takes.
+func (m *BertModel) MaxTokens() int { return m.maxTokens() }
+
 // Forward runs the encoder and returns the last hidden state (B, T, H).
 //
 //	inputIDs:      I64 (B, T)
@@ -163,8 +179,8 @@ func (m *BertModel) ForwardSegments(inputIDs, tokenTypeIDs, attentionMask *tenso
 		return nil, fmt.Errorf("Bert: inputIDs must be I64, got %v", inputIDs.DType())
 	}
 	B, T := inputIDs.Dim(0), inputIDs.Dim(1)
-	if T > m.Cfg.MaxPosition {
-		return nil, fmt.Errorf("Bert: sequence length %d exceeds MaxPosition %d", T, m.Cfg.MaxPosition)
+	if maxT := m.maxTokens(); T > maxT {
+		return nil, fmt.Errorf("Bert: sequence length %d exceeds the %d positions", T, maxT)
 	}
 
 	x, err := m.embed(inputIDs, tokenTypeIDs, B, T)
@@ -209,9 +225,30 @@ func (m *BertModel) embed(inputIDs, tokenTypeIDs *tensor.Tensor, B, T int) (*ten
 		return nil, err
 	}
 	posIdx := make([]int64, B*T)
-	for b := range B {
-		for t := range T {
-			posIdx[b*T+t] = int64(t)
+	if m.Cfg.PaddingPositions {
+		host, err := inputIDs.To(device.CPU())
+		if err != nil {
+			return nil, err
+		}
+		if host, err = host.Contiguous(); err != nil {
+			return nil, err
+		}
+		ids, pad := tensor.MustSlice[int64](host), int64(m.Cfg.PadTokenID)
+		for b := range B {
+			n := int64(0)
+			for t := range T {
+				posIdx[b*T+t] = pad
+				if ids[b*T+t] != pad {
+					n++
+					posIdx[b*T+t] = pad + n
+				}
+			}
+		}
+	} else {
+		for b := range B {
+			for t := range T {
+				posIdx[b*T+t] = int64(t)
+			}
 		}
 	}
 	posIDs, err := tensor.New(posIdx, []int{B, T}, dev)
