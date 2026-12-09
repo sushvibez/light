@@ -28,6 +28,9 @@ import (
 // to the model's (model_index.json's expand_timesteps marks Wan2.2-TI2V,
 // boundary_ratio the A14B experts).
 func cmdVideo(args []string) error {
+	if isViduS3Video(args) { // Vidu S3 Editing Mini: cli/video_vidu.go
+		return cmdVideoViduS3(args)
+	}
 	if isLTX2Video(args) { // an LTX2Pipeline: cli/video_ltx2.go
 		return cmdVideoLTX2(args)
 	}
@@ -72,7 +75,7 @@ func cmdVideo(args []string) error {
 		fs.PrintDefaults()
 	}
 	if describing != nil { // every pipeline's flags, by variant
-		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs})
+		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs})
 	}
 	if err := h3OnlyFlags(args); err != nil {
 		return err

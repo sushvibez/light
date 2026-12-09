@@ -111,6 +111,7 @@ behind each row are in its commits.
 | MiniMax-H3 AnyFlow 2.0 (4 steps) | ✅ Verified | NVIDIA's 4-step adapters match AnyFlow's own pipeline on the real weights (text to video); Ref2VA runs too. |
 | Steppe-H3-Video (latent upscaler) | ✅ Verified | Doubles H3's resolution and / or frame rate before decoding; matches Steppe's own code on the real weights. |
 | Kandinsky 6.0 (video with sound, distilled) | Done | Text and image to video with sound match diffusers on tiny weights. |
+| Vidu S3 Editing Mini (video editing) | Done | Edits a video from a text prompt and up to two reference images, checked against Vidu's own code on tiny weights. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
 | Virtual try-on (klein 4B, OmniTry, CatVTON) | Done | `light tryon` with a clothes parser; all three match their code on tiny weights. |
 | BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
