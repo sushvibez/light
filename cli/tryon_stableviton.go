@@ -25,7 +25,7 @@ func stableVITONFlags(fs *flag.FlagSet) *stableVITONOpts {
 	return &stableVITONOpts{
 		ckpt:    fs.String("ckpt", "", "stableviton: VITONHD.ckpt (default: download rlawjdghek/StableVITON, 10 GB)"),
 		vae:     fs.String("vae", "", "stableviton: an AutoencoderKL checkpoint in ldm naming to use instead of the one in -ckpt (VITONHD_VAE_finetuning.ckpt)"),
-		repaint: fs.Bool("repaint", false, "stableviton: keep the person's pixels outside the clothes mask"),
+		repaint: fs.Bool("repaint", false, "stableviton and catv2ton: keep the person's pixels outside the clothes mask (catv2ton: pasted through the softened mask, frame by frame)"),
 	}
 }
 
@@ -37,6 +37,9 @@ func (o *stableVITONOpts) check(fs *flag.FlagSet, on bool, densepose string) err
 	o.sizeSet = set["size"]
 	for _, n := range []string{"ckpt", "vae", "repaint"} {
 		if set[n] && !on {
+			if n == "repaint" {
+				return fmt.Errorf("-repaint is for -model stableviton and catv2ton")
+			}
 			return fmt.Errorf("-%s is for -model stableviton", n)
 		}
 	}

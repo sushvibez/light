@@ -53,7 +53,6 @@ comparison only.
 
 | # | Model | What it is | What is needed | Licence |
 |---|-------|------------|----------------|---------|
-| 1 | CatV2TON | Video try-on | A video DiT path for CatVTON | Non-commercial |
 | 2 | LTX-2.5 | Video with sound, Gemma 4 text encoder | Gemma 4 Unified encoder, duration head, NATTEN diffusion decoder, keyframes, motion_speed (2.5 transformer options already done) | LTX-2 community licence |
 | 3 | MotionBricks | Real-time motion in-betweening (SOMA human, Unitree G1) | Three small networks, `light motion` with BVH / GLB out | Code Apache 2.0, weights NVIDIA open (commercial) |
 | 4 | RMBG-2.0, Florence-2 | Background removal; captioning and detection | New architectures | RMBG non-commercial; Florence MIT |
@@ -69,7 +68,7 @@ comparison only.
 | 14 | Torchvision catalogue (not started) | Classic vision models | See below | BSD |
 | 15 | Candle modules not ported | phi 1 / 2, gemma v1, starcoder2, mpt, olmo 2, stable_lm, SmolLM3, mamba, rwkv, llava, moondream, paligemma, pixtral, marian | Loaders on existing blocks; SSM scans | Varies |
 
-**Torchvision catalogue (#14):**
+**Torchvision catalogue (#13):**
 - Classifiers: SqueezeNet, DenseNet, GoogLeNet, Inception v3, ResNeXt, Wide ResNet, MnasNet, MobileNet v3, ShuffleNet v2, EfficientNet and v2, RegNet, ConvNeXt, Swin, MaxViT.
 - Detection: YOLOv8 and v11, YOLOX, Faster and Mask R-CNN, RetinaNet, SSD, FCOS, DETR, pretrained YOLOv5 weights.
 - Segmentation: FCN, DeepLab v3, LRASPP, SAM 2.
@@ -91,6 +90,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | StableVITON | VITONHD.ckpt (10 GB) against its own inference.py, with a VITON-HD DensePose map; BF16 memory and speed |
 | FitDiT | Real weights (gated, CC BY-NC-SA 4.0) against FitDiT's own code; a DWPose pose image and FitDiT's relaxed mask are inputs Light cannot make yet |
 | IDM-VTON | A real try-on vs IDM-VTON's code (try-on UNet a 12 GB F32 .bin, garment UNet 10 GB; CC BY-NC-SA 4.0); the DensePose map comes from detectron2 |
+| CatV2TON | A real video vs CatV2TON's code (EasyAnimate V4 XL: 1.7B parameters used, about 7 GB in F32, plus the 512-64K attention and PoseNet); its DensePose video is not made in Light, and the 40-block DiT runs in F32 only |
 | Vidu S3 Editing Mini | A real edit vs Vidu's code (BF16 backbone + W8A8 refiner, 38 GB of weights; T5Gemma 9B encoder, 18 GB); check T5Gemma's tokenizer adds the same special tokens. Avatar Mini is not ported |
 | FastWan 2.2 | Quality check against FastVideo |
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |

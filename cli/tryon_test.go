@@ -124,7 +124,7 @@ func TestTryOnTiny(t *testing.T) {
 	if err := cmdTryOn([]string{"-model", "stableviton", person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "-densepose") {
 		t.Errorf("stableviton without -densepose: %v", err)
 	}
-	if err := run("-densepose", person); err == nil || !strings.Contains(err.Error(), "-densepose is for -model leffa, stableviton and idm-vton") {
+	if err := run("-densepose", person); err == nil || !strings.Contains(err.Error(), "-densepose is for -model leffa, stableviton, idm-vton and catv2ton") {
 		t.Errorf("-densepose with klein: %v", err)
 	}
 	// -model idm-vton needs -densepose too; -desc / -bf16 are its own and
@@ -146,6 +146,27 @@ func TestTryOnTiny(t *testing.T) {
 	}
 	if err := cmdTryOn([]string{"-model", "leffa", "-bf16", person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "-bf16 is for -model idm-vton") {
 		t.Errorf("-bf16 with leffa: %v", err)
+	}
+	// -model catv2ton: a person video and one garment; its video flags are
+	// its own, other models' flags are refused (-repaint is shared with
+	// stableviton, -densepose and -weights with the image models).
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-model", "catv2ton", person, dd + "flux2-ref.png", dd + "flux2-ref.png"}, "a person video and one garment"},
+		{[]string{"-model", "catv2ton", "-ckpt", "x.ckpt", person, dd + "flux2-ref.png"}, "-ckpt is not for -model catv2ton"},
+		{[]string{"-model", "catv2ton", "-pose", person, person, dd + "flux2-ref.png"}, "-pose is not for -model catv2ton"},
+		{[]string{"-model", "catv2ton", "-desc", "a shirt", person, dd + "flux2-ref.png"}, "-desc is not for -model catv2ton"},
+		{[]string{"-model", "catv2ton", "-size", "512", person, dd + "flux2-ref.png"}, "-size is not for -model catv2ton"},
+		{[]string{"-model", "catv2ton", "-weights", "viton_hd", person, dd + "flux2-ref.png"}, "512-64K"},
+		{[]string{"-frames", "16", person, dd + "flux2-ref.png"}, "are for -model catv2ton"},
+		{[]string{"-model", "stableviton", "-densepose", person, "-no-adacn", person, dd + "flux2-ref.png"}, "are for -model catv2ton"},
+		{[]string{"-model", "leffa", "-repaint", person, dd + "flux2-ref.png"}, "-repaint is for -model stableviton and catv2ton"},
+	} {
+		if err := cmdTryOn(c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v, want %q", c.args, err, c.want)
+		}
 	}
 	// cropKept: the box around the kept pixels plus a tenth, the rest white.
 	src := image.NewRGBA(image.Rect(0, 0, 40, 40))
