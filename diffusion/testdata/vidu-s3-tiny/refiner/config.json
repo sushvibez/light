@@ -1,0 +1,11 @@
+{
+ "hidden_size": 128,
+ "video_channels": 16,
+ "num_attention_heads": 4,
+ "num_layers": 2,
+ "ffn_hidden_size": 128,
+ "gemm_backend": "int8",
+ "task": "editing",
+ "upscaler_channels": 32,
+ "upscaler_blocks": 1
+}
