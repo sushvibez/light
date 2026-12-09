@@ -15,6 +15,7 @@ import (
 
 	"light/audio"
 	"light/convert"
+	"light/device"
 	"light/diffusion"
 	"light/engine"
 	"light/hub"
@@ -255,6 +256,11 @@ func cmdVideoMiniMaxH3(args []string) error {
 		}
 		if up, err = models.LoadSteppeH3(file, d); err != nil {
 			return err
+		}
+		if device.IsCUDA(d) { // Steppe's own default precision, on the tensor cores
+			if err := up.Use16(); err != nil {
+				return err
+			}
 		}
 		upOpt.Steps, upOpt.HFF, upOpt.NegativeHFF, upOpt.Seed = *f.upSteps, *f.upHFF, -1, int64(*f.seed)
 	}

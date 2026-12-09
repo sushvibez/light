@@ -16,7 +16,9 @@ import (
 // TestSteppeH3RealMatchesReference upscales random H3-shaped latents with a
 // released Steppe-H3-Video file against Steppe's own code at F32 on CUDA
 // (scripts/verify/ref_steppe_h3.py --real). Runs when LIGHT_STEPPE_H3_REF
-// names the reference folder and LIGHT_STEPPE_H3_FILE the model file.
+// names the reference folder and LIGHT_STEPPE_H3_FILE the model file;
+// LIGHT_STEPPE_H3_BF16=1 runs Light at BF16 (Use16) against the same F32
+// reference, with a looser bound.
 func TestSteppeH3RealMatchesReference(t *testing.T) {
 	dir, file := os.Getenv("LIGHT_STEPPE_H3_REF"), os.Getenv("LIGHT_STEPPE_H3_FILE")
 	if dir == "" || file == "" {
@@ -48,6 +50,13 @@ func TestSteppeH3RealMatchesReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bound := 1e-3
+	if os.Getenv("LIGHT_STEPPE_H3_BF16") == "1" {
+		if err := m.Use16(); err != nil {
+			t.Fatal(err)
+		}
+		bound = 3e-2
+	}
 	run := func() (*tensor.Tensor, time.Duration) {
 		t0 := time.Now()
 		out, err := m.Upscale(ref["source"], SteppeH3Options{Spatial: c.Spatial, Temporal: c.Temporal, Steps: c.Steps,
@@ -73,7 +82,7 @@ func TestSteppeH3RealMatchesReference(t *testing.T) {
 	}
 	rel := math.Sqrt(d2 / w2)
 	t.Logf("out %v: relative RMS %.3g, max |diff| %.3g; Light %v, reference %.2f s (incl. first-call setup)", out.Shape(), rel, md, took, c.Seconds)
-	if rel > 1e-3 {
+	if rel > bound {
 		t.Errorf("relative RMS %.3g", rel)
 	}
 }

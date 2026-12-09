@@ -68,6 +68,41 @@ func TestSteppeH3MatchesReference(t *testing.T) {
 			}
 			models[k] = m
 		}
+		// At BF16 weights the run stays close to the F32 reference.
+		m16, err := LoadSteppeH3(dir+"multistep_model.safetensors", dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m16.Use16(); err != nil {
+			t.Fatal(err)
+		}
+		t.Run(dev.String()+"/bf16", func(t *testing.T) {
+			ref, _, err := safetensors.LoadFiles([]string{dir + "multistep_st_ref.safetensors"}, device.CPU())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := cases["multistep_st"]
+			out, err := m16.Upscale(ref["source"], SteppeH3Options{Spatial: c.Spatial, Temporal: c.Temporal, Steps: c.Steps,
+				Shift: c.Shift, HFF: c.HFF, NegativeHFF: -1, Guidance: c.Guidance, NoiseScale: 1, Noise: ref["noise"]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, err := out.To(device.CPU())
+			if err != nil {
+				t.Fatal(err)
+			}
+			gv, wv := tensor.MustSlice[float32](g), tensor.MustSlice[float32](ref["out"])
+			var d2, w2 float64
+			for i := range gv {
+				d := float64(gv[i] - wv[i])
+				d2, w2 = d2+d*d, w2+float64(wv[i])*float64(wv[i])
+			}
+			rel := math.Sqrt(d2 / w2)
+			t.Logf("bf16 out: relative RMS %.3g", rel)
+			if rel > 2e-2 {
+				t.Errorf("bf16 out: relative RMS %.3g", rel)
+			}
+		})
 		for name, c := range cases {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
 				ref, _, err := safetensors.LoadFiles([]string{dir + name + "_ref.safetensors"}, device.CPU())
