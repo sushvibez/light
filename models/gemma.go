@@ -50,6 +50,10 @@ type Gemma3Config struct {
 	PostNormEps      float64   // eps of the post-attention / post-FFN norms; 0 = RmsEps
 	OutputMultiplier float64   // logits scaled before the softcap; 0 = 1
 	UntiedHead       bool      // separate lm_head (Gemma ties it to the embedding)
+	// Bidirectional drops the causal mask (T5Gemma's encoder): every token
+	// sees every other, sliding layers those within the window either side
+	// (|i − j| ≤ SlidingWindow, transformers' bidirectional overlay).
+	Bidirectional bool
 
 	// lazyWeights: allocate no Linear or embedding weights (the GGUF loader
 	// installs its block-quantized tensors).
@@ -678,6 +682,16 @@ func (m *Gemma3) mask(T, prior, window int, dt dtype.DType, dev device.Device) (
 	data := make([]float32, T*total)
 	for i := range T {
 		p := prior + i
+		if m.Cfg.Bidirectional {
+			if window > 0 {
+				for j := range total {
+					if j < p-window || j > p+window {
+						data[i*total+j] = negInf
+					}
+				}
+			}
+			continue
+		}
 		for j := p + 1; j < total; j++ {
 			data[i*total+j] = negInf
 		}

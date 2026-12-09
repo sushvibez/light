@@ -62,6 +62,11 @@ func fetchGemma3Config(repo string) (Gemma3Config, error) {
 	if err := json.Unmarshal(raw, &hf); err != nil {
 		return Gemma3Config{}, fmt.Errorf("fetchGemma3Config: %w", err)
 	}
+	return gemma3ConfigFromHF(hf)
+}
+
+// gemma3ConfigFromHF converts a Gemma 2 / 3 config.json.
+func gemma3ConfigFromHF(hf gemmaHFConfig) (Gemma3Config, error) {
 	if hf.ModelType == "gemma3" && hf.TextConfig != nil {
 		// Gemma3ForConditionalGeneration (4B/12B/27B): text-only load of the
 		// language model; the SigLIP tower and projector are skipped.
@@ -165,8 +170,18 @@ func LoadGemma3FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Ge
 			break
 		}
 	}
-	if err := copyExactCast(m.TokenEmb.Weight, hf, prefix+"embed_tokens.weight"); err != nil {
+	if err := loadGemma3Weights(m, hf, prefix, dev); err != nil {
 		return nil, err
+	}
+	return m, nil
+}
+
+// loadGemma3Weights copies a Gemma 2 / 3 checkpoint's tensors (names under
+// prefix: embed_tokens, layers.N.*, norm) into m.
+func loadGemma3Weights(m *Gemma3, hf map[string]*tensor.Tensor, prefix string, dev device.Device) error {
+	cfg := m.Cfg
+	if err := copyExactCast(m.TokenEmb.Weight, hf, prefix+"embed_tokens.weight"); err != nil {
+		return err
 	}
 	normPlusOne := func(dst **tensor.Tensor, name string) error {
 		if err := copyExactCast(*dst, hf, name); err != nil {
@@ -203,15 +218,15 @@ func LoadGemma3FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Ge
 			{&b.PostFFNorm.Weight, p + "post_feedforward_layernorm.weight"},
 		} {
 			if err := normPlusOne(pair.n, pair.name); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		if b.QNorm != nil {
 			if err := normPlusOne(&b.QNorm.Weight, p+"self_attn.q_norm.weight"); err != nil {
-				return nil, err
+				return err
 			}
 			if err := normPlusOne(&b.KNorm.Weight, p+"self_attn.k_norm.weight"); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		for _, pair := range []struct {
@@ -227,14 +242,11 @@ func LoadGemma3FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Ge
 			{b.DownProj.W, p + "mlp.down_proj.weight"},
 		} {
 			if err := copyExactCast(pair.l, hf, pair.name); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	if err := normPlusOne(&m.FinalNorm.Weight, prefix+"norm.weight"); err != nil {
-		return nil, err
-	}
-	return m, nil
+	return normPlusOne(&m.FinalNorm.Weight, prefix+"norm.weight")
 }
 
 // LoadChatModelFromHF dispatches on config.json's model_type across every
