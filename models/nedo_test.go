@@ -147,9 +147,56 @@ func nedoSetup(t *testing.T, net *NeDO, ref nedoRef, c nedoCase) (*NeDOSolver, [
 	return s, pinned
 }
 
+// nedoFirstIteration checks the first solver iteration piece by piece: the
+// prediction, plane contacts, energy gradient, features, step size and
+// update.
+func nedoFirstIteration(t *testing.T, s *NeDOSolver, ref nedoRef, pinned []bool) {
+	t.Helper()
+	net := s.Net
+	st := s.NewState(ref.f32(t, "positions0"), ref.f32(t, "velocity0"))
+	st.PrevVelocity = st.Velocity
+	inertial, target, err := s.predict(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, v := range s.Pins() {
+		targets := ref.f32(t, "pin_targets")
+		copy(inertial[3*v:3*v+3], targets[3*p:3*p+3])
+		copy(target[3*v:3*v+3], targets[3*p:3*p+3])
+	}
+	nedoCheckAbs(t, "inertial0", inertial, ref.f32(t, "inertial0"), 1e-6)
+	nedoCheckAbs(t, "target0", target, ref.f32(t, "target0"), 1e-6)
+	ct := nedoPlaneContacts(st.Positions, s.Planes)
+	if ct != nil {
+		nedoCheckAbs(t, "plane_points0", ct.Points, ref.f32(t, "plane_points0"), 1e-6)
+		nedoCheckAbs(t, "plane_normals0", ct.Normals, ref.f32(t, "plane_normals0"), 1e-6)
+	}
+	g := s.Cloth.gradient(ref.f32(t, "target0"), ref.f32(t, "inertial0"), st.Positions, ct, s.Physics)
+	nedoCheckRel(t, "gradient0", g, ref.f32(t, "gradient0"), 1e-5)
+	V := len(pinned)
+	ls0 := float32(math.Log(net.InitialScale))
+	feat, _ := NeDONodeFeatures(ref.f32(t, "gradient0"), pinned, make([]float32, 3*V), make([]float32, 3*V),
+		[3]float32{ls0, ls0, ls0})
+	nedoCheckAbs(t, "features0", feat, ref.f32(t, "features0"), 5e-5)
+	dirv, ctl, err := net.Forward(ref.f32(t, "features0"), s.graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ls [3]float32
+	upd := make([]float32, 3*V)
+	for c := range 3 {
+		ls[c] = max(ls0+ctl[c], nedoMinLogScale)
+	}
+	for i := range upd {
+		upd[i] = float32(math.Exp(float64(ls[i%3]))) * dirv[i]
+	}
+	nedoCheckAbs(t, "log_scale0", ls[:], ref.f32(t, "log_scale0"), 1e-5)
+	nedoCheckRel(t, "update0", upd, ref.f32(t, "update0"), 1e-4)
+}
+
 // nedoRollout steps the reference's initial state and compares positions
-// and log step sizes after every step.
-func nedoRollout(t *testing.T, s *NeDOSolver, ref nedoRef, c nedoCase, tol float64) {
+// (tol) and log step sizes (lsTol) after every step.
+func nedoRollout(t *testing.T, s *NeDOSolver, ref nedoRef, c nedoCase, tol, lsTol float64) {
 	t.Helper()
 	V := len(s.Cloth.Rest) / 3
 	st := s.NewState(ref.f32(t, "positions0"), ref.f32(t, "velocity0"))
@@ -164,7 +211,7 @@ func nedoRollout(t *testing.T, s *NeDOSolver, ref nedoRef, c nedoCase, tol float
 			t.Fatal(err)
 		}
 		nedoCheckAbs(t, "positions", st.Positions, pos[step*V*3:(step+1)*V*3], tol)
-		nedoCheckAbs(t, "log_scale", st.LogScale[:], ls[step*3:step*3+3], 1e-3)
+		nedoCheckAbs(t, "log_scale", st.LogScale[:], ls[step*3:step*3+3], lsTol)
 	}
 }
 
@@ -214,48 +261,8 @@ func TestNeDOMatchesReference(t *testing.T) {
 				nedoCheckRel(t, "dm_inverse", cl.DmInv, ref.f32(t, "dm_inverse"), 1e-5)
 				nedoCheckRel(t, "bending_weight", cl.BendWeight, ref.f32(t, "bending_weight"), 1e-6)
 
-				// The first iteration, piece by piece.
-				st := s.NewState(ref.f32(t, "positions0"), ref.f32(t, "velocity0"))
-				st.PrevVelocity = st.Velocity
-				inertial, target, err := s.predict(st)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for p, v := range s.Pins() {
-					targets := ref.f32(t, "pin_targets")
-					copy(inertial[3*v:3*v+3], targets[3*p:3*p+3])
-					copy(target[3*v:3*v+3], targets[3*p:3*p+3])
-				}
-				nedoCheckAbs(t, "inertial0", inertial, ref.f32(t, "inertial0"), 1e-6)
-				nedoCheckAbs(t, "target0", target, ref.f32(t, "target0"), 1e-6)
-				ct := nedoPlaneContacts(st.Positions, s.Planes)
-				if ct != nil {
-					nedoCheckAbs(t, "plane_points0", ct.Points, ref.f32(t, "plane_points0"), 1e-6)
-					nedoCheckAbs(t, "plane_normals0", ct.Normals, ref.f32(t, "plane_normals0"), 1e-6)
-				}
-				g := cl.gradient(ref.f32(t, "target0"), ref.f32(t, "inertial0"), st.Positions, ct, s.Physics)
-				nedoCheckRel(t, "gradient0", g, ref.f32(t, "gradient0"), 1e-5)
-				V := len(pinned)
-				ls0 := float32(math.Log(net.InitialScale))
-				feat, _ := NeDONodeFeatures(ref.f32(t, "gradient0"), pinned, make([]float32, 3*V), make([]float32, 3*V),
-					[3]float32{ls0, ls0, ls0})
-				nedoCheckAbs(t, "features0", feat, ref.f32(t, "features0"), 5e-5)
-				dirv, ctl, err := net.Forward(ref.f32(t, "features0"), s.graph)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var ls [3]float32
-				upd := make([]float32, 3*V)
-				for c := range 3 {
-					ls[c] = max(ls0+ctl[c], nedoMinLogScale)
-				}
-				for i := range upd {
-					upd[i] = float32(math.Exp(float64(ls[i%3]))) * dirv[i]
-				}
-				nedoCheckAbs(t, "log_scale0", ls[:], ref.f32(t, "log_scale0"), 1e-5)
-				nedoCheckRel(t, "update0", upd, ref.f32(t, "update0"), 1e-4)
-
-				nedoRollout(t, s, ref, c, 1e-4)
+				nedoFirstIteration(t, s, ref, pinned)
+				nedoRollout(t, s, ref, c, 1e-4, 1e-3)
 			})
 		}
 	}
@@ -287,8 +294,16 @@ func TestNeDORealMatchesReference(t *testing.T) {
 			if net.Width != 96 || net.Depth != 1 {
 				t.Fatalf("loaded width %d depth %d", net.Width, net.Depth)
 			}
-			s, _ := nedoSetup(t, net, ref, c)
-			nedoRollout(t, s, ref, c, 1e-4)
+			s, pinned := nedoSetup(t, net, ref, c)
+			nedoFirstIteration(t, s, ref, pinned)
+			// After 30 iterations the gradient is at rounding level and the
+			// released controller drives the step size to about e^-14, so the
+			// step's last log_scale follows float32 noise: NeDO's own
+			// reference moves it by up to 1.2 when positions0 changes by
+			// 1e-7, and by up to 2.6 in float64. Positions stay within
+			// 1e-6 either way, so they carry the check; log_scale only
+			// has to stay in the same regime.
+			nedoRollout(t, s, ref, c, 1e-4, 4)
 		})
 	}
 }
