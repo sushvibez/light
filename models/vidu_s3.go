@@ -177,7 +177,11 @@ func (l viduLoader) lin32(name string) *viduLin {
 		return nil
 	}
 	if w.DType() != dtype.I8 {
-		return &viduLin{l: l.linear(name)}
+		lin := l.linear(name)
+		if l.err != nil {
+			return nil
+		}
+		return &viduLin{l: lin}
 	}
 	sc, ok := l.hf[name+".weight_scale"]
 	if !ok {
@@ -218,7 +222,11 @@ func (l viduLoader) lin32(name string) *viduLin {
 	}
 	l.hf[name+".weight"] = t
 	delete(l.hf, name+".weight_scale")
-	return &viduLin{l: l.linear(name), group: G}
+	lin := l.linear(name)
+	if l.err != nil {
+		return nil
+	}
+	return &viduLin{l: lin, group: G}
 }
 
 func (l viduLoader) mlp(name string) viduMLP {
