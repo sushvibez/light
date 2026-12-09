@@ -107,8 +107,8 @@ with torch.inference_mode():
     # The text encoder is skipped for precomputed prompt_embeds and tags.
     state = pipe._build_state(prompt=PROMPT, height=H, width=W, num_frames=frames, num_inference_steps=STEPS,
                               latents=noise_v, audio_latents=noise_a, output_type="pt")
-    state.set("prompt_embeds", prompt_embeds.to(DEV))
-    state.set("text_token_tags", text_token_tags.to(DEV))
+    state.set("prompt_embeds", prompt_embeds)  # as the encoder left them (the tags stay on the CPU)
+    state.set("text_token_tags", text_token_tags)
     state = pipe.training_rollout(state=state, output=None)
     (torch.cuda.synchronize() if DEV == "cuda" else None)
     t_gen = time.time() - t0
