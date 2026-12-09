@@ -14,17 +14,18 @@ import (
 
 // bertHFConfig is the subset of HuggingFace's BERT config.json we read.
 type bertHFConfig struct {
-	VocabSize         int     `json:"vocab_size"`
-	HiddenSize        int     `json:"hidden_size"`
-	NumHiddenLayers   int     `json:"num_hidden_layers"`
-	NumAttentionHeads int     `json:"num_attention_heads"`
-	IntermediateSize  int     `json:"intermediate_size"`
-	MaxPositionEmbed  int     `json:"max_position_embeddings"`
-	TypeVocabSize     int     `json:"type_vocab_size"`
-	LayerNormEps      float64 `json:"layer_norm_eps"`
-	HiddenAct         string  `json:"hidden_act"`
-	PadTokenID        int     `json:"pad_token_id"`
-	ModelType         string  `json:"model_type"`
+	VocabSize             int     `json:"vocab_size"`
+	HiddenSize            int     `json:"hidden_size"`
+	NumHiddenLayers       int     `json:"num_hidden_layers"`
+	NumAttentionHeads     int     `json:"num_attention_heads"`
+	IntermediateSize      int     `json:"intermediate_size"`
+	MaxPositionEmbed      int     `json:"max_position_embeddings"`
+	TypeVocabSize         int     `json:"type_vocab_size"`
+	LayerNormEps          float64 `json:"layer_norm_eps"`
+	HiddenAct             string  `json:"hidden_act"`
+	PadTokenID            int     `json:"pad_token_id"`
+	ModelType             string  `json:"model_type"`
+	PositionEmbeddingType string  `json:"position_embedding_type"`
 }
 
 // fetchBertConfig downloads (or resolves from the HF cache) config.json.
@@ -41,8 +42,13 @@ func fetchBertConfig(repo string) (BertConfig, error) {
 	if err := json.Unmarshal(raw, &hf); err != nil {
 		return BertConfig{}, fmt.Errorf("fetchBertConfig: parse: %w", err)
 	}
-	if hf.ModelType != "" && hf.ModelType != "bert" {
-		return BertConfig{}, fmt.Errorf("fetchBertConfig: model_type %q is not bert", hf.ModelType)
+	roberta := false
+	switch hf.ModelType {
+	case "", "bert":
+	case "roberta", "xlm-roberta", "camembert":
+		roberta = true
+	default:
+		return BertConfig{}, fmt.Errorf("fetchBertConfig: model_type %q is not bert or roberta", hf.ModelType)
 	}
 	if hf.LayerNormEps == 0 {
 		hf.LayerNormEps = 1e-12
@@ -53,12 +59,16 @@ func fetchBertConfig(repo string) (BertConfig, error) {
 	if hf.TypeVocabSize == 0 {
 		hf.TypeVocabSize = 2
 	}
+	if hf.PositionEmbeddingType != "" && hf.PositionEmbeddingType != "absolute" {
+		return BertConfig{}, fmt.Errorf("fetchBertConfig: position_embedding_type %q (only absolute)", hf.PositionEmbeddingType)
+	}
 	return BertConfig{
 		VocabSize: hf.VocabSize, HiddenSize: hf.HiddenSize,
 		NumLayers: hf.NumHiddenLayers, NumHeads: hf.NumAttentionHeads,
 		IntermediateSize: hf.IntermediateSize, MaxPosition: hf.MaxPositionEmbed,
 		TypeVocabSize: hf.TypeVocabSize, LayerNormEps: hf.LayerNormEps,
 		HiddenAct: hf.HiddenAct, PadTokenID: hf.PadTokenID,
+		PaddingPositions: roberta,
 	}, nil
 }
 
@@ -75,8 +85,10 @@ func bertKeyPrefix(hf map[string]*tensor.Tensor) (string, error) {
 	return "", fmt.Errorf("HF BERT: no tensor ending in %q", anchor)
 }
 
-// LoadBertFromHF loads a BERT encoder from an HF repo (config.json +
-// model.safetensors). The pooler is attached when the checkpoint carries
+// LoadBertFromHF loads a BERT or RoBERTa encoder from an HF repo
+// (config.json + model.safetensors). RoBERTa (model_type roberta,
+// xlm-roberta, camembert) is the same network with positions counted from
+// pad_token_id+1 (BertConfig.PaddingPositions) and one token type. The pooler is attached when the checkpoint carries
 // `pooler.dense.*`. The HF cache is consulted first, so a cached repo loads
 // offline.
 //

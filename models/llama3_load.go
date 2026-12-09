@@ -36,6 +36,8 @@ type llamaHFConfig struct {
 	MaxWindowLayers  *int     `json:"max_window_layers"`
 	LayerTypes       []string `json:"layer_types"`
 	NumHiddenLayers  int      `json:"num_hidden_layers"`
+	// is_causal false: a bidirectional text model (Nemotron 3.5 Embed).
+	IsCausal *bool `json:"is_causal"`
 }
 
 // hfRopeParams is one HF rope_scaling / rope_parameters block.
@@ -269,6 +271,7 @@ func fetchLlamaConfig(repo string) (LlamaConfig, error) {
 		return LlamaConfig{}, fmt.Errorf("fetchLlamaConfig: parse: %w", err)
 	}
 	cfg.SlidingWindow, cfg.SlidingLayers = hf.slidingWindowConfig()
+	cfg.Bidirectional = hf.IsCausal != nil && !*hf.IsCausal
 	if cfg.RopeScaling, err = hf.RopeScaling.scaling(hf.OriginalMaxPositions, hf.MaxPositions); err != nil {
 		return LlamaConfig{}, fmt.Errorf("fetchLlamaConfig: rope_scaling: %w", err)
 	}

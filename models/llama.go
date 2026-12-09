@@ -100,6 +100,10 @@ type LlamaConfig struct {
 	// memory on any device (rows gathered on the host, then uploaded).
 	HiddenOnly    bool
 	HostEmbedding bool
+	// Bidirectional drops the causal mask: every token attends to every
+	// other (transformers' text_config.is_causal = false; the Nemotron 3.5
+	// Embed text model). Only cache-free forwards (HiddenStates) make sense.
+	Bidirectional bool
 }
 
 // IsMoELayer reports whether layer i uses the routed-expert FFN.
@@ -1329,7 +1333,7 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 			}
 		}
 	}
-	flash := ctx == nil && fixedCache && kvPrior == 0 && q.DType() == dtype.BF16 && m.wholePrefill(T, dev)
+	flash := ctx == nil && fixedCache && kvPrior == 0 && q.DType() == dtype.BF16 && !cfg.Bidirectional && m.wholePrefill(T, dev)
 	if flash {
 		if ctx, err = flashAttend(q, k, v); err != nil {
 			return nil, err
@@ -1810,7 +1814,7 @@ func (m *Llama) queryKeyMask(T, prior, window int, dev device.Device) (*tensor.T
 	if m.maskCache != nil && m.maskTotal == totalT && m.maskPrior == prior && m.maskT == T && m.maskWindow == window && m.maskBlock == block && m.maskValid == m.keyValid && m.maskDev != nil && m.maskDev.SameAs(dev) {
 		return m.maskCache, nil
 	}
-	if prior > 0 && window == 0 && block == 0 && m.keyValid == 0 {
+	if prior > 0 && window == 0 && block == 0 && m.keyValid == 0 && !m.Cfg.Bidirectional {
 		// Every cached key is visible: zeros before the (T, T) mask. The
 		// layers of one forward share it; the next chunk needs another.
 		causal := m.chunkCausal
@@ -1840,8 +1844,10 @@ func (m *Llama) queryKeyMask(T, prior, window int, dev device.Device) (*tensor.T
 			}
 			continue
 		}
-		for j := pos + 1; j < totalT; j++ {
-			data[i*totalT+j] = negInf
+		if !m.Cfg.Bidirectional {
+			for j := pos + 1; j < totalT; j++ {
+				data[i*totalT+j] = negInf
+			}
 		}
 		if window > 0 {
 			for j := 0; j <= pos-window; j++ {
