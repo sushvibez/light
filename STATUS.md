@@ -87,6 +87,10 @@ behind each row are in its commits.
 | Qwen2.5-Omni (7B, 3B) | Done | Audio, image and video in; text and speech out. Matches transformers on tiny weights. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
+| SNAC 24 kHz (codec: encoder, multi-scale quantizer, decoder) | ✅ Verified | Codes and audio match snac on the real snac_24khz; the 32 / 44 kHz layout (local attention) matches on tiny weights. |
+| EnCodec 24 kHz (codec) | ✅ Verified | Codes and audio match transformers on the real encodec_24khz at 6 kbps; the 48 kHz layout (stereo, normalized chunks) matches on tiny weights. |
+| Vocos mel 24 kHz (vocoder and its log mel features) | ✅ Verified | Mel and audio match Vocos on the real vocos-mel-24khz. Not wired into a CLI yet (it is IndicF5's and indic-speak's vocoder). |
+| Veena (Hindi / English TTS: Llama-3.2-3B writing SNAC codes; `light tts -model maya-research/Veena`) | Done | Token contract, generation and SNAC decoding match the model card's code on tiny weights; the tokenizer matches transformers. |
 | GLM-4-Voice (speech tokenizer, 9B LM, flow decoder + HiFT; `light glm4-voice`) | Done | Matches GLM-4-Voice's own code on tiny weights. Weights: glm-4-voice licence, academic use free, commercial use after registering with Zhipu AI; credit "Built with glm-4". |
 
 ### 1.3 Diffusion, video and 3D
@@ -327,7 +331,7 @@ behind each row are in its commits.
 ### Engine, CLI and API
 
 - [x] Chat engine (`engine/`): catalog of HF-cache + GGUF models (chat, STT, embedding, speech, pytorch kinds), chat templates (the model's own Jinja `chat_template`, else built-in ChatML, Llama-3, Phi-3, Phi-4, Mistral, Gemma), streaming generation, diffusion-LM streaming, MTP speculative decoding for greedy requests
-- [x] OpenAI-compatible API: `/v1/models`, `/v1/chat/completions`, `/v1/audio/transcriptions` (Whisper, Qwen3-ASR), `/v1/audio/speech` (Kokoro, Parler-TTS; `light serve -tts`), `/v1/embeddings` (EmbeddingGemma 2, BERT, RoBERTa, ModernBERT, Qwen3-Embedding, Nemotron 3.5 Embed; optional named `prompt`), `light embed`, speech-to-speech `/v1/audio/conversations` (Moshi); speech slot releases the chat model; requests load only `-model` / `-tts` and fully cached models (Hub offline after start; `-allow-download` lifts it, 403 otherwise)
+- [x] OpenAI-compatible API: `/v1/models`, `/v1/chat/completions`, `/v1/audio/transcriptions` (Whisper, Qwen3-ASR), `/v1/audio/speech` (Kokoro, Parler-TTS, Veena; `light serve -tts`), `/v1/embeddings` (EmbeddingGemma 2, BERT, RoBERTa, ModernBERT, Qwen3-Embedding, Nemotron 3.5 Embed; optional named `prompt`), `light embed`, speech-to-speech `/v1/audio/conversations` (Moshi); speech slot releases the chat model; requests load only `-model` / `-tts` and fully cached models (Hub offline after start; `-allow-download` lifts it, 403 otherwise)
 - [x] **`light` CLI** (package `cli`, `cmd/light` is a three-line main over `cli.Main`; `cli.Describe()` / `light commands -json` list every command with its arguments and typed flags, which Light Studio builds its forms from; `light video`'s Wan / LTX-2 / MiniMax-H3 flag sets tagged by variant; replaces `cmd/light-serve`): interactive shell with `/` commands (`/model`, `/list`, `/pull`, `/info`, `/rm`, `/clear`, `/system`, `/set temp|top-p|top-k|max-tokens|seed|device|dtype`, `/verbose`, `/serve [addr|stop]`, `/unload`, `/bench`, `/perf`, `/help`, `/exit`; unique prefixes, `"""` multi-line, Ctrl-C stops a reply); subcommands `list` (`-json`), `pull <org/repo> [file ...]`, `run <model> [prompt]` (shell or one-shot / stdin), `info`, `rm`, `serve`, `bench`, `perf`. Device defaults to CUDA when built in, else the CPU (F32 for safetensors ≤ 6 GB); GOGC 25
 - [x] Image step progress: `ImageOptions.OnStep(step, total)` fires once per denoising step for FLUX.1, FLUX.2, FLUX 3, Qwen-Image 2.1 and Z-Image (the pipelines' `OnStep` callbacks and `DefaultSteps()`)
 - [x] `light image [flags] <org/repo>` without a prompt: an interactive session — the pipeline loads once (text encoder + transformer kept resident unless `-keep-loaded=false`), each line is a prompt; `/seed /steps /size /guidance /o /help /q`, outputs `image_001.png`, … never overwriting; out-of-memory reported with the FP8 / `-encoder-device cpu` hint
@@ -533,7 +537,7 @@ Legend: ✅ have · ⚠️ partial · ❌ missing · — not applicable.
 | **Quantized inference** | GGUF Q4_0…Q8_K matmul on CPU/CUDA/Metal, MMVQ/MMQ fast kernels, quantized MoE, quantized embeddings | GGUF dequant for all 12 types; fused dequant-matmul Q4_0/Q5_0/Q8_0/Q4_K/Q5_K/Q6_K on CUDA (v1 kernels), AVX2 CPU kernels, WebGPU GEMV; quantized MoE and embeddings; GPTQ / AWQ 4-bit; FP8 per-tensor and blockwise; int8 per-column | ⚠️ CUDA kernel speed (MMVQ/MMQ); Light ahead on GPTQ / AWQ / FP8 |
 | MoE | fused `moe_gemm` (f16/bf16/GGUF, CUDA) | ✅ `ops.MoEGemm` F32/BF16/F16 + `ops.MoEGemmQ` GGUF + `ops.MoEInt4`, `MoERoute` / `MoERouteFromIDs`, `nn.SparseMoE` with custom routers (DeepSeek V2 / V3) | WMMA tensor-core tiles are a perf item |
 | Models | ~110 modules (see §4.4) | see §1 | large, by design |
-| Audio | whisper, encodec, mimi, dac, snac, metavoice, parler_tts, csm | Whisper + Qwen3-ASR (STT), Mimi codec (streaming), Moshi speech-to-speech LM (real time on an L4), Kokoro-82M TTS, Parler-TTS + DAC decoder | metavoice / csm TTS, encodec / snac, the DAC encoder |
+| Audio | whisper, encodec, mimi, dac, snac, metavoice, parler_tts, csm | Whisper + Qwen3-ASR (STT), Mimi codec (streaming), Moshi speech-to-speech LM (real time on an L4), Kokoro-82M TTS, Parler-TTS + DAC decoder, EnCodec and SNAC codecs, Vocos, Veena | metavoice / csm TTS, the DAC encoder |
 | Training | tape autograd, SGD (no momentum), AdamW, 5 losses; no schedulers; 2 examples | dynamic DAG autograd, SGD+momentum, AdamW, CosineLR, 10+ training examples, 90% CIFAR recipe | Light ahead (but LLM fine-tune blocked, see §4.6) |
 | ONNX | candle-onnx, ~80 ops | ❌ | ecosystem |
 | Tokenizers | `tokenizers` crate (everything) + GGUF-metadata tokenizer | BPE byte-level, BPE SentencePiece, WordPiece, Unigram, raw SentencePiece `.model`, CLIP, GGUF-metadata tokenizer (llama.cpp-exact), Jinja chat templates (byte-identical to transformers) | none |
@@ -593,7 +597,7 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
 | Multimodal | — | clip (SD text tower) | siglip, blip, llava, moondream, paligemma, pixtral, qwen3_vl, paddleocr_vl, voxtral |
 | Diffusion | flux | stable_diffusion (1.5 only) | SD 2.1 / XL, mmdit (SD3), wuerstchen, z_image |
-| Audio | whisper, mimi, moshi, parler_tts, dac (decoder) (+ qwen3_asr) | kokoro (+ misaki G2P) | encodec, snac, metavoice, csm |
+| Audio | whisper, mimi, moshi, parler_tts, dac (decoder), encodec, snac (+ qwen3_asr) | kokoro (+ misaki G2P) | metavoice, csm |
 
 Light-only: Qwen3.5, LFM3, Spark-X, Muse Glimmer, Mellum, Nemotron, MiMo (+ MTP), MiniMax-Text-01, SDAR, Qwen3-ASR, EmbeddingGemma 2, Ministral 3.
 
