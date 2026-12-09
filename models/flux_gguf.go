@@ -127,10 +127,72 @@ func widen(t *tensor.Tensor) (*tensor.Tensor, error) {
 // layer takes a quantized weight as it is (on dev) or gets an F32 weight
 // allocated; a layer with a weight gets the values copied (cast to its
 // dtype). keep leaves hf's entries in place (streamed loads).
+//
+// A scaled F8E4M3 weight (<name>.weight_scale or scale_weight, per tensor
+// or per output row: ComfyUI's and lightx2v's scaled FP8) keeps its codes
+// in an FP8 layer (setFP8Scale) and is dequantized on the host for any
+// other; an FP8 layer given a 16-bit or F32 weight (the layers a scaled-FP8
+// file leaves unquantized) takes it at the storage dtype instead.
 func loadFluxLinear(l *nn.Linear, hf map[string]*tensor.Tensor, name string, dev device.Device, keep bool) error {
 	cp := copyExactCast
 	if keep {
 		cp = copyExactCastKeep
+	}
+	if src, ok := hf[name+".weight"]; ok && src.DType() == dtype.F8E4M3 && src.Rank() == 2 {
+		sc, row, err := fp8Scales(hf, name+".weight", src.Dim(0), keep)
+		if err != nil {
+			return err
+		}
+		switch {
+		case l.W != nil && l.W.DType() == dtype.F8E4M3:
+			if err := cp(l.W, hf, name+".weight"); err != nil {
+				return err
+			}
+			if err := setFP8Scale(l, sc, row, dev); err != nil {
+				return err
+			}
+			if l.B != nil {
+				return cp(l.B, hf, name+".bias")
+			}
+			return nil
+		case sc != 0 || row != nil:
+			w, err := dequantFP8(src, sc, row)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			one := map[string]*tensor.Tensor{name + ".weight": w}
+			if l.W == nil {
+				wdt, _ := nn.WeightStorage(src.Dim(1))
+				t, err := tensor.Empty(wdt, src.Shape().Dims(), dev)
+				if err != nil {
+					return err
+				}
+				if err := l.SetWeight(t); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+			}
+			if err := copyExactCast(l.W, one, name+".weight"); err != nil {
+				return err
+			}
+			if !keep {
+				delete(hf, name+".weight")
+			}
+			if l.B != nil {
+				return cp(l.B, hf, name+".bias")
+			}
+			return nil
+		}
+	} else if ok && l.W != nil && l.W.DType() == dtype.F8E4M3 {
+		// An FP8 layer, a wider weight: keep it at the storage dtype.
+		wdt, _ := nn.WeightStorage(src.Dim(1))
+		w, err := tensor.Empty(wdt, src.Shape().Dims(), dev)
+		if err != nil {
+			return err
+		}
+		if err := l.SetWeight(w); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		l.F8WeightOnly, l.WScale, l.WBlockScale = false, 0, nil
 	}
 	if l.W == nil {
 		src, ok := hf[name+".weight"]

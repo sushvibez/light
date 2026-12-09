@@ -12,6 +12,7 @@ import (
 	"light/dtype"
 	"light/nn"
 	"light/ops"
+	"light/safetensors"
 	"light/tensor"
 )
 
@@ -101,17 +102,43 @@ func QwenImageConfigAt(dir string) (QwenImageConfig, error) {
 	return c, nil
 }
 
+var qwenImageBlockNames = strings.NewReplacer(
+	".img_mod.1.", ".norm1.linear.", ".txt_mod.1.", ".norm1_context.linear.",
+	".img_mlp.", ".ff.", ".txt_mlp.", ".ff_context.")
+
+// QwenImageFluxKey is the FluxTransformer name of Qwen-Image checkpoint key
+// k (diffusers' names; a ComfyUI "model.diffusion_model." prefix is
+// dropped), "" for a key the loader ignores: ComfyUI's scaled_fp8 marker
+// and FP8 input scales (weight-only FP8 does not quantize activations).
+// Scaled-FP8 files (lightx2v's per-row <name>.weight_scale, ComfyUI's
+// per-tensor <name>.scale_weight) keep their scales beside the renamed
+// weights.
+func QwenImageFluxKey(k string) string {
+	k = strings.TrimPrefix(strings.TrimPrefix(k, "model."), "diffusion_model.")
+	switch {
+	case k == "scaled_fp8", strings.HasSuffix(k, ".scale_input"), strings.HasSuffix(k, ".input_scale"):
+		return ""
+	case strings.HasPrefix(k, "img_in."):
+		return "x_embedder." + strings.TrimPrefix(k, "img_in.")
+	case strings.HasPrefix(k, "txt_in."):
+		return "context_embedder." + strings.TrimPrefix(k, "txt_in.")
+	case strings.HasPrefix(k, "transformer_blocks."):
+		return qwenImageBlockNames.Replace(k)
+	}
+	return k
+}
+
 // qwenImageFluxNames renames a Qwen-Image state dict to FluxTransformer's
-// names; txt_norm.weight is returned apart.
+// names (QwenImageFluxKey); txt_norm.weight is returned apart.
 func qwenImageFluxNames(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor, map[string]*tensor.Tensor, *tensor.Tensor, error) {
-	rep := strings.NewReplacer(
-		".img_mod.1.", ".norm1.linear.", ".txt_mod.1.", ".norm1_context.linear.",
-		".img_mlp.", ".ff.", ".txt_mlp.", ".ff_context.")
 	out := make(map[string]*tensor.Tensor, len(hf))
 	var time2 map[string]*tensor.Tensor
 	var txtNorm *tensor.Tensor
 	for k, t := range hf {
+		k = QwenImageFluxKey(k)
 		switch {
+		case k == "":
+			continue
 		case k == "txt_norm.weight":
 			txtNorm = t
 			continue
@@ -121,12 +148,6 @@ func qwenImageFluxNames(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor
 			}
 			time2[k] = t
 			continue
-		case strings.HasPrefix(k, "img_in."):
-			k = "x_embedder." + strings.TrimPrefix(k, "img_in.")
-		case strings.HasPrefix(k, "txt_in."):
-			k = "context_embedder." + strings.TrimPrefix(k, "txt_in.")
-		case strings.HasPrefix(k, "transformer_blocks."):
-			k = rep.Replace(k)
 		}
 		out[k] = t
 	}
@@ -147,6 +168,27 @@ func LoadQwenImageTransformer(dir string, dev device.Device, o FluxTransformerLo
 		return nil, err
 	}
 	hf, err := loadCheckpointTensors(dir)
+	if err != nil {
+		return nil, err
+	}
+	return qwenImageFromTensors(cfg, hf, dev, o)
+}
+
+// LoadQwenImageTransformerFile loads the transformer from one .safetensors
+// file (a single-file checkpoint such as lightx2v's
+// qwen_image_edit_2511_fp8_e4m3fn_scaled.safetensors, in diffusers' names)
+// with the configuration in cfgDir/config.json (the pipeline's transformer
+// folder: a file does not tell 2509 from 2511's zero_cond_t). Scaled FP8
+// weights stay at 8 bits under o.KeepFP8, dequantized at load otherwise.
+func LoadQwenImageTransformerFile(cfgDir, file string, dev device.Device, o FluxTransformerLoadOptions) (*QwenImageTransformer, error) {
+	if o.ControlNet {
+		return nil, fmt.Errorf("qwen-image: no ControlNet")
+	}
+	cfg, err := QwenImageConfigAt(cfgDir)
+	if err != nil {
+		return nil, err
+	}
+	hf, _, err := safetensors.LoadFiles([]string{file}, device.CPU())
 	if err != nil {
 		return nil, err
 	}

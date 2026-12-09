@@ -108,7 +108,7 @@ behind each row are in its commits.
 | Z-Image (Turbo) | ✅ Verified | Matches diffusers, with LoRAs. |
 | Qwen-Image 2.1 | Done | Matches the reference on tiny weights. |
 | HiDream-O1-Image (Dev) | ✅ Verified | Text to image and editing match the authors' code on the real Dev weights. |
-| Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. |
+| Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. FP8: Done, lightx2v's and ComfyUI's scaled FP8 files load with -transformer and stay at 8 bits (tiny weights match diffusers). |
 | TwinFlow-Qwen-Image | ✅ Verified | 2-step images match TwinFlow's code on the real weights. |
 | Krea 2 (Turbo, Raw) | Done | Matches diffusers on tiny weights. |
 | MiniMax-H3-Image | Done | Matches the reference on tiny weights. |
