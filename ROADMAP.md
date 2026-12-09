@@ -43,11 +43,10 @@ and one of a new kind tests how far Light reaches. In order.
 |---|-------|------------|------------------------|---------|
 | 1 | Vidu S3 Editing Mini (12.8B + 6.5B refiner), then Avatar Mini | Video editing from text and reference images (outfit, props, background); talking avatars | Video-to-video, a backbone + refiner chain, streaming output | Vidu S3 licence: commercial outside EU / UK / US / KR, under $1M revenue |
 | 2 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
-| 3 | MeshFM | Per-point features on meshes and point clouds, distilled from 2D models | Point-cloud encoders, feature-field queries | No licence yet |
-| 4 | Qwen3-Omni (30B-A3B) | One model that listens, sees, thinks and speaks: audio / image / video in, text and streamed speech out | A MoE thinker plus a talker and a streaming speech codec, end to end; would join Moshi as an all-in-one voice model | Apache 2.0 |
-| 5 | Qwen2.5-Omni (7B, 3B) | The smaller thinker-talker omni model | The same thinker-talker path at a size that fits a 16 GB card | 7B Apache 2.0, 3B Qwen research licence |
-| 6 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
-| 7 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
+| 3 | Qwen3-Omni (30B-A3B) | One model that listens, sees, thinks and speaks: audio / image / video in, text and streamed speech out | A MoE thinker plus a talker and a streaming speech codec, end to end; would join Moshi as an all-in-one voice model | Apache 2.0 |
+| 4 | Qwen2.5-Omni (7B, 3B) | The smaller thinker-talker omni model | The same thinker-talker path at a size that fits a 16 GB card | 7B Apache 2.0, 3B Qwen research licence |
+| 5 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
+| 6 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
 
 Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
 OrthoSLAM (drone SLAM, mostly geometry). Not found yet: Span-03, MoLT; Span-02 has no open weights on the Hub.
@@ -94,6 +93,7 @@ Code done and tiny-verified; a real run against the reference is left.
 
 | Model | What is left |
 |-------|--------------|
+| MeshFM | The released .pth (Google Drive) vs MeshFM's own code, and a WebGPU run |
 | CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |
 | FastWan 2.2 | Quality check against FastVideo |
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
