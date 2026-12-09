@@ -83,6 +83,7 @@ behind each row are in its commits.
 | Qwen2.5-Omni (7B, 3B) | Done | Audio, image and video in; text and speech out. Matches transformers on tiny weights. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
+| GLM-4-Voice (speech tokenizer, 9B LM, flow decoder + HiFT; `light glm4-voice`) | Done | Matches GLM-4-Voice's own code on tiny weights. Weights: glm-4-voice licence, academic use free, commercial use after registering with Zhipu AI; credit "Built with glm-4". |
 
 ### 1.3 Diffusion, video and 3D
 
