@@ -117,9 +117,15 @@ torch.manual_seed(502)
 unet = uht.UNet2DConditionModel(in_channels=13, out_channels=4, addition_embed_type="text_time",
                                 addition_time_embed_dim=8, projection_class_embeddings_input_dim=80,
                                 encoder_hid_dim=32, encoder_hid_dim_type="ip_image_proj", **common).eval()
-for p in unet.attn_processors.values():
+# The hacked UNet's attn_processors property returns None for every processor
+# under diffusers 0.42, so the processors are reached through the modules.
+nproc = 0
+for _, mod in unet.named_modules():
+    p = getattr(mod, "processor", None)
     if hasattr(p, "num_tokens"):
         p.num_tokens = NQ
+        nproc += 1
+assert nproc > 0, "no IP attention processors found"
 torch.manual_seed(503)
 garm = uhg.UNet2DConditionModel(in_channels=4, out_channels=4, **common).eval()
 
