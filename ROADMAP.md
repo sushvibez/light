@@ -57,7 +57,6 @@ comparison only.
 | 6 | TTS and voice: IndicF5, indic-speak (EnCodec, SNAC, Vocos, Veena and Qwen3-Omni are in) | Flow-matching and codec-token TTS for Indian languages | IndicF5: the F5-TTS DiT on mel frames (text and reference-audio conditioning, Euler flow with sway sampling) before the Vocos already ported; indic-speak: a Llama-3.2-3B token TTS with a Vocos head, its token contract is behind the gate | IndicF5 MIT but gated (auto-approval), GitHub code without a licence file; indic-speak gated, Indic Open Model License |
 | 9 | Mirage (Cactus-Compute/mirage, 54M, F32 safetensors) | Image understanding and extraction: scene, boxes, masks, OCR and forms as JSON | Its own architecture: conv stem, 16 HConvGLU blocks (65-tap conv), 12 attention layers with registers, a dense box / mask head, a CTC text reader, an 8-layer decoder (4 hyper-connection lanes, engram n-gram memory, Hadamard MLP); the tokenizer is only in mirage.cact. No official model code: Cactus runs it in a closed engine (libcactus); the only open code is an unofficial Rust port, swedishembedded/brain crates/mirage (Apache 2.0). Port from that crate, then check end to end against the vendor engine | Apache 2.0 |
 | 10 | TimesFM | Time-series forecasting | A forecasting API | Apache 2.0 |
-| 11 | Jais 3, Apertus 1.5 | Language models | Their architectures | Apache 2.0 |
 | 12 | Pixal3D | Image to 3D | Check its architecture (TRELLIS.2's sparse ops are in) | MIT |
 | 13 | PixelGen, Ideogram 4.0, Breeze TTS 2 | Image and speech | Check architectures and licences | Varies |
 | 14 | Torchvision catalogue (not started) | Classic vision models | See below | BSD |
@@ -100,6 +99,8 @@ Code done and tiny-verified; a real run against the reference is left.
 | MiniMax-H3 AnyFlow 2.0 | Ref2VA off vs NVlabs/AnyFlow (video 0.079 of the range; T2VA 0.041 is verified): the conditioner already differs (mean 0.238 vs 0.044), but the resized image, pixel patches and rope positions equal diffusers' exactly and the 32B vision tower matches transformers (6e-5): the conditioner's text rows are 1.3% off (relative RMS) but its 578 vision rows 25%: check how the vision features enter Qwen3-VL-32B (the pad rows they replace, the deepstack additions after layers 0 to 2) |
 | Wan 2.2 A14B, Lightning 4-step | Real check still off: without the LoRAs step 1 matches (0.07%), with them block 0 is already 0.92% off; diffusers attaches all 400 adapters with the same 0.125 scale as Light, so the cause is elsewhere in the LoRA path |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Nemotron-H | Real weights and CUDA |
+| Jais 3 | inception42/Jais-3-0.9B and -7B vs the remote code (K2HorizonForCausalLM); NFC normalization is skipped by Light's tokenizer; MoVA-36B-A4B (MoVA attention, softplus gate) and 375B-A23B (MoE, partial RoPE) are not ported |
+| Apertus 1.5 | swiss-ai/Apertus-v1.5-8B (gated) vs transformers main (Apertus1p5); prefetch should skip the vision and audio tokenizers; image and audio input not ported |
 | Qwen3-Omni 30B-A3B | Real weights (70 GB) vs transformers on a GPU; `light voice` wiring (`light run -audio / -image / -speak` only) |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
 | GPT-2 large | Standalone check: the engine does not load model_type gpt2 yet (TestLLMRealGreedy) |

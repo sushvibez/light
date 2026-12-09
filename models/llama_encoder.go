@@ -94,7 +94,7 @@ func planEncoder(cfg *LlamaConfig, hf map[string]*tensor.Tensor, o CausalLMOptio
 	if !o.enabled() {
 		return encoderPlan{}, nil
 	}
-	if cfg.NumExperts > 0 || cfg.HeadwiseGate || cfg.PostNorms || cfg.LayerNorm1P || cfg.ReLU2MLP {
+	if cfg.NumExperts > 0 || cfg.HeadwiseGate || cfg.PostNorms || cfg.LayerNorm1P || cfg.ReLU2MLP || cfg.XIELUMLP || cfg.NormGroups > 1 {
 		return encoderPlan{}, fmt.Errorf("encoder options: only dense Llama / Qwen / Mistral decoders")
 	}
 	p := encoderPlan{o: o, full: cfg.NumLayers}

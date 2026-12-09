@@ -433,6 +433,20 @@ func isAllSpace(s string) bool {
 // outside character classes, and possessive quantifiers (`?+`, `*+`, `++`,
 // which RE2 lacks) to plain ones: in the cl100k-style patterns that have them
 // what follows never matches what they consumed, so nothing is given back.
+// isHex4 reports whether s is four hexadecimal digits.
+func isHex4(s string) bool {
+	if len(s) != 4 {
+		return false
+	}
+	for i := 0; i < 4; i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
 func re2Whitespace(p string) string {
 	var b strings.Builder
 	inClass := false
@@ -441,6 +455,10 @@ func re2Whitespace(p string) string {
 		c := p[i]
 		switch {
 		case !inClass && c == '+' && i > 0 && quantifier == i-1:
+		case c == '\\' && i+5 < len(p) && p[i+1] == 'u' && isHex4(p[i+2:i+6]):
+			// Oniguruma / ECMAScript `\uXXXX` (Jais 3: `‌`); RE2 spells it `\x{XXXX}`.
+			b.WriteString(`\x{` + p[i+2:i+6] + `}`)
+			i += 5
 		case c == '\\' && i+1 < len(p):
 			if p[i+1] == 's' {
 				if inClass {

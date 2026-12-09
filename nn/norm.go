@@ -27,6 +27,31 @@ func wantsGrad(ts ...*tensor.Tensor) bool {
 type RMSNorm struct {
 	Weight *tensor.Tensor
 	Eps    float64
+	// Groups > 1 normalises each of Groups equal slices of the last axis
+	// on its own, then scales by Weight over the whole axis (K2-Horizon /
+	// Jais 3 layernorm_num_groups). Set it with SetGroups. 0 or 1 = one
+	// group, the plain norm.
+	Groups int
+	ones   *tensor.Tensor // unit weight (D/Groups) for the per-group pass
+}
+
+// SetGroups splits the norm into g groups (see RMSNorm.Groups). The
+// weight's last-axis length must be a multiple of g.
+func (n *RMSNorm) SetGroups(g int) error {
+	if g <= 1 {
+		n.Groups, n.ones = 0, nil
+		return nil
+	}
+	D := n.Weight.Dim(n.Weight.Rank() - 1)
+	if D%g != 0 {
+		return fmt.Errorf("nn.RMSNorm: %d groups do not divide %d", g, D)
+	}
+	ones, err := tensor.Ones(n.Weight.DType(), []int{D / g}, n.Weight.Device())
+	if err != nil {
+		return err
+	}
+	n.Groups, n.ones = g, ones
+	return nil
 }
 
 // NewRMSNorm initializes weight to ones and takes the given eps.
@@ -46,12 +71,43 @@ func NewRMSNormWithDType(hidden int, eps float64, wdt dtype.DType, dev device.De
 }
 
 func (n *RMSNorm) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
+	if n.Groups > 1 {
+		return n.forwardGroups(x)
+	}
 	// Training: differentiable decomposition. Inference: the fused
 	// single-kernel ops.RMSNorm (also handles BF16 input + F32 weight).
 	if wantsGrad(x, n.Weight) {
 		return autograd.RMSNorm(x, n.Weight, float32(n.Eps))
 	}
 	return ops.RMSNorm(x, n.Weight, n.Eps)
+}
+
+// forwardGroups is the grouped norm: x (..., D) viewed as (..., G, D/G),
+// each group normalised with a unit weight, then scaled by Weight (D).
+func (n *RMSNorm) forwardGroups(x *tensor.Tensor) (*tensor.Tensor, error) {
+	dims := x.Shape().Dims()
+	D := dims[len(dims)-1]
+	if D != n.ones.Dim(0)*n.Groups {
+		return nil, fmt.Errorf("nn.RMSNorm: input width %d, want %d", D, n.ones.Dim(0)*n.Groups)
+	}
+	grouped := append(append([]int(nil), dims[:len(dims)-1]...), n.Groups, D/n.Groups)
+	xg, err := autograd.Reshape(x, grouped...)
+	if err != nil {
+		return nil, err
+	}
+	var y *tensor.Tensor
+	if wantsGrad(x, n.Weight) {
+		y, err = autograd.RMSNorm(xg, n.ones, float32(n.Eps))
+	} else {
+		y, err = ops.RMSNorm(xg, n.ones, n.Eps)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if y, err = autograd.Reshape(y, dims...); err != nil {
+		return nil, err
+	}
+	return autograd.Mul(y, n.Weight)
 }
 
 func (n *RMSNorm) Parameters() []*tensor.Tensor {

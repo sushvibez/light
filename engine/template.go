@@ -41,6 +41,27 @@ type Template struct {
 }
 
 var templates = map[string]Template{
+	// Jais 3 (inception42/Jais-3-*): its jinja template raises on an
+	// assistant turn without a thinking field, which Light's messages never
+	// carry, so multi-turn chats fall back here: the same layout with an
+	// empty think block on past replies, reasoning effort "high".
+	"jais3": {
+		Family: "jais3", Stop: []string{"<|ifm|im_end|>", "<|endoftext|>"},
+		Render: func(msgs []Message) string {
+			var b strings.Builder
+			b.WriteString("<|begin_of_text|>")
+			for _, m := range msgs {
+				switch m.Role {
+				case "assistant":
+					b.WriteString("<|ifm|im_start|>assistant\n<ifm|think>\n</ifm|think>" + m.Content + "<|ifm|im_end|>")
+				default:
+					b.WriteString("<|ifm|im_start|>" + m.Role + "\n" + m.Content + "<|ifm|im_end|>")
+				}
+			}
+			b.WriteString("<|ifm|im_start|>assistant\n<ifm|think>\n")
+			return b.String()
+		},
+	},
 	"chatml": {
 		Family: "chatml", Stop: []string{"<|im_end|>"},
 		Render: func(msgs []Message) string {
@@ -168,6 +189,8 @@ func TemplateFor(tok *tokenizer.BPE) Template {
 func builtinFor(tok *tokenizer.BPE) Template {
 	has := func(s string) bool { return tok.TokenToID(s) >= 0 }
 	switch {
+	case has("<|ifm|im_start|>"):
+		return templates["jais3"]
 	case has("<|im_start|>"):
 		return templates["chatml"]
 	case has("<|start_header_id|>"):

@@ -3,6 +3,7 @@ package tokenizer
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -45,6 +46,15 @@ type BPE struct {
 	byteFallback    bool
 	normalizer      *textNormalizer
 	unkID           int32 // -1 when absent
+
+	// Byte-level BPE with a tokenizer.json normalizer (Apertus: Replace
+	// "<think>" -> "<|inner_prefix|>", ...): text between added tokens is
+	// normalized, then split again on the added tokens marked normalized
+	// (matched in normalized text, as HF's AddedVocabulary does), then
+	// pre-tokenized. nil when the normalizer has no step Light applies.
+	byteNorm     *textNormalizer
+	normSpecials []string        // normalized added tokens, longest first
+	normalized   map[string]bool // the same as a set: not matched in the raw text
 }
 
 type mergeKey struct {
@@ -173,9 +183,54 @@ func (b *BPE) Encode(text string) []int32 {
 			out = append(out, id)
 			continue
 		}
+		if b.byteNorm != nil && !b.spm {
+			out = b.encodeNormalized(segment.text, out)
+			continue
+		}
 		out = append(out, b.encodePlain(segment.text)...)
 	}
 	return out
+}
+
+// encodeNormalized appends the ids of a special-free segment of a
+// byte-level BPE with a normalizer: normalize, split on the normalized
+// added tokens (longest first), BPE the rest.
+func (b *BPE) encodeNormalized(text string, out []int32) []int32 {
+	text = b.byteNorm.apply(text)
+	start := 0
+	for i := 0; i < len(text); {
+		matched := ""
+		for _, s := range b.normSpecials {
+			if strings.HasPrefix(text[i:], s) {
+				matched = s
+				break
+			}
+		}
+		if matched == "" {
+			i++
+			continue
+		}
+		out = append(out, b.encodePlain(text[start:i])...)
+		out = append(out, b.specials[matched])
+		i += len(matched)
+		start = i
+	}
+	return append(out, b.encodePlain(text[start:])...)
+}
+
+// setByteLevelNormalizer installs a normalizer on the byte-level path and
+// the added tokens matched after it (see BPE.byteNorm).
+func (b *BPE) setByteLevelNormalizer(n *textNormalizer, normalized []string) {
+	if n == nil || len(n.steps) == 0 {
+		return
+	}
+	b.byteNorm = n
+	b.normSpecials = append([]string(nil), normalized...)
+	b.normalized = make(map[string]bool, len(normalized))
+	for _, s := range normalized {
+		b.normalized[s] = true
+	}
+	sort.SliceStable(b.normSpecials, func(i, j int) bool { return len(b.normSpecials[i]) > len(b.normSpecials[j]) })
 }
 
 // EncodePlain is Encode with no special tokens: "<|im_end|>" in text is
@@ -281,6 +336,9 @@ func (b *BPE) splitOnSpecials(text string) []segment {
 		matched := ""
 		var matchedID int32
 		for _, s := range b.specialsByLen {
+			if b.normalized[s] {
+				continue // matched after normalization (encodeNormalized)
+			}
 			if strings.HasPrefix(text[i:], s) {
 				matched = s
 				matchedID = b.specials[s]

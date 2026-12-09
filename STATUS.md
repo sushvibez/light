@@ -58,6 +58,8 @@ behind each row are in its commits.
 | Energraft-EBT-Qwen3-1.7B | ✅ Verified | Energy-refined tokens match the release's code. |
 | Nemotron | ✅ Verified | Nemotron-4-Mini 4B matches transformers. |
 | Nemotron-H | Done | The Mamba-2 hybrid matches transformers on tiny weights. |
+| Jais 3 (0.9B, 3.7B, 7B, 32B) | Done | Dense K2-Horizon (grouped RMSNorm, YaRN) matches the remote code on tiny weights; tokenizer and chat template match. MoVA and 375B MoE not ported. |
+| Apertus, Apertus 1.5 (text) | Done | xIELU MLP and Q/K norm match transformers on tiny weights; 1.5 loads text-only with its pruned head; tokenizer and chat template match. |
 | MiMo-7B | ✅ Verified | Matches transformers, with speculative decoding through its MTP head. |
 | MiniMax-Text-01 | Done | Matches transformers on tiny weights. |
 | Spark-X 2.5, 2.6 | ✅ Verified | 2.6-4B matches a PyTorch port of the remote code. |

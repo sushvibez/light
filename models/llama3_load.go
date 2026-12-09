@@ -94,6 +94,13 @@ func (p *hfRopeParams) scaling(origFallback, maxPositions int) (*RopeScaling, er
 		}, nil
 	case "", "default":
 		return nil, nil
+	case "linear":
+		// Position interpolation; factor 1 (Apertus v1.1 writes it beside a
+		// default rope_parameters block) is plain RoPE.
+		if p.Factor == 0 || p.Factor == 1 {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("rope type linear with factor %g not supported", p.Factor)
 	case "mrope":
 		// Qwen2.5-VL: plain RoPE frequencies; the MRoPE section split is
 		// read by the Qwen loader (qwen_load.go), and for text-only
@@ -441,8 +448,12 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 		return LoadSparkFromHF(repo, dev, weightDT)
 	case "llada":
 		return LoadLLaDA(repo, dev, weightDT)
+	case "k2_horizon": // Jais 3
+		return LoadJais3FromHF(repo, dev, weightDT)
+	case "apertus", "apertus1p5":
+		return LoadApertusFromHF(repo, dev, weightDT)
 	default:
-		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5)", hf.ModelType)
+		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5, k2_horizon, apertus, apertus1p5)", hf.ModelType)
 	}
 }
 
