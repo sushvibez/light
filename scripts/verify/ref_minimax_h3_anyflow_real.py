@@ -112,9 +112,7 @@ with torch.inference_mode():
     state = pipe.training_rollout(state=state, output=None)
     (torch.cuda.synchronize() if DEV == "cuda" else None)
     t_gen = time.time() - t0
-    tr.to("cpu")
-    gc.collect()
-    (torch.cuda.empty_cache() if DEV == "cuda" else None)
+    # The DiT stays on the card: the pipeline takes its device from it.
     for k in ("latents", "audio_latents"):
         state.set(k, state.get(k).to(DEV))
     try:
