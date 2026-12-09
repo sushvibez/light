@@ -107,14 +107,24 @@ func scanHFCache() ([]Entry, error) {
 			})
 			continue
 		}
-		if embedTypes[cfg.ModelType] {
+		if embedTypes[cfg.ModelType] || ((cfg.ModelType == "qwen3" || cfg.ModelType == "mistral3") && isSentenceEmbedder(snapDir)) {
 			var size int64
-			if fi, err := os.Stat(filepath.Join(snapDir, "model.safetensors")); err == nil {
-				size = fi.Size()
+			sts, _ := filepath.Glob(filepath.Join(snapDir, "*.safetensors"))
+			for _, p := range sts {
+				if fi, err := os.Stat(p); err == nil {
+					size += fi.Size()
+				}
+			}
+			dt, params := "bf16", paramsFromName(repo)
+			switch cfg.ModelType {
+			case "embedding_gemma2":
+				params = "270M"
+			case "bert", "roberta", "xlm-roberta", "modernbert":
+				dt = "f32" // the BERT family loads at F32
 			}
 			out = append(out, Entry{
-				Spec: Spec{ID: repo, Repo: repo, DType: "bf16", Device: "gpu"}, Kind: "embedding",
-				ModelType: cfg.ModelType, Params: "270M", SizeBytes: size, VocabSize: cfg.VocabSize,
+				Spec: Spec{ID: repo, Repo: repo, DType: dt, Device: "gpu"}, Kind: "embedding",
+				ModelType: cfg.ModelType, Params: params, SizeBytes: size, VocabSize: cfg.VocabSize,
 			})
 			continue
 		}

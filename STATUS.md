@@ -69,6 +69,10 @@ behind each row are in its commits.
 | T5 encoders (T5, v1.1, Flan, UMT5) | ✅ Verified | t5-v1_1-small matches transformers; UMT5 checked on tiny weights. |
 | BERT | ✅ Verified | bge-small-en-v1.5 embeddings match PyTorch. |
 | EmbeddingGemma 2 | ✅ Verified | Embeddings match transformers. |
+| RoBERTa (roberta-base, all-distilroberta-v1) | Done | Positions from padding_idx+1; mean-pooled embeddings match transformers on tiny weights. |
+| ModernBERT (base, large, modernbert-embed-base) | Done | Global and sliding-window layers, RoPE, GeGLU; matches transformers on tiny weights. |
+| Qwen3-Embedding-0.6B | Done | Qwen3 decoder with last-token pooling; matches transformers on tiny weights. |
+| Nemotron 3.5 Embed (1B, 8B; text) | Done | Bidirectional Ministral 3 text model, mean pooling; matches transformers on tiny weights. |
 
 ### 1.2 Speech and audio
 
@@ -323,7 +327,7 @@ behind each row are in its commits.
 ### Engine, CLI and API
 
 - [x] Chat engine (`engine/`): catalog of HF-cache + GGUF models (chat, STT, embedding, speech, pytorch kinds), chat templates (the model's own Jinja `chat_template`, else built-in ChatML, Llama-3, Phi-3, Phi-4, Mistral, Gemma), streaming generation, diffusion-LM streaming, MTP speculative decoding for greedy requests
-- [x] OpenAI-compatible API: `/v1/models`, `/v1/chat/completions`, `/v1/audio/transcriptions` (Whisper, Qwen3-ASR), `/v1/audio/speech` (Kokoro, Parler-TTS; `light serve -tts`), `/v1/embeddings` (EmbeddingGemma 2), speech-to-speech `/v1/audio/conversations` (Moshi); speech slot releases the chat model; requests load only `-model` / `-tts` and fully cached models (Hub offline after start; `-allow-download` lifts it, 403 otherwise)
+- [x] OpenAI-compatible API: `/v1/models`, `/v1/chat/completions`, `/v1/audio/transcriptions` (Whisper, Qwen3-ASR), `/v1/audio/speech` (Kokoro, Parler-TTS; `light serve -tts`), `/v1/embeddings` (EmbeddingGemma 2, BERT, RoBERTa, ModernBERT, Qwen3-Embedding, Nemotron 3.5 Embed; optional named `prompt`), `light embed`, speech-to-speech `/v1/audio/conversations` (Moshi); speech slot releases the chat model; requests load only `-model` / `-tts` and fully cached models (Hub offline after start; `-allow-download` lifts it, 403 otherwise)
 - [x] **`light` CLI** (package `cli`, `cmd/light` is a three-line main over `cli.Main`; `cli.Describe()` / `light commands -json` list every command with its arguments and typed flags, which Light Studio builds its forms from; `light video`'s Wan / LTX-2 / MiniMax-H3 flag sets tagged by variant; replaces `cmd/light-serve`): interactive shell with `/` commands (`/model`, `/list`, `/pull`, `/info`, `/rm`, `/clear`, `/system`, `/set temp|top-p|top-k|max-tokens|seed|device|dtype`, `/verbose`, `/serve [addr|stop]`, `/unload`, `/bench`, `/perf`, `/help`, `/exit`; unique prefixes, `"""` multi-line, Ctrl-C stops a reply); subcommands `list` (`-json`), `pull <org/repo> [file ...]`, `run <model> [prompt]` (shell or one-shot / stdin), `info`, `rm`, `serve`, `bench`, `perf`. Device defaults to CUDA when built in, else the CPU (F32 for safetensors ≤ 6 GB); GOGC 25
 - [x] Image step progress: `ImageOptions.OnStep(step, total)` fires once per denoising step for FLUX.1, FLUX.2, FLUX 3, Qwen-Image 2.1 and Z-Image (the pipelines' `OnStep` callbacks and `DefaultSteps()`)
 - [x] `light image [flags] <org/repo>` without a prompt: an interactive session — the pipeline loads once (text encoder + transformer kept resident unless `-keep-loaded=false`), each line is a prompt; `/seed /steps /size /guidance /o /help /q`, outputs `image_001.png`, … never overwriting; out-of-memory reported with the FP8 / `-encoder-device cpu` hint
@@ -585,7 +589,7 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | LLMs (dense) | llama, mistral, phi3 (+ Phi-4-mini), gemma / 2 / 3 / 4, qwen2, qwen3, deepseek2, falcon, glm4, granite | — | phi-1/2 (mixformer), gemma v1, chatglm, codegeex4, starcoder2, mpt, persimmon, stable_lm, olmo, helium, lfm2, smol, llama2_c |
 | LLMs (MoE / recurrent) | qwen3_moe | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers) | mamba / mamba2, rwkv v5–v7, based, recurrent_gemma |
 | GGUF | llama / qwen2 / qwen3 / mistral / qwen3moe, qwen35, muse-glimmer, moshi | — | the other Candle quantized modules |
-| Encoders | bert, embedding_gemma2, t5 (encoder) | — | distilbert, jina / nomic / modern bert, deberta, xlm-roberta, stella, nvembed, colpali, marian |
+| Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali, marian |
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
 | Multimodal | — | clip (SD text tower) | siglip, blip, llava, moondream, paligemma, pixtral, qwen3_vl, paddleocr_vl, voxtral |
 | Diffusion | flux | stable_diffusion (1.5 only) | SD 2.1 / XL, mmdit (SD3), wuerstchen, z_image |

@@ -12,6 +12,7 @@
 //	light info qwen2.5-0.5b
 //	light rm qwen2.5-0.5b
 //	light serve -model qwen2.5-0.5b    OpenAI-compatible API on :8129
+//	light embed -model Qwen/Qwen3-Embedding-0.6B "a sentence" "another"
 //	light video Wan-AI/Wan2.1-T2V-1.3B-Diffusers "a fox in the snow"
 //	light tts -voice af_heart -o hello.wav "Hello from Light."
 //
@@ -45,6 +46,7 @@ func init() {
 		{"run", "<model> [prompt]", "chat in the terminal, or answer one prompt (argument or stdin)", cmdRun, []Positional{{Name: "model", Kind: "model"}, {Name: "prompt", Kind: "prompt", Optional: true}}},
 		{"info", "<model>", "show a model's architecture and files", cmdInfo, []Positional{{Name: "model", Kind: "model"}}},
 		{"rm", "<model>", "delete a model from disk", cmdRm, []Positional{{Name: "model", Kind: "model"}}},
+		{"embed", "-model <repo> <text> [text ...]", "sentence embeddings (Qwen3-Embedding, ModernBERT, RoBERTa, BERT, Nemotron 3.5 Embed, EmbeddingGemma 2): vectors, JSON or a similarity matrix", cmdEmbed, []Positional{{Name: "texts", Kind: "text", Optional: true, Variadic: true, Help: "texts to embed; none: one per line from stdin"}}},
 		{"serve", "[-model <model>]", "serve models through an OpenAI-compatible HTTP API", cmdServe, nil},
 		{"bench", "<model>", "measure load / RAM / GPU memory / prefill / decode on each device", cmdBench, []Positional{{Name: "model", Kind: "model"}}},
 		{"perf", "[model]", "this host's measured performance table", cmdPerf, []Positional{{Name: "model", Kind: "model", Optional: true}}},

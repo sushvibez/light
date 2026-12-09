@@ -228,12 +228,17 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 	})
 	// OpenAI embeddings API: {"model", "input": string | [string]} →
 	// L2-normalised float vectors. Task prefixes ("task: search result |
-	// query: …", "title: none | text: …") are the caller's to add.
+	// query: …", "title: none | text: …") are the caller's to add, or (a
+	// Light extension) "prompt" names one of the model's
+	// sentence-transformers prompts ("query", "document"), put in front of
+	// every input as the model expects (Qwen3-Embedding's instruction,
+	// Nemotron Embed's "query: " through its retrieval template).
 	mux.HandleFunc("POST /v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Model          string          `json:"model"`
 			Input          json.RawMessage `json:"input"`
 			EncodingFormat string          `json:"encoding_format"`
+			Prompt         string          `json:"prompt"`
 		}
 		if !decodeJSON(w, r, lim.JSONBytes, &req) {
 			return
@@ -259,7 +264,16 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 			loadErr(w, err)
 			return
 		}
-		vecs, tokens, err := e.EmbedLimit(texts, lim.EmbedTokens)
+		prefix := ""
+		if req.Prompt != "" {
+			p, ok := e.Prompts[req.Prompt]
+			if !ok {
+				httpErr(w, 400, fmt.Sprintf("model %s has no prompt %q", e.Spec.ID, req.Prompt))
+				return
+			}
+			prefix = p
+		}
+		vecs, tokens, err := e.EmbedPrefixed(texts, prefix, lim.EmbedTokens)
 		if errors.Is(err, ErrEmbedTooLarge) {
 			httpErr(w, http.StatusRequestEntityTooLarge, err.Error())
 			return
