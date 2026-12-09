@@ -368,15 +368,19 @@ func poolRow(h []float32, D int, mode string, normalize bool) []float32 {
 				v[j] = max(v[j], h[t*D+j])
 			}
 		}
-	default: // mean
+	default: // mean; mean_sqrt_len_tokens divides the sum by sqrt(T)
 		acc := make([]float64, D)
 		for t := range T {
 			for j := range D {
 				acc[j] += float64(h[t*D+j])
 			}
 		}
+		n := float64(T)
+		if mode == "mean_sqrt_len_tokens" {
+			n = math.Sqrt(n)
+		}
 		for j := range D {
-			v[j] = float32(acc[j] / float64(T))
+			v[j] = float32(acc[j] / n)
 		}
 	}
 	if normalize {
