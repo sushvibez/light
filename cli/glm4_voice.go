@@ -35,7 +35,7 @@ func loadGLM4VoiceText(repo string) (*tokenizer.BPE, error) {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := tokenizer.NewBPEFromTiktoken(f, tokenizer.GLM4PreTokenPattern)
+	b, err := tokenizer.LoadTiktoken(f, tokenizer.GLM4PreTokenPattern, nil)
 	if err != nil {
 		return nil, err
 	}

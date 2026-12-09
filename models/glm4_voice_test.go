@@ -195,13 +195,13 @@ func TestGLM4VoiceTinyMatchesReference(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmp(t, "wav (reference F0)", wav, f32("dec_wav"), 2e-4)
-			// With its own F0 the sine phases drift by the F0's rounding,
-			// accumulated over the clip.
+			// With its own F0 (within 2e-5 Hz of the reference's) the
+			// accumulated sine phase stays at the F32 floor too: 7e-6 here.
 			wav, err = d.HiFT.Vocode(refMel, frames, rnd)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmp(t, "wav", wav, f32("dec_wav"), 5e-3)
+			cmp(t, "wav", wav, f32("dec_wav"), 1e-4)
 		})
 	}
 }
