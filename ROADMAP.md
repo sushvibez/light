@@ -47,6 +47,10 @@ and one of a new kind tests how far Light reaches. In order.
 | 4 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
 | 5 | MeshFM | Per-point features on meshes and point clouds, distilled from 2D models | Point-cloud encoders, feature-field queries | No licence yet |
 | 6 | Span-02 | Open-weight model that scores and classifies LLM outputs | Classification heads on a language model | Check |
+| 7 | Qwen3-Omni (30B-A3B) | One model that listens, sees, thinks and speaks: audio / image / video in, text and streamed speech out | A MoE thinker plus a talker and a streaming speech codec, end to end; would join Moshi as an all-in-one voice model | Apache 2.0 |
+| 8 | Qwen2.5-Omni (7B, 3B) | The smaller thinker-talker omni model | The same thinker-talker path at a size that fits a 16 GB card | 7B Apache 2.0, 3B Qwen research licence |
+| 9 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
+| 10 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
 
 Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
 OrthoSLAM (drone SLAM, mostly geometry). Not found yet: Span-03, MoLT.
