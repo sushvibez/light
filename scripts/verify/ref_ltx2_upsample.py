@@ -200,8 +200,10 @@ if len(sys.argv) > 3:
     tkw = dict(kw, num_frames=f1, frame_rate=TFPS / 2)
     pipe.scheduler = sch1
     with torch.no_grad():
-        tlat, talat = pipe(height=TH, width=TW, num_inference_steps=STEPS, output_type="latent", latents=tnoise,
-                           audio_latents=tanoise, **guide, **tkw)
+        # Drawn by the pipeline from the same seed (tnoise / tanoise are those draws): latents=tnoise would be
+        # normalised with the VAE's latent mean / std first, not used as the starting noise.
+        tlat, talat = pipe(height=TH, width=TW, num_inference_steps=STEPS, output_type="latent",
+                           generator=torch.Generator().manual_seed(21), **guide, **tkw)
         tupl = LTX2LatentUpsamplePipeline(vae=vae, latent_upsampler=tup)(latents=tlat, output_type="latent",
                                                                           return_dict=False)[0]
     pipe.scheduler = sch2

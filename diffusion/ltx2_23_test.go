@@ -128,7 +128,7 @@ func TestLTX23PipelineTinyMatchesDiffusers(t *testing.T) {
 				t.Fatalf("decode %v, want %v", dec.Shape(), ref.VAEDecode.Shape)
 			}
 			check(t, "vae decode", dec, ref.VAEDecode, 1e-4)
-			wav, err := p.Vocoder.Forward(ref.VocIn.tensor(t, dev))
+			wav, err := p.Vocoder.Forward(ref.VocIn.tensor(t, p.audioDev)) // on the CPU under WebGPU
 			if err != nil {
 				t.Fatal(err)
 			}
