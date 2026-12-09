@@ -23,7 +23,21 @@ import (
 // map for a 64 x 128 input, and remove_background's uint8 alpha for a
 // 37 x 50 image (resized to 64 x 128 and back).
 func TestBiRefNetTinyMatchesIdolSDK(t *testing.T) {
-	raw, err := os.ReadFile("testdata/birefnet-tiny.json")
+	testBiRefNetTiny(t, "testdata/birefnet-tiny.json", false)
+}
+
+// The same tiny weights through briaai/RMBG-2.0's birefnet.py
+// (scripts/verify/ref_rmbg2.py): its patch order, and the model card's
+// Pillow resize pipeline for the 37 x 50 image.
+func TestRMBG2TinyMatchesReference(t *testing.T) {
+	if !IsRMBG("briaai/RMBG-2.0") || !IsRMBG(`C:\models\rmbg-2.0\model.safetensors`) || IsRMBG("ZhengPeng7/BiRefNet") {
+		t.Fatal("IsRMBG")
+	}
+	testBiRefNetTiny(t, "testdata/rmbg2-tiny.json", true)
+}
+
+func testBiRefNetTiny(t *testing.T, refPath string, rmbg bool) {
+	raw, err := os.ReadFile(refPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +62,7 @@ func TestBiRefNetTinyMatchesIdolSDK(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			m.RMBG = rmbg
 			x, err := tensor.New(ref.Input, ref.InputShape, dev)
 			if err != nil {
 				t.Fatal(err)
