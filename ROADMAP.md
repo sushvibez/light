@@ -93,7 +93,7 @@ Code done and tiny-verified; a real run against the reference is left.
 
 | Model | What is left |
 |-------|--------------|
-| MeshFM | The released .pth (Google Drive) vs MeshFM's own code, and a WebGPU run |
+| MeshFM | The released .pth (Google Drive) against MeshFM's own code (WebGPU passes on tiny weights) |
 | CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |
 | FastWan 2.2 | Quality check against FastVideo |
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
