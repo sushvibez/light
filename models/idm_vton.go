@@ -185,7 +185,16 @@ func LoadIDMVTON(o IDMVTONLoadOptions, dev device.Device) (*IDMVTON, error) {
 // idmUNetWeights reads a UNet2DConditionModel folder: its config and its
 // weights (safetensors, or IDM-VTON's diffusion_pytorch_model.bin).
 func idmUNetWeights(repo, sub string, dev device.Device) (map[string]*tensor.Tensor, SDUNetConfig, error) {
-	cfg, _, err := sdUNetConfigFromRepo(repo, sub, SDUNetSDXL())
+	var j sdUNetJSON
+	if err := readRepoJSON(repo, sub+"/config.json", &j); err != nil {
+		return nil, SDUNetConfig{}, err
+	}
+	// The try-on UNet's encoder_hid_proj is the Resampler (ip_image_proj),
+	// which LoadIDMVTON reads itself.
+	if j.EncoderHidProj != nil && *j.EncoderHidProj == "ip_image_proj" {
+		j.EncoderHidProj = nil
+	}
+	cfg, err := j.config()
 	if err != nil {
 		return nil, cfg, err
 	}
