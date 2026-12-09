@@ -98,8 +98,13 @@ func TestViduS3EditMatchesReference(t *testing.T) {
 				}
 			}
 			// The refiner is W8A8: a tiny F32 difference can move one
-			// activation across an int8 rounding boundary (a whole step).
-			tols := map[byte]float64{'s': 1e-4, 'l': 1e-4, 'r': 5e-3, 'f': 5e-3}
+			// activation across an int8 rounding boundary (a whole step),
+			// and the decoded frame fed back carries it on. Vidu's own
+			// pipeline with the refiner's int8 inputs scaled by
+			// 1 + 2e-7·N(0, 1) (1-2 ulp; the backbone exact) moves feedback1
+			// by 5.4e-3 and the video by 6.7e-3 (six noise seeds); Light's
+			// refiner also starts from low latents 1e-5 off.
+			tols := map[byte]float64{'s': 1e-4, 'l': 1e-4, 'r': 2e-2, 'f': 2e-2}
 			names := map[string]string{"source": "source_latent"}
 			video, err := p.Edit(ViduS3Options{
 				Source:     pix["pixels"],
@@ -118,7 +123,7 @@ func TestViduS3EditMatchesReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmp("video", video, ref["frames"], 5e-3)
+			cmp("video", video, ref["frames"], 2e-2)
 		})
 	}
 }

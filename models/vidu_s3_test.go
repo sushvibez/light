@@ -85,8 +85,11 @@ func TestViduS3BackboneMatchesReference(t *testing.T) {
 			tol      float64
 		}{
 			// W8A8 rounds activations to int8: an F32 difference that moves
-			// one value across a rounding boundary moves it a whole step.
-			{"bf16", "backbone", 1e-4}, {"int8", "backbone_int8", 5e-3},
+			// one value across a rounding boundary moves it a whole step,
+			// and the KV cache carries it to later chunks. Vidu's own model
+			// with its inputs scaled by 1 + 2e-7·N(0, 1) (1-2 ulp) moves by
+			// up to 1.2e-2 (six noise seeds); Light is within 1.1e-2.
+			{"bf16", "backbone", 1e-4}, {"int8", "backbone_int8", 2e-2},
 		} {
 			t.Run(dev.String()+"/"+tc.tag, func(t *testing.T) {
 				m, err := LoadViduS3Backbone(viduTiny+tc.dir, dev)
@@ -143,7 +146,9 @@ func TestViduS3RefinerMatchesReference(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				viduCmp(t, fmt.Sprintf("frame %d", i), out, ref[fmt.Sprintf("out%d", i)], 5e-3)
+				// One int8 rounding flip (see the backbone test) moves a
+				// frame by 1e-3 to 5e-3 here, in Vidu's own model too.
+				viduCmp(t, fmt.Sprintf("frame %d", i), out, ref[fmt.Sprintf("out%d", i)], 1e-2)
 			}
 		})
 	}
@@ -227,5 +232,34 @@ func TestViduS3VAEMatchesReference(t *testing.T) {
 				viduCmp(t, fmt.Sprintf("decoded %d", i), f, ref[fmt.Sprintf("decoded%d", i)], 1e-4)
 			}
 		})
+	}
+}
+
+// TestViduRoundEven checks the W8A8 quantiser's rounding: halves to even,
+// as Vidu's kernel (libdevice.nearbyint) and torch.round.
+func TestViduRoundEven(t *testing.T) {
+	in := []float32{-2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 58.5, 72.5, 1.2, -1.7, 126.5, 0.49999997}
+	want := []float32{-2, -2, 0, 0, 2, 2, 58, 72, 1, -2, 126, 0}
+	for _, dev := range viduDevices() {
+		x, err := tensor.New(in, []int{len(in)}, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x, err = x.To(dev); err != nil {
+			t.Fatal(err)
+		}
+		o := &iop{}
+		r := viduRoundEven(o, x)
+		if o.err != nil {
+			t.Fatal(o.err)
+		}
+		if r, err = r.To(device.CPU()); err != nil {
+			t.Fatal(err)
+		}
+		for i, v := range tensor.MustSlice[float32](r) {
+			if v != want[i] {
+				t.Errorf("%v: round(%g) = %g, want %g", dev, in[i], v, want[i])
+			}
+		}
 	}
 }
