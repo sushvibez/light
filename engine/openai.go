@@ -402,6 +402,10 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 				httpErr(w, 400, "Parler-TTS has no speed setting: describe the pace in instructions")
 				return
 			}
+			if tts.Kind == "veena" && *req.Speed != 1 {
+				httpErr(w, 400, "Veena has no speed setting")
+				return
+			}
 			tr.Speed = *req.Speed
 		}
 		if tts.Kind == "parler" {

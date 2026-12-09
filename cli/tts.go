@@ -52,13 +52,37 @@ func cmdTTS(args []string) error {
 	verbose := fs.Bool("v", false, "print the phonemes (Kokoro) or sentences (Parler-TTS) of each chunk")
 	desc := fs.String("description", "", "Parler-TTS: the voice, in words (default: \""+engine.DefaultParlerDescription+"\"); Indic Parler-TTS also knows named speakers, e.g. \"Divya's voice is ...\"")
 	seed := fs.Uint64("seed", 0, "Parler-TTS: sampling seed (the same seed and text give the same audio)")
-	greedy := fs.Bool("greedy", false, "Parler-TTS: argmax decoding instead of sampling (for checks; tends to repeat)")
+	greedy := fs.Bool("greedy", false, "Parler-TTS, Veena: argmax decoding instead of sampling (for checks; tends to repeat)")
+	model := fs.String("model", "", "same as -repo")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if *model != "" {
+		*repo = *model
+	}
+	if models.IsVeenaRepo(*repo) {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		switch {
+		case *voices:
+			fmt.Println(strings.Join(models.VeenaSpeakers, "\n"))
+			return nil
+		case *phon:
+			return fmt.Errorf("-phonemes is Kokoro's: Veena reads the text as written")
+		case set["speed"] && *speed != 1:
+			return fmt.Errorf("Veena has no -speed")
+		case *desc != "":
+			return fmt.Errorf("-description is Parler-TTS's: Veena picks a speaker with -voice")
+		}
+		v := ""
+		if set["voice"] {
+			v = *voice
+		}
+		return cmdTTSParler(fs, *repo, *dev, *out, ttsReq{voice: v, seed: *seed}, *greedy, *verbose)
 	}
 	if models.IsParlerRepo(*repo) {
 		set := map[string]bool{}
@@ -237,6 +261,7 @@ type ttsSession struct {
 	speak  ttsSpeak
 	req    ttsReq
 	parler bool   // Parler-TTS: /description and /seed; no /speed or /phonemes
+	veena  bool   // Veena: /voice is a speaker, /seed; no /speed, /phonemes or /description
 	rate   int    // output rate (0: Kokoro's 24 kHz)
 	base   string // -o or /o: outputs are <stem>_001.wav, …
 	exact  bool   // /o: write the next file to base itself if free
@@ -252,6 +277,13 @@ const ttsParlerHelp = `Type text to speak it into a WAV file. Commands:
   /o NAME.wav        the next file's path (later ones are NAME_001.wav, …)
   /help              this list
   /q                 quit (also /quit, /exit, Ctrl-D, Ctrl-C at the prompt)`
+
+const ttsVeenaHelp = `Type text to speak it into a WAV file. Commands:
+  /voice NAME  the speaker (kavya, agastya, maitri, vinaya)
+  /seed N      sampling seed
+  /o NAME.wav  the next file's path (later ones are NAME_001.wav, …)
+  /help        this list
+  /q           quit (also /quit, /exit, Ctrl-D, Ctrl-C at the prompt)`
 
 const ttsHelp = `Type text to speak it into a WAV file. Commands:
   /voice NAME  the voice (light tts -voices lists them; a,b averages two)
@@ -298,7 +330,9 @@ func (s *ttsSession) run(in io.Reader, signals bool) error {
 			}
 		}()
 	}
-	if s.parler {
+	if s.veena {
+		fmt.Fprintf(s.msg, "speaker %s; type text, /help for commands, /q to quit\n", engine.VeenaSpeaker(s.req.voice))
+	} else if s.parler {
 		fmt.Fprintf(s.msg, "voice: %s\ntype text, /help for commands, /q to quit\n", engine.ParlerDescription(engine.TTSRequest{Voice: s.req.voice, Description: s.req.description}))
 	} else {
 		fmt.Fprintf(s.msg, "voice %s, speed %g; type text, /help for commands, /q to quit\n", s.req.voice, s.req.speed)
@@ -335,12 +369,18 @@ func (s *ttsSession) command(line string) bool {
 	case "/q", "/quit", "/exit":
 		return true
 	case "/help", "/?":
-		if s.parler {
+		if s.veena {
+			fmt.Fprintln(s.msg, ttsVeenaHelp)
+		} else if s.parler {
 			fmt.Fprintln(s.msg, ttsParlerHelp)
 		} else {
 			fmt.Fprintln(s.msg, ttsHelp)
 		}
 	case "/description":
+		if s.veena {
+			fmt.Fprintln(s.msg, "/description is for Parler-TTS; Veena picks a speaker with /voice")
+			break
+		}
 		if !s.parler {
 			fmt.Fprintln(s.msg, "/description is for Parler-TTS; Kokoro picks a voice with /voice")
 			break
@@ -351,8 +391,8 @@ func (s *ttsSession) command(line string) bool {
 		fmt.Fprintf(s.msg, "voice: %s\n", engine.ParlerDescription(engine.TTSRequest{Voice: s.req.voice, Description: s.req.description}))
 	case "/seed":
 		v, err := strconv.ParseUint(arg, 10, 64)
-		if !s.parler || err != nil {
-			bad("/seed N (Parler-TTS)")
+		if !(s.parler || s.veena) || err != nil {
+			bad("/seed N (Parler-TTS, Veena)")
 			break
 		}
 		s.req.seed = v
@@ -370,6 +410,10 @@ func (s *ttsSession) command(line string) bool {
 		s.req.voice = arg
 		fmt.Fprintf(s.msg, "voice %s\n", arg)
 	case "/speed":
+		if s.veena {
+			fmt.Fprintln(s.msg, "Veena has no speed setting")
+			break
+		}
 		if s.parler {
 			fmt.Fprintln(s.msg, "Parler-TTS has no speed: describe the pace with /description")
 			break
@@ -382,8 +426,8 @@ func (s *ttsSession) command(line string) bool {
 		s.req.speed = v
 		fmt.Fprintf(s.msg, "speed %g\n", v)
 	case "/phonemes":
-		if s.parler {
-			fmt.Fprintln(s.msg, "/phonemes is Kokoro's: Parler-TTS reads the text as written")
+		if s.parler || s.veena {
+			fmt.Fprintln(s.msg, "/phonemes is Kokoro's: this model reads the text as written")
 			break
 		}
 		s.req.phonemes = !s.req.phonemes
@@ -439,8 +483,8 @@ func (s *ttsSession) say(text string) {
 	}
 }
 
-// cmdTTSParler is light tts for a Parler-TTS checkpoint (text from the
-// arguments, stdin or the interactive session, as for Kokoro).
+// cmdTTSParler is light tts for a Parler-TTS or Veena checkpoint (text
+// from the arguments, stdin or the interactive session, as for Kokoro).
 func cmdTTSParler(fs *flag.FlagSet, repo, dev, out string, req ttsReq, greedy, verbose bool) error {
 	text, interactive, err := ttsText(fs)
 	if err != nil {
@@ -462,7 +506,7 @@ func cmdTTSParler(fs *flag.FlagSet, repo, dev, out string, req ttsReq, greedy, v
 		return t.Speak(tr)
 	}
 	if interactive {
-		s := &ttsSession{speak: speak, req: req, base: out, msg: os.Stderr, parler: true, rate: t.Rate}
+		s := &ttsSession{speak: speak, req: req, base: out, msg: os.Stderr, parler: t.Kind == "parler", veena: t.Kind == "veena", rate: t.Rate}
 		return s.run(ttsStdin, ttsStdin == os.Stdin)
 	}
 	req.text = text

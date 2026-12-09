@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"light/device"
+	"light/dtype"
 	"light/g2p"
 	"light/models"
 )
@@ -49,6 +51,8 @@ type TTS struct {
 	Parler    *models.Parler
 	ParlerTok *models.ParlerTokenizers
 
+	Veena *models.Veena
+
 	mu sync.Mutex
 }
 
@@ -81,6 +85,32 @@ func LoadTTS(spec Spec) (*TTS, error) {
 			return nil, err
 		}
 		t.Rate = t.Parler.SampleRate()
+	} else if models.IsVeenaRepo(spec.Repo) {
+		// Veena: a Llama-3.2-3B decoder writing SNAC codes. Its matmul
+		// weights stay at the checkpoint's 16 bits unless spec.DType is
+		// f32; the codec is small and F32.
+		t.Kind, t.Spec.Family = "veena", "veena"
+		store16, w16 := w16StorageDType(spec.Repo)
+		if strings.EqualFold(spec.DType, "f32") {
+			w16 = false
+		}
+		var lm *models.Llama
+		if err := loadWeights(w16, store16, func() (err error) { lm, err = models.LoadCausalLMFromHF(spec.Repo, dev, dtype.F32); return }); err != nil {
+			return nil, err
+		}
+		if w16 {
+			if _, err := models.StoreWeights16(lm, store16); err != nil {
+				return nil, err
+			}
+		}
+		var codec *models.SNAC
+		if err := loadWeights(false, 0, func() (err error) { codec, err = models.LoadSNAC(models.SNACRepo, dev); return }); err != nil {
+			return nil, err
+		}
+		if t.Veena, err = models.NewVeena(spec.Repo, lm, codec); err != nil {
+			return nil, err
+		}
+		t.Rate = codec.Cfg.SamplingRate
 	} else {
 		t.Kind, t.Spec.Family = "kokoro", "kokoro"
 		if err := loadWeights(false, 0, func() (err error) { t.Kokoro, err = models.LoadKokoroFromHF(spec.Repo, dev); return }); err != nil {
@@ -147,6 +177,28 @@ func KokoroVoice(v string) string {
 	return v
 }
 
+// VeenaMaxRunes bounds one Veena chunk: the card's reply budget,
+// min(int(runes·1.3)·7 + 21, 700) tokens, reaches its 700-token cap (100
+// SNAC frames, about 8.5 s) at about 75 runes.
+const VeenaMaxRunes = 72
+
+// VeenaSpeaker maps a request's voice to a Veena speaker: "" is kavya, an
+// OpenAI voice name kavya (female) or agastya (male), "<spk_x>" or any
+// other name x as given.
+func VeenaSpeaker(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "kavya"
+	}
+	if o, ok := openAIVoices[strings.ToLower(v)]; ok {
+		if o.female {
+			return "kavya"
+		}
+		return "agastya"
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(v, "<spk_"), ">")
+}
+
 // ParlerMaxRunes bounds one Parler-TTS chunk: the model generates at most
 // ~30 s per call and drifts on long inputs, so long sentences are split
 // further.
@@ -173,6 +225,24 @@ func (t *TTS) Speak(r TTSRequest) ([]float32, error) {
 				r.Chunk(i, s, res.Audio)
 			}
 			out = append(out, res.Audio...)
+		}
+	case "veena":
+		speaker := VeenaSpeaker(r.Voice)
+		o := models.VeenaOptions{Sample: models.SampleOpts{Temperature: 0.4, TopP: 0.9}, RepetitionPenalty: 1.05}
+		if r.Greedy {
+			o.Sample = models.SampleOpts{}
+		} else {
+			o.Sample.Rng = rand.New(rand.NewPCG(r.Seed, 0x7665656e61))
+		}
+		for i, s := range SplitSentences(r.Text, VeenaMaxRunes) {
+			a, err := t.Veena.Speak(s, speaker, o, models.SNACSeededNoise(r.Seed+uint64(i)))
+			if err != nil {
+				return nil, fmt.Errorf("tts: %q: %w", s, err)
+			}
+			if r.Chunk != nil {
+				r.Chunk(i, s, a)
+			}
+			out = append(out, a...)
 		}
 	default:
 		if r.Speed < 0 {
