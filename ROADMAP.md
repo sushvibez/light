@@ -54,7 +54,7 @@ comparison only.
 | # | Model | What it is | What is needed | Licence |
 |---|-------|------------|----------------|---------|
 | 1 | CatV2TON | Video try-on | A video DiT path for CatVTON | Non-commercial |
-| 2 | LTX-2 latent upsampler, LTX-2.3 / 2.5 | Two-stage higher-resolution video | The upsampler network, the newer DiTs | LTX-2 community licence |
+| 2 | LTX-2.5 | Video with sound, Gemma 4 text encoder | Gemma 4 Unified encoder, duration head, NATTEN diffusion decoder, keyframes, motion_speed (2.5 transformer options already done) | LTX-2 community licence |
 | 3 | MotionBricks | Real-time motion in-betweening (SOMA human, Unitree G1) | Three small networks, `light motion` with BVH / GLB out | Code Apache 2.0, weights NVIDIA open (commercial) |
 | 4 | RMBG-2.0, Florence-2 | Background removal; captioning and detection | New architectures | RMBG non-commercial; Florence MIT |
 | 5 | Qwen3-Embedding-0.6B, ModernBERT, RoBERTa, Nemotron 3.5 Embed | Text embeddings | Encoder variants | Apache 2.0 / MIT / OpenMDW |
@@ -82,6 +82,7 @@ Code done and tiny-verified; a real run against the reference is left.
 
 | Model | What is left |
 |-------|--------------|
+| LTX-2 upsamplers, LTX-2.3 | Real runs: two-stage with ltx-2-spatial-upscaler-x2 and the temporal upscaler (converted to diffusers), diffusers/LTX-2.3-Distilled-Diffusers vs diffusers |
 | MeshFM | The released .pth (Google Drive) against MeshFM's own code (WebGPU passes on tiny weights) |
 | TRELLIS.2 | TRELLIS.2-4B (4 x 1.3B flows, gated DINOv3) against its own code on a GPU; speed and memory with up to 49k voxel tokens and millions of output voxels; CuMesh remeshing and to_glb's UV bake are not ported |
 | CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |

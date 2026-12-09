@@ -111,6 +111,8 @@ behind each row are in its commits.
 | Wan 2.2 A14B Lightning (4 steps) | Done | Sampling matches on tiny weights; real weights pending. |
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
+| LTX-2 two-stage (spatial and temporal latent upsamplers) | Done | Half size or half frame rate, the x2 upsampler, then a short refinement (`-upscale`, `-temporal-upscale`); matches diffusers on tiny weights. |
+| LTX-2.3 | Done | Gated attention, prompt modulation, STG, the 48 kHz vocoder; matches diffusers on tiny weights. LTX-2.5 needs Gemma 4 first. |
 | MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
 | MiniMax-H3 AnyFlow 2.0 (4 steps) | ✅ Verified | NVIDIA's 4-step adapters match AnyFlow's own pipeline on the real weights (text to video); Ref2VA runs too. |
 | Steppe-H3-Video (latent upscaler) | ✅ Verified | Doubles H3's resolution and / or frame rate before decoding; matches Steppe's own code on the real weights. |
