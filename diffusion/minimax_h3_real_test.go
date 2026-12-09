@@ -2,6 +2,9 @@ package diffusion
 
 import (
 	"encoding/json"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,7 +26,8 @@ import (
 // when LIGHT_MINIMAX_H3_REF names <dir>; LIGHT_MINIMAX_H3_PIPE is the
 // pipeline folder (default: the Hub's MiniMaxAI/MiniMax-H3).
 // LIGHT_MINIMAX_H3_LORA, when set, is an adapter file applied with its own
-// schedule (AnyFlow 2.0 against scripts/verify/ref_minimax_h3_anyflow_real.py).
+// schedule (AnyFlow 2.0 against scripts/verify/ref_minimax_h3_anyflow_real.py);
+// LIGHT_MINIMAX_H3_REFIMG, an image for a ref2va run with it.
 func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 	dir := os.Getenv("LIGHT_MINIMAX_H3_REF")
 	if dir == "" {
@@ -77,6 +81,19 @@ func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 	if l := os.Getenv("LIGHT_MINIMAX_H3_LORA"); l != "" {
 		lo.Loras, steps = []FluxLoRA{{Path: l, Scale: 1}}, 0
 	}
+	var refs []MiniMaxH3Reference
+	if path := os.Getenv("LIGHT_MINIMAX_H3_REFIMG"); path != "" {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, _, err := image.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, lo.Ref = []MiniMaxH3Reference{{Image: img}}, true
+	}
 	t0 := time.Now()
 	p, err := LoadMiniMaxH3(repo, dev, lo)
 	if err != nil {
@@ -85,7 +102,7 @@ func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 	t.Logf("loaded in %v", time.Since(t0))
 	var stepAt []time.Time
 	t0 = time.Now()
-	r, err := p.Generate(MiniMaxH3Options{Prompt: meta.Prompt, Width: meta.Width, Height: meta.Height,
+	r, err := p.Generate(MiniMaxH3Options{Prompt: meta.Prompt, Width: meta.Width, Height: meta.Height, References: refs,
 		Frames: meta.Frames, Steps: steps, VideoNoise: ref["noise_v"], AudioNoise: ref["noise_a_rows"],
 		OnStep: func(int, int) {
 			_ = cudart.DeviceSynchronize()

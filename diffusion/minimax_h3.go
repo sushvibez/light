@@ -359,7 +359,8 @@ type MiniMaxH3Options struct {
 	// and the rotary clock follow it); not with keyframes.
 	References []MiniMaxH3Reference
 	// RefShortEdge is the short edge image references are resized to
-	// (rounded to multiples of 32; default MiniMaxH3RefShortEdge; see
+	// (rounded to multiples of 32; default: the few-step adapter's size, else
+	// MiniMaxH3RefShortEdge; see
 	// MiniMaxH3RefRows for what a size costs).
 	RefShortEdge int
 	// OnStep, when set, sees each step's index.
@@ -1072,7 +1073,11 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	items, conds := keyframeItems(keyframes), keyframes
 	var refs *h3Refs
 	if len(o.References) > 0 {
-		if refs, err = p.prepareReferences(o.References, o.Frames, o.RefShortEdge); err != nil {
+		short := o.RefShortEdge
+		if short == 0 {
+			short = p.sampling(o).RefShortEdge
+		}
+		if refs, err = p.prepareReferences(o.References, o.Frames, short); err != nil {
 			return nil, err
 		}
 		items, conds = refs.items, refs.images
