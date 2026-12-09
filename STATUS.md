@@ -119,6 +119,7 @@ behind each row are in its commits.
 | AniGen (image to rigged 3D) | ✅ Verified | Matches the release code. |
 | LoopMap (structure from motion) | Done | `light loopmap` turns photos of one scene into cameras and a point cloud; tested against LoopMap's code on tiny weights. |
 | NeDO (learned cloth solver) | ✅ Verified | `light nedo` drops and drapes cloth with its learned solver; matches NeDO's code with its released checkpoint. |
+| MeshFM (per-point 3D shape features) | Done | `light meshfm` matches MeshFM's own code on tiny weights; its repo has no licence yet. |
 
 ### 1.4 Vision
 

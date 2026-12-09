@@ -96,8 +96,8 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 var (
 	imageFlags = map[string]bool{"image": true, "mask": true, "control": true, "last-image": true, "ip-image": true}
 	fileFlags  = map[string]bool{"transformer": true, "text-encoder": true, "tokenizer": true, "weights": true, "backbone": true,
-		"tatitok": true, "clip": true, "clip-tokenizer": true}
-	outFlags = map[string]bool{"o": true, "out": true, "mesh": true, "cpuprofile": true}
+		"tatitok": true, "clip": true, "clip-tokenizer": true, "points": true}
+	outFlags = map[string]bool{"o": true, "out": true, "mesh": true, "cpuprofile": true, "pca": true}
 )
 
 // flagVariant is one of a command's model-dependent flag sets.
