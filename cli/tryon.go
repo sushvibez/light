@@ -84,15 +84,16 @@ func cropKept(img image.Image, kept []bool, w, h int) image.Image {
 // [person, top, bottom].
 func cmdTryOn(args []string) error {
 	fs := flag.NewFlagSet("tryon", flag.ContinueOnError)
-	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial), catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only) or leffa (SD 1.5 inpainting + Leffa's reference UNet, MIT; trained on research-only photos)")
+	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial), catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only), leffa (SD 1.5 inpainting + Leffa's reference UNet, MIT; trained on research-only photos), ootd (OOTDiffusion half body, tops) or ootd-dc (OOTDiffusion full body: -part top, bottom, or none for a dress; both CC BY-NC-SA 4.0: research only)")
 	catWeights := fs.String("weights", "", "catvton: the attention weights, mix-48k-1024 (default; any clothes), vitonhd-16k-512 (tops) or dresscode-16k-512; leffa: viton_hd (default; tops) or dress_code")
 	densepose := fs.String("densepose", "", "leffa: the person's DensePose part map (Leffa's demo makes it with detectron2's DensePose R-50 FPN; not in Light), at the person's size or at the output's 3:4 size; default: none (a black map), which loses quality")
 	refOnce := fs.Bool("ref-once", false, "leffa: run the reference UNet once at the middle step instead of every step (Leffa's ref_acceleration: about 30% faster)")
 	class := fs.String("class", "", "omnitry: what is tried on (top clothes, bottom clothes, dress, shoe, earrings, bracelet, necklace, ring, sunglasses, glasses, belt, bag, hat, tie, bow tie)")
-	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton and leffa: classifier-free guidance on the garment (default 2.5)")
+	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton and leffa: classifier-free guidance on the garment (default 2.5); ootd: image guidance (default 2)")
+	clip := fs.String("clip", models.OOTDImageEncoder, "ootd: the CLIP image encoder (repo or folder)")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "tryon.png", "output PNG")
-	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline")
+	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline (ootd: the OOTDiffusion repo or folder)")
 	lora := fs.String("lora", tryonLoRA, "try-on LoRA <file or org/repo/file>[:strength]")
 	prompt := fs.String("prompt", tryonPrompt, "the edit prompt (the LoRA's trigger first)")
 	parser := fs.String("parser", tryonParser, "clothes parser (SegformerForSemanticSegmentation repo or folder; research use only)")
@@ -105,7 +106,7 @@ func cmdTryOn(args []string) error {
 	part := fs.String("part", "", "with one garment: top or bottom replaces only that part and keeps the person's other clothes (cropped from the photo as the other reference); default: the garment is the whole outfit (a dress, a saree)")
 	length := fs.String("length", "auto", "-part top: how far down the new top reaches over the person's bottoms: hip, thigh, knee, or auto (from the garment photo's shape: a tall one, like a kurta, reaches the knee)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\n-model catvton and -model leffa run SD 1.5 try-ons on the same clothes mask, one\ngarment per run; leffa also takes the person's DensePose map (-densepose).\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\n-model catvton and -model leffa run SD 1.5 try-ons on the same clothes mask, one\ngarment per run; leffa also takes the person's DensePose map (-densepose).\n-model ootd (tops) and ootd-dc (-part top, bottom, or a dress) run OOTDiffusion\non that mask.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -129,11 +130,12 @@ func cmdTryOn(args []string) error {
 	}
 	leffa := *model == "leffa"
 	catvton := *model == "catvton" || leffa // the SD 1.5 try-ons share the mask path
-	if *model != "klein" && !catvton {
-		return fmt.Errorf("-model %q: klein, omnitry, catvton or leffa", *model)
+	ootd := *model == "ootd" || *model == "ootd-dc"
+	if *model != "klein" && !catvton && !ootd {
+		return fmt.Errorf("-model %q: klein, omnitry, catvton, leffa, ootd or ootd-dc", *model)
 	}
-	if *class != "" || (*guidance != 0 && !catvton) {
-		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry, catvton and leffa")
+	if *class != "" || (*guidance != 0 && !catvton && !ootd) {
+		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry, catvton, leffa and ootd")
 	}
 	if (*densepose != "" || *refOnce) && !leffa {
 		return fmt.Errorf("-densepose and -ref-once are for -model leffa")
@@ -141,16 +143,25 @@ func cmdTryOn(args []string) error {
 	if *catWeights != "" && !catvton {
 		return fmt.Errorf("-weights is for -model catvton and leffa")
 	}
-	if catvton {
+	if catvton || ootd {
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		for _, n := range []string{"prompt", "lora", "repo"} {
-			if set[n] {
+			if set[n] && (n != "repo" || catvton) {
 				return fmt.Errorf("-%s is for -model klein", n)
 			}
 		}
 		if fs.NArg() != 2 {
 			return fmt.Errorf("-model %s: a person and one garment", *model)
+		}
+		if !ootd && set["clip"] {
+			return fmt.Errorf("-clip is for -model ootd")
+		}
+		if ootd && !set["repo"] {
+			*repo = models.OOTDRepo
+		}
+		if *model == "ootd" && *part == "bottom" {
+			return fmt.Errorf("-model ootd tries on tops only; use -model ootd-dc for -part bottom")
 		}
 	}
 	if fs.NArg() != 2 && fs.NArg() != 3 {
@@ -221,6 +232,8 @@ func cmdTryOn(args []string) error {
 		replace := tryonClothes
 		if partial {
 			replace = pt.replace
+		} else if *model == "ootd" { // the half-body model replaces tops only
+			replace = tryonParts["top"].replace
 		}
 		clothes = make([]bool, w*h)
 		kept := make([]bool, w*h)
@@ -304,6 +317,9 @@ func cmdTryOn(args []string) error {
 	}
 	if leffa {
 		return tryOnLeffa(img, top, *densepose, clothes, *catWeights, *refOnce, *out, *dev, *size, *steps, *guidance, *seed)
+	}
+	if ootd {
+		return tryOnOOTD(img, top, clothes, *model, *part, *repo, *clip, *out, *dev, *size, *steps, *guidance, *seed)
 	}
 	if catvton {
 		if *catWeights == "" {
