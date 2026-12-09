@@ -61,7 +61,7 @@ comparison only.
 | 6 | TTS and voice: EnCodec, SNAC, IndicF5, Veena, indic-speak, Qwen3-Omni | Codec-token TTS and speech-to-speech | Codecs, token contracts, a Vocos vocoder | Check each |
 | 7 | WeVisOne-VL 2B / 4B | Detection, grounding, OCR, segmentation on Qwen3-VL | Box query decoder and mask head | Apache 2.0 |
 | 8 | LocateAnything-3B | Box and point grounding | MoonViT tower, parallel box decoding | Non-commercial |
-| 9 | Mirage | Image understanding and extraction | Identify the architecture first | Apache 2.0 |
+| 9 | Mirage (Cactus-Compute/mirage, 54M, F32 safetensors) | Image understanding and extraction: scene, boxes, masks, OCR and forms as JSON | Its own architecture: conv stem, 16 HConvGLU blocks (65-tap conv), 12 attention layers with registers, a dense box / mask head, a CTC text reader, an 8-layer decoder (4 hyper-connection lanes, engram n-gram memory, Hadamard MLP); the tokenizer is only in mirage.cact. No official model code: Cactus runs it in a closed engine (libcactus); the only open code is an unofficial Rust port, swedishembedded/brain crates/mirage (Apache 2.0). Port from that crate, then check end to end against the vendor engine | Apache 2.0 |
 | 10 | TimesFM | Time-series forecasting | A forecasting API | Apache 2.0 |
 | 11 | Jais 3, Apertus 1.5 | Language models | Their architectures | Apache 2.0 |
 | 12 | Pixal3D | Image to 3D | Check its architecture (TRELLIS.2's sparse ops are in) | MIT |
