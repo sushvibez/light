@@ -118,6 +118,7 @@ behind each row are in its commits.
 | Vidu S3 Editing Mini (video editing) | Done | Edits a video from a text prompt and up to two reference images, checked against Vidu's own code on tiny weights. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
 | Virtual try-on (klein 4B, OmniTry, CatVTON, Leffa, OOTDiffusion) | Done | `light tryon` with a clothes parser; all five match their code on tiny weights. Leffa also takes a DensePose map you supply. |
+| StableVITON try-on | Done | `light tryon -model stableviton -densepose <map>` (CC BY-NC-SA 4.0); matches its code on tiny weights. |
 | BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
 | Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
