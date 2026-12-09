@@ -10,7 +10,7 @@ diffusion/testdata/ootd-tiny/ for models/ootd_test.go:
 - checkpoints/ootd/: the layout of the Hub repo with tiny parts. vae,
   text_encoder and tokenizer are copies of models/testdata/sd-tiny-pipe's;
   ootd_hd/checkpoint-36000/unet_garm and unet_vton are seeded random
-  UNetGarm2DConditionModel / UNetVton2DConditionModel (2 levels of 32
+  UNetGarm2DConditionModel / UNetVton2DConditionModel (2 levels of 64
   channels, cross-attention width 32); scheduler/ holds OOTDiffusion's
   DPMSolverMultistepScheduler config, which inference_ootd_*.py turns into
   UniPCMultistepScheduler.from_config (Karras sigmas).
@@ -67,7 +67,10 @@ sched_cfg = {  # checkpoints/ootd/scheduler/scheduler_config.json of levihsu/OOT
 with open(os.path.join(ck, "scheduler", "scheduler_config.json"), "w") as f:
     json.dump(sched_cfg, f, indent=2)
 
-ucfg = dict(sample_size=16, layers_per_block=1, block_out_channels=(32, 32),
+# 64 channels: two per GroupNorm group. With one (32 channels) the
+# classifier-free half, whose garment latents are zeros, makes every channel
+# constant, and GroupNorm of a constant channel only amplifies rounding.
+ucfg = dict(sample_size=16, layers_per_block=1, block_out_channels=(64, 64),
             down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"), up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"),
             cross_attention_dim=32, attention_head_dim=8, norm_num_groups=32)
 unets = os.path.join(ck, "ootd_hd", "checkpoint-36000")
@@ -75,7 +78,15 @@ torch.manual_seed(501)
 garm = UNetGarm2DConditionModel(in_channels=4, out_channels=4, **ucfg).eval()
 torch.manual_seed(502)
 vton = UNetVton2DConditionModel(in_channels=8, out_channels=4, **ucfg).eval()
-with torch.no_grad():  # keep the random noise prediction about unit scale
+with torch.no_grad():
+    # The classifier-free garment latents are zeros, so conv_in makes each
+    # of their channels its bias; spread the biases so that the two
+    # channels of every GroupNorm group differ well.
+    b = torch.empty(64)
+    b[0::2] = torch.linspace(-0.6, 0.6, 32)
+    b[1::2] = b[0::2] + 0.3 * torch.sign(torch.randn(32))
+    garm.conv_in.bias.copy_(b)
+    # keep the random noise prediction about unit scale
     vton.conv_out.weight.mul_(0.1)
     vton.conv_out.bias.mul_(0.1)
 garm.save_pretrained(os.path.join(unets, "unet_garm"), safe_serialization=True)

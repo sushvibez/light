@@ -8,8 +8,8 @@
   "attention_head_dim": 8,
   "attention_type": "default",
   "block_out_channels": [
-    32,
-    32
+    64,
+    64
   ],
   "center_input_sample": false,
   "class_embed_type": null,

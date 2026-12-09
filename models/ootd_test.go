@@ -58,7 +58,7 @@ func TestOOTDUniPCSchedule(t *testing.T) {
 		t.Errorf("timesteps %v, want %v", s.Timesteps, info.Timesteps)
 	}
 	for i, want := range info.Sigmas {
-		if math.Abs(s.Sigmas[i]-want) > 1e-5*want {
+		if math.Abs(s.Sigmas[i]-want) > 1e-7*want {
 			t.Errorf("sigma %d: %g, want %g", i, s.Sigmas[i], want)
 		}
 	}
