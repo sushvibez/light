@@ -37,6 +37,9 @@ sd["bool"] = torch.tensor([True, False])
 sd["scalar"] = torch.tensor(2.5)
 torch.save(sd, "pth/testdata/state_dict.pth")                   # protocol 2 (default)
 torch.save(sd, "pth/testdata/state_dict_p4.pth", pickle_protocol=4)
+# legacy (pre-1.6, non-zip) format, as many of torchvision's older weights
+torch.save(sd, "pth/testdata/state_dict_legacy.pth", _use_new_zipfile_serialization=False)
+torch.save({"epoch": 3, "state_dict": sd}, "pth/testdata/checkpoint_legacy.pth", _use_new_zipfile_serialization=False)
 torch.save({"epoch": 3, "state_dict": sd, "lr": 0.1}, "pth/testdata/checkpoint.pth")
 m = torch.nn.Linear(4, 3); m.weight.data.copy_(w); m.bias.data.copy_(sd["lin.bias"])
 torch.save(m, "pth/testdata/module.pth")                        # whole nn.Module pickled

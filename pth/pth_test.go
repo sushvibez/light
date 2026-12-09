@@ -103,6 +103,22 @@ func TestStateDictProtocols(t *testing.T) {
 	}
 }
 
+// Legacy (pre-1.6, non-zip) torch.save files, the format of many of
+// torchvision's older ImageNet weights: shared storages, views and every
+// dtype, plus a key into a checkpoint dict.
+func TestLegacyFormat(t *testing.T) {
+	m, err := Load("testdata/state_dict_legacy.pth", "", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStateDict(t, m)
+	m, err = Load("testdata/checkpoint_legacy.pth", "state_dict", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStateDict(t, m)
+}
+
 func TestCheckpointKeyAndLazy(t *testing.T) {
 	// Without a key the non-tensor entries (epoch, lr) are skipped and the
 	// nested state dict is flattened with its prefix.

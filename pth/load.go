@@ -9,7 +9,8 @@
 // state dict under a key (pass that key), a bare tensor (named ""), or a
 // pickled nn.Module whose
 // `_parameters` / `_buffers` / `_modules` tree is flattened into dotted
-// names. Counterpart of Candle's `candle_core::pickle`.
+// names. Legacy (pre-1.6, non-zip) torch.save files load too (legacy.go).
+// Counterpart of Candle's `candle_core::pickle`.
 package pth
 
 import (
@@ -44,6 +45,9 @@ type File struct {
 	close io.Closer
 	files map[string]*zip.File
 	infos map[string]TensorInfo
+	// legacy is set for pre-1.6 (non-zip) checkpoints: each storage
+	// key's byte offset in the file.
+	legacy map[string]int64
 }
 
 // Open parses the checkpoint's pickle(s). key selects an entry of the
@@ -60,8 +64,12 @@ func Open(path, key string) (*File, error) {
 	}
 	zr, err := zip.NewReader(f, st.Size())
 	if err != nil {
-		f.Close()
-		return nil, fmt.Errorf("pth: %s is not a zip-format checkpoint (legacy torch.save files are not supported): %w", path, err)
+		pf, lerr := openLegacy(f, key)
+		if lerr != nil {
+			f.Close()
+			return nil, fmt.Errorf("pth: %s is neither a zip-format checkpoint (%v) nor a legacy one: %w", path, err, lerr)
+		}
+		return pf, nil
 	}
 	pf := &File{zr: zr, ra: f, close: f, files: make(map[string]*zip.File, len(zr.File)), infos: make(map[string]TensorInfo)}
 	for _, zf := range zr.File {
@@ -329,12 +337,19 @@ func (pf *File) Get(name string, dev device.Device) (*tensor.Tensor, error) {
 	if !ok {
 		return nil, fmt.Errorf("pth: no tensor %q", name)
 	}
-	zf, ok := pf.files[info.storage]
-	if !ok {
-		return nil, fmt.Errorf("pth: %s: storage member %q missing", name, info.storage)
-	}
 	esz := info.DType.Size()
-	raw, off, err := pf.storageBytes(zf, info, esz)
+	var raw []byte
+	var off int
+	var err error
+	if pf.legacy != nil {
+		raw, err = pf.legacyBytes(info, esz)
+	} else {
+		zf, ok := pf.files[info.storage]
+		if !ok {
+			return nil, fmt.Errorf("pth: %s: storage member %q missing", name, info.storage)
+		}
+		raw, off, err = pf.storageBytes(zf, info, esz)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("pth: %s: read storage: %w", name, err)
 	}
