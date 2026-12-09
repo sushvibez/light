@@ -54,24 +54,23 @@ comparison only.
 | # | Model | What it is | What is needed | Licence |
 |---|-------|------------|----------------|---------|
 | 1 | IDM-VTON | Try-on on SDXL with a garment UNet | A second UNet feeding attention, IP-Adapter garment features | Non-commercial |
-| 2 | Try-on LoRAs for klein 9B (fal, avisw) and Qwen-Image-Edit | LoRAs on models Light already runs | Name mapping, a real run | 9B base non-commercial; Qwen Apache 2.0 |
-| 3 | CatV2TON | Video try-on | A video DiT path for CatVTON | Non-commercial |
-| 4 | LTX-2 latent upsampler, LTX-2.3 / 2.5 | Two-stage higher-resolution video | The upsampler network, the newer DiTs | LTX-2 community licence |
-| 5 | MotionBricks | Real-time motion in-betweening (SOMA human, Unitree G1) | Three small networks, `light motion` with BVH / GLB out | Code Apache 2.0, weights NVIDIA open (commercial) |
-| 6 | RMBG-2.0, Florence-2 | Background removal; captioning and detection | New architectures | RMBG non-commercial; Florence MIT |
-| 7 | Qwen3-Embedding-0.6B, ModernBERT, RoBERTa, Nemotron 3.5 Embed | Text embeddings | Encoder variants | Apache 2.0 / MIT / OpenMDW |
-| 8 | TTS and voice: EnCodec, SNAC, IndicF5, Veena, indic-speak, Qwen3-Omni | Codec-token TTS and speech-to-speech | Codecs, token contracts, a Vocos vocoder | Check each |
-| 9 | WeVisOne-VL 2B / 4B | Detection, grounding, OCR, segmentation on Qwen3-VL | Box query decoder and mask head | Apache 2.0 |
-| 10 | LocateAnything-3B | Box and point grounding | MoonViT tower, parallel box decoding | Non-commercial |
-| 11 | Mirage | Image understanding and extraction | Identify the architecture first | Apache 2.0 |
-| 12 | TimesFM | Time-series forecasting | A forecasting API | Apache 2.0 |
-| 13 | Jais 3, Apertus 1.5 | Language models | Their architectures | Apache 2.0 |
-| 14 | Pixal3D | Image to 3D | Check its architecture (TRELLIS.2's sparse ops are in) | MIT |
-| 15 | PixelGen, Ideogram 4.0, Breeze TTS 2 | Image and speech | Check architectures and licences | Varies |
-| 16 | Torchvision catalogue (not started) | Classic vision models | See below | BSD |
-| 17 | Candle modules not ported | phi 1 / 2, gemma v1, starcoder2, mpt, olmo 2, stable_lm, SmolLM3, mamba, rwkv, llava, moondream, paligemma, pixtral, marian | Loaders on existing blocks; SSM scans | Varies |
+| 2 | CatV2TON | Video try-on | A video DiT path for CatVTON | Non-commercial |
+| 3 | LTX-2 latent upsampler, LTX-2.3 / 2.5 | Two-stage higher-resolution video | The upsampler network, the newer DiTs | LTX-2 community licence |
+| 4 | MotionBricks | Real-time motion in-betweening (SOMA human, Unitree G1) | Three small networks, `light motion` with BVH / GLB out | Code Apache 2.0, weights NVIDIA open (commercial) |
+| 5 | RMBG-2.0, Florence-2 | Background removal; captioning and detection | New architectures | RMBG non-commercial; Florence MIT |
+| 6 | Qwen3-Embedding-0.6B, ModernBERT, RoBERTa, Nemotron 3.5 Embed | Text embeddings | Encoder variants | Apache 2.0 / MIT / OpenMDW |
+| 7 | TTS and voice: EnCodec, SNAC, IndicF5, Veena, indic-speak, Qwen3-Omni | Codec-token TTS and speech-to-speech | Codecs, token contracts, a Vocos vocoder | Check each |
+| 8 | WeVisOne-VL 2B / 4B | Detection, grounding, OCR, segmentation on Qwen3-VL | Box query decoder and mask head | Apache 2.0 |
+| 9 | LocateAnything-3B | Box and point grounding | MoonViT tower, parallel box decoding | Non-commercial |
+| 10 | Mirage | Image understanding and extraction | Identify the architecture first | Apache 2.0 |
+| 11 | TimesFM | Time-series forecasting | A forecasting API | Apache 2.0 |
+| 12 | Jais 3, Apertus 1.5 | Language models | Their architectures | Apache 2.0 |
+| 13 | Pixal3D | Image to 3D | Check its architecture (TRELLIS.2's sparse ops are in) | MIT |
+| 14 | PixelGen, Ideogram 4.0, Breeze TTS 2 | Image and speech | Check architectures and licences | Varies |
+| 15 | Torchvision catalogue (not started) | Classic vision models | See below | BSD |
+| 16 | Candle modules not ported | phi 1 / 2, gemma v1, starcoder2, mpt, olmo 2, stable_lm, SmolLM3, mamba, rwkv, llava, moondream, paligemma, pixtral, marian | Loaders on existing blocks; SSM scans | Varies |
 
-**Torchvision catalogue (#16):**
+**Torchvision catalogue (#15):**
 - Classifiers: SqueezeNet, DenseNet, GoogLeNet, Inception v3, ResNeXt, Wide ResNet, MnasNet, MobileNet v3, ShuffleNet v2, EfficientNet and v2, RegNet, ConvNeXt, Swin, MaxViT.
 - Detection: YOLOv8 and v11, YOLOX, Faster and Mask R-CNN, RetinaNet, SSD, FCOS, DETR, pretrained YOLOv5 weights.
 - Segmentation: FCN, DeepLab v3, LRASPP, SAM 2.
@@ -107,6 +106,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Kimi-Audio | Real weights against Kimi-Audio's own code (7B decoder in BF16, the 19 GB detokenizer checkpoint of which only the DiT is read) |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
 | GLM-4-Voice | The released weights (9B LM in BF16, tokenizer, decoder) against GLM-4-Voice's own code; the GLM-4 tiktoken tokenizer against ChatGLM4Tokenizer; streamed decoding (chunks with the mel prompt, fades and the HiFT source cache) |
+| Try-on LoRAs (klein9b-fal / avisw, qwen-edit-tryon) | Real runs: fal's LoRA on FLUX.2 klein base 9B (gated) against fal's examples; FoxBaze's on Qwen-Image-Edit against its ComfyUI workflow (shift 3, 30 steps, CFG 2.5); the first Qwen-Image-Edit pipeline against diffusers' QwenImageEditPipeline on tiny weights |
 | NeDO | NeDO's example scenes: self-collision (hash-grid detection and DAT), body-mesh colliders, stitches and volumetric bodies |
 | Qwen2.5-Omni (7B, 3B) | Real weights vs transformers (text from audio / image / video, then speech); audio, image and speech out in `light run` / `serve` (text chat only so far) |
 | CUDA runs | GPTQ act-order, DeepSeek routing, MiniMax lightning attention, MiMo and Qwen3.5 speculative decoding speed, 4-bit MoE experts |
