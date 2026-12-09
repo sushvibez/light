@@ -1,0 +1,14 @@
+{
+  "name": "SparseStructureDecoder",
+  "args": {
+    "out_channels": 1,
+    "latent_channels": 8,
+    "num_res_blocks": 1,
+    "channels": [
+      32,
+      16,
+      16
+    ],
+    "use_fp16": true
+  }
+}

@@ -1,0 +1,119 @@
+{
+    "name": "Trellis2ImageTo3DPipeline",
+    "args": {
+        "models": {
+            "sparse_structure_decoder": "ckpts/ss_dec",
+            "sparse_structure_flow_model": "ckpts/ss_flow",
+            "shape_slat_decoder": "ckpts/shape_dec",
+            "shape_slat_flow_model_512": "ckpts/shape_flow_lr",
+            "shape_slat_flow_model_1024": "ckpts/shape_flow_hr",
+            "tex_slat_decoder": "ckpts/tex_dec",
+            "tex_slat_flow_model_1024": "ckpts/tex_flow"
+        },
+        "sparse_structure_sampler": {
+            "name": "FlowEulerGuidanceIntervalSampler",
+            "args": {
+                "sigma_min": 1e-05
+            },
+            "params": {
+                "steps": 12,
+                "guidance_strength": 7.5,
+                "guidance_rescale": 0.7,
+                "guidance_interval": [
+                    0.6,
+                    1.0
+                ],
+                "rescale_t": 5.0
+            }
+        },
+        "shape_slat_sampler": {
+            "name": "FlowEulerGuidanceIntervalSampler",
+            "args": {
+                "sigma_min": 1e-05
+            },
+            "params": {
+                "steps": 12,
+                "guidance_strength": 7.5,
+                "guidance_rescale": 0.5,
+                "guidance_interval": [
+                    0.6,
+                    1.0
+                ],
+                "rescale_t": 3.0
+            }
+        },
+        "tex_slat_sampler": {
+            "name": "FlowEulerGuidanceIntervalSampler",
+            "args": {
+                "sigma_min": 1e-05
+            },
+            "params": {
+                "steps": 12,
+                "guidance_strength": 1.0,
+                "guidance_rescale": 0.0,
+                "guidance_interval": [
+                    0.6,
+                    0.9
+                ],
+                "rescale_t": 3.0
+            }
+        },
+        "shape_slat_normalization": {
+            "mean": [
+                0.6157745122909546,
+                0.2632509469985962,
+                0.030407095327973366,
+                -0.2361484169960022,
+                -0.31197211146354675,
+                -0.7816087603569031,
+                0.3613739311695099,
+                -0.655036985874176
+            ],
+            "std": [
+                1.0694291591644287,
+                1.0171316862106323,
+                0.8207393884658813,
+                0.7970466613769531,
+                1.0881552696228027,
+                0.5851935744285583,
+                0.5242123603820801,
+                1.0461411476135254
+            ]
+        },
+        "tex_slat_normalization": {
+            "mean": [
+                0.7571083307266235,
+                0.2545852065086365,
+                0.5417680740356445,
+                -0.969208836555481,
+                -0.261231005191803,
+                -0.19807283580303192,
+                0.8407362699508667,
+                -0.9473806619644165
+            ],
+            "std": [
+                0.8700111508369446,
+                1.2305147647857666,
+                0.9276517629623413,
+                0.7744036912918091,
+                0.6483558416366577,
+                0.7075438499450684,
+                1.3420625925064087,
+                1.3005402088165283
+            ]
+        },
+        "image_cond_model": {
+            "name": "DinoV3FeatureExtractor",
+            "args": {
+                "model_name": "dinov3"
+            }
+        },
+        "rembg_model": {
+            "name": "BiRefNet",
+            "args": {
+                "model_name": "briaai/RMBG-2.0"
+            }
+        },
+        "default_pipeline_type": "1024_cascade"
+    }
+}

@@ -56,6 +56,7 @@ func init() {
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol, []Positional{{Name: "image", Kind: "image"}}},
 		{"triposplat", "<image>", "one image of an object to a 3D Gaussian splat .ply / .splat (VAST-AI/TripoSplat)", cmdTripoSplat, []Positional{{Name: "image", Kind: "image"}}},
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis, []Positional{{Name: "image", Kind: "image"}}},
+		{"trellis2", "<image>", "one image of an object to a mesh with per-vertex PBR colours, .glb / .obj / .ply (microsoft/TRELLIS.2-4B)", cmdTrellis2, []Positional{{Name: "image", Kind: "image"}}},
 		{"anigen", "<image>", "one image of a character or object to a rigged mesh: a GLB with a skeleton and skin weights (VAST-AI/AniGen)", cmdAniGen, []Positional{{Name: "image", Kind: "image"}}},
 		{"glm4-voice", "[-text <question>] [question.wav]", "one turn of end-to-end spoken chat with GLM-4-Voice: speech (or text) in, text and a spoken WAV out", cmdGLM4Voice, []Positional{{Name: "question", Kind: "text", Optional: true, Help: "a WAV file with the spoken question"}}},
 		{"nedo", "-weights <nedo.pt> <cloth.obj | sheet>", "simulate cloth falling and draping with NeDO, a learned solver (frames as OBJ / PLY / GLB)", cmdNeDO, []Positional{{Name: "mesh", Kind: "text", Help: "a cloth .obj (y up), or sheet for a built-in 1 m sheet"}}},
