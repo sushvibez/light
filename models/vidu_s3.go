@@ -127,9 +127,38 @@ func viduFakeQuant(o *iop, x *tensor.Tensor, group int) *tensor.Tensor {
 	scale := o.do(func() (*tensor.Tensor, error) { return ops.Clamp(amax, 1e-6, math.MaxFloat32) })
 	scale = o.affine(scale, float64(float32(1.0/127.0)), 0)
 	q := o.do(func() (*tensor.Tensor, error) { return ops.Div(g, scale) })
-	q = o.un(ops.Round, q)
+	q = viduRoundEven(o, q)
 	q = o.do(func() (*tensor.Tensor, error) { return ops.Clamp(q, -127, 127) })
 	return o.reshape(o.mul(q, scale), dims...)
+}
+
+// viduRoundEven rounds halves to even, as Vidu's Triton kernel
+// (libdevice.nearbyint) and torch.round do; ops.Round rounds them away from
+// zero. Ties happen: Vidu's tiny W8A8 backbone meets two (58.5, 72.5), and
+// rounding them away moves its output by 6e-3 (BF16 activations make them
+// likelier). A tie is |x − round(x)| = 0.5 (exact for |x| < 2²³); its even
+// neighbour is 2·round(x/2).
+func viduRoundEven(o *iop, x *tensor.Tensor) *tensor.Tensor {
+	a := o.un(ops.Round, x)
+	if o.err != nil {
+		return nil
+	}
+	even := o.affine(o.un(ops.Round, o.affine(x, 0.5, 0)), 2, 0)
+	tie := o.do(func() (*tensor.Tensor, error) {
+		d, err := ops.Sub(x, a)
+		if err != nil {
+			return nil, err
+		}
+		if d, err = ops.Abs(d); err != nil {
+			return nil, err
+		}
+		half, err := tensor.Full(float32(0.5), []int{1}, x.Device())
+		if err != nil {
+			return nil, err
+		}
+		return ops.EQ(d, half)
+	})
+	return o.do(func() (*tensor.Tensor, error) { return ops.Where(tie, even, a) })
 }
 
 // viduMLP is GatedMLP: fc2(silu(gate) · up), [gate | up] = fc1(x).
