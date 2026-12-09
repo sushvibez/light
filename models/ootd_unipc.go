@@ -31,16 +31,28 @@ func newOOTDUniPC(n int) (*ootdUniPC, error) {
 	if n < 1 {
 		return nil, fmt.Errorf("ootd: %d steps", n)
 	}
+	// The training schedule in diffusers' precision: torch.linspace of the
+	// sqrt betas in F32 (from both ends, as ATen's kernel does), squared
+	// in F32, cumprod accumulated in F64 and stored as F32, the sigmas and
+	// their logs in F32. In F64 sigma_min comes out 1.3e-5 lower.
 	const train = 1000
-	sb0, sb1 := math.Sqrt(0.00085), math.Sqrt(0.012)
+	sb0, sb1 := float32(math.Sqrt(0.00085)), float32(math.Sqrt(0.012))
+	step := (sb1 - sb0) / float32(train-1)
 	sig := make([]float64, train)
 	logs := make([]float64, train)
 	cum := 1.0
 	for i := range train {
-		s := sb0 + (sb1-sb0)*float64(i)/float64(train-1)
-		cum *= 1 - s*s
-		sig[i] = math.Sqrt((1 - cum) / cum)
-		logs[i] = math.Log(sig[i])
+		var s float32
+		if i < train/2 {
+			s = sb0 + float32(step*float32(i))
+		} else {
+			s = sb1 - float32(step*float32(train-1-i))
+		}
+		cum *= float64(1 - float32(s*s))
+		ac := float32(cum)
+		sg := float32(math.Sqrt(float64((1 - ac) / ac)))
+		sig[i] = float64(sg)
+		logs[i] = float64(float32(math.Log(float64(sg))))
 	}
 	const rho = 7.0
 	minInv, maxInv := math.Pow(sig[0], 1/rho), math.Pow(sig[train-1], 1/rho)
@@ -51,8 +63,8 @@ func newOOTDUniPC(n int) (*ootdUniPC, error) {
 			ramp = float64(i) / float64(n-1)
 		}
 		sigma := math.Pow(maxInv+ramp*(minInv-maxInv), rho)
-		s.Sigmas = append(s.Sigmas, sigma)
 		s.Timesteps = append(s.Timesteps, int64(math.RoundToEven(sigmaToT(sigma, logs))))
+		s.Sigmas = append(s.Sigmas, float64(float32(sigma))) // diffusers keeps them as F32
 	}
 	s.Sigmas = append(s.Sigmas, s.Sigmas[n-1])
 	return s, nil
