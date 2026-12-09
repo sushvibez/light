@@ -216,6 +216,7 @@ def soma_cases(graph, pose_net, root_net, vqvae, d):
     }
     stats = graph.model.global_motion_rep.stats
     sd = torch.sqrt(stats.std ** 2 + 1e-5)
+    rot0 = 5 + (J - 1) * 3  # first 6D rotation in a motion frame
     for name, c in cases.items():
         for seed in range(c["seed"], c["seed"] + 2000):
             g = torch.Generator().manual_seed(seed)
@@ -234,13 +235,19 @@ def soma_cases(graph, pose_net, root_net, vqvae, d):
             n = int(ntok[0])
             h_root = rec["pred_global_root_values"][0, :4 * n, 1] * sd[1] + stats.mean[1]
             fixed = bool(torch.allclose(h_root, rec["core_motion"][0, :4 * n, 1], atol=1e-5))
-            if fixed or not c.get("root_fix"):
+            # Random weights can give an output rotation whose two 6D vectors
+            # are almost parallel; Gram-Schmidt in the T-pose change then
+            # turns float32 rounding of the network into 1e-4 differences.
+            six = rec["core_motion"][0, :4 * n, rot0:rot0 + J * 6].reshape(-1, J, 2, 3)
+            sine = torch.linalg.cross(six[..., 0, :], six[..., 1, :]).norm(dim=-1) / (
+                six[..., 0, :].norm(dim=-1) * six[..., 1, :].norm(dim=-1))
+            if (fixed or not c.get("root_fix")) and float(sine.min()) >= 0.04:
                 break
         else:
             raise SystemExit(name + ": no seed found")
         mt, mp = margins(rec, allowed, n)
         print(f"{name}: seed {seed}, tokens {n}, root path used {fixed}, "
-              f"token-count margin {mt:.3g}, pose-logit margin {mp:.3g}")
+              f"token-count margin {mt:.3g}, pose-logit margin {mp:.3g}, min 6D sine {float(sine.min()):.3g}")
         save_file({
             "global_root_values": groot[0].contiguous(), "local_root_values": lroot[0].contiguous(),
             "local_poses": lposes[0].contiguous(),
