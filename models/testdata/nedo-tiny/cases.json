@@ -1,0 +1,101 @@
+{
+ "pinned": {
+  "grid": [
+   6,
+   5,
+   0.02
+  ],
+  "lift": 0.3,
+  "pins": "corners",
+  "pin_motion": [
+   0.002,
+   0.0,
+   0.0
+  ],
+  "velocity": [
+   0.0,
+   -0.1,
+   0.0
+  ],
+  "planes": [],
+  "initialization": "adaptive",
+  "steps": 4,
+  "iterations": 6,
+  "material": {
+   "density": 0.2,
+   "tri_ke": 10.0,
+   "tri_ka": 20.0,
+   "edge_ke": 0.001,
+   "friction": 0.6
+  },
+  "physics": {
+   "dt": 0.0033333333333333335,
+   "gravity": 9.81,
+   "body_contact_radius": 0.002,
+   "body_contact_stiffness": 1000.0,
+   "friction_eps": 0.01
+  }
+ },
+ "contact": {
+  "grid": [
+   5,
+   5,
+   0.02
+  ],
+  "lift": 0.0012,
+  "pins": "none",
+  "pin_motion": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "velocity": [
+   -0.5,
+   -0.2,
+   0.1
+  ],
+  "initialization": "gravity",
+  "planes": [
+   {
+    "point": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     1.0,
+     0.0
+    ]
+   },
+   {
+    "point": [
+     0.001,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     1.0,
+     0.0,
+     0.0
+    ]
+   }
+  ],
+  "steps": 3,
+  "iterations": 6,
+  "material": {
+   "density": 0.2,
+   "tri_ke": 10.0,
+   "tri_ka": 20.0,
+   "edge_ke": 0.001,
+   "friction": 0.4
+  },
+  "physics": {
+   "dt": 0.0033333333333333335,
+   "gravity": 9.81,
+   "body_contact_radius": 0.002,
+   "body_contact_stiffness": 3000.0,
+   "friction_eps": 0.01
+  }
+ }
+}
