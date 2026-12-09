@@ -42,9 +42,8 @@ and one of a new kind tests how far Light reaches. In order.
 | # | Model | What it is | What it tests in Light | Licence |
 |---|-------|------------|------------------------|---------|
 | 1 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
-| 2 | Qwen2.5-Omni (7B, 3B) | The smaller thinker-talker omni model | The same thinker-talker path at a size that fits a 16 GB card | 7B Apache 2.0, 3B Qwen research licence |
-| 3 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
-| 4 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
+| 2 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
+| 3 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
 
 Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
 OrthoSLAM (drone SLAM, mostly geometry). Not found yet: Span-03, MoLT; Span-02 has no open weights on the Hub.
@@ -108,6 +107,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Mixtral | Route the HF model type |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
 | NeDO | NeDO's example scenes: self-collision (hash-grid detection and DAT), body-mesh colliders, stitches and volumetric bodies |
+| Qwen2.5-Omni (7B, 3B) | Real weights vs transformers (text from audio / image / video, then speech); audio, image and speech out in `light run` / `serve` (text chat only so far) |
 | CUDA runs | GPTQ act-order, DeepSeek routing, MiniMax lightning attention, MiMo and Qwen3.5 speculative decoding speed, 4-bit MoE experts |
 
 ## 3. Model coverage gaps
