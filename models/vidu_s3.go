@@ -32,7 +32,8 @@ package models
 //     decoder (base 64 instead of 256) from its EMA checkpoint, and a
 //     streaming decode session.
 //   - Audio: Editing needs none (the Mini editing checkpoints carry a
-//     dormant audio branch, which is not loaded).
+//     dormant audio branch, which is not loaded). Avatar Mini's audio
+//     stream and its encoders are in vidu_s3_avatar*.go and wav2vec2.go.
 
 import (
 	"encoding/json"
@@ -61,7 +62,16 @@ type ViduS3Config struct {
 	CaptionLength    int    `json:"caption_length"`
 	UpscalerChannels int    `json:"upscaler_channels"`
 	UpscalerBlocks   int    `json:"upscaler_blocks"`
+	// Avatar: the DAC latent and wav2vec widths of the audio stream, the
+	// audio RoPE's position divisor and the number of identity embeddings
+	// (0: none).
+	DACChannels         int     `json:"dac_channels"`
+	SpeechChannels      int     `json:"speech_channels"`
+	RopeInterpolate     float64 `json:"rope_interpolate_factor"`
+	ReferenceEmbeddings int     `json:"reference_embeddings"`
 }
+
+func (c ViduS3Config) avatar() bool { return c.Task == "avatar" }
 
 func (c ViduS3Config) headDim() int { return c.HiddenSize / c.NumHeads }
 
@@ -74,8 +84,11 @@ func readViduS3Config(dir string) (ViduS3Config, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, fmt.Errorf("vidu s3 config: %w", err)
 	}
-	if cfg.Task != "" && cfg.Task != "editing" {
-		return cfg, fmt.Errorf("vidu s3: task %q (only editing is supported)", cfg.Task)
+	if cfg.Task != "" && cfg.Task != "editing" && cfg.Task != "avatar" {
+		return cfg, fmt.Errorf("vidu s3: task %q (editing or avatar)", cfg.Task)
+	}
+	if cfg.avatar() && (cfg.DACChannels <= 0 || !(cfg.RopeInterpolate > 0)) {
+		return cfg, fmt.Errorf("vidu s3: avatar config without dac_channels / rope_interpolate_factor")
 	}
 	if cfg.NumHeads <= 0 || cfg.HiddenSize%(16*cfg.NumHeads) != 0 || cfg.NumLayers <= 0 || cfg.VideoChannels <= 0 {
 		return cfg, fmt.Errorf("vidu s3: hidden %d, heads %d, layers %d", cfg.HiddenSize, cfg.NumHeads, cfg.NumLayers)
@@ -325,10 +338,14 @@ type viduRope struct {
 	segs     [][2]int
 }
 
-// viduRopeMode is Vidu's frequency formula: "pow" 1 / 256^(2i/W) (backbone),
-// "exp" exp(−2i/W · ln 256) (refiner); the same values up to F32 rounding.
+// viduRopeMode is Vidu's frequency formula: "pow" 1 / 256^(2i/W) (Editing
+// backbone), "exp" exp(−2i/W · ln 256) (refiner), "exp2" 2^(−16i/W)
+// (Avatar backbone); the same values up to F32 rounding.
 func viduRopeFreq(i, W int, mode string) float32 {
 	inv := float32(1.0 / float64(W))
+	if mode == "exp2" {
+		return float32(math.Exp2(float64(float32(-16*i) * inv)))
+	}
 	if mode == "exp" {
 		e := float32(-2*i) * inv
 		return float32(math.Exp(float64(e * float32(math.Log(256)))))
@@ -338,10 +355,14 @@ func viduRopeFreq(i, W int, mode string) float32 {
 }
 
 // newViduRope builds a table for n tokens: pos(token, axis) the token's
-// position on each segment's axis.
+// position on each segment's axis. Channels outside the segments pass
+// through (cos 1, sin 0).
 func newViduRope(n, Dh int, segs [][2]int, mode string, pos func(tok, axis int) float32, dev device.Device) (*viduRope, error) {
 	c := make([]float32, n*Dh)
 	s := make([]float32, n*Dh)
+	for i := range c {
+		c[i] = 1
+	}
 	for t := range n {
 		for a, sg := range segs {
 			p := pos(t, a)
@@ -405,9 +426,14 @@ func (r *viduRope) apply(o *iop, x *tensor.Tensor) *tensor.Tensor {
 		return nil
 	}
 	var parts []*tensor.Tensor
+	end := 0
 	for _, sg := range r.segs {
 		h := sg[1] / 2
 		parts = append(parts, o.narrow(x, 2, sg[0]+h, h), o.narrow(x, 2, sg[0], h))
+		end = sg[0] + sg[1]
+	}
+	if Dh := x.Dim(2); end < Dh {
+		parts = append(parts, o.narrow(x, 2, end, Dh-end))
 	}
 	rot := o.cat(2, parts...)
 	return o.add(o.mul(x, r.cos), o.mul(rot, r.sin))
@@ -482,6 +508,9 @@ func LoadViduS3BackboneOpts(dir string, dev device.Device, storage16 bool) (*Vid
 	cfg, err := readViduS3Config(dir)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.avatar() {
+		return nil, fmt.Errorf("vidu s3: %s is an Avatar backbone (LoadViduS3AvatarBackbone)", dir)
 	}
 	if cfg.TextDim <= 0 {
 		return nil, fmt.Errorf("vidu s3: %s is not a backbone (no text_dim)", dir)

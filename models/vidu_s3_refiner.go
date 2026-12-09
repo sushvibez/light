@@ -32,6 +32,11 @@ type ViduS3Refiner struct {
 
 	prevLR    *tensor.Tensor
 	nextStart int
+
+	// Avatar (vidu_s3_avatar_refiner.go): the DAC audio stream.
+	aEmbed  *viduLin
+	aNorm   *tensor.Tensor
+	dacTail *tensor.Tensor
 }
 
 type viduRefBlock struct {
@@ -39,6 +44,11 @@ type viduRefBlock struct {
 	qn, kn    *tensor.Tensor
 	mlp       viduMLP
 	mod       [2][4]*tensor.Tensor
+	// Avatar's audio stream (nil for Editing), modulated at t = 0.
+	aqkv, aproj *viduLin
+	aqn, akn    *tensor.Tensor
+	amlp        viduMLP
+	amod        [4]*tensor.Tensor
 }
 
 type viduConv struct {
@@ -88,15 +98,26 @@ func LoadViduS3RefinerOpts(dir string, dev device.Device, storage16 bool) (*Vidu
 	t1, t2 := l.linear("timestep_embed.linear1"), l.linear("timestep_embed.linear2")
 	finalMod := l.linear("final_layer.adaln_modulation.1")
 	m.final = l.lin("final_layer.linear")
-	var mods []*nn.Linear
+	var mods, amods []*nn.Linear
+	if cfg.avatar() {
+		m.aEmbed = l.lin("a_embed.0")
+		m.aNorm = l.param("a_embed.1.weight")
+	}
 	for i := range cfg.NumLayers {
 		p := fmt.Sprintf("vidu_blocks.%d.", i)
 		a := p + "self_attention."
-		m.blocks = append(m.blocks, &viduRefBlock{
+		b := &viduRefBlock{
 			qkv: l.lin(a + "x_qkv"), proj: l.lin(a + "x_proj"),
 			qn: l.param(a + "q_layernorm.weight"), kn: l.param(a + "k_layernorm.weight"),
 			mlp: l.mlp(p + "x_mlp"),
-		})
+		}
+		if cfg.avatar() {
+			b.aqkv, b.aproj = l.lin(a+"a_qkv"), l.lin(a+"a_proj")
+			b.aqn, b.akn = l.param(a+"a_q_layernorm.weight"), l.param(a+"a_k_layernorm.weight")
+			b.amlp = l.mlp(p + "a_mlp")
+			amods = append(amods, l.linear(p+"a_adamod.modulate_proj"))
+		}
+		m.blocks = append(m.blocks, b)
 		mods = append(mods, l.linear(p+"x_adamod.modulate_proj"))
 	}
 	conv := func(name string) viduConv { return viduConv{l.param(name + ".weight"), l.param(name + ".bias")} }
@@ -122,6 +143,9 @@ func LoadViduS3RefinerOpts(dir string, dev device.Device, storage16 bool) (*Vidu
 		for j := range 2 {
 			b.mod[j] = viduAdaLN(o, mods[i], embs[j])
 		}
+		if amods != nil {
+			b.amod = viduAdaLN(o, amods[i], embs[0])
+		}
 	}
 	for j := range 2 {
 		m.finalScale[j] = o.affine(o.lin(finalMod, o.un(ops.SiLU, embs[j])), 1, 1)
@@ -138,16 +162,16 @@ func LoadViduS3RefinerOpts(dir string, dev device.Device, storage16 bool) (*Vidu
 // Use16 stores the transformer's linear weights at BF16 (the upscaler
 // stays F32, as in Vidu).
 func (m *ViduS3Refiner) Use16() error {
-	ls := []*viduLin{m.patch, m.final}
+	ls := []*viduLin{m.patch, m.final, m.aEmbed}
 	for _, b := range m.blocks {
-		ls = append(ls, b.qkv, b.proj, b.mlp.fc1, b.mlp.fc2)
+		ls = append(ls, b.qkv, b.proj, b.mlp.fc1, b.mlp.fc2, b.aqkv, b.aproj, b.amlp.fc1, b.amlp.fc2)
 	}
 	m.bf16 = true
 	return viduUse16(ls)
 }
 
 // Reset starts a new video.
-func (m *ViduS3Refiner) Reset() { m.prevLR, m.nextStart = nil, 0 }
+func (m *ViduS3Refiner) Reset() { m.prevLR, m.nextStart, m.dacTail = nil, 0, nil }
 
 // ViduS3RefinerNoiseSeed is the per-frame seed Vidu derives for the
 // refiner's noise (sha256 of "astra-windowed-refiner-v1:<seed>:<frame>").
@@ -175,6 +199,9 @@ func ViduS3RefinerNoise(seed int64, frame, C, H, W int) (*tensor.Tensor, error) 
 // noise (1, C, 1, 2h, 2w).
 func (m *ViduS3Refiner) Refine(lr, reference, noise *tensor.Tensor) (*tensor.Tensor, error) {
 	C := m.Cfg.VideoChannels
+	if m.Cfg.avatar() {
+		return nil, fmt.Errorf("vidu s3 refiner: an Avatar refiner (RefineAvatar)")
+	}
 	if lr.Rank() != 5 || lr.Dim(0) != 1 || lr.Dim(1) != C || lr.Dim(2) != 1 {
 		return nil, fmt.Errorf("vidu s3 refiner: frame %v, want (1, %d, 1, h, w)", lr.Shape(), C)
 	}

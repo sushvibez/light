@@ -91,7 +91,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | FitDiT | Real weights (gated, CC BY-NC-SA 4.0) against FitDiT's own code; a DWPose pose image and FitDiT's relaxed mask are inputs Light cannot make yet |
 | IDM-VTON | A real try-on vs IDM-VTON's code (try-on UNet a 12 GB F32 .bin, garment UNet 10 GB; CC BY-NC-SA 4.0); the DensePose map comes from detectron2 |
 | CatV2TON | A real video vs CatV2TON's code (EasyAnimate V4 XL: 1.7B parameters used, about 7 GB in F32, plus the 512-64K attention and PoseNet); its DensePose video is not made in Light, and the 40-block DiT runs in F32 only |
-| Vidu S3 Editing Mini | A real edit vs Vidu's code (BF16 backbone + W8A8 refiner, 38 GB of weights; T5Gemma 9B encoder, 18 GB); check T5Gemma's tokenizer adds the same special tokens. Avatar Mini is not ported |
+| Vidu S3 Editing Mini | A real edit vs Vidu's code (BF16 backbone + W8A8 refiner, 38 GB of weights; T5Gemma 9B encoder, 18 GB); check T5Gemma's tokenizer adds the same special tokens. Avatar Mini: a real run vs Vidu's code (avatar backbone + avatar refiner + DAC audio VAE + wav2vec2-base-960h), checking lip sync; Vidu's torch noise is not reproduced |
 | FastWan 2.2 | Quality check against FastVideo |
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
 | Qwen-Image-Edit | FP8 weights (lightx2v's scaled FP8) |
