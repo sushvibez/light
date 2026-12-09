@@ -42,8 +42,7 @@ and one of a new kind tests how far Light reaches. In order.
 | # | Model | What it is | What it tests in Light | Licence |
 |---|-------|------------|------------------------|---------|
 | 1 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
-| 2 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
-| 3 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
+| 2 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
 
 Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
 OrthoSLAM (drone SLAM, mostly geometry). Not found yet: Span-03, MoLT; Span-02 has no open weights on the Hub.
@@ -105,6 +104,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | GPT-2 large | Standalone check: the engine does not load model_type gpt2 yet (TestLLMRealGreedy) |
 | Phi-4 14B | A 4-bit path |
 | Mixtral | Route the HF model type |
+| Kimi-Audio | Real weights against Kimi-Audio's own code (7B decoder in BF16, the 19 GB detokenizer checkpoint of which only the DiT is read) |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
 | NeDO | NeDO's example scenes: self-collision (hash-grid detection and DAT), body-mesh colliders, stitches and volumetric bodies |
 | Qwen2.5-Omni (7B, 3B) | Real weights vs transformers (text from audio / image / video, then speech); audio, image and speech out in `light run` / `serve` (text chat only so far) |

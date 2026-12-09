@@ -76,6 +76,7 @@ behind each row are in its commits.
 |-------|--------|-------|
 | Whisper (tiny to large-v3) | ✅ Verified | Transcripts match transformers. |
 | Qwen3-ASR (0.6B, 1.7B) | ✅ Verified | 1.7B matches transformers. |
+| Kimi-Audio (7B) | Done | Audio in, text and speech out (`light run -audio`, `-speak`); matches the reference on tiny weights. |
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
 | Moshi (speech to speech) | ✅ Verified | Matches the reference and runs in real time on an L4. |
 | Qwen3-Omni (audio, image, video in; text and speech out) | Done | Thinker, talker and code2wav match transformers on tiny weights. |
