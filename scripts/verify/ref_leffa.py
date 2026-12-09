@@ -65,8 +65,8 @@ json.dump({"_class_name": "DDIMScheduler", "_diffusers_version": "0.6.0.dev0", "
            "trained_betas": None, "skip_prk_steps": True},
           open(os.path.join(base, "scheduler", "scheduler_config.json"), "w"), indent=2)
 
+torch.manual_seed(501)  # before LeffaModel: its default init is part of the weights
 model = LeffaModel(pretrained_model_name_or_path=base, pretrained_model="", dtype="float32").eval()
-torch.manual_seed(501)
 for name, p in model.named_parameters():
     if name.endswith("bias") or "norm" in name:
         p.copy_(p + 0.1 * torch.randn_like(p))
@@ -114,10 +114,13 @@ step_orig = sched.step
 def run(steps, guidance, accel, seed):
     rec = {"eps": [], "x": []}
 
-    def step(model_output, t, sample, **kw):
+    # LeffaPipeline passes the generator only to a step whose signature
+    # names it (prepare_extra_step_kwargs inspects it); without it the
+    # variance noise would come from the global generator.
+    def step(model_output, t, sample, generator=None, **kw):
         rec["eps"].append(model_output.clone())
         rec["x"].append(sample.clone())
-        out = step_orig(model_output, t, sample, **kw)
+        out = step_orig(model_output, t, sample, generator=generator, **kw)
         rec["last"] = out[0].clone()
         return out
 
@@ -130,6 +133,7 @@ def run(steps, guidance, accel, seed):
     sched.step = step_orig
     g2 = torch.Generator().manual_seed(seed + 1)  # DDPMScheduler.step draws randn_tensor(shape, generator) once per step (t > 0)
     noises = [torch.randn(rec["x"][0].shape, generator=g2) for _ in range(steps)]
+    assert torch.equal(g2.get_state(), gen.get_state()), "the pipeline's generator drew other noise"
     img = (vae.decode(rec["last"] / vae.config.scaling_factor).sample / 2 + 0.5).clamp(0, 1)
     diff = np.abs(np.array(pil).astype(np.float32) - img[0].permute(1, 2, 0).numpy() * 255).max()
     print("accel", accel, "timesteps", sched.timesteps.tolist(), "image mean", img.mean().item(), "pil vs float", diff)
