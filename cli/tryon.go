@@ -84,17 +84,18 @@ func cropKept(img image.Image, kept []bool, w, h int) image.Image {
 // [person, top, bottom].
 func cmdTryOn(args []string) error {
 	fs := flag.NewFlagSet("tryon", flag.ContinueOnError)
-	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial), catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only), leffa (SD 1.5 inpainting + Leffa's reference UNet, MIT; trained on research-only photos), ootd (OOTDiffusion half body, tops), ootd-dc (OOTDiffusion full body: -part top, bottom, or none for a dress; both CC BY-NC-SA 4.0: research only) or stableviton (SD 1.5 + StableVITON, CC BY-NC-SA 4.0: research only; needs -densepose)")
+	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial), catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only), leffa (SD 1.5 inpainting + Leffa's reference UNet, MIT; trained on research-only photos), ootd (OOTDiffusion half body, tops), ootd-dc (OOTDiffusion full body: -part top, bottom, or none for a dress; both CC BY-NC-SA 4.0: research only), stableviton (SD 1.5 + StableVITON, CC BY-NC-SA 4.0: research only; needs -densepose) or fitdit (SD3-style DiT try-on, CC BY-NC-SA 4.0: non-commercial; needs -pose)")
 	svFlags := stableVITONFlags(fs)
 	catWeights := fs.String("weights", "", "catvton: the attention weights, mix-48k-1024 (default; any clothes), vitonhd-16k-512 (tops) or dresscode-16k-512; leffa: viton_hd (default; tops) or dress_code")
 	densepose := fs.String("densepose", "", "leffa and stableviton: the person's DensePose part map, rendered as VITON-HD's image-densepose (DensePose's fine segmentation; Leffa's demo makes it with detectron2's DensePose R-50 FPN; not in Light), at the person's size (leffa also takes the output's 3:4 size); leffa: default none (a black map), which loses quality; stableviton: required")
 	refOnce := fs.Bool("ref-once", false, "leffa: run the reference UNet once at the middle step instead of every step (Leffa's ref_acceleration: about 30% faster)")
 	class := fs.String("class", "", "omnitry: what is tried on (top clothes, bottom clothes, dress, shoe, earrings, bracelet, necklace, ring, sunglasses, glasses, belt, bag, hat, tie, bow tie)")
-	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton and leffa: classifier-free guidance on the garment (default 2.5); ootd: image guidance (default 2)")
+	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton and leffa: classifier-free guidance on the garment (default 2.5); ootd: image guidance (default 2); fitdit: classifier-free guidance on the garment (default 2)")
+	pose := fs.String("pose", "", "fitdit: the person's DWPose skeleton image (FitDiT's preprocess/dwpose; Light cannot make it; not a DensePose map)")
 	clip := fs.String("clip", models.OOTDImageEncoder, "ootd: the CLIP image encoder (repo or folder)")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "tryon.png", "output PNG")
-	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline (ootd: the OOTDiffusion repo or folder)")
+	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline (ootd: the OOTDiffusion repo or folder; fitdit: the FitDiT repo or folder)")
 	lora := fs.String("lora", tryonLoRA, "try-on LoRA <file or org/repo/file>[:strength]")
 	prompt := fs.String("prompt", tryonPrompt, "the edit prompt (the LoRA's trigger first)")
 	parser := fs.String("parser", tryonParser, "clothes parser (SegformerForSemanticSegmentation repo or folder; research use only)")
@@ -136,14 +137,18 @@ func cmdTryOn(args []string) error {
 	leffa := *model == "leffa"
 	catvton := *model == "catvton" || leffa || stableviton // the SD 1.5 try-ons share the mask path
 	ootd := *model == "ootd" || *model == "ootd-dc"
-	if *model != "klein" && !catvton && !ootd {
-		return fmt.Errorf("-model %q: klein, omnitry, catvton, leffa, ootd, ootd-dc or stableviton", *model)
+	fitdit := *model == "fitdit"
+	if *model != "klein" && !catvton && !ootd && !fitdit {
+		return fmt.Errorf("-model %q: klein, omnitry, catvton, leffa, ootd, ootd-dc, stableviton or fitdit", *model)
 	}
-	if *class != "" || (*guidance != 0 && !catvton && !ootd) {
-		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry, catvton, leffa, ootd and stableviton")
+	if *class != "" || (*guidance != 0 && !catvton && !ootd && !fitdit) {
+		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry, catvton, leffa, ootd, stableviton and fitdit")
 	}
 	if *densepose != "" && !leffa && !stableviton {
 		return fmt.Errorf("-densepose is for -model leffa and stableviton")
+	}
+	if *pose != "" && !fitdit {
+		return fmt.Errorf("-pose is for -model fitdit")
 	}
 	if *refOnce && !leffa {
 		return fmt.Errorf("-ref-once is for -model leffa")
@@ -151,7 +156,7 @@ func cmdTryOn(args []string) error {
 	if *catWeights != "" && !catvton {
 		return fmt.Errorf("-weights is for -model catvton and leffa")
 	}
-	if catvton || ootd {
+	if catvton || ootd || fitdit {
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		for _, n := range []string{"prompt", "lora", "repo"} {
@@ -170,6 +175,9 @@ func cmdTryOn(args []string) error {
 		}
 		if *model == "ootd" && *part == "bottom" {
 			return fmt.Errorf("-model ootd tries on tops only; use -model ootd-dc for -part bottom")
+		}
+		if fitdit && !set["repo"] {
+			*repo = fitditRepo
 		}
 	}
 	if fs.NArg() != 2 && fs.NArg() != 3 {
@@ -331,6 +339,9 @@ func cmdTryOn(args []string) error {
 	}
 	if stableviton {
 		return tryOnStableVITON(img, agn, clothes, top, *densepose, svFlags, *out, *dev, *size, *steps, *guidance, *seed)
+	}
+	if fitdit {
+		return tryOnFitDiT(img, top, *pose, clothes, *repo, *out, *dev, *size, *steps, *guidance, *seed)
 	}
 	if catvton {
 		if *catWeights == "" {

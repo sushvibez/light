@@ -1,0 +1,15 @@
+{
+  "_class_name": "SD3Transformer2DModel",
+  "_diffusers_version": "0.42.1",
+  "attention_head_dim": 8,
+  "caption_projection_dim": 32,
+  "in_channels": 16,
+  "joint_attention_dim": 32,
+  "num_attention_heads": 4,
+  "num_layers": 2,
+  "out_channels": 16,
+  "patch_size": 2,
+  "pooled_projection_dim": 28,
+  "pos_embed_max_size": 16,
+  "sample_size": 8
+}
