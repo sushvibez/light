@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
 
 	"light/audio"
@@ -13,6 +14,105 @@ import (
 	"light/safetensors"
 	"light/tensor"
 )
+
+// TestKimiAudioDetokenizerMatchesReference runs Kimi-Audio's speech output
+// with tiny random weights against its own code
+// (scripts/verify/ref_kimi_audio.py, KimiAudio.detokenize_audio): the
+// vocoder on one mel, then 105 codes in four streamed chunks (look-ahead,
+// the DiT's KV cache trimmed to 200 frames, the vocoder cross-fades) with
+// the reference's starting noise. CPU and WebGPU.
+func TestKimiAudioDetokenizerMatchesReference(t *testing.T) {
+	const dir = "testdata/kimi-audio-tiny/"
+	raw, err := os.ReadFile(dir + "cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		Detok struct {
+			Chunks      int `json:"chunks"`
+			MaxKVTokens int `json:"max_kv_tokens"`
+			LookAhead   int `json:"look_ahead"`
+			ODESteps    int `json:"ode_steps"`
+			Upsample    int `json:"upsample"`
+			Chunk       int `json:"chunk"`
+		} `json:"detok"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	ref, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f32 := func(x *tensor.Tensor) []float32 { return tensor.MustSlice[float32](x) }
+	maxDiff := func(t *testing.T, name string, got, want []float32, tol float64) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d values, want %d", name, len(got), len(want))
+		}
+		md := 0.0
+		for i := range got {
+			md = math.Max(md, math.Abs(float64(got[i]-want[i])))
+		}
+		t.Logf("%s: max diff %.3g", name, md)
+		if md > tol || math.IsNaN(md) {
+			t.Errorf("%s differs by %.3g (tolerance %.3g)", name, md, tol)
+		}
+	}
+	devs := []device.Device{device.CPU()}
+	if g, err := device.WebGPU(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			d, err := LoadKimiDetokenizer(KimiDetokFiles{Config: dir + "detok_config.yaml", Weights: dir + "detok.safetensors",
+				VocoderConfig: dir + "vocoder_config.json", VocoderWeights: dir + "vocoder.safetensors"}, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !d.Cfg.NormalizeMel || d.Cfg.HiddenSize != 64 || d.Cfg.SemanticVocab != 64 {
+				t.Fatalf("config %+v", d.Cfg)
+			}
+			m := meta.Detok
+			d.MaxKVTokens, d.LookAhead, d.ODESteps, d.Upsample = m.MaxKVTokens, m.LookAhead, m.ODESteps, m.Upsample
+			d.FirstChunkTokens, d.ChunkTokens = m.Chunk, m.Chunk
+
+			mel0 := ref["detok_mel0"]
+			w0, err := d.vocode(f32(mel0), mel0.Dim(0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			maxDiff(t, "vocoder", w0, f32(ref["voc_wav0"]), 1e-4)
+
+			next := 0
+			d.Noise = func(n int) []float32 {
+				x := ref["detok_noise"+strconv.Itoa(next)]
+				next++
+				if x == nil || x.NumElements() != n {
+					t.Fatalf("noise %d: want %d values", next-1, n)
+				}
+				return f32(x)
+			}
+			chunk := 0
+			d.onMel = func(mel []float32, frames int) {
+				want := ref["detok_mel"+strconv.Itoa(chunk)]
+				if want == nil || want.Dim(0) != frames {
+					t.Fatalf("chunk %d: %d frames", chunk, frames)
+				}
+				maxDiff(t, "mel chunk "+strconv.Itoa(chunk), mel, f32(want), 1e-3)
+				chunk++
+			}
+			wav, err := d.Detokenize(tensor.MustSlice[int64](ref["detok_codes"]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if chunk != m.Chunks {
+				t.Errorf("%d chunks, want %d", chunk, m.Chunks)
+			}
+			maxDiff(t, "speech", wav, f32(ref["detok_wav"]), 5e-4)
+		})
+	}
+}
 
 // TestKimiAudioMatchesReference runs Kimi-Audio's audio-in path with tiny
 // random weights against Kimi-Audio's own code

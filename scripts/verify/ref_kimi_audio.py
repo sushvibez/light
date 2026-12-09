@@ -8,17 +8,24 @@ configs (F32, CPU): the GLM-4-Voice WhisperVQ tokenizer (discrete 12.5 Hz
 tokens), Kimi's Whisper encoder (continuous features, 4 frames stacked),
 MoonshotKimiaForCausalLM (Qwen2 decoder, VQ adaptor, MIMO audio branch and
 the text / audio heads), KimiAPromptManager.get_prompt and
-KimiAudio._generate_loop (greedy). Saves weights, inputs and outputs to
-<testdata>/kimi-audio-tiny/.
+KimiAudio._generate_loop (greedy); then the speech output:
+KimiAudio.detokenize_audio with PrefixStreamingFlowMatchingDetokenizer
+(the DiTPrefix flow model, look-ahead streaming, a KV cache trimmed to
+MAX_KV frames) and the BigVGAN vocoder. Saves weights, inputs and outputs
+to <testdata>/kimi-audio-tiny/.
 
 Shims, so that the GPU-only code runs on a CPU without the CUDA packages:
-flash_attn is replaced by scaled_dot_product_attention in F32 (causal
-aligned to the bottom right, as flash-attn does); the F32 -> F16 casts
-around flash attention and the unused position_ids argument of
-apply_rotary_pos_emb (gone in transformers 5) and the BF16 cast of the mel are removed (the model
-runs in F32); torch.cuda.current_device returns "cpu"; librosa.load reads
-the 16-bit WAV with the wave module; torchaudio is a stub (16 kHz input
-needs no resampling); kimia.py is run without its detokenizer import.
+flash_attn (also the varlen form) is replaced by
+scaled_dot_product_attention in F32 (causal aligned to the bottom right,
+as flash-attn does); the F32 -> F16 casts around flash attention, the
+unused position_ids argument of apply_rotary_pos_emb (gone in
+transformers 5) and the BF16 casts (mel, detokenizer) are removed, so
+everything runs in F32; torch.cuda.current_device returns "cpu";
+librosa.load reads the 16-bit WAV with the wave module; torchaudio is a
+stub (16 kHz input needs no resampling); kimia.py is run without its
+detokenizer import; timm's Mlp is fc1 / GELU / fc2; torchdyn's Euler
+NeuralODE is the same Euler loop on the time grid; the vocoder uses the
+torch Activation1d (the release fuses it in a CUDA kernel).
 """
 import importlib.util
 import json
@@ -59,12 +66,23 @@ def _flash(q, k, v, dropout_p=0.0, softmax_scale=None, causal=False, **kw):
 
 
 def _unsupported(*a, **k):
-    raise NotImplementedError("varlen flash attention is not shimmed")
+    raise NotImplementedError("not shimmed")
+
+
+def _flash_varlen(q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q=None, max_seqlen_k=None, dropout_p=0.0,
+                  softmax_scale=None, causal=False, **kw):
+    """flash_attn_varlen_func: (total, H, hd) packed sequences."""
+    outs = []
+    for b in range(len(cu_seqlens_q) - 1):
+        qs, qe, ks, ke = int(cu_seqlens_q[b]), int(cu_seqlens_q[b + 1]), int(cu_seqlens_k[b]), int(cu_seqlens_k[b + 1])
+        outs.append(_flash(q[None, qs:qe], k[None, ks:ke], v[None, ks:ke], softmax_scale=softmax_scale, causal=causal)[0])
+    assert int(cu_seqlens_k[-1]) == k.shape[0], "keys beyond cu_seqlens_k"
+    return torch.cat(outs, 0)
 
 
 fa = types.ModuleType("flash_attn")
 fa.flash_attn_func = _flash
-fa.flash_attn_varlen_func = _unsupported
+fa.flash_attn_varlen_func = _flash_varlen
 fa.flash_attn_qkvpacked_func = _unsupported
 fa.flash_attn_varlen_qkvpacked_func = _unsupported
 fa.bert_padding = types.ModuleType("flash_attn.bert_padding")
@@ -82,7 +100,28 @@ def read_wav(path, sr=16000):
 
 lr = types.ModuleType("librosa")
 lr.load = lambda path, sr=16000: read_wav(path, sr)
+lr.filters = types.ModuleType("librosa.filters")
+lr.filters.mel = _unsupported  # only the vocoder's training mel uses it
 sys.modules["librosa"] = lr
+sys.modules["librosa.filters"] = lr.filters
+
+
+class _Mlp(torch.nn.Module):
+    """timm.models.vision_transformer.Mlp (no dropout, no norm)."""
+
+    def __init__(self, in_features, hidden_features, act_layer, drop=0):
+        super().__init__()
+        self.fc1 = torch.nn.Linear(in_features, hidden_features)
+        self.act = act_layer()
+        self.fc2 = torch.nn.Linear(hidden_features, in_features)
+
+    def forward(self, x):
+        return self.fc2(self.act(self.fc1(x)))
+
+
+for _n in ("timm", "timm.models", "timm.models.vision_transformer"):
+    sys.modules[_n] = types.ModuleType(_n)
+sys.modules["timm.models.vision_transformer"].Mlp = _Mlp
 ta = types.ModuleType("torchaudio")
 ta.transforms = types.SimpleNamespace(Resample=_unsupported)
 ta.load = _unsupported
@@ -332,6 +371,105 @@ with torch.no_grad():
                                "text_ids": t_ids[0].tolist(), "continuous": cmask[0].int().tolist(),
                                "gen_audio": audio_gen, "gen_text": text_gen}
         print(name, "min pick margin %.4f" % min(pick_margins), "prompt", a_ids.shape[1], "text", text_gen, "audio", audio_gen)
+
+
+# --- speech out: the flow-matching detokenizer and the BigVGAN vocoder -------
+
+ddir = os.path.join(KIMI, "kimia_infer", "models", "detokenizer")
+dpkg = package("kimia_infer.models.detokenizer", ddir)
+load_source("kimia_infer.models.detokenizer.semantic_fm_prefix_streaming",
+            os.path.join(ddir, "semantic_fm_prefix_streaming.py"),
+            [("self.dtype = torch.bfloat16", "self.dtype = torch.float32", 1)])
+dpkg.__file__ = os.path.join(ddir, "__init__.py")
+_src = open(dpkg.__file__, encoding="utf-8").read()
+assert _src.count("self.dtype = torch.bfloat16") == 1
+exec(compile(_src.replace("self.dtype = torch.bfloat16", "self.dtype = torch.float32"), dpkg.__file__, "exec"), dpkg.__dict__)
+from kimia_infer.models.detokenizer.flow_matching.model import DiTPrefix
+from kimia_infer.models.detokenizer.flow_matching.scheduler import StreamingFlowMatchingScheduler
+from kimia_infer.models.detokenizer.semantic_fm_prefix_streaming import StreamingSemanticFMWrapper
+from kimia_infer.models.detokenizer.bigvgan_wrapper import BigVGANWrapper
+from kimia_infer.models.detokenizer.vocoder.bigvgan import BigVGAN
+from kimia_infer.models.detokenizer.vocoder.utils import AttrDict
+import yaml
+
+
+def _euler(self, ode_wrapper, time_steps, xt, verbose=False, x0=None):
+    """torchdyn's NeuralODE(solver="euler") on the time_steps grid."""
+    for k in range(len(time_steps) - 1):
+        xt = xt + (time_steps[k + 1] - time_steps[k]) * ode_wrapper(time_steps[k], xt)
+    return xt
+
+
+StreamingFlowMatchingScheduler.sample_by_neuralode = _euler
+
+MAX_KV = 200  # the release uses 900; smaller here so that the cache is trimmed
+dit_cfg = dict(input_size=80, semantic_vocab_size=CODES, hidden_size=64, depth=2, num_heads=4, mlp_ratio=2.0,
+               ffn_type="vanilla_mlp", ffn_gated_glu=False, ffn_act_layer="gleu_tanh", ffn_conv_kernel_size=5,
+               use_rope=True, position_embedding_type="skip", max_seq_len=4096,
+               rope_params={"max_position_embeddings": 4096, "rope_base": 10000.0, "rope_interpolation_factor": 1.0})
+detok_cfg = {"model": {"dit": dit_cfg}, "normalize_mel": True, "mel_mean": -4.479605, "mel_std": 3.4584913}
+voc_cfg = {"resblock": "1", "upsample_rates": [8, 6, 10], "upsample_kernel_sizes": [16, 12, 20],
+           "upsample_initial_channel": 16, "resblock_kernel_sizes": [3, 7], "resblock_dilation_sizes": [[1, 3, 5], [1, 3, 5]],
+           "use_tanh_at_final": False, "use_bias_at_final": False, "activation": "snakebeta", "snake_logscale": True,
+           "num_mels": 80, "n_fft": 1024, "hop_size": 480, "win_size": 1024, "sampling_rate": 24000, "fmin": 0, "fmax": None}
+d = dit_cfg
+dit = DiTPrefix(input_size=d["input_size"], semantic_vocab_size=d["semantic_vocab_size"] + 1, hidden_size=d["hidden_size"],
+                depth=d["depth"], num_heads=d["num_heads"], mlp_ratio=d["mlp_ratio"], ffn_type=d["ffn_type"],
+                ffn_gated_glu=d["ffn_gated_glu"], ffn_act_layer=d["ffn_act_layer"],
+                ffn_conv_kernel_size=d["ffn_conv_kernel_size"], use_rope=d["use_rope"], rope_params=d["rope_params"],
+                position_embedding_type=d["position_embedding_type"], max_seq_len=d["max_seq_len"],
+                output_size=d["input_size"], prompt_cfg_dropout=0).float().eval()
+reinit(dit, 4)
+voc = BigVGAN(AttrDict(dict(voc_cfg)), False).float().eval()  # the torch Activation1d (the release fuses it in CUDA)
+reinit(voc, 5)
+with torch.no_grad():
+    voc.conv_post.weight_g.mul_(0.2)  # keep most samples inside the final clamp
+fm = StreamingSemanticFMWrapper(speech_model=dit, max_kv_cache_tokens=MAX_KV, max_prompt_chunk=10, use_cfg=False,
+                                cfg_token_id=CODES, normalize_mel=True, mel_mean=detok_cfg["mel_mean"],
+                                mel_std=detok_cfg["mel_std"], device="cpu")
+kimi.detokenizer = dpkg.PrefixStreamingFlowMatchingDetokenizer(BigVGANWrapper(voc, "cpu", AttrDict(dict(voc_cfg))), fm,
+                                                               look_ahead_tokens=12)
+
+save_file({"speech_model." + k: c(v) for k, v in dit.state_dict().items()}, os.path.join(OUT, "detok.safetensors"))
+save_file({k: c(v) for k, v in voc.state_dict().items()}, os.path.join(OUT, "vocoder.safetensors"))
+with open(os.path.join(OUT, "detok_config.yaml"), "w", encoding="utf-8") as f:
+    yaml.safe_dump(detok_cfg, f)
+with open(os.path.join(OUT, "vocoder_config.json"), "w", encoding="utf-8") as f:
+    json.dump(voc_cfg, f, indent=1)
+
+g = torch.Generator().manual_seed(6)
+speech = torch.randint(0, CODES, (1, 105), generator=g)  # chunks of 30, 30, 30 and 15 tokens
+noises, mels = [], []
+_randn, _infer = torch.randn, fm.infer_chunk
+
+
+def _randn_logged(*a, **k):
+    x = _randn(*a, **k)
+    noises.append(x.clone())
+    return x
+
+
+def _infer_logged(*a, **k):
+    m = _infer(*a, **k)
+    mels.append(m.clone())
+    return m
+
+
+torch.manual_seed(7)
+torch.randn, fm.infer_chunk = _randn_logged, _infer_logged
+with torch.no_grad():
+    speech_wav = kimi.detokenize_audio(speech)
+    torch.randn, fm.infer_chunk = _randn, _infer
+    ref["voc_wav0"] = c(voc(mels[0].T[None])[0, 0])
+ref["detok_codes"] = speech[0].to(torch.int64)
+ref["detok_wav"] = c(speech_wav[0])
+for i, (n, m) in enumerate(zip(noises, mels)):
+    ref[f"detok_noise{i}"] = c(n)
+    ref[f"detok_mel{i}"] = c(m)
+meta["detok"] = {"chunks": len(noises), "max_kv_tokens": MAX_KV, "look_ahead": 12, "ode_steps": 30, "upsample": 4,
+                 "chunk": 30}
+print("detok", [tuple(n.shape) for n in noises], [tuple(m.shape) for m in mels], "wav", tuple(speech_wav.shape),
+      "absmean %.4f" % float(speech_wav.abs().mean()))
 
 save_file(ref, os.path.join(OUT, "ref.safetensors"))
 with open(os.path.join(OUT, "cases.json"), "w", encoding="utf-8") as f:
