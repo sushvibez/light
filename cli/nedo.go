@@ -48,6 +48,8 @@ func cmdNeDO(args []string) error {
 		}
 	} else if m, err = mesh.Read(fs.Arg(0)); err != nil {
 		return err
+	} else if len(m.Faces) == 0 {
+		return fmt.Errorf("%s: a point cloud; nedo wants a triangle mesh", fs.Arg(0))
 	}
 	V := m.NumVertices()
 	pinned, err := nedoPins(m, *pin)
