@@ -128,6 +128,31 @@ func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 		}
 	}
 	compare("conditioner state", r.Embeds, ref["prompt_embeds"])
+	if len(refs) > 0 && len(r.Tags) == r.Embeds.Dim(1) {
+		// Where the conditioner differs: text rows against vision rows.
+		g, w := minimaxF32(t, r.Embeds), minimaxF32(t, ref["prompt_embeds"])
+		D := r.Embeds.Dim(2)
+		type acc struct {
+			d, d2, w2 float64
+			n         int
+		}
+		by := map[int]*acc{}
+		for i, tag := range r.Tags {
+			a := by[tag]
+			if a == nil {
+				a = &acc{}
+				by[tag] = a
+			}
+			for j := i * D; j < (i+1)*D; j++ {
+				d := float64(g[j] - w[j])
+				a.d, a.d2, a.w2 = a.d+math.Abs(d), a.d2+d*d, a.w2+float64(w[j])*float64(w[j])
+			}
+			a.n++
+		}
+		for tag, a := range by {
+			t.Logf("conditioner rows with tag %d (%d rows): mean |diff| %.3g, relative RMS %.3g", tag, a.n, a.d/float64(a.n*D), math.Sqrt(a.d2/a.w2))
+		}
+	}
 	compare("video latents", r.Latents, ref["latents"])
 	compare("audio latents", r.AudioLatents, ref["audio_latents"])
 	if ref["videos"] == nil || ref["audio"] == nil {
