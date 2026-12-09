@@ -64,8 +64,8 @@ func cmdRun(args []string) error {
 	var imagePaths stringList
 	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni)")
 	var audioPaths stringList
-	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt; repeatable (Qwen3-Omni)")
-	speak := fs.String("speak", "", "also speak the reply into this WAV file (24 kHz; Qwen3-Omni)")
+	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question)")
+	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen3-Omni, 24 kHz; Kimi-Audio)")
 	speaker := fs.String("speaker", "", "voice for -speak (Qwen3-Omni: ethan, chelsie, aiden; default the first)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
@@ -78,8 +78,29 @@ func cmdRun(args []string) error {
 		fs.Usage()
 		return errors.New("missing model")
 	}
-	// Qwen3-Omni (audio / image in, text and speech out) runs its own
-	// one-shot pipeline, outside the chat engine.
+	// Kimi-Audio and Qwen3-Omni (audio in, text and speech out) run their
+	// own one-shot pipelines, outside the chat engine; -audio and -speak
+	// dispatch by the model.
+	if name := fs.Arg(0); engine.IsKimiAudio(name) {
+		if len(audioPaths) > 1 {
+			return errors.New("light run: Kimi-Audio takes one -audio clip")
+		}
+		if *speaker != "" || len(imagePaths) > 0 {
+			return errors.New("light run: -speaker and -image are for Qwen3-Omni; Kimi-Audio takes audio and text, in one voice")
+		}
+		textTemp := 0.0
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "temp" {
+				textTemp = *temp
+			}
+		})
+		var clip string
+		if len(audioPaths) == 1 {
+			clip = audioPaths[0]
+		}
+		return kimiAudioRun{model: name, instruction: strings.Join(fs.Args()[1:], " "), audioPath: clip,
+			speechOut: *speak, mf: mf, textTemp: textTemp, maxTokens: *maxTok, seed: *seed, verbose: *verbose}.run()
+	}
 	if name := fs.Arg(0); len(audioPaths) > 0 || *speak != "" || strings.Contains(strings.ToLower(name), "omni") {
 		if models.IsQwen3OmniRepo(name) {
 			return runOmni(omniRequest{repo: name, device: mf.device, dtype: mf.dtype, system: *system,
@@ -87,7 +108,7 @@ func cmdRun(args []string) error {
 				speaker: *speaker, maxTokens: *maxTok, temp: *temp, topP: *topP, topK: *topK, seed: *seed})
 		}
 		if len(audioPaths) > 0 || *speak != "" {
-			return fmt.Errorf("light run: -audio and -speak need a Qwen3-Omni checkpoint; %s is not one", name)
+			return fmt.Errorf("light run: -audio and -speak need an audio model (Qwen3-Omni, Kimi-Audio); %s is not one", name)
 		}
 	}
 	entries, err := catalog()
