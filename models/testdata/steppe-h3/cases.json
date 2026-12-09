@@ -1,0 +1,44 @@
+{
+ "multistep_st": {
+  "model": "multistep",
+  "spatial": true,
+  "temporal": true,
+  "steps": 4,
+  "shift": 1.0,
+  "hff": -1.0,
+  "guidance": 1.0,
+  "target": [
+   12,
+   16,
+   16
+  ]
+ },
+ "multistep_sp_pad": {
+  "model": "multistep",
+  "spatial": true,
+  "temporal": false,
+  "steps": 2,
+  "shift": 1.0,
+  "hff": 0.4,
+  "guidance": 1.5,
+  "target": [
+   2,
+   12,
+   10
+  ]
+ },
+ "flow_t_cfg": {
+  "model": "flow",
+  "spatial": false,
+  "temporal": true,
+  "steps": 3,
+  "shift": 2.0,
+  "hff": 0.6,
+  "guidance": 2.0,
+  "target": [
+   12,
+   8,
+   8
+  ]
+ }
+}

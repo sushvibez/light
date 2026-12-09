@@ -18,6 +18,7 @@ import (
 	"light/diffusion"
 	"light/engine"
 	"light/hub"
+	"light/models"
 	"light/tensor"
 	"light/video"
 )
@@ -40,6 +41,9 @@ type minimaxH3Flags struct {
 	vshift, ashift              *float64
 	refSize                     *int
 	refs                        *stringList
+	upscale, upscaler           *string
+	upSteps                     *int
+	upHFF                       *float64
 }
 
 func newMiniMaxH3Flags() *minimaxH3Flags {
@@ -71,6 +75,10 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 	f.ashift = fs.Float64("audio-shift", 0, "audio sigma shift (0: the few-step -lora's, else 3)")
 	fs.Var(f.loras, "lora", "LoRA adapter for the DiT, <file.safetensors or Hub org/repo/file>[:strength] (default strength 1; repeatable); applied as a side path, whatever the weight format. A few-step adapter sets steps, schedule and shifts: larryvrh/MiniMax-H3-Turbo-Lora (4 or 6 steps), Pika-Labs/Pika-H3-Flex-Turbo-LoRA (2, 4, 8), Lakonik/pi-H3/pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors (2, 4; not the dwd ones), NVIDIA's AnyFlow 2.0 (Apache-2.0) as sfumato-ai/AnyFlow2-H3-safetensors/anyflow2_h3_t2va_33b_4step_bf16.safetensors or ..._ref2va_... with -ref (4 steps, no guidance). Pika and pi-H3 are under the MiniMax H3 Community License")
 	fs.Var(f.refs, "ref", "ref2va reference, in the order the model reads them (repeatable): an image (subject / style / scene; up to 9) or a .wav (voice / music; up to 3, with at least one image); runs transformer_ref")
+	f.upscale = fs.String("upscale", "", "upscale the latents before decoding with Steppe-H3-Video (H3 community licence): 2x (twice the width and height), fps (twice the frame rate, at least 22 frames) or 2x-fps; make the clip small and let this enlarge it")
+	f.upscaler = fs.String("upscaler", "TensorForger/Steppe-H3-Video/steppe_h3_video_259M_4step.safetensors", "Steppe-H3-Video file, or Hub org/repo/file: the 4-step model, or ..._259M_base.safetensors (30 steps)")
+	f.upSteps = fs.Int("upscale-steps", 0, "upscaler steps (0: 4 for the 4-step model, 30 for the base)")
+	f.upHFF = fs.Float64("upscale-hff", -1, "upscaler sharpness target in [0, 1]; -1 lets the model decide")
 	f.refSize = fs.Int("ref-size", diffusion.MiniMaxH3RefShortEdge, "short edge in pixels that -ref images are resized to (multiples of 32): smaller is faster and takes less memory, with less detail to follow. A 16:9 image adds about 14600 rows to the sequence at 2048, 3600 at 1024 and 2000 at 768; a 5 s clip at 1344x768 is 37700")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
@@ -228,6 +236,28 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if err != nil {
 		return err
 	}
+	var up *models.SteppeH3
+	var upOpt models.SteppeH3Options
+	if *f.upscale != "" {
+		switch *f.upscale {
+		case "2x":
+			upOpt.Spatial = true
+		case "fps":
+			upOpt.Temporal = true
+		case "2x-fps", "fps-2x":
+			upOpt.Spatial, upOpt.Temporal = true, true
+		default:
+			return fmt.Errorf("-upscale %q: want 2x, fps or 2x-fps", *f.upscale)
+		}
+		file, err := resolveLoRA(*f.upscaler)
+		if err != nil {
+			return fmt.Errorf("-upscaler: %w", err)
+		}
+		if up, err = models.LoadSteppeH3(file, d); err != nil {
+			return err
+		}
+		upOpt.Steps, upOpt.HFF, upOpt.NegativeHFF, upOpt.Seed = *f.upSteps, *f.upHFF, -1, int64(*f.seed)
+	}
 	t0 := time.Now()
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, TextEncoder: *f.te, KeepFP8: true,
@@ -245,7 +275,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	t1 := time.Now()
 	r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: prompt, Image: first, LastImage: last, Width: *f.width,
 		Height: *f.height, Frames: frames, Sampling: smp, Seed: *f.seed, References: refs, RefShortEdge: *f.refSize,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }, Upscaler: up, Upscale: upOpt})
 	if err != nil {
 		return err
 	}

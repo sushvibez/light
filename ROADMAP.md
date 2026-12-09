@@ -41,13 +41,12 @@ and one of a new kind tests how far Light reaches. In order.
 
 | # | Model | What it is | What it tests in Light | Licence |
 |---|-------|------------|------------------------|---------|
-| 1 | Steppe-H3-Video (260M) | 4-step latent upscaler for MiniMax-H3: 2x resolution and / or frame rate before decoding | A small flow model on another model's latents; cheap H3 at low resolution | H3 licence |
-| 2 | Vidu S3 Editing Mini (12.8B + 6.5B refiner), then Avatar Mini | Video editing from text and reference images (outfit, props, background); talking avatars | Video-to-video, a backbone + refiner chain, streaming output | Vidu S3 licence: commercial outside EU / UK / US / KR, under $1M revenue |
-| 3 | NeDO | Learned solver inside cloth and soft-body simulation | Physics stepping in a loop, mesh in and out, WebGPU | Apache 2.0 |
-| 4 | LoopMap (Meta) | Structure-from-motion by looping one transformer | Iterative refinement over many images, camera and point outputs | Non-commercial, gated |
-| 5 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
-| 6 | MeshFM | Per-point features on meshes and point clouds, distilled from 2D models | Point-cloud encoders, feature-field queries | No licence yet |
-| 7 | Span-02 | Open-weight model that scores and classifies LLM outputs | Classification heads on a language model | Check |
+| 1 | Vidu S3 Editing Mini (12.8B + 6.5B refiner), then Avatar Mini | Video editing from text and reference images (outfit, props, background); talking avatars | Video-to-video, a backbone + refiner chain, streaming output | Vidu S3 licence: commercial outside EU / UK / US / KR, under $1M revenue |
+| 2 | NeDO | Learned solver inside cloth and soft-body simulation | Physics stepping in a loop, mesh in and out, WebGPU | Apache 2.0 |
+| 3 | LoopMap (Meta) | Structure-from-motion by looping one transformer | Iterative refinement over many images, camera and point outputs | Non-commercial, gated |
+| 4 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
+| 5 | MeshFM | Per-point features on meshes and point clouds, distilled from 2D models | Point-cloud encoders, feature-field queries | No licence yet |
+| 6 | Span-02 | Open-weight model that scores and classifies LLM outputs | Classification heads on a language model | Check |
 
 Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
 OrthoSLAM (drone SLAM, mostly geometry). Not found yet: Span-03, MoLT.
@@ -101,6 +100,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, MiniMax-H3-Image, Ming-Image | Real weights vs the reference, speed and memory on a 16 GB card |
 | FLUX.1 Fill, IP-Adapter (h94, XLabs) | Real runs |
 | MiniMax-H3 AnyFlow 2.0 | Real weights vs NVlabs/AnyFlow (T2VA and Ref2VA), quality and cost per second |
+| Steppe-H3-Video | Real weights vs Steppe's code, then upscaled H3 clips and their cost |
 | Wan 2.2 A14B, Lightning 4-step | Real check still off: without the LoRAs step 1 matches (0.07%), with them block 0 is already 0.92% off; diffusers attaches all 400 adapters with the same 0.125 scale as Light, so the cause is elsewhere in the LoRA path |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Nemotron-H | Real weights and CUDA |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
