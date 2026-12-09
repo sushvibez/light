@@ -315,6 +315,10 @@ def lightvae_state(decoder, conv2):
 
 
 def main(testdata, root):
+    # transformers first: the flash_attn stub below would confuse its probes.
+    from transformers import T5GemmaConfig, T5GemmaEncoderModel
+    from transformers.models.t5gemma.configuration_t5gemma import T5GemmaModuleConfig
+
     out = os.path.join(testdata, "vidu-s3-tiny")
     os.makedirs(out, exist_ok=True)
     install_stubs(root)
@@ -502,6 +506,29 @@ def main(testdata, root):
     eref["frames"] = torch.cat(frames, dim=2).contiguous()
     save_file(eref, os.path.join(out, "edit_ref.safetensors"))
     cases["edit"] = {"seed": eseed}
+
+    # ---- text encoder: T5Gemma's encoder (transformers' own class) ---------
+    # Vidu's T5GemmaTextEncoder reads last_hidden_state of the encoder half.
+    # A window of 4 on 10 tokens checks the bidirectional sliding mask.
+    torch.manual_seed(6)
+    mod = dict(vocab_size=64, hidden_size=32, intermediate_size=48, num_hidden_layers=2, num_attention_heads=2,
+               num_key_value_heads=1, head_dim=16, query_pre_attn_scalar=16, sliding_window=4,
+               attn_logit_softcapping=50.0, final_logit_softcapping=30.0, max_position_embeddings=64,
+               layer_types=["sliding_attention", "full_attention"])
+    tcfg = T5GemmaConfig(encoder=T5GemmaModuleConfig(**mod), decoder=T5GemmaModuleConfig(**mod),
+                         is_encoder_decoder=False)
+    tcfg._attn_implementation = "eager"
+    enc = T5GemmaEncoderModel(tcfg).float().eval()
+    for name, p in enc.named_parameters():
+        if "norm" in name:
+            p.copy_(0.2 * torch.randn_like(p))
+        else:
+            p.copy_(torch.randn_like(p) / math.sqrt(p.shape[-1]))
+    tdir = os.path.join(out, "t5gemma")
+    enc.save_pretrained(tdir, safe_serialization=True)
+    ids = torch.randint(0, 64, (1, 10))
+    hidden = enc(input_ids=ids, attention_mask=torch.ones_like(ids)).last_hidden_state
+    save_file({"ids": ids.to(torch.int64), "hidden": hidden.contiguous()}, os.path.join(out, "t5gemma_ref.safetensors"))
     with open(os.path.join(out, "cases.json"), "w") as f:
         json.dump(cases, f, indent=1)
     total = sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(out) for fn in fns)

@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -18,6 +19,7 @@ import (
 	"light/models"
 	"light/ops"
 	"light/tensor"
+	"light/tokenizer"
 )
 
 // Vidu S3 Editing Mini's fixed facts (engine/apps/validate_transformers.py).
@@ -27,6 +29,10 @@ const (
 	viduS3MinFrames  = 9
 	viduS3WanRepo    = "Wan-AI/Wan2.2-TI2V-5B"
 	viduS3WanFile    = "Wan2.2_VAE.pth"
+	// ViduS3TextEncoder is Vidu's text encoder (gated: accept the T5Gemma
+	// terms on Hugging Face); only its encoder shards are downloaded.
+	ViduS3TextEncoder = "google/t5gemma-9b-9b-prefixlm-it"
+	viduS3MaxTextLen  = 4096
 )
 
 // ViduS3 is Vidu S3 Editing Mini (GensPI/Vidu-S3, Vidu S3 Community
@@ -35,10 +41,7 @@ const (
 // edits one latent frame at a time (prefill with the references and the
 // caption, then a rolling KV cache); the refiner upscales each 2x with the
 // previous decoded frame, re-encoded, as its reference; LightVAE decodes as
-// it goes.
-//
-// The prompt enters as T5Gemma 9B encoder hidden states (Light has no
-// T5Gemma encoder yet): see ViduS3Options.Prompt.
+// it goes. The prompt is encoded by T5Gemma 9B's encoder (EncodePrompt).
 type ViduS3 struct {
 	Dev      device.Device
 	Backbone *models.ViduS3Backbone
@@ -49,6 +52,9 @@ type ViduS3 struct {
 	Sequential bool
 
 	backboneDir, refinerDir string
+	textRepo                string
+	text                    *models.Gemma3
+	encDev                  device.Device
 	storage16               bool
 }
 
@@ -65,6 +71,11 @@ type ViduS3LoadOptions struct {
 	WanVAE string
 	// KeepLoaded holds the backbone and the refiner together.
 	KeepLoaded bool
+	// TextEncoder is the T5Gemma checkpoint (folder or repo; default
+	// ViduS3TextEncoder) and EncoderDevice where it runs (default: the
+	// pipeline's device).
+	TextEncoder   string
+	EncoderDevice device.Device
 }
 
 // viduS3Fetch returns the local folder of repo/sub: repo is a local
@@ -103,7 +114,14 @@ func viduS3Fetch(repo, sub string) (string, error) {
 // Wan2.2 VAE's encoder. The backbone and the refiner load when Edit needs
 // them.
 func LoadViduS3(repo string, dev device.Device, o ViduS3LoadOptions) (*ViduS3, error) {
-	p := &ViduS3{Dev: dev, Sequential: !o.KeepLoaded, storage16: o.Storage16}
+	p := &ViduS3{Dev: dev, Sequential: !o.KeepLoaded, storage16: o.Storage16,
+		textRepo: o.TextEncoder, encDev: o.EncoderDevice}
+	if p.textRepo == "" {
+		p.textRepo = ViduS3TextEncoder
+	}
+	if p.encDev == nil {
+		p.encDev = dev
+	}
 	sub := "editing-mini/backbone/bf16"
 	if o.Quantized {
 		sub = "editing-mini/backbone/quantized"
@@ -132,6 +150,106 @@ func LoadViduS3(repo string, dev device.Device, o ViduS3LoadOptions) (*ViduS3, e
 		p.VAE.SetConv16(dtype.BF16) // Vidu runs the VAE in BF16
 	}
 	return p, nil
+}
+
+// viduS3FetchT5Gemma returns a local T5Gemma folder: repo itself, or the
+// Hub snapshot with the config, the tokenizer and the shards that hold
+// encoder tensors.
+func viduS3FetchT5Gemma(repo string) (string, error) {
+	if st, err := os.Stat(repo); err == nil && st.IsDir() {
+		return repo, nil
+	}
+	cfg, err := hub.Download(repo, "main", "config.json")
+	if err != nil {
+		return "", err
+	}
+	for _, f := range []string{"tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"} {
+		if _, err := hub.Download(repo, "main", f); err != nil && f == "tokenizer.json" {
+			return "", err
+		}
+	}
+	idx, err := hub.Download(repo, "main", "model.safetensors.index.json")
+	if err != nil { // a single file
+		if _, err := hub.Download(repo, "main", "model.safetensors"); err != nil {
+			return "", err
+		}
+		return filepath.Dir(cfg), nil
+	}
+	raw, err := os.ReadFile(idx)
+	if err != nil {
+		return "", err
+	}
+	var index struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	if err := json.Unmarshal(raw, &index); err != nil {
+		return "", fmt.Errorf("t5gemma index: %w", err)
+	}
+	shards := map[string]bool{}
+	for name, file := range index.WeightMap {
+		if strings.HasPrefix(name, "encoder.") || strings.HasPrefix(name, "model.encoder.") {
+			shards[file] = true
+		}
+	}
+	for f := range shards {
+		if _, err := hub.Download(repo, "main", f); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Dir(cfg), nil
+}
+
+// EncodePrompt runs T5Gemma's encoder on a caption (special tokens added
+// by the tokenizer's template, at most 4096 tokens), returning its hidden
+// states (1, L, 3584) on the host for ViduS3Options.Prompt. With
+// Sequential the encoder is freed afterwards.
+func (p *ViduS3) EncodePrompt(prompt string) (*tensor.Tensor, error) {
+	dir, err := viduS3FetchT5Gemma(p.textRepo)
+	if err != nil {
+		return nil, fmt.Errorf("vidu s3 text encoder: %w", err)
+	}
+	tok, err := tokenizer.Load(filepath.Join(dir, "tokenizer.json"))
+	if err != nil {
+		return nil, err
+	}
+	var ids []int32
+	if te, ok := tok.(tokenizer.TemplateEncoder); ok {
+		ids = te.EncodeWithSpecial(prompt)
+	} else {
+		ids = tok.Encode(prompt)
+	}
+	if len(ids) > viduS3MaxTextLen {
+		ids = ids[:viduS3MaxTextLen]
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("vidu s3: empty prompt")
+	}
+	wdt := dtype.F32
+	if p.storage16 {
+		wdt = dtype.BF16
+	}
+	if p.text == nil {
+		if p.text, err = models.LoadT5GemmaEncoder(dir, p.encDev, wdt); err != nil {
+			return nil, err
+		}
+	}
+	id64 := make([]int64, len(ids))
+	for i, v := range ids {
+		id64[i] = int64(v)
+	}
+	t, err := tensor.New(id64, []int{1, len(ids)}, p.encDev)
+	if err != nil {
+		return nil, err
+	}
+	h, err := models.T5GemmaEncode(p.text, t)
+	if err != nil {
+		return nil, err
+	}
+	if p.Sequential {
+		p.text = nil
+		defer runtime.GC()
+	}
+	return h.To(device.CPU())
 }
 
 func (p *ViduS3) loadBackbone() error {
@@ -170,7 +288,7 @@ type ViduS3Options struct {
 	// edits.
 	References []*tensor.Tensor
 	// Prompt is T5Gemma 9B's encoder output (1, L, 3584) for the caption
-	// and Mask its attention mask (nil: all rows).
+	// (EncodePrompt) and Mask its attention mask (nil: all rows).
 	Prompt *tensor.Tensor
 	Mask   []float32
 	Seed   int64
