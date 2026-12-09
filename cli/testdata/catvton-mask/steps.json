@@ -1,0 +1,34 @@
+{
+ "384x512": {
+  "background": 108480,
+  "blur_kernel": 21,
+  "blurred": 50457,
+  "dense": 46576,
+  "dilate_kernel": 3,
+  "final": 50105,
+  "hands": 4533,
+  "hands_protect": 4618,
+  "hull": 48188,
+  "mask": 50727,
+  "pre_hull": 46576,
+  "strong_mask": 32320,
+  "strong_protect": 10378,
+  "weak_protect": 48906
+ },
+ "768x1024": {
+  "background": 433920,
+  "blur_kernel": 41,
+  "blurred": 198552,
+  "dense": 186192,
+  "dilate_kernel": 5,
+  "final": 199475,
+  "hands": 18027,
+  "hands_protect": 18367,
+  "hull": 192612,
+  "mask": 200007,
+  "pre_hull": 186192,
+  "strong_mask": 129280,
+  "strong_protect": 41407,
+  "weak_protect": 195519
+ }
+}

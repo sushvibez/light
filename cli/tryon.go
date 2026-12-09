@@ -109,6 +109,7 @@ func cmdTryOn(args []string) error {
 	seed := fs.String("seed", "", "noise seed (default: random)")
 	part := fs.String("part", "", "with one garment: top or bottom replaces only that part and keeps the person's other clothes (cropped from the photo as the other reference); default: the garment is the whole outfit (a dress, a saree)")
 	subject := fs.String("subject", "person", "klein9b-* / qwen-edit-tryon: who is dressed, in the default prompt (the Qwen LoRA's card says woman or man)")
+	maskStyle := fs.String("mask-style", "", "-part top: catvton (the default for -model catvton: CatVTON's own mask maker's recipe for tops, torso and arms without the hands, on the parser's labels) or simple (the parser's top and arms, widened by -grow; the default otherwise)")
 	length := fs.String("length", "auto", "-part top: how far down the new top reaches over the person's bottoms: hip, thigh, knee, or auto (from the garment photo's shape: a tall one, like a kurta, reaches the knee)")
 	vFPS := fs.Float64("fps", 24, "catv2ton: frames a second read from the person video (and written)")
 	vFrames := fs.Int("frames", 0, "catv2ton: at most this many frames (default: all)")
@@ -116,7 +117,7 @@ func cmdTryOn(args []string) error {
 	vOverlap := fs.Int("overlap", 0, "catv2ton: frames each clip shares with the one before (default 8; a multiple of 4)")
 	vNoAdaCN := fs.Bool("no-adacn", false, "catv2ton: clips back to back, without the overlap and its colour matching")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model catv2ton [flags] <person video> <garment>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n       light tryon -model qwen-edit-tryon [flags] <person> <garment>...\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\n-model catvton and -model leffa run SD 1.5 try-ons on the same clothes mask, one\ngarment per run; leffa also takes the person's DensePose map (-densepose).\n-model stableviton (SD 1.5 + StableVITON) needs that map (-densepose).\n-model idm-vton (SDXL + IDM-VTON) needs it too, and takes the garment's\ndescription (-desc).\n-model ootd (tops) and ootd-dc (-part top, bottom, or a dress) run OOTDiffusion\non that mask.\n\n-model klein9b-fal (or klein9b-avisw, the same LoRA) and qwen-edit-tryon run\ntry-on LoRAs with their cards' settings; the person goes in as photographed.\nklein9b: [person, top, bottom] references, 28 steps at guidance 2.5.\nqwen-edit-tryon: 1 to 4 garments in a row under the person, one picture,\n30 steps at true CFG 2.5.\n\n-model catv2ton takes a person video (ffmpeg reads it) and writes a video\n(-o, default tryon.mp4): each frame cropped to 3:4, its clothes found by the\nparser, the garment drawn in overlapping clips; -densepose is then a DensePose\nvideo, not an image.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model catv2ton [flags] <person video> <garment>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n       light tryon -model qwen-edit-tryon [flags] <person> <garment>...\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\n-model catvton and -model leffa run SD 1.5 try-ons on the same clothes mask, one\ngarment per run; for catvton -part top the mask is shaped as CatVTON's own mask\nmaker shapes it (-mask-style). leffa also takes the person's DensePose map\n(-densepose).\n-model stableviton (SD 1.5 + StableVITON) needs that map (-densepose).\n-model idm-vton (SDXL + IDM-VTON) needs it too, and takes the garment's\ndescription (-desc).\n-model ootd (tops) and ootd-dc (-part top, bottom, or a dress) run OOTDiffusion\non that mask.\n\n-model klein9b-fal (or klein9b-avisw, the same LoRA) and qwen-edit-tryon run\ntry-on LoRAs with their cards' settings; the person goes in as photographed.\nklein9b: [person, top, bottom] references, 28 steps at guidance 2.5.\nqwen-edit-tryon: 1 to 4 garments in a row under the person, one picture,\n30 steps at true CFG 2.5.\n\n-model catv2ton takes a person video (ffmpeg reads it) and writes a video\n(-o, default tryon.mp4): each frame cropped to 3:4, its clothes found by the\nparser, the garment drawn in overlapping clips; -densepose is then a DensePose\nvideo, not an image.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -180,7 +181,7 @@ func cmdTryOn(args []string) error {
 	if *model == "omnitry" {
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-		for _, n := range []string{"prompt", "parser", "mask", "grow", "agnostic", "size", "part", "length"} {
+		for _, n := range []string{"prompt", "parser", "mask", "grow", "agnostic", "size", "part", "length", "mask-style"} {
 			if set[n] {
 				return fmt.Errorf("-%s is for -model klein", n)
 			}
@@ -266,6 +267,25 @@ func cmdTryOn(args []string) error {
 	if *length != "auto" && *part != "top" {
 		return fmt.Errorf("-length is for -part top")
 	}
+	style := *maskStyle
+	switch style {
+	case "":
+		style = "simple"
+		if *model == "catvton" && *part == "top" {
+			style = "catvton"
+		}
+	case "simple":
+	case "catvton":
+		if *model != "catvton" || *part != "top" {
+			return fmt.Errorf("-mask-style catvton is for -model catvton -part top")
+		}
+	default:
+		return fmt.Errorf("-mask-style %q: catvton or simple", style)
+	}
+	if style == "catvton" && *grow != 0 {
+		return fmt.Errorf("-grow is for -mask-style simple (the catvton mask grows by its own recipe)")
+	}
+	var cropMask []bool // -mask-style catvton: the mask on CatVTON's crop of the person
 	img, err := engine.LoadImage(person)
 	if err != nil {
 		return err
@@ -355,8 +375,17 @@ func cmdTryOn(args []string) error {
 					name = garmentLength(g)
 					reach = tryonLengths[name]
 				}
-				if n := coverBottoms(clothes, kept, w, h, reach); n > 0 {
-					fmt.Fprintf(os.Stderr, "the top reaches the %s: %.0f%% more of the picture greyed\n", name, 100*float64(n)/float64(w*h))
+				var n, area int
+				if style == "catvton" {
+					W, H := catvtonSize(*size)
+					cropMask, clothes, n = catvtonTopMask(labels, seg.Labels, kept, w, h, W, H, reach)
+					area = W * H
+					fmt.Fprintf(os.Stderr, "CatVTON's mask for tops: %.0f%% of its crop\n", 100*float64(countTrue(cropMask))/float64(area))
+				} else {
+					n, area = coverBottoms(clothes, kept, w, h, reach), w*h
+				}
+				if n > 0 {
+					fmt.Fprintf(os.Stderr, "the top reaches the %s: %.0f%% more of the picture greyed\n", name, 100*float64(n)/float64(area))
 				}
 				bottom = own
 			} else {
@@ -365,11 +394,13 @@ func cmdTryOn(args []string) error {
 			fmt.Fprintf(os.Stderr, "keeping the person's own %s\n", map[string]string{"top": "bottoms", "bottom": "top"}[*part])
 		}
 	}
-	r := *grow
-	if r == 0 {
-		r = max(2, min(w, h)/100)
+	if cropMask == nil {
+		r := *grow
+		if r == 0 {
+			r = max(2, min(w, h)/100)
+		}
+		clothes = dilate(clothes, w, h, r)
 	}
-	clothes = dilate(clothes, w, h, r)
 	agn := image.NewRGBA(image.Rect(0, 0, w, h))
 	grey := color.RGBA{128, 128, 128, 255}
 	for y := range h {
@@ -412,7 +443,7 @@ func cmdTryOn(args []string) error {
 		if *catWeights == "" {
 			*catWeights = "mix-48k-1024"
 		}
-		return tryOnCatVTON(img, top, clothes, *catWeights, *out, *dev, *size, *steps, *guidance, *seed)
+		return tryOnCatVTON(img, top, clothes, cropMask, *catWeights, *out, *dev, *size, *steps, *guidance, *seed)
 	}
 	ow, oh := fitSize(w, h, *size)
 	im := []string{"-o", *out, "-lora", *lora, "-image", agnPath, "-image", top, "-image", bottom,
@@ -650,8 +681,9 @@ func coverBottoms(clothes, kept []bool, w, h int, frac float64) int {
 
 // tryOnCatVTON runs CatVTON on the person with clothes (true: repaint) at
 // 3:4, size pixels tall (default 1024; the person is centre-cropped to 3:4,
-// the garment fitted on white), and writes the PNG.
-func tryOnCatVTON(person image.Image, garmentPath string, clothes []bool, weights, out, dev string, size, steps int, guidance float64, seed string) error {
+// the garment fitted on white), and writes the PNG. cropMask, if not nil,
+// is the mask on that crop instead.
+func tryOnCatVTON(person image.Image, garmentPath string, clothes, cropMask []bool, weights, out, dev string, size, steps int, guidance float64, seed string) error {
 	d, err := engine.PickDevice(dev)
 	if err != nil {
 		return err
@@ -668,8 +700,7 @@ func tryOnCatVTON(person image.Image, garmentPath string, clothes []bool, weight
 	} else {
 		sd = uint64(time.Now().UnixNano())
 	}
-	H := size / 8 * 8
-	W := H * 3 / 4 / 8 * 8
+	W, H := catvtonSize(size)
 	t0 := time.Now()
 	c, err := models.LoadCatVTON(models.CatVTONLoadOptions{Version: weights}, d)
 	if err != nil {
@@ -677,7 +708,7 @@ func tryOnCatVTON(person image.Image, garmentPath string, clothes []bool, weight
 	}
 	fmt.Fprintf(os.Stderr, "loaded CatVTON (%s) in %.1f s\n", weights, time.Since(t0).Seconds())
 	t1 := time.Now()
-	res, err := c.Generate(models.CatVTONOptions{Person: person, Garment: garment, Mask: clothes, Width: W, Height: H,
+	res, err := c.Generate(models.CatVTONOptions{Person: person, Garment: garment, Mask: clothes, CropMask: cropMask, Width: W, Height: H,
 		Steps: steps, Guidance: float32(guidance), Seed: sd,
 		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
 	fmt.Fprintln(os.Stderr)
