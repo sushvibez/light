@@ -401,7 +401,11 @@ func (m *SteppeH3) Upscale(source *tensor.Tensor, opt SteppeH3Options) (*tensor.
 		sig[i] = float32(opt.Shift) * s / (1 + (float32(opt.Shift)-1)*s)
 	}
 	for i := 0; i < opt.Steps; i++ {
+		done := sdStepTrace(i, 0, m.dev) // LIGHT_PROFILE_GPU: the second step's kernels
 		v := m.velocity(o, x, src, pos, sig[i], mode)
+		if o.err == nil {
+			done()
+		}
 		if cfg {
 			nv := m.velocity(o, x, src, neg, sig[i], mode)
 			v = o.add(nv, o.affine(o.sub(v, nv), float64(float32(opt.Guidance)), 0))
