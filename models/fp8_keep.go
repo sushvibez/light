@@ -41,27 +41,118 @@ func fp8WeightScale(hf map[string]*tensor.Tensor, name string) (float32, error) 
 	return 0, nil
 }
 
+// fp8ScaleKey is the key of weight `name`'s FP8 scale in hf: <base>.weight_scale
+// or ComfyUI's <base>.scale_weight ("" when it has none).
+func fp8ScaleKey(hf map[string]*tensor.Tensor, name string) string {
+	base := strings.TrimSuffix(name, ".weight")
+	for _, k := range []string{base + ".weight_scale", base + ".scale_weight"} {
+		if _, ok := hf[k]; ok {
+			return k
+		}
+	}
+	return ""
+}
+
+// fp8ScaleIsPerRow tells a per-tensor FP8 scale (one element: shape (),
+// (1) or (1, 1)) from a per-output-row one ((rows, 1) or (rows), as
+// lightx2v's "fp8_e4m3fn_scaled" checkpoints store weight_scale: W[i, :] ≈
+// codes[i, :] · scale[i]) for a weight of `rows` rows; other shapes are an
+// error.
+func fp8ScaleIsPerRow(shape []int, rows int) (bool, error) {
+	n := 1
+	for _, d := range shape {
+		n *= d
+	}
+	switch {
+	case n == 1:
+		return false, nil
+	case n == rows && (len(shape) == 1 || (len(shape) == 2 && shape[1] == 1)):
+		return true, nil
+	}
+	return false, fmt.Errorf("FP8 scale of shape %v for %d rows: only per-tensor or per-row scales are supported", shape, rows)
+}
+
+// fp8Scales reads F8E4M3 weight `name`'s scale from hf: per tensor (scalar,
+// 0 when there is none) or per output row (row: F32 (rows, 1) on the host).
+// keep leaves the scale tensor in hf (streamed loads read it again).
+func fp8Scales(hf map[string]*tensor.Tensor, name string, rows int, keep bool) (scalar float32, row *tensor.Tensor, err error) {
+	k := fp8ScaleKey(hf, name)
+	if k == "" {
+		return 0, nil, nil
+	}
+	s := hf[k]
+	perRow, err := fp8ScaleIsPerRow(s.Shape().Dims(), rows)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%s: %w", k, err)
+	}
+	s32, err := ops.Cast(s, dtype.F32)
+	if err != nil {
+		return 0, nil, err
+	}
+	if s32, err = s32.Contiguous(); err != nil {
+		return 0, nil, err
+	}
+	if !keep {
+		delete(hf, k)
+	}
+	if !perRow {
+		return tensor.MustSlice[float32](s32)[0], nil, nil
+	}
+	row, err = s32.Reshape(rows, 1)
+	return 0, row, err
+}
+
+// dequantFP8 is an F8E4M3 weight (rows, cols) widened to F32 times its
+// scales (fp8Scales), on the host.
+func dequantFP8(w *tensor.Tensor, scalar float32, row *tensor.Tensor) (*tensor.Tensor, error) {
+	w32, err := ops.Cast(w, dtype.F32)
+	if err != nil {
+		return nil, err
+	}
+	if row != nil {
+		return ops.Mul(w32, row)
+	}
+	if scalar != 0 && scalar != 1 {
+		return ops.Affine(w32, float64(scalar), 0)
+	}
+	return w32, nil
+}
+
+// setFP8Scale gives the F8E4M3 Linear l its scales (fp8Scales) and makes
+// it weight-only FP8: a per-tensor scale as WScale, a per-row one as a
+// block scale of one row by the whole width (WBlockScale (rows, 1), block
+// (1, cols), on dev), both widened inside the matmul (ops.MatMulF8W).
+func setFP8Scale(l *nn.Linear, scalar float32, row *tensor.Tensor, dev device.Device) error {
+	l.F8WeightOnly, l.WScale, l.WBlockScale = true, scalar, nil
+	if row == nil {
+		return nil
+	}
+	s, err := row.To(dev)
+	if err != nil {
+		return err
+	}
+	l.WScale, l.WBlockScale, l.WBlock = 0, s, [2]int{1, l.W.Dim(1)}
+	return nil
+}
+
 // dequantFP8Scales widens every scaled F8E4M3 weight in hf to F32 times its
-// scale (on the host, the scale tensors removed), so a loader that casts at
-// load reads the dequantized values; unscaled FP8 weights are left for the
-// cast.
+// scale (per tensor or per row; on the host, the scale tensors removed), so
+// a loader that casts at load reads the dequantized values; unscaled FP8
+// weights are left for the cast.
 func dequantFP8Scales(hf map[string]*tensor.Tensor) error {
 	for name, t := range hf {
-		if t.DType() != dtype.F8E4M3 || !strings.HasSuffix(name, ".weight") {
+		if t.DType() != dtype.F8E4M3 || !strings.HasSuffix(name, ".weight") || t.Rank() != 2 {
 			continue
 		}
-		sc, err := fp8WeightScale(hf, name)
+		sc, row, err := fp8Scales(hf, name, t.Dim(0), false)
 		if err != nil {
 			return err
 		}
-		if sc == 0 {
+		if sc == 0 && row == nil {
 			continue
 		}
-		w, err := ops.Cast(t, dtype.F32)
+		w, err := dequantFP8(t, sc, row)
 		if err != nil {
-			return err
-		}
-		if w, err = ops.Affine(w, float64(sc), 0); err != nil {
 			return err
 		}
 		hf[name] = w
@@ -94,10 +185,13 @@ func loadLinearKeepFP8(l *nn.Linear, hf map[string]*tensor.Tensor, name string, 
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	if fp8 {
-		if l.WScale, err = fp8WeightScale(hf, name+".weight"); err != nil {
+		sc, row, err := fp8Scales(hf, name+".weight", src.Dim(0), false)
+		if err != nil {
 			return err
 		}
-		l.F8WeightOnly = true
+		if err := setFP8Scale(l, sc, row, dev); err != nil {
+			return err
+		}
 	}
 	l.Mixed16 = mixed && wdt != dtype.F32
 	if err := copyExactCast(l.W, hf, name+".weight"); err != nil {

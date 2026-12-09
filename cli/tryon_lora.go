@@ -85,7 +85,8 @@ func tryonLoRAArgs(fs *flag.FlagSet, name string, m tryonLoRAModel, set map[stri
 }
 
 // tryOnLoRA runs a try-on LoRA of tryonLoRAModels through light image.
-func tryOnLoRA(m tryonLoRAModel, person string, garments []string, repo, lora, prompt, out, dev, seed string, size, steps int, guidance float64) error {
+// transformer, if set, replaces the pipeline's (light image -transformer).
+func tryOnLoRA(m tryonLoRAModel, person string, garments []string, repo, lora, transformer, prompt, out, dev, seed string, size, steps int, guidance float64) error {
 	tmp, err := os.MkdirTemp("", "light-tryon")
 	if err != nil {
 		return err
@@ -94,6 +95,9 @@ func tryOnLoRA(m tryonLoRAModel, person string, garments []string, repo, lora, p
 	im, err := tryonLoRAImageArgs(m, person, garments, out, dev, seed, size, steps, guidance, tmp)
 	if err != nil {
 		return err
+	}
+	if transformer != "" {
+		im = append(im, "-transformer", transformer)
 	}
 	return cmdImage(append(im, "-lora", lora, repo, prompt))
 }

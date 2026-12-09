@@ -98,6 +98,7 @@ func cmdTryOn(args []string) error {
 	out := fs.String("o", "tryon.png", "output PNG (catv2ton: a video, default tryon.mp4)")
 	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline (ootd: the OOTDiffusion repo or folder; fitdit: the FitDiT repo or folder; idm-vton: the IDM-VTON repo or folder)")
 	lora := fs.String("lora", tryonLoRA, "try-on LoRA <file or org/repo/file>[:strength]")
+	transformer := fs.String("transformer", "", "klein9b-* / qwen-edit-tryon: the transformer from this folder or .safetensors file (org/repo/file.safetensors from the Hub), as light image -transformer: e.g. lightx2v's scaled FP8 Qwen-Image-Edit-2511 (half the memory of BF16) with -repo Qwen/Qwen-Image-Edit-2511")
 	prompt := fs.String("prompt", tryonPrompt, "the edit prompt (the LoRA's trigger first)")
 	parser := fs.String("parser", tryonParser, "clothes parser (SegformerForSemanticSegmentation repo or folder; research use only)")
 	mask := fs.String("mask", "", "your own clothes mask (white = clothes to replace) instead of the parser")
@@ -168,7 +169,10 @@ func cmdTryOn(args []string) error {
 		if !set["prompt"] {
 			*prompt = fmt.Sprintf(m.prompt, *subject)
 		}
-		return tryOnLoRA(m, person, garments, *repo, *lora, *prompt, *out, *dev, *seed, *size, *steps, *guidance)
+		return tryOnLoRA(m, person, garments, *repo, *lora, *transformer, *prompt, *out, *dev, *seed, *size, *steps, *guidance)
+	}
+	if *transformer != "" {
+		return fmt.Errorf("-transformer is for -model klein9b-fal, klein9b-avisw and qwen-edit-tryon")
 	}
 	if *subject != "person" {
 		return fmt.Errorf("-subject is for -model klein9b-fal, klein9b-avisw and qwen-edit-tryon")

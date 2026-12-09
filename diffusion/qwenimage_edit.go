@@ -61,6 +61,9 @@ type QwenImageEditLoadOptions struct {
 	// on the device at once).
 	StreamEncoder bool
 	// Components replaces component folders ("transformer", "text_encoder").
+	// The transformer may also be one .safetensors file (lightx2v's scaled
+	// FP8 qwen_image_edit_2511_fp8_e4m3fn_scaled.safetensors, ComfyUI's
+	// scaled FP8), configured by the repo's transformer/config.json.
 	Components map[string]string
 	// Loras are transformer adapters (models.LoadQwenImageEditLoRA's
 	// layouts), applied as side paths in order. A few-step one (Lightning)
@@ -507,8 +510,13 @@ func (p *QwenImageEdit) Generate(o QwenImageEditOptions) (*QwenImageEditResult, 
 	pt.mark("vae encode", cond)
 	var tr *models.QwenImageTransformer
 	if err := store16(p.opts.Storage16, p.opts.Mixed16, func() (err error) {
-		tr, err = models.LoadQwenImageTransformer(p.sub("transformer"), p.Dev,
-			models.FluxTransformerLoadOptions{KeepFP8: p.opts.KeepFP8, Stream: p.opts.Stream, Slots: p.opts.Slots})
+		lo := models.FluxTransformerLoadOptions{KeepFP8: p.opts.KeepFP8, Stream: p.opts.Stream, Slots: p.opts.Slots}
+		src := p.sub("transformer")
+		if st, serr := os.Stat(src); serr == nil && !st.IsDir() { // one .safetensors (lightx2v's scaled FP8): the repo's config
+			tr, err = models.LoadQwenImageTransformerFile(filepath.Join(p.dir, "transformer"), src, p.Dev, lo)
+		} else {
+			tr, err = models.LoadQwenImageTransformer(src, p.Dev, lo)
+		}
 		return
 	}); err != nil {
 		return nil, fmt.Errorf("qwen-image edit transformer: %w", err)
