@@ -71,6 +71,7 @@ func init() {
 		{"depth", "<image>", "monocular relative depth into a PNG (Depth-Anything V2)", cmdDepth, []Positional{{Name: "image", Kind: "image"}}},
 		{"loopmap", "<image> <image> [image ...]", "structure from motion: cameras (JSON) and a coloured point cloud (.ply) from views of one scene (LoopMap)", cmdLoopMap, []Positional{{Name: "image", Kind: "image", Variadic: true}}},
 		{"vision", "-task caption|od|ocr|ground .. <image>", "captions, object boxes (JSON), OCR, phrase grounding and region tasks on an image (Florence-2)", cmdVision, []Positional{{Name: "image", Kind: "image"}}},
+		{"ground", "<model> <image>", "detection, grounding, pointing, counting and OCR boxes, and alpha mattes per instance, as JSON (WeVisOne-VL)", cmdGround, []Positional{{Name: "model", Kind: "model", Help: "tencent/WeVisOne-VL-2B or -4B, pulled, or a folder"}, {Name: "image", Kind: "image"}}},
 		{"segment", "-point x,y | -box .. <image>", "promptable segmentation into a mask PNG + overlay (SAM)", cmdSegment, []Positional{{Name: "image", Kind: "image"}}},
 		{"commands", "[-json]", "every command with its flags (JSON: what Light Studio builds its forms from)", cmdCommands, nil},
 	}

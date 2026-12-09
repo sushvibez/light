@@ -1,0 +1,301 @@
+{
+ "ids": [
+  3,
+  17,
+  42,
+  498,
+  500,
+  500,
+  500,
+  500,
+  500,
+  500,
+  500,
+  500,
+  500,
+  500,
+  499,
+  77,
+  120,
+  9,
+  250,
+  11,
+  12,
+  300,
+  301,
+  302,
+  303,
+  490,
+  5,
+  304,
+  305,
+  306,
+  307,
+  490,
+  13,
+  2
+ ],
+ "seg_token_id": 490,
+ "grid_thw": [
+  [
+   1,
+   4,
+   10
+  ]
+ ],
+ "grid_hw": [
+  4,
+  10
+ ],
+ "reply": "<ref>cat</ref><box><120><200><640><880><OBJ>,<505><92><980><941><OBJ></box>",
+ "boxes": [
+  [
+   0.12,
+   0.2,
+   0.64,
+   0.88
+  ],
+  [
+   0.505,
+   0.092,
+   0.98,
+   0.941
+  ]
+ ],
+ "photo_size": [
+  80,
+  56
+ ],
+ "prompts": [
+  {
+   "task": "detection",
+   "query": "person\ncar",
+   "prompt": "Locate all the instances that match the following description: person. car."
+  },
+  {
+   "task": "detection",
+   "query": "dog\nfrisbee",
+   "prompt": "Locate all the instances that match the following description: dog. frisbee."
+  },
+  {
+   "task": "referring",
+   "query": "the man in red",
+   "prompt": "Locate the instances that match the following description: the man in red."
+  },
+  {
+   "task": "referring",
+   "query": "left cup?",
+   "prompt": "Locate the instances that match the following description: left cup?"
+  },
+  {
+   "task": "point",
+   "query": "eyes",
+   "prompt": "point to: eyes"
+  },
+  {
+   "task": "count_box",
+   "query": "apples",
+   "prompt": "How many apples in the image? Please count them with boxes."
+  },
+  {
+   "task": "count_point",
+   "query": "",
+   "prompt": "How many objects in the image?"
+  },
+  {
+   "task": "segmentation",
+   "query": "the cat",
+   "prompt": "Locate the instances that match the following description and provide the alpha mattes: the cat."
+  },
+  {
+   "task": "matting",
+   "query": "hair",
+   "prompt": "Locate the instances that match the following description and provide the alpha mattes: hair."
+  },
+  {
+   "task": "ocr",
+   "query": "",
+   "prompt": "detect all the word in the box format"
+  },
+  {
+   "task": "ocr_grounding",
+   "query": "OPEN",
+   "prompt": "Locate the following text in the image: OPEN"
+  },
+  {
+   "task": "freeform",
+   "query": "  describe  ",
+   "prompt": "describe"
+  },
+  {
+   "task": "visual_prompt",
+   "query": "",
+   "boxes": [
+    [
+     10,
+     20,
+     110,
+     220
+    ],
+    [
+     0,
+     0,
+     640,
+     480
+    ]
+   ],
+   "size": [
+    640,
+    480
+   ],
+   "prompt": "Locate all similar objects in the image based on the reference boxes: <ref>object 1</ref><box><15><41><171><458>,<0><0><1000><1000></box>"
+  }
+ ],
+ "parses": [
+  {
+   "text": "<ref>cat</ref><box><120><200><640><880><OBJ>,<505><92><980><941><OBJ></box>",
+   "seg_boxes": [
+    [
+     0.12,
+     0.2,
+     0.64,
+     0.88
+    ],
+    [
+     0.505,
+     0.092,
+     0.98,
+     0.941
+    ]
+   ],
+   "predictions": {
+    "cat": [
+     {
+      "type": "box",
+      "coords": [
+       76.8,
+       96.0,
+       409.6,
+       422.4
+      ]
+     },
+     {
+      "type": "box",
+      "coords": [
+       323.2,
+       44.16,
+       627.2,
+       451.67999999999995
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "text": "<ref>person</ref><box><10><20><300><400>,<500><510><990><1000></box><ref>car</ref><box><1><2><3><4></box>",
+   "seg_boxes": [],
+   "predictions": {
+    "person": [
+     {
+      "type": "box",
+      "coords": [
+       6.4,
+       9.6,
+       192.0,
+       192.0
+      ]
+     },
+     {
+      "type": "box",
+      "coords": [
+       320.0,
+       244.8,
+       633.6,
+       480.0
+      ]
+     }
+    ],
+    "car": [
+     {
+      "type": "box",
+      "coords": [
+       0.64,
+       0.96,
+       1.92,
+       1.92
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "text": "<ref>eye</ref><point><250><300>,<700><310></point>",
+   "seg_boxes": [],
+   "predictions": {
+    "eye": [
+     {
+      "type": "point",
+      "coords": [
+       160.0,
+       144.0
+      ]
+     },
+     {
+      "type": "point",
+      "coords": [
+       448.0,
+       148.8
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "text": "<ref>x</ref><box><10><20><5><400><OBJ>,<0><0><1000><1000><OBJ></box><|im_end|><box><1><1><9><9><OBJ></box>",
+   "seg_boxes": [
+    [
+     0.0,
+     0.0,
+     1.0,
+     1.0
+    ]
+   ],
+   "predictions": {
+    "x": [
+     {
+      "type": "box",
+      "coords": [
+       0.0,
+       0.0,
+       640.0,
+       480.0
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "text": "None",
+   "seg_boxes": [],
+   "predictions": {}
+  },
+  {
+   "text": "<ref>OPEN</ref><box><100><100><200><150></box><ref>bad</ref><box><900><900><100><100></box>",
+   "seg_boxes": [],
+   "predictions": {
+    "OPEN": [
+     {
+      "type": "box",
+      "coords": [
+       64.0,
+       48.0,
+       128.0,
+       72.0
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "decoder_params": 163028
+}

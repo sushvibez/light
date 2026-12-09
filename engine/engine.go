@@ -61,6 +61,10 @@ type Model struct {
 	vision       *models.Qwen35Vision // loaded on the first image
 	pixtral      *models.Pixtral
 	gemma4Vision *models.Gemma4Vision
+	// QwenImage, when set, replaces the Qwen3.5 / Qwen3-VL tower's image
+	// processor geometry (WeVisOne-VL resizes to 16 to 2025 32x32 tiles
+	// with torchvision's bicubic).
+	QwenImage *models.Qwen35ImageConfig
 	// w16 / store16: the LM keeps 16-bit weights; vision towers load the same way.
 	w16     bool
 	store16 dtype.DType

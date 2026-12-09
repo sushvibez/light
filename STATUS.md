@@ -152,6 +152,7 @@ behind each row are in its commits.
 | SegFormer (clothes parser) | Done | Matches transformers on tiny weights. |
 | Depth-Anything V2 | ✅ Verified | V2-Small matches transformers. |
 | SAM | ✅ Verified | sam-vit-base masks match transformers. |
+| WeVisOne-VL 2B / 4B (detection, grounding, OCR, segmentation) | Done | `light ground`: boxes and points from the Qwen3-VL reply, an alpha matte per `<OBJ>` from the pixel decoder, as JSON (`-mask-png` for PNGs). Matches the release's code on tiny weights (CPU and WebGPU). |
 | LeNet-5 | Done | Trains to 98% on MNIST. |
 | AlexNet | Done | Trains in `examples/21_train_alexnet`. |
 | VGG 11, 13, 16, 19 | Done | Runs on CPU and CUDA. |

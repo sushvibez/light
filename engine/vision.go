@@ -168,7 +168,7 @@ func (m *Model) multimodalQwen(tok int64, msgs []Message, ids []int32, cache *mo
 	for _, msg := range msgs {
 		imgs = append(imgs, msg.Images...)
 	}
-	cfg := m.vision.ImageConfig()
+	cfg := m.qwenImageConfig()
 	merge := cfg.MergeSize
 	var grids [][3]int
 	var feats []*tensor.Tensor
