@@ -37,6 +37,9 @@ type MiniMaxH3Sampling struct {
 	// AnyFlow: an AnyFlow 2.0 adapter, whose output heads are set for each
 	// step (MiniMaxH3Transformer.SetAnyFlowStep).
 	AnyFlow bool
+	// RefShortEdge is the reference image size the adapter was trained
+	// with (0: the checkpoint's, MiniMaxH3RefShortEdge).
+	RefShortEdge int
 }
 
 // MiniMaxH3Schedules are the names Schedule takes.
@@ -113,17 +116,19 @@ func MiniMaxH3LoRASampling(path string, ad *models.MiniMaxH3LoRA) (*MiniMaxH3Sam
 		if err != nil || fs <= 0 {
 			return nil, fmt.Errorf("an AnyFlow adapter without horizon_final_step_scale in its metadata: use sfumato-ai/AnyFlow2-H3-safetensors' files")
 		}
-		task := ""
+		task, refSize := "", 0
 		switch low := strings.ToLower(name); {
 		case strings.Contains(low, "ref2va"):
-			task = "ref2va"
+			// MiniMaxH3AnyFlow2Ref2VAPipeline sets reference_image_short_edge
+			// to 768 (diffusers' default is the checkpoint's 2048).
+			task, refSize = "ref2va", 768
 		case strings.Contains(low, "t2va"):
 			task = "fl2va"
 		default:
 			return nil, fmt.Errorf("an AnyFlow adapter, but %s does not say whether it is for t2va or ref2va: keep its published name", name)
 		}
 		return &MiniMaxH3Sampling{Name: fmt.Sprintf("AnyFlow 2.0, %d steps", n), Schedule: "pi", Forwards: n, VideoShift: 12, AudioShift: 3,
-			MaxT: 1, FinalStep: fs, Task: task, AnyFlow: true}, nil
+			MaxT: 1, FinalStep: fs, Task: task, AnyFlow: true, RefShortEdge: refSize}, nil
 	case ad.Pi():
 		// Lakonik/pi-H3's card and LakonLab's demo/example_pih3_vae_pipeline.py
 		// (Apache-2.0): shifts 12 / 3; 1.5 starts at 1 with a last step of 0.5,

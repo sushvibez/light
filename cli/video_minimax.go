@@ -80,7 +80,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 	f.upscaler = fs.String("upscaler", "TensorForger/Steppe-H3-Video/steppe_h3_video_259M_4step.safetensors", "Steppe-H3-Video file, or Hub org/repo/file: the 4-step model, or ..._259M_base.safetensors (30 steps)")
 	f.upSteps = fs.Int("upscale-steps", 0, "upscaler steps (0: 4 for the 4-step model, 30 for the base)")
 	f.upHFF = fs.Float64("upscale-hff", -1, "upscaler sharpness target in [0, 1]; -1 lets the model decide")
-	f.refSize = fs.Int("ref-size", diffusion.MiniMaxH3RefShortEdge, "short edge in pixels that -ref images are resized to (multiples of 32): smaller is faster and takes less memory, with less detail to follow. A 16:9 image adds about 14600 rows to the sequence at 2048, 3600 at 1024 and 2000 at 768; a 5 s clip at 1344x768 is 37700")
+	f.refSize = fs.Int("ref-size", 0, "short edge in pixels that -ref images are resized to, a multiple of 32 (0: 768 with AnyFlow's ref2va adapter, which it was trained at, else the checkpoint's 2048): smaller is faster and takes less memory, with less detail to follow. A 16:9 image adds about 14600 rows to the sequence at 2048, 3600 at 1024 and 2000 at 768; a 5 s clip at 1344x768 is 37700")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
 		fs.PrintDefaults()
@@ -199,7 +199,16 @@ func cmdVideoMiniMaxH3(args []string) error {
 		return errors.New("-ref (ref2va) does not mix with -image / -last-image (fl2va)")
 	}
 	if len(refs) > 0 {
-		if err := printMiniMaxH3RefCost(refs, *f.refSize, *f.width, *f.height, frames); err != nil {
+		size := *f.refSize
+		if size == 0 {
+			size = diffusion.MiniMaxH3RefShortEdge
+			for _, l := range *f.loras {
+				if low := strings.ToLower(l); strings.Contains(low, "anyflow") && strings.Contains(low, "ref2va") {
+					size = 768
+				}
+			}
+		}
+		if err := printMiniMaxH3RefCost(refs, size, *f.width, *f.height, frames); err != nil {
 			return err
 		}
 	}
