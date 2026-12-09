@@ -120,6 +120,7 @@ behind each row are in its commits.
 | Virtual try-on (klein 4B, OmniTry, CatVTON, Leffa, OOTDiffusion, FitDiT) | Done | `light tryon` with a clothes parser; all six match their code on tiny weights. Leffa also takes a DensePose map you supply; FitDiT needs a DWPose image of the person (`-pose`). |
 | StableVITON try-on | Done | `light tryon -model stableviton -densepose <map>` (CC BY-NC-SA 4.0); matches its code on tiny weights. |
 | Try-on LoRAs (klein base 9B, Qwen-Image-Edit) | Done | `light tryon -model klein9b-fal` / `klein9b-avisw` (one file) and `qwen-edit-tryon` (FoxBaze's, on the first Qwen-Image-Edit) with their cards' settings; every LoRA tensor name maps. The first Qwen-Image-Edit's pipeline (one image) matches diffusers on tiny weights. |
+| IDM-VTON (try-on on SDXL) | Done | `light tryon -model idm-vton -densepose <map>` (the same DensePose map as Leffa and StableVITON; Light has no DensePose model); matches IDM-VTON's code on tiny weights. Non-commercial. |
 | BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
 | Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |

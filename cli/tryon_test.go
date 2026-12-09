@@ -124,8 +124,28 @@ func TestTryOnTiny(t *testing.T) {
 	if err := cmdTryOn([]string{"-model", "stableviton", person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "-densepose") {
 		t.Errorf("stableviton without -densepose: %v", err)
 	}
-	if err := run("-densepose", person); err == nil || !strings.Contains(err.Error(), "-densepose is for -model leffa and stableviton") {
+	if err := run("-densepose", person); err == nil || !strings.Contains(err.Error(), "-densepose is for -model leffa, stableviton and idm-vton") {
 		t.Errorf("-densepose with klein: %v", err)
+	}
+	// -model idm-vton needs -densepose too; -desc / -bf16 are its own and
+	// FitDiT's -pose (a DWPose skeleton) is not for it.
+	if err := cmdTryOn([]string{"-model", "idm-vton", person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "needs -densepose") {
+		t.Errorf("idm-vton without -densepose: %v", err)
+	}
+	if err := cmdTryOn([]string{"-model", "idm-vton", "-densepose", person, "-pose", person, person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "-pose is for -model fitdit") {
+		t.Errorf("idm-vton with -pose: %v", err)
+	}
+	if err := cmdTryOn([]string{"-model", "idm-vton", "-densepose", person, "-weights", "viton_hd", person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "-weights is for") {
+		t.Errorf("idm-vton with -weights: %v", err)
+	}
+	if err := cmdTryOn([]string{"-model", "idm-vton", "-densepose", person, person, dd + "flux2-ref.png", dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "one garment") {
+		t.Errorf("idm-vton with two garments: %v", err)
+	}
+	if err := run("-desc", "a shirt"); err == nil || !strings.Contains(err.Error(), "-desc is for -model idm-vton") {
+		t.Errorf("-desc with klein: %v", err)
+	}
+	if err := cmdTryOn([]string{"-model", "leffa", "-bf16", person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "-bf16 is for -model idm-vton") {
+		t.Errorf("-bf16 with leffa: %v", err)
 	}
 	// cropKept: the box around the kept pixels plus a tenth, the rest white.
 	src := image.NewRGBA(image.Rect(0, 0, 40, 40))

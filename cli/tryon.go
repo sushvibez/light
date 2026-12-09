@@ -84,18 +84,19 @@ func cropKept(img image.Image, kept []bool, w, h int) image.Image {
 // [person, top, bottom].
 func cmdTryOn(args []string) error {
 	fs := flag.NewFlagSet("tryon", flag.ContinueOnError)
-	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial), catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only), leffa (SD 1.5 inpainting + Leffa's reference UNet, MIT; trained on research-only photos), ootd (OOTDiffusion half body, tops), ootd-dc (OOTDiffusion full body: -part top, bottom, or none for a dress; both CC BY-NC-SA 4.0: research only), stableviton (SD 1.5 + StableVITON, CC BY-NC-SA 4.0: research only; needs -densepose), fitdit (SD3-style DiT try-on, CC BY-NC-SA 4.0: non-commercial; needs -pose), klein9b-fal / klein9b-avisw (FLUX.2 klein base 9B, non-commercial, + fal's try-on LoRA, Apache 2.0; avisw's is the same file) or qwen-edit-tryon (Qwen-Image-Edit + FoxBaze's try-on LoRA, both Apache 2.0)")
+	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial), catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only), leffa (SD 1.5 inpainting + Leffa's reference UNet, MIT; trained on research-only photos), ootd (OOTDiffusion half body, tops), ootd-dc (OOTDiffusion full body: -part top, bottom, or none for a dress; both CC BY-NC-SA 4.0: research only), stableviton (SD 1.5 + StableVITON, CC BY-NC-SA 4.0: research only; needs -densepose), fitdit (SD3-style DiT try-on, CC BY-NC-SA 4.0: non-commercial; needs -pose), idm-vton (SDXL + IDM-VTON, CC BY-NC-SA 4.0: research only; needs -densepose), klein9b-fal / klein9b-avisw (FLUX.2 klein base 9B, non-commercial, + fal's try-on LoRA, Apache 2.0; avisw's is the same file) or qwen-edit-tryon (Qwen-Image-Edit + FoxBaze's try-on LoRA, both Apache 2.0)")
 	svFlags := stableVITONFlags(fs)
 	catWeights := fs.String("weights", "", "catvton: the attention weights, mix-48k-1024 (default; any clothes), vitonhd-16k-512 (tops) or dresscode-16k-512; leffa: viton_hd (default; tops) or dress_code")
-	densepose := fs.String("densepose", "", "leffa and stableviton: the person's DensePose part map, rendered as VITON-HD's image-densepose (DensePose's fine segmentation; Leffa's demo makes it with detectron2's DensePose R-50 FPN; not in Light), at the person's size (leffa also takes the output's 3:4 size); leffa: default none (a black map), which loses quality; stableviton: required")
+	densepose := fs.String("densepose", "", "leffa, stableviton and idm-vton: the person's DensePose part map, rendered as VITON-HD's image-densepose (DensePose's fine segmentation; Leffa's and IDM-VTON's demos make it with detectron2's DensePose R-50 FPN; not in Light), at the person's size (leffa also takes the output's 3:4 size); leffa: default none (a black map), which loses quality; stableviton and idm-vton: required")
 	refOnce := fs.Bool("ref-once", false, "leffa: run the reference UNet once at the middle step instead of every step (Leffa's ref_acceleration: about 30% faster)")
 	class := fs.String("class", "", "omnitry: what is tried on (top clothes, bottom clothes, dress, shoe, earrings, bracelet, necklace, ring, sunglasses, glasses, belt, bag, hat, tie, bow tie)")
-	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton and leffa: classifier-free guidance on the garment (default 2.5); ootd: image guidance (default 2); fitdit: classifier-free guidance on the garment (default 2); klein9b-*: classifier-free guidance, qwen-edit-tryon: true CFG (default 2.5)")
+	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton and leffa: classifier-free guidance on the garment (default 2.5); ootd: image guidance (default 2); fitdit: classifier-free guidance on the garment (default 2); idm-vton: classifier-free guidance (default 2); klein9b-*: classifier-free guidance, qwen-edit-tryon: true CFG (default 2.5)")
 	pose := fs.String("pose", "", "fitdit: the person's DWPose skeleton image (FitDiT's preprocess/dwpose; Light cannot make it; not a DensePose map)")
 	clip := fs.String("clip", models.OOTDImageEncoder, "ootd: the CLIP image encoder (repo or folder)")
+	idm := addIDMVTONFlags(fs)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "tryon.png", "output PNG")
-	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline (ootd: the OOTDiffusion repo or folder; fitdit: the FitDiT repo or folder)")
+	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline (ootd: the OOTDiffusion repo or folder; fitdit: the FitDiT repo or folder; idm-vton: the IDM-VTON repo or folder)")
 	lora := fs.String("lora", tryonLoRA, "try-on LoRA <file or org/repo/file>[:strength]")
 	prompt := fs.String("prompt", tryonPrompt, "the edit prompt (the LoRA's trigger first)")
 	parser := fs.String("parser", tryonParser, "clothes parser (SegformerForSemanticSegmentation repo or folder; research use only)")
@@ -109,7 +110,7 @@ func cmdTryOn(args []string) error {
 	subject := fs.String("subject", "person", "klein9b-* / qwen-edit-tryon: who is dressed, in the default prompt (the Qwen LoRA's card says woman or man)")
 	length := fs.String("length", "auto", "-part top: how far down the new top reaches over the person's bottoms: hip, thigh, knee, or auto (from the garment photo's shape: a tall one, like a kurta, reaches the knee)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n       light tryon -model qwen-edit-tryon [flags] <person> <garment>...\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\n-model catvton and -model leffa run SD 1.5 try-ons on the same clothes mask, one\ngarment per run; leffa also takes the person's DensePose map (-densepose).\n-model stableviton (SD 1.5 + StableVITON) needs that map (-densepose).\n-model ootd (tops) and ootd-dc (-part top, bottom, or a dress) run OOTDiffusion\non that mask.\n\n-model klein9b-fal (or klein9b-avisw, the same LoRA) and qwen-edit-tryon run\ntry-on LoRAs with their cards' settings; the person goes in as photographed.\nklein9b: [person, top, bottom] references, 28 steps at guidance 2.5.\nqwen-edit-tryon: 1 to 4 garments in a row under the person, one picture,\n30 steps at true CFG 2.5.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n       light tryon -model qwen-edit-tryon [flags] <person> <garment>...\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\n-model catvton and -model leffa run SD 1.5 try-ons on the same clothes mask, one\ngarment per run; leffa also takes the person's DensePose map (-densepose).\n-model stableviton (SD 1.5 + StableVITON) needs that map (-densepose).\n-model idm-vton (SDXL + IDM-VTON) needs it too, and takes the garment's\ndescription (-desc).\n-model ootd (tops) and ootd-dc (-part top, bottom, or a dress) run OOTDiffusion\non that mask.\n\n-model klein9b-fal (or klein9b-avisw, the same LoRA) and qwen-edit-tryon run\ntry-on LoRAs with their cards' settings; the person goes in as photographed.\nklein9b: [person, top, bottom] references, 28 steps at guidance 2.5.\nqwen-edit-tryon: 1 to 4 garments in a row under the person, one picture,\n30 steps at true CFG 2.5.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -117,6 +118,10 @@ func cmdTryOn(args []string) error {
 	}
 	stableviton := *model == "stableviton"
 	if err := svFlags.check(fs, stableviton, *densepose); err != nil {
+		return err
+	}
+	idmVTON := *model == "idm-vton"
+	if err := idm.check(fs, idmVTON, *densepose); err != nil {
 		return err
 	}
 	if m, ok := tryonLoRAModels[*model]; ok {
@@ -160,14 +165,14 @@ func cmdTryOn(args []string) error {
 	catvton := *model == "catvton" || leffa || stableviton // the SD 1.5 try-ons share the mask path
 	ootd := *model == "ootd" || *model == "ootd-dc"
 	fitdit := *model == "fitdit"
-	if *model != "klein" && !catvton && !ootd && !fitdit {
-		return fmt.Errorf("-model %q: klein, omnitry, catvton, leffa, ootd, ootd-dc, stableviton, fitdit, klein9b-fal, klein9b-avisw or qwen-edit-tryon", *model)
+	if *model != "klein" && !catvton && !ootd && !fitdit && !idmVTON {
+		return fmt.Errorf("-model %q: klein, omnitry, catvton, leffa, ootd, ootd-dc, stableviton, fitdit, idm-vton, klein9b-fal, klein9b-avisw or qwen-edit-tryon", *model)
 	}
-	if *class != "" || (*guidance != 0 && !catvton && !ootd && !fitdit) {
-		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry, catvton, leffa, ootd, stableviton and fitdit")
+	if *class != "" || (*guidance != 0 && !catvton && !ootd && !fitdit && !idmVTON) {
+		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry, catvton, leffa, ootd, stableviton, fitdit and idm-vton")
 	}
-	if *densepose != "" && !leffa && !stableviton {
-		return fmt.Errorf("-densepose is for -model leffa and stableviton")
+	if *densepose != "" && !leffa && !stableviton && !idmVTON {
+		return fmt.Errorf("-densepose is for -model leffa, stableviton and idm-vton")
 	}
 	if *pose != "" && !fitdit {
 		return fmt.Errorf("-pose is for -model fitdit")
@@ -178,7 +183,7 @@ func cmdTryOn(args []string) error {
 	if *catWeights != "" && !catvton {
 		return fmt.Errorf("-weights is for -model catvton and leffa")
 	}
-	if catvton || ootd || fitdit {
+	if catvton || ootd || fitdit || idmVTON {
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		for _, n := range []string{"prompt", "lora", "repo"} {
@@ -200,6 +205,9 @@ func cmdTryOn(args []string) error {
 		}
 		if fitdit && !set["repo"] {
 			*repo = fitditRepo
+		}
+		if idmVTON && !set["repo"] {
+			*repo = models.IDMVTONRepo
 		}
 	}
 	if fs.NArg() != 2 && fs.NArg() != 3 {
@@ -361,6 +369,9 @@ func cmdTryOn(args []string) error {
 	}
 	if stableviton {
 		return tryOnStableVITON(img, agn, clothes, top, *densepose, svFlags, *out, *dev, *size, *steps, *guidance, *seed)
+	}
+	if idmVTON {
+		return tryOnIDMVTON(img, top, *densepose, clothes, idm, *repo, *out, *dev, *size, *steps, *guidance, *seed)
 	}
 	if fitdit {
 		return tryOnFitDiT(img, top, *pose, clothes, *repo, *out, *dev, *size, *steps, *guidance, *seed)
