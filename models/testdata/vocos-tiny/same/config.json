@@ -1,0 +1,10 @@
+{
+ "sample_rate": 1600,
+ "n_mels": 8,
+ "dim": 16,
+ "intermediate_dim": 32,
+ "num_layers": 2,
+ "n_fft": 16,
+ "hop_length": 4,
+ "padding": "same"
+}
