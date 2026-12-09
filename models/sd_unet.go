@@ -95,6 +95,12 @@ type basicTransformerBlock struct {
 	// noCross replaces the cross-attention by CatVTON's SkipAttnProcessor,
 	// which returns its input: the block adds norm2(x) there.
 	noCross bool
+	// ref is Leffa's reference attention (nil: plain self-attention):
+	// refIdx is the block's place in the forward order, refKV the fused
+	// K / V projection of its own tokens and the reference's.
+	ref    *sdRefAttn
+	refIdx int
+	refKV  sdFused
 }
 
 func newBasicTransformerBlock(dim, numHeads, ctxDim int, wdt dtype.DType, dev device.Device) (*basicTransformerBlock, error) {
@@ -131,7 +137,11 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 	if err != nil {
 		return nil, err
 	}
-	h, err = b.attend(b.Attn1, h, nil, &b.qkv)
+	if b.ref != nil {
+		h, err = b.ref.attend(b, h)
+	} else {
+		h, err = b.attend(b.Attn1, h, nil, &b.qkv)
+	}
 	if err != nil {
 		return nil, err
 	}
