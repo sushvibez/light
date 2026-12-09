@@ -43,7 +43,6 @@ and one of a new kind tests how far Light reaches. In order.
 |---|-------|------------|------------------------|---------|
 | 1 | Vidu S3 Editing Mini (12.8B + 6.5B refiner), then Avatar Mini | Video editing from text and reference images (outfit, props, background); talking avatars | Video-to-video, a backbone + refiner chain, streaming output | Vidu S3 licence: commercial outside EU / UK / US / KR, under $1M revenue |
 | 2 | NeDO | Learned solver inside cloth and soft-body simulation | Physics stepping in a loop, mesh in and out, WebGPU | Apache 2.0 |
-| 3 | LoopMap (Meta) | Structure-from-motion by looping one transformer | Iterative refinement over many images, camera and point outputs | Non-commercial, gated |
 | 4 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
 | 5 | MeshFM | Per-point features on meshes and point clouds, distilled from 2D models | Point-cloud encoders, feature-field queries | No licence yet |
 | 6 | Span-02 | Open-weight model that scores and classifies LLM outputs | Classification heads on a language model | Check |
@@ -109,6 +108,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | GPT-2 large | Standalone check: the engine does not load model_type gpt2 yet (TestLLMRealGreedy) |
 | Phi-4 14B | A 4-bit path |
 | Mixtral | Route the HF model type |
+| LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
 | CUDA runs | GPTQ act-order, DeepSeek routing, MiniMax lightning attention, MiMo and Qwen3.5 speculative decoding speed, 4-bit MoE experts |
 
 ## 3. Model coverage gaps
