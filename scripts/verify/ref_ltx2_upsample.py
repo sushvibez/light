@@ -21,7 +21,7 @@ ref_ltx2_pipe.py writes (diffusion/testdata/ltx2-tiny-pipe):
 The stage-2 noise (_create_noised_state's randn) is recorded: the video's
 as (1, C, F, H, W), the audio's unpacked to (1, C, L, M).
 
-    python scripts/verify/ref_ltx2_upsample.py <tiny pipe dir> <out.json>
+    python scripts/verify/ref_ltx2_upsample.py <tiny pipe dir> <out.json> [<temporal out dir>]
 """
 import json, os, shutil, sys
 
@@ -166,3 +166,63 @@ json.dump({"ids": ids, "neg": neg, "L": L, "steps": STEPS, "frames": NF, "height
           open(out_json, "w"))
 print("stage 1", tuple(t2v["stage1"].shape), "upsampled", tuple(t2v["upsampled"].shape), "stage 2",
       tuple(t2v["guided"]["latents"].shape), tuple(t2v["guided"]["video"].shape))
+
+# The temporal upsampler (optional third argument: its output folder,
+# diffusion/testdata/ltx2-upsample-tiny): a tiny LTX2LatentUpsamplerModel
+# with temporal_upsample (3D conv to 2x channels shuffled into frames, the
+# first dropped: F -> 2F - 1), one forward, and the temporal two-stage
+# recipe: LTX2Pipeline at 64 x 32, 5 frames, 12 fps (guided as above),
+# the temporal upsampler, then LTX2Pipeline(latents=upsampled,
+# audio_latents=stage-1 audio, frame_rate=24, sigmas=STAGE_2, noise_scale)
+# unguided: 9 frames at 24 fps.
+if len(sys.argv) > 3:
+    tdir = sys.argv[3]
+    torch.manual_seed(11)
+    tup = LTX2LatentUpsamplerModel(in_channels=8, mid_channels=32, num_blocks_per_stage=1, dims=3,
+                                   spatial_upsample=False, temporal_upsample=True).eval()
+    with torch.no_grad():
+        for n, p_ in tup.named_parameters():
+            if "norm" in n:
+                p_.normal_(0.5 if n.endswith("weight") else 0.0, 0.3)
+    up_t = os.path.join(tdir, "temporal_upsampler")
+    if os.path.exists(up_t):
+        shutil.rmtree(up_t)
+    tup.save_pretrained(up_t, safe_serialization=True)
+    with torch.no_grad():
+        uyt = tup(ux)
+    TW, TH, TF, TFPS = 64, 32, 9, 24.0
+    f1 = (TF - 1) // 2 + 1
+    tl1 = (f1 - 1) // 4 + 1
+    ta1 = round(f1 / (TFPS / 2) * 16000 / 160 / 4)
+    g = torch.Generator().manual_seed(21)
+    tnoise = torch.randn((1, 8, tl1, TH // 8, TW // 8), generator=g)
+    tanoise = torch.randn((1, 4, ta1, 4), generator=g)
+    tkw = dict(kw, num_frames=f1, frame_rate=TFPS / 2)
+    pipe.scheduler = sch1
+    with torch.no_grad():
+        tlat, talat = pipe(height=TH, width=TW, num_inference_steps=STEPS, output_type="latent", latents=tnoise,
+                           audio_latents=tanoise, **guide, **tkw)
+        tupl = LTX2LatentUpsamplePipeline(vae=vae, latent_upsampler=tup)(latents=tlat, output_type="latent",
+                                                                          return_dict=False)[0]
+    pipe.scheduler = sch2
+    r = dict(kw, num_frames=TF, frame_rate=TFPS, latents=tupl, audio_latents=talat,
+             num_inference_steps=len(STAGE_2_DISTILLED_SIGMA_VALUES), sigmas=STAGE_2_DISTILLED_SIGMA_VALUES,
+             noise_scale=STAGE_2_DISTILLED_SIGMA_VALUES[0], **none)
+    recorded.clear()
+    with torch.no_grad():
+        vlat, valat = pipe(output_type="latent", generator=torch.Generator().manual_seed(7), **r)
+        recorded.clear()
+        vid, wav = pipe(output_type="pt", generator=torch.Generator().manual_seed(7), **r)
+    vn, an = recorded[0], recorded[1]
+    _, c, nf, nh, nw = tupl.shape
+    vn = vn.reshape(1, nf, nh, nw, c).permute(0, 4, 1, 2, 3).contiguous()
+    an = an.unflatten(2, (4, -1)).transpose(1, 2)
+    json.dump({"width": TW, "height": TH, "frames": TF, "fps": TFPS, "noise": dump(tnoise),
+               "audio_noise": dump(tanoise), "up_out": dump(uyt), "stage1": dump(tlat), "stage1_audio": dump(talat),
+               "upsampled": dump(tupl), "plain": dump({"noise": vn, "audio_noise": an, "latents": vlat,
+                                                        "audio_latents": valat,
+                                                        "video": vid.permute(0, 2, 1, 3, 4).contiguous(),
+                                                        "wav": wav})},
+              open(os.path.join(tdir, "temporal.json"), "w"))
+    print("temporal: stage 1", tuple(tlat.shape), "upsampled", tuple(tupl.shape), "stage 2", tuple(vlat.shape),
+          tuple(vid.shape), "audio", tuple(talat.shape))

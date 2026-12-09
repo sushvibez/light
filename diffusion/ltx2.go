@@ -28,12 +28,15 @@ import (
 // LTX2 is diffusers' LTX2Pipeline (Lightricks/LTX-2: text to video with
 // its soundtrack): Gemma 3 states of the prompt (every layer, normalised
 // per layer), the text connectors, the joint audio-video DiT denoising
-// video and audio latents together with LTX-2's guidance stack (CFG,
+// video and audio latents together with LTX-2's guidance stack (CFG, STG,
 // modality-isolation guidance and rescaling in x0 space; STG is a no-op
-// for LTX-2's blocks), flow-match Euler, then the video VAE, and the audio
-// VAE + vocoder for a stereo waveform. The distilled checkpoint
-// (rootonchair/LTX-2-19b-distilled's transformer) runs with
-// LTX2DistilledSigmas and no guidance.
+// for LTX-2's blocks, which have no perturbed attention), flow-match
+// Euler, then the video VAE, and the audio VAE + vocoder for a stereo
+// waveform. The distilled checkpoint (rootonchair/LTX-2-19b-distilled's
+// transformer) runs with LTX2DistilledSigmas and no guidance. LTX-2.3
+// pipelines (diffusers/LTX-2.3-Distilled-Diffusers: gated attention,
+// prompt modulation, per-modality connectors, the BWE vocoder) load the
+// same way.
 type LTX2 struct {
 	TextEncoder *models.Gemma3
 	Tok         tokenizer.Tokenizer
@@ -43,8 +46,11 @@ type LTX2 struct {
 	AudioVAE    *models.LTX2AudioVAE
 	Vocoder     *models.LTX2Vocoder
 	Upsampler   *models.LTX2LatentUpsampler // loaded by Upsample
-	Scheduler   *FlowMatchEuler
-	Dev         device.Device
+	// TemporalUpsampler is the temporal latent upsampler (x2 frames),
+	// loaded by UpsampleTemporal.
+	TemporalUpsampler *models.LTX2LatentUpsampler
+	Scheduler         *FlowMatchEuler
+	Dev               device.Device
 
 	// Notes, when set, receives one-line notices.
 	Notes io.Writer
@@ -103,7 +109,10 @@ type LTX2LoadOptions struct {
 	// GenerateTwoStage ("": the pipeline's latent_upsampler/, fetched
 	// from the Hub repo on first use).
 	Upsampler string
-	Notes     io.Writer
+	// TemporalUpsampler is the temporal upsampler's folder ("": the
+	// pipeline's temporal_latent_upsampler/, fetched on first use).
+	TemporalUpsampler string
+	Notes             io.Writer
 }
 
 // ltx2Snapshot fetches what LoadLTX2 reads from a Hub repo: the component
@@ -117,6 +126,9 @@ func ltx2Snapshot(repo string, skipTransformer, noAudio bool) (string, error) {
 	idx, err := hub.Download(repo, "main", "model_index.json")
 	if err != nil {
 		return "", fmt.Errorf("ltx2: %s: %w", repo, err)
+	}
+	if err := ltx2CheckIndex(idx); err != nil {
+		return "", err
 	}
 	files, err := hub.ListFiles(repo, "main")
 	if err != nil {
@@ -160,8 +172,29 @@ func ltx2Snapshot(repo string, skipTransformer, noAudio bool) (string, error) {
 	return filepath.Dir(idx), nil
 }
 
+// ltx2CheckIndex refuses a pipeline whose text encoder Light does not run
+// (LTX-2.5's Gemma 4), before its weights are fetched.
+func ltx2CheckIndex(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var idx struct {
+		TE []any `json:"text_encoder"`
+	}
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return err
+	}
+	if len(idx.TE) == 2 {
+		if c, _ := idx.TE[1].(string); c != "" && c != "Gemma3ForConditionalGeneration" {
+			return fmt.Errorf("ltx2: text encoder %s is not supported (Gemma3ForConditionalGeneration: LTX-2, LTX-2.3)", c)
+		}
+	}
+	return nil
+}
+
 // LoadLTX2 loads an LTX2Pipeline folder (or Hub repo) such as
-// Lightricks/LTX-2.
+// Lightricks/LTX-2 or diffusers/LTX-2.3-Distilled-Diffusers.
 func LoadLTX2(repo string, dev device.Device, o LTX2LoadOptions) (*LTX2, error) {
 	dir, err := ltx2Snapshot(repo, o.Transformer != "", o.NoAudio)
 	if err != nil {
@@ -179,6 +212,9 @@ func LoadLTX2(repo string, dev device.Device, o LTX2LoadOptions) (*LTX2, error) 
 	}
 	if idx.Class != "LTX2Pipeline" && idx.Class != "LTX2ImageToVideoPipeline" {
 		return nil, fmt.Errorf("ltx2: %s is a %s, not an LTX2Pipeline", repo, idx.Class)
+	}
+	if err := ltx2CheckIndex(filepath.Join(dir, "model_index.json")); err != nil {
+		return nil, err
 	}
 	p := &LTX2{Dev: dev, encDev: dev, dir: dir, repo: repo, opts: o, Notes: o.Notes}
 	if o.EncoderDevice != nil {
@@ -273,11 +309,12 @@ func (p *LTX2) loadTransformer() error {
 }
 
 // LTX2Options control one generation. Guidance 0 takes LTX-2's defaults
-// (diffusers' LTX2Pipeline): CFG 3 (audio 7), modality guidance 3 (audio
-// 3), rescale 0.7 (audio 0.7). With Guidance set the other scales are as
-// given: AudioGuidance 0 = Guidance, Modality 0 = off, AudioModality 0 =
-// Modality, AudioRescale 0 = Rescale (diffusers' `or` defaults). Scales
-// <= 1 (rescale 0) turn a term off; with every term off a step is one
+// (diffusers' LTX2Pipeline): CFG 3 (audio 7), STG 1 (audio 1) at block 28,
+// modality guidance 3 (audio 3), rescale 0.7 (audio 0.7). With Guidance
+// set the other scales are as given: AudioGuidance 0 = Guidance, STG 0 =
+// off, AudioSTG 0 = STG, Modality 0 = off, AudioModality 0 = Modality,
+// AudioRescale 0 = Rescale (diffusers' `or` defaults). Scales <= 1 (STG
+// and rescale 0) turn a term off; with every term off a step is one
 // conditional pass (the distilled checkpoint).
 type LTX2Options struct {
 	Prompt, NegativePrompt string
@@ -293,8 +330,13 @@ type LTX2Options struct {
 	Guidance, AudioGuidance float32
 	Modality, AudioModality float32
 	Rescale, AudioRescale   float32
-	MaxSequenceLength       int // default 1024
-	Seed                    uint64
+	// STG / AudioSTG are spatio-temporal guidance scales: + s·(x0_c −
+	// x0_stg), x0_stg from a pass with STGBlocks' self-attention perturbed
+	// (LTX-2.3; a no-op for LTX-2's DiT, whose pass is skipped).
+	STG, AudioSTG     float32
+	STGBlocks         []int
+	MaxSequenceLength int // default 1024
+	Seed              uint64
 	// Latents / AudioLatents are the initial noise as diffusers draws it
 	// (randn of (1, C, F, H, W), then of (1, C, L, M)), not normalised.
 	// With InitLatents they are the noise mixed in at NoiseScale.
@@ -344,10 +386,17 @@ type LTX2Result struct {
 func (o *LTX2Options) guidance() {
 	if o.Guidance == 0 {
 		o.Guidance, o.AudioGuidance, o.Modality, o.AudioModality, o.Rescale, o.AudioRescale = 3, 7, 3, 3, 0.7, 0.7
+		o.STG, o.AudioSTG = 1, 1
+		if o.STGBlocks == nil {
+			o.STGBlocks = []int{28}
+		}
 		return
 	}
 	if o.AudioGuidance == 0 {
 		o.AudioGuidance = o.Guidance
+	}
+	if o.AudioSTG == 0 {
+		o.AudioSTG = o.STG
 	}
 	if o.Modality == 0 {
 		o.Modality = 1
@@ -398,7 +447,7 @@ func (p *LTX2) EncodeIDs(ids []int64, L int) (*tensor.Tensor, *tensor.Tensor, er
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := models.LTX2TextStates(hs, p.encDev)
+	st, err := p.Connectors.TextStates(hs, p.encDev)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -461,10 +510,10 @@ func rescaleStd(v []float32) float32 {
 
 // ltx2Guide is one stream's guided velocity on the host (F32 as the
 // pipeline computes it): predictions converted to x0 = x − v·σ, x0_c +
-// (g−1)(x0_c − x0_u) + (m−1)(x0_c − x0_iso), rescaled toward x0_c's std
-// (rescale_noise_cfg), back to a velocity (x − x0)/σ. uncond / iso nil
-// leave their terms out.
-func ltx2Guide(x, cond, uncond, iso []float32, sigma, g, m, rescale float32) []float32 {
+// (g−1)(x0_c − x0_u) + s(x0_c − x0_stg) + (m−1)(x0_c − x0_iso), rescaled
+// toward x0_c's std (rescale_noise_cfg), back to a velocity (x − x0)/σ.
+// uncond / stg / iso nil leave their terms out.
+func ltx2Guide(x, cond, uncond, stg, iso []float32, sigma, g, s, m, rescale float32) []float32 {
 	n := len(x)
 	x0 := func(v []float32) []float32 {
 		out := make([]float32, n)
@@ -480,6 +529,12 @@ func ltx2Guide(x, cond, uncond, iso []float32, sigma, g, m, rescale float32) []f
 		u := x0(uncond)
 		for i := range gd {
 			gd[i] = gd[i] + float32((g-1)*float32(c[i]-u[i]))
+		}
+	}
+	if stg != nil {
+		st := x0(stg)
+		for i := range gd {
+			gd[i] = gd[i] + float32(s*float32(c[i]-st[i]))
 		}
 	}
 	if iso != nil {
@@ -593,6 +648,15 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	}
 	cfg := o.Guidance > 1 || o.AudioGuidance > 1
 	iso := o.Modality > 1 || o.AudioModality > 1
+	var stgBlocks []int
+	for _, b := range o.STGBlocks {
+		if b >= 0 && b < p.cfg.NumLayers {
+			stgBlocks = append(stgBlocks, b)
+		}
+	}
+	// Without perturbed attention (LTX-2) the STG pass is the conditional
+	// one: its term is zero.
+	stg := (o.STG > 0 || o.AudioSTG > 0) && p.cfg.Perturbed() && len(stgBlocks) > 0
 	pt := newPhaseTimer()
 	L := o.MaxSequenceLength
 	ids := o.PromptIDs
@@ -736,7 +800,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		t := float32(sig[i] * 1000)
 		endProfile := stepProfile(i, p.Dev)
 		in := models.LTX2Inputs{Timesteps: []float32{t}, Sigma: []float32{t}, F: F, H: h, W: w, FPS: o.FPS}
-		run := func(text, atext *tensor.Tensor, B int, isolate bool) ([]float32, []float32, error) {
+		run := func(text, atext *tensor.Tensor, B int, isolate bool, stgb []int) ([]float32, []float32, error) {
 			vx, ax2 := x, ax
 			if B == 2 {
 				vx = append(append(make([]float32, 0, 2*len(x)), x...), x...)
@@ -751,7 +815,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 				return nil, nil, err
 			}
 			in := in
-			in.Video, in.Audio, in.Text, in.AText, in.Isolate = vt, at, text, atext, isolate
+			in.Video, in.Audio, in.Text, in.AText, in.Isolate, in.STGBlocks = vt, at, text, atext, isolate, stgb
 			if cond != nil { // per latent frame: the conditioning frame at 0
 				ts := make([]float32, B*F)
 				for b := range B {
@@ -772,35 +836,40 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			ha, err := host(ao)
 			return hv, ha, err
 		}
-		var vc, ac, vu, au, vi, ai []float32
+		var vc, ac, vu, au, vs, as, vi, ai []float32
 		switch {
 		case cfg && both != nil:
-			v2, a2, err := run(both, abth, 2, false)
+			v2, a2, err := run(both, abth, 2, false, nil)
 			if err != nil {
 				return nil, fmt.Errorf("ltx2 step %d: %w", i, err)
 			}
 			vu, vc = v2[:len(x)], v2[len(x):]
 			au, ac = a2[:len(ax)], a2[len(ax):]
 		case cfg:
-			if vc, ac, err = run(pr.video, pr.audio, 1, false); err != nil {
+			if vc, ac, err = run(pr.video, pr.audio, 1, false, nil); err != nil {
 				return nil, fmt.Errorf("ltx2 step %d: %w", i, err)
 			}
-			if vu, au, err = run(pr.negVideo, pr.negAudio, 1, false); err != nil {
+			if vu, au, err = run(pr.negVideo, pr.negAudio, 1, false, nil); err != nil {
 				return nil, fmt.Errorf("ltx2 step %d (uncond): %w", i, err)
 			}
 		default:
-			if vc, ac, err = run(pr.video, pr.audio, 1, false); err != nil {
+			if vc, ac, err = run(pr.video, pr.audio, 1, false, nil); err != nil {
 				return nil, fmt.Errorf("ltx2 step %d: %w", i, err)
 			}
 		}
+		if stg {
+			if vs, as, err = run(pr.video, pr.audio, 1, false, stgBlocks); err != nil {
+				return nil, fmt.Errorf("ltx2 step %d (STG): %w", i, err)
+			}
+		}
 		if iso {
-			if vi, ai, err = run(pr.video, pr.audio, 1, true); err != nil {
+			if vi, ai, err = run(pr.video, pr.audio, 1, true, nil); err != nil {
 				return nil, fmt.Errorf("ltx2 step %d (isolated): %w", i, err)
 			}
 		}
 		s0, s1 := sig[i], sig[i+1]
-		vg := ltx2Guide(x, vc, vu, vi, s0, o.Guidance, o.Modality, o.Rescale)
-		ag := ltx2Guide(ax, ac, au, ai, s0, o.AudioGuidance, o.AudioModality, o.AudioRescale)
+		vg := ltx2Guide(x, vc, vu, vs, vi, s0, o.Guidance, o.STG, o.Modality, o.Rescale)
+		ag := ltx2Guide(ax, ac, au, as, ai, s0, o.AudioGuidance, o.AudioSTG, o.AudioModality, o.AudioRescale)
 		dt := s1 - s0
 		for j := range x {
 			x[j] = x[j] + float32(dt*vg[j])
@@ -1089,39 +1158,51 @@ type LTX2UpsampleOptions struct {
 }
 
 // loadUpsampler loads the latent upsampler once (LTX2LoadOptions.Upsampler,
-// else <pipeline>/latent_upsampler, fetched from the Hub repo if needed).
-func (p *LTX2) loadUpsampler() error {
-	if p.Upsampler != nil {
+// else <pipeline>/latent_upsampler, fetched from the Hub repo if needed);
+// temporal: the temporal upsampler (TemporalUpsampler,
+// temporal_latent_upsampler/).
+func (p *LTX2) loadUpsampler(temporal bool) error {
+	dst, dir, sub := &p.Upsampler, p.opts.Upsampler, "latent_upsampler"
+	if temporal {
+		dst, dir, sub = &p.TemporalUpsampler, p.opts.TemporalUpsampler, "temporal_latent_upsampler"
+	}
+	if *dst != nil {
 		return nil
 	}
-	dir := p.opts.Upsampler
 	if dir == "" {
-		dir = filepath.Join(p.dir, "latent_upsampler")
+		dir = filepath.Join(p.dir, sub)
 		if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
 			if st, serr := os.Stat(p.repo); serr == nil && st.IsDir() {
-				return fmt.Errorf("ltx2: %s has no latent_upsampler/ (LTX2LoadOptions.Upsampler)", p.repo)
+				return fmt.Errorf("ltx2: %s has no %s/ (LTX2LoadOptions.Upsampler / TemporalUpsampler)", p.repo, sub)
 			}
 			files, err := hub.ListFiles(p.repo, "main")
 			if err != nil {
 				return err
 			}
+			found := false
 			for _, f := range files {
-				if !strings.HasPrefix(f.Name, "latent_upsampler/") {
+				if !strings.HasPrefix(f.Name, sub+"/") {
 					continue
 				}
 				c, err := hub.Download(p.repo, "main", f.Name)
 				if err != nil {
 					return fmt.Errorf("ltx2: %s/%s: %w", p.repo, f.Name, err)
 				}
-				dir = filepath.Dir(c)
+				dir, found = filepath.Dir(c), true
+			}
+			if !found {
+				return fmt.Errorf("ltx2: %s has no %s/ (pass the upsampler's folder)", p.repo, sub)
 			}
 		}
 	}
 	u, err := models.LoadLTX2LatentUpsampler(dir, p.Dev)
 	if err != nil {
-		return fmt.Errorf("ltx2 latent_upsampler: %w", err)
+		return fmt.Errorf("ltx2 %s: %w", sub, err)
 	}
-	p.Upsampler = u
+	if u.Temporal() != temporal {
+		return fmt.Errorf("ltx2: %s is a %s upsampler", dir, map[bool]string{true: "temporal", false: "spatial"}[u.Temporal()])
+	}
+	*dst = u
 	return nil
 }
 
@@ -1130,10 +1211,24 @@ func (p *LTX2) loadUpsampler() error {
 // the latent upsampler, then the optional AdaIN toward the input's
 // statistics and tone mapping. The result is de-normalised as well.
 func (p *LTX2) Upsample(z *tensor.Tensor, o LTX2UpsampleOptions) (*tensor.Tensor, error) {
-	if err := p.loadUpsampler(); err != nil {
+	return p.upsample(z, o, false)
+}
+
+// UpsampleTemporal is Upsample with the temporal upsampler: (1, C, F, H,
+// W) → (1, C, 2F − 1, H, W), twice the frame rate over the same span.
+func (p *LTX2) UpsampleTemporal(z *tensor.Tensor, o LTX2UpsampleOptions) (*tensor.Tensor, error) {
+	return p.upsample(z, o, true)
+}
+
+func (p *LTX2) upsample(z *tensor.Tensor, o LTX2UpsampleOptions, temporal bool) (*tensor.Tensor, error) {
+	if err := p.loadUpsampler(temporal); err != nil {
 		return nil, err
 	}
-	up, err := p.Upsampler.Forward(z)
+	u := p.Upsampler
+	if temporal {
+		u = p.TemporalUpsampler
+	}
+	up, err := u.Forward(z)
 	if err != nil {
 		return nil, err
 	}
@@ -1173,6 +1268,11 @@ type LTX2TwoStage struct {
 	// OnStage sees each stage start (1: the half-size pass, 2: the
 	// refinement).
 	OnStage func(stage int)
+	// Temporal runs the temporal recipe instead: the first pass at half
+	// the frame rate and (Frames − 1)/2 + 1 frames (Frames 1 + 16k), the
+	// temporal upsampler (2F − 1 latent frames), the refinement at the full
+	// frame rate and size.
+	Temporal bool
 }
 
 // GenerateTwoStage is LTX-2's two-stage recipe: o at half the width and
@@ -1190,8 +1290,18 @@ func (p *LTX2) GenerateTwoStage(o LTX2Options, t LTX2TwoStage) (*LTX2Result, err
 	if o.Height == 0 {
 		o.Height = 512
 	}
-	ss := p.VAE.SpatialScale()
-	if o.Width%(2*ss) != 0 || o.Height%(2*ss) != 0 {
+	if o.FPS == 0 {
+		o.FPS = 24
+	}
+	if o.Frames == 0 {
+		o.Frames = 121
+	}
+	ss, ts := p.VAE.SpatialScale(), p.VAE.TemporalScale()
+	if t.Temporal {
+		if (o.Frames-1)%(2*ts) != 0 {
+			return nil, fmt.Errorf("ltx2: temporal two-stage frames must be 1 + %d·k", 2*ts)
+		}
+	} else if o.Width%(2*ss) != 0 || o.Height%(2*ss) != 0 {
 		return nil, fmt.Errorf("ltx2: two-stage width and height must be multiples of %d", 2*ss)
 	}
 	if o.InitLatents != nil {
@@ -1202,7 +1312,11 @@ func (p *LTX2) GenerateTwoStage(o LTX2Options, t LTX2TwoStage) (*LTX2Result, err
 		sigmas = LTX2Stage2Sigmas
 	}
 	o1 := o
-	o1.Width, o1.Height = o.Width/2, o.Height/2
+	if t.Temporal {
+		o1.Frames, o1.FPS = (o.Frames-1)/2+1, o.FPS/2
+	} else {
+		o1.Width, o1.Height = o.Width/2, o.Height/2
+	}
 	o1.SkipVideoDecode, o1.DecodeAudio, o1.keepTransformer = true, false, true
 	if t.OnStage != nil {
 		t.OnStage(1)
@@ -1211,12 +1325,12 @@ func (p *LTX2) GenerateTwoStage(o LTX2Options, t LTX2TwoStage) (*LTX2Result, err
 	if err != nil {
 		return nil, err
 	}
-	up, err := p.Upsample(r1.Latents, t.Upsample)
+	up, err := p.upsample(r1.Latents, t.Upsample, t.Temporal)
 	if err != nil {
 		return nil, err
 	}
 	if p.opts.Sequential { // the upsampler is only needed once
-		p.Upsampler = nil
+		p.Upsampler, p.TemporalUpsampler = nil, nil
 	}
 	o2 := o
 	o2.Latents, o2.AudioLatents = t.Noise, t.AudioNoise
@@ -1225,6 +1339,7 @@ func (p *LTX2) GenerateTwoStage(o LTX2Options, t LTX2TwoStage) (*LTX2Result, err
 	o2.Seed = o.Seed + 1
 	if !t.Guide {
 		o2.Guidance, o2.AudioGuidance, o2.Modality, o2.AudioModality, o2.Rescale, o2.AudioRescale = 1, 1, 1, 1, 0, 0
+		o2.STG, o2.AudioSTG = 0, 0
 	}
 	if t.OnStage != nil {
 		t.OnStage(2)

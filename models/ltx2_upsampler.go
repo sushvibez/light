@@ -33,11 +33,13 @@ type ltx2UpRes struct {
 	C2W, C2B, N2W, N2B *tensor.Tensor
 }
 
-// LTX2LatentUpsampler is LTX2LatentUpsamplerModel (dims 3, spatial): 3D
+// LTX2LatentUpsampler is LTX2LatentUpsamplerModel (dims 3): 3D
 // convolutions around a per-frame spatial resampler (a 2D conv to num²
 // times the channels, pixel shuffle by num, then a 5-tap binomial blur at
-// stride den for rational scales). It works on de-normalised video
-// latents (1, C, F, H, W) and returns (1, C, F, H·num/den, W·num/den).
+// stride den for rational scales), or, temporal (the temporal upscaler
+// x2), a 3D conv to twice the channels shuffled into frames, the first
+// dropped. It works on de-normalised video latents (1, C, F, H, W) and
+// returns (1, C, F, H·num/den, W·num/den), or (1, C, 2F − 1, H, W).
 type LTX2LatentUpsampler struct {
 	Cfg            LTX2UpsamplerConfig
 	InitW, InitB   *tensor.Tensor
@@ -64,15 +66,18 @@ func LoadLTX2LatentUpsampler(dir string, dev device.Device) (*LTX2LatentUpsample
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("ltx2 upsampler config: %w", err)
 	}
-	if cfg.Dims != 3 || !cfg.SpatialUpsample || cfg.TemporalUpsample {
-		return nil, fmt.Errorf("ltx2 upsampler: dims %d, spatial %v, temporal %v: only the 3D spatial upsampler is supported",
+	if cfg.Dims != 3 || cfg.SpatialUpsample == cfg.TemporalUpsample {
+		return nil, fmt.Errorf("ltx2 upsampler: dims %d, spatial %v, temporal %v: the 3D spatial or temporal upsampler is supported",
 			cfg.Dims, cfg.SpatialUpsample, cfg.TemporalUpsample)
 	}
 	if cfg.MidChannels%32 != 0 {
 		return nil, fmt.Errorf("ltx2 upsampler: mid_channels %d is not a multiple of 32 (GroupNorm groups)", cfg.MidChannels)
 	}
 	u := &LTX2LatentUpsampler{Cfg: cfg, num: 2, den: 1, dev: dev}
-	rational := cfg.UseRationalResampler == nil || *cfg.UseRationalResampler
+	rational := (cfg.UseRationalResampler == nil || *cfg.UseRationalResampler) && !cfg.TemporalUpsample
+	if cfg.TemporalUpsample {
+		u.num = 1
+	}
 	if rational {
 		nd, ok := ltx2RationalScales[cfg.RationalSpatialScale]
 		if !ok {
@@ -145,8 +150,12 @@ func LoadLTX2LatentUpsampler(dir string, dev device.Device) (*LTX2LatentUpsample
 	return u, nil
 }
 
-// Scale is the spatial factor (num / den).
+// Scale is the spatial factor (num / den; 1 for the temporal upsampler).
 func (u *LTX2LatentUpsampler) Scale() float64 { return float64(u.num) / float64(u.den) }
+
+// Temporal reports whether this is the temporal upsampler (F → 2F − 1
+// latent frames).
+func (u *LTX2LatentUpsampler) Temporal() bool { return u.Cfg.TemporalUpsample }
 
 // OutSize is the upsampled latent height or width for n.
 func (u *LTX2LatentUpsampler) OutSize(n int) int {
@@ -227,6 +236,17 @@ func (u *LTX2LatentUpsampler) Forward(x *tensor.Tensor) (*tensor.Tensor, error) 
 			return nil, err
 		}
 	}
+	if u.Cfg.TemporalUpsample {
+		if h, err = u.temporal(h); err != nil {
+			return nil, err
+		}
+		for i := range u.Post {
+			if h, err = u.Post[i].forward(h); err != nil {
+				return nil, err
+			}
+		}
+		return ltx2UpConv(h, u.FinalW, u.FinalB)
+	}
 	// Per frame: (B·F, C, H, W) → conv → pixel shuffle → blur.
 	B, C, F, H, W := h.Dim(0), h.Dim(1), h.Dim(2), h.Dim(3), h.Dim(4)
 	f, err := permuteContig(h, 0, 2, 1, 3, 4)
@@ -268,6 +288,26 @@ func (u *LTX2LatentUpsampler) Forward(x *tensor.Tensor) (*tensor.Tensor, error) 
 		}
 	}
 	return ltx2UpConv(h, u.FinalW, u.FinalB)
+}
+
+// temporal is the temporal upsampler's middle: a 3D conv to 2C channels,
+// b (c p) f h w → b c (f p) h w, the first frame dropped.
+func (u *LTX2LatentUpsampler) temporal(h *tensor.Tensor) (*tensor.Tensor, error) {
+	B, C, F, H, W := h.Dim(0), h.Dim(1), h.Dim(2), h.Dim(3), h.Dim(4)
+	t, err := ltx2UpConv(h, u.UpW, u.UpB) // (B, 2C, F, H, W)
+	if err != nil {
+		return nil, err
+	}
+	if t, err = t.Reshape(B*C, 2, F, H*W); err != nil {
+		return nil, err
+	}
+	if t, err = permuteContig(t, 0, 2, 1, 3); err != nil { // (B·C, F, 2, H·W)
+		return nil, err
+	}
+	if t, err = t.Reshape(B, C, 2*F, H, W); err != nil {
+		return nil, err
+	}
+	return narrowContig(t, 2, 1, 2*F-1)
 }
 
 // LTX2AdaIN is LTX2LatentUpsamplePipeline.adain_filter_latent on host

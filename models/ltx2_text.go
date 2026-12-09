@@ -109,7 +109,49 @@ func LTX2TextStates(states []*tensor.Tensor, dev device.Device) (*tensor.Tensor,
 	return tensor.New(out, []int{1, n, D * K}, dev)
 }
 
-// LTX2ConnectorsConfig is diffusers' LTX2TextConnectors config (LTX-2).
+// LTX2TextStatesRMS is LTX-2.3's text feature (per_modality_projections):
+// the n prompt tokens' hidden states stacked as LTX2TextStates stacks them,
+// each token's features of each layer divided by their RMS (eps 1e-6)
+// rather than normalised over the prompt. On the host in F32.
+func LTX2TextStatesRMS(states []*tensor.Tensor, dev device.Device) (*tensor.Tensor, error) {
+	K := len(states)
+	if K == 0 {
+		return nil, fmt.Errorf("ltx2: no hidden states")
+	}
+	n, D := states[0].Dim(1), states[0].Dim(2)
+	out := make([]float32, n*D*K)
+	for k, s := range states {
+		c, err := ops.Cast(s, dtype.F32)
+		if err != nil {
+			return nil, err
+		}
+		if c, err = c.To(device.CPU()); err != nil {
+			return nil, err
+		}
+		if c, err = c.Contiguous(); err != nil {
+			return nil, err
+		}
+		v := tensor.MustSlice[float32](c)
+		if len(v) != n*D {
+			return nil, fmt.Errorf("ltx2: hidden state %d has %d values, want %d", k, len(v), n*D)
+		}
+		for t := range n {
+			row := v[t*D : (t+1)*D]
+			var ss float32
+			for _, x := range row {
+				ss += x * x
+			}
+			r := float32(1 / math.Sqrt(float64(ss/float32(D)+1e-6)))
+			for d, x := range row {
+				out[(t*D+d)*K+k] = x * r
+			}
+		}
+	}
+	return tensor.New(out, []int{1, n, D * K}, dev)
+}
+
+// LTX2ConnectorsConfig is diffusers' LTX2TextConnectors config (LTX-2, and
+// LTX-2.3's per-modality projections and gated attention).
 type LTX2ConnectorsConfig struct {
 	CaptionChannels  int     `json:"caption_channels"`
 	TextProjInFactor int     `json:"text_proj_in_factor"`
@@ -128,6 +170,8 @@ type LTX2ConnectorsConfig struct {
 	CausalTemporal   bool    `json:"causal_temporal_positioning"`
 	RopeType         string  `json:"rope_type"`
 	PerModality      bool    `json:"per_modality_projections"`
+	VideoHiddenDim   int     `json:"video_hidden_dim"`
+	AudioHiddenDim   int     `json:"audio_hidden_dim"`
 	ProjBias         bool    `json:"proj_bias"`
 }
 
@@ -149,18 +193,31 @@ type ltx2Connector struct {
 }
 
 // LTX2Connectors is LTX2TextConnectors: the stacked text states projected
-// to caption_channels, then a video and an audio connector.
+// to caption_channels, then a video and an audio connector. With
+// per_modality_projections (LTX-2.3) each connector has its own projection
+// to its width (video_hidden_dim, audio_hidden_dim).
 type LTX2Connectors struct {
-	Cfg          LTX2ConnectorsConfig
-	ProjIn       *nn.Linear
-	Video, Audio *ltx2Connector
+	Cfg                    LTX2ConnectorsConfig
+	ProjIn                 *nn.Linear
+	VideoProjIn, AudioProj *nn.Linear // per-modality projections
+	Video, Audio           *ltx2Connector
+}
+
+// TextStates is the connectors' input feature for the prompt's hidden
+// states: LTX2TextStatesRMS with per-modality projections, else
+// LTX2TextStates.
+func (c *LTX2Connectors) TextStates(states []*tensor.Tensor, dev device.Device) (*tensor.Tensor, error) {
+	if c.Cfg.PerModality {
+		return LTX2TextStatesRMS(states, dev)
+	}
+	return LTX2TextStates(states, dev)
 }
 
 // LoadLTX2Connectors loads a connectors folder (config.json + safetensors).
 func LoadLTX2Connectors(dir string, dev device.Device) (*LTX2Connectors, error) {
 	cfg := LTX2ConnectorsConfig{CaptionChannels: 3840, TextProjInFactor: 49, VideoHeads: 30, VideoHeadDim: 128,
 		VideoLayers: 2, AudioHeads: 30, AudioHeadDim: 128, AudioLayers: 2, RopeBaseSeqLen: 4096, RopeTheta: 10000,
-		RopeType: "interleaved"}
+		RopeType: "interleaved", VideoHiddenDim: 4096, AudioHiddenDim: 2048}
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return nil, err
@@ -168,15 +225,18 @@ func LoadLTX2Connectors(dir string, dev device.Device) (*LTX2Connectors, error) 
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("ltx2 connectors config: %w", err)
 	}
+	vw, aw := cfg.CaptionChannels, cfg.CaptionChannels
+	if cfg.PerModality {
+		vw, aw = cfg.VideoHiddenDim, cfg.AudioHiddenDim
+	}
 	switch {
-	case cfg.PerModality || cfg.VideoGated || cfg.AudioGated:
-		return nil, fmt.Errorf("ltx2 connectors: LTX-2.3 options (per-modality projections, gated attention) are not supported")
 	case cfg.RopeType != "split" || cfg.CausalTemporal:
 		return nil, fmt.Errorf("ltx2 connectors: rope_type %q / causal positions not supported", cfg.RopeType)
 	case cfg.VideoRegisters == nil || cfg.AudioRegisters == nil:
 		return nil, fmt.Errorf("ltx2 connectors: connectors without learnable registers (a masked text sequence) are not supported")
-	case cfg.VideoHeads*cfg.VideoHeadDim != cfg.CaptionChannels || cfg.AudioHeads*cfg.AudioHeadDim != cfg.CaptionChannels:
-		return nil, fmt.Errorf("ltx2 connectors: connector widths must equal caption_channels %d", cfg.CaptionChannels)
+	case cfg.VideoHeads*cfg.VideoHeadDim != vw || cfg.AudioHeads*cfg.AudioHeadDim != aw:
+		return nil, fmt.Errorf("ltx2 connectors: connector widths %d / %d, want %d / %d", cfg.VideoHeads*cfg.VideoHeadDim,
+			cfg.AudioHeads*cfg.AudioHeadDim, vw, aw)
 	}
 	hf, err := loadCheckpointTensors(dir)
 	if err != nil {
@@ -185,12 +245,17 @@ func LoadLTX2Connectors(dir string, dev device.Device) (*LTX2Connectors, error) 
 	wdt, mixed := nn.WeightStorage(cfg.CaptionChannels)
 	ld := &ltx2Loader{hf: hf, dev: dev, wdt: wdt, mixed: mixed}
 	b := newLTX2Builder(1e-6, dev)
-	D := cfg.CaptionChannels
-	c := &LTX2Connectors{Cfg: cfg, ProjIn: b.lin(D*cfg.TextProjInFactor, D, cfg.ProjBias)}
-	conn := func(prefix string, heads, headDim, layers, regs int) *ltx2Connector {
+	Din := cfg.CaptionChannels * cfg.TextProjInFactor
+	c := &LTX2Connectors{Cfg: cfg}
+	if cfg.PerModality {
+		c.VideoProjIn, c.AudioProj = b.lin(Din, vw, cfg.ProjBias), b.lin(Din, aw, cfg.ProjBias)
+	} else {
+		c.ProjIn = b.lin(Din, cfg.CaptionChannels, cfg.ProjBias)
+	}
+	conn := func(prefix string, D, heads, headDim, layers, regs int, gated bool) *ltx2Connector {
 		k := &ltx2Connector{Registers: b.vec(regs, D), heads: heads}
 		for range layers {
-			k.Blocks = append(k.Blocks, &ltx2ConnBlock{Attn: b.attn(D, D, heads, headDim, true, true),
+			k.Blocks = append(k.Blocks, &ltx2ConnBlock{Attn: b.gatedAttn(gated, D, D, heads, headDim, true, true),
 				FF1: b.lin(D, 4*D, true), FF2: b.lin(4*D, D, true)})
 		}
 		if b.err != nil {
@@ -205,15 +270,23 @@ func LoadLTX2Connectors(dir string, dev device.Device) (*LTX2Connectors, error) 
 			ld.linear(blk.Attn.Out, p+"attn1.to_out.0")
 			ld.norm(blk.Attn.NormQ, p+"attn1.norm_q")
 			ld.norm(blk.Attn.NormK, p+"attn1.norm_k")
+			if blk.Attn.Gate != nil {
+				ld.linear(blk.Attn.Gate, p+"attn1.to_gate_logits")
+			}
 			ld.linear(blk.FF1, p+"ff.net.0.proj")
 			ld.linear(blk.FF2, p+"ff.net.2")
 		}
 		k.ones, ld.err = tensor.Ones(dtype.F32, []int{D}, dev)
 		return k
 	}
-	ld.linear(c.ProjIn, "text_proj_in")
-	c.Video = conn("video_connector", cfg.VideoHeads, cfg.VideoHeadDim, cfg.VideoLayers, *cfg.VideoRegisters)
-	c.Audio = conn("audio_connector", cfg.AudioHeads, cfg.AudioHeadDim, cfg.AudioLayers, *cfg.AudioRegisters)
+	if cfg.PerModality {
+		ld.linear(c.VideoProjIn, "video_text_proj_in")
+		ld.linear(c.AudioProj, "audio_text_proj_in")
+	} else {
+		ld.linear(c.ProjIn, "text_proj_in")
+	}
+	c.Video = conn("video_connector", vw, cfg.VideoHeads, cfg.VideoHeadDim, cfg.VideoLayers, *cfg.VideoRegisters, cfg.VideoGated)
+	c.Audio = conn("audio_connector", aw, cfg.AudioHeads, cfg.AudioHeadDim, cfg.AudioLayers, *cfg.AudioRegisters, cfg.AudioGated)
 	if b.err != nil {
 		return nil, b.err
 	}
@@ -293,23 +366,42 @@ func (k *ltx2Connector) forward(x *tensor.Tensor, L int, theta float64, baseLen 
 	return ops.RMSNorm(h, k.ones, 1e-6)
 }
 
-// Forward maps one prompt's text states (1, n, D·K) (LTX2TextStates) to
-// the video and audio connectors' states (1, L, D) for a text sequence of
-// L (the pipeline's max_sequence_length): every position attends (the
-// registers replace the padding), so the transformer needs no mask.
+// Forward maps one prompt's text states (1, n, D·K) (TextStates) to the
+// video and audio connectors' states (1, L, Dv), (1, L, Da) for a text
+// sequence of L (the pipeline's max_sequence_length): every position
+// attends (the registers replace the padding), so the transformer needs no
+// mask.
 func (c *LTX2Connectors) Forward(states *tensor.Tensor, L int) (*tensor.Tensor, *tensor.Tensor, error) {
 	if states.Rank() != 3 || states.Dim(0) != 1 || states.Dim(2) != c.Cfg.CaptionChannels*c.Cfg.TextProjInFactor {
 		return nil, nil, fmt.Errorf("ltx2 connectors: states %v, want (1, n, %d)", states.Shape(), c.Cfg.CaptionChannels*c.Cfg.TextProjInFactor)
 	}
-	x, err := c.ProjIn.Forward(states)
-	if err != nil {
-		return nil, nil, err
+	var xv, xa *tensor.Tensor
+	var err error
+	if c.Cfg.PerModality { // scaled by sqrt(width / caption_channels), then projected
+		proj := func(l *nn.Linear, w int) (*tensor.Tensor, error) {
+			s, err := ops.Affine(states, math.Sqrt(float64(w)/float64(c.Cfg.CaptionChannels)), 0)
+			if err != nil {
+				return nil, err
+			}
+			return l.Forward(s)
+		}
+		if xv, err = proj(c.VideoProjIn, c.Cfg.VideoHiddenDim); err != nil {
+			return nil, nil, err
+		}
+		if xa, err = proj(c.AudioProj, c.Cfg.AudioHiddenDim); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if xv, err = c.ProjIn.Forward(states); err != nil {
+			return nil, nil, err
+		}
+		xa = xv
 	}
-	v, err := c.Video.forward(x, L, c.Cfg.RopeTheta, c.Cfg.RopeBaseSeqLen)
+	v, err := c.Video.forward(xv, L, c.Cfg.RopeTheta, c.Cfg.RopeBaseSeqLen)
 	if err != nil {
 		return nil, nil, fmt.Errorf("video connector: %w", err)
 	}
-	a, err := c.Audio.forward(x, L, c.Cfg.RopeTheta, c.Cfg.RopeBaseSeqLen)
+	a, err := c.Audio.forward(xa, L, c.Cfg.RopeTheta, c.Cfg.RopeBaseSeqLen)
 	if err != nil {
 		return nil, nil, fmt.Errorf("audio connector: %w", err)
 	}
