@@ -83,7 +83,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | RMBG-2.0 | The gated weights (CC BY-NC 4.0) against Bria's birefnet.py: the matte for a few photos, CPU and GPU |
 | Florence-2 | microsoft/Florence-2-base and -large against transformers: logits and greedy answers for each task, the added location tokens' ids; beam search (the cards use 3 beams) is not ported |
 | TRELLIS.2 | TRELLIS.2-4B (4 x 1.3B flows, gated DINOv3) against its own code on a GPU; speed and memory with up to 49k voxel tokens and millions of output voxels; CuMesh remeshing and to_glb's UV bake are not ported |
-| CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |
+| CatVTON | A real try-on of a top with the new mask (`-part top`, its own mask maker's recipe on SegFormer labels) checked by eye against CatVTON's demo |
 | Leffa | The real virtual_tryon.pth (7.2 GB) vs Leffa's code; a DensePose map and Leffa's agnostic mask (SCHP parser + OpenPose) are not made in Light yet |
 | OOTDiffusion (hd, dc) | Real weights (two 3.4 GB F32 UNets per model, the .bin VAE and text encoder, CLIP-L) vs its pipeline on a GPU; its own masks (OpenPose arms and the ATR / LIP parsers) are not ported: Light's clothes parser or -mask stand in |
 | StableVITON | VITONHD.ckpt (10 GB) against its own inference.py, with a VITON-HD DensePose map; BF16 memory and speed |
