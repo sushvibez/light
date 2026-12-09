@@ -54,7 +54,6 @@ comparison only.
 | # | Model | What it is | What is needed | Licence |
 |---|-------|------------|----------------|---------|
 | 2 | LTX-2.5 | Video with sound, Gemma 4 text encoder | Gemma 4 Unified encoder, duration head, NATTEN diffusion decoder, keyframes, motion_speed (2.5 transformer options already done) | LTX-2 community licence |
-| 5 | Qwen3-Embedding-0.6B, ModernBERT, RoBERTa, Nemotron 3.5 Embed | Text embeddings | Encoder variants | Apache 2.0 / MIT / OpenMDW |
 | 6 | TTS and voice: EnCodec, SNAC, IndicF5, Veena, indic-speak, Qwen3-Omni | Codec-token TTS and speech-to-speech | Codecs, token contracts, a Vocos vocoder | Check each |
 | 7 | WeVisOne-VL 2B / 4B | Detection, grounding, OCR, segmentation on Qwen3-VL | Box query decoder and mask head | Apache 2.0 |
 | 8 | LocateAnything-3B | Box and point grounding | MoonViT tower, parallel box decoding | Non-commercial |
@@ -111,6 +110,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Try-on LoRAs (klein9b-fal / avisw, qwen-edit-tryon) | Real runs: fal's LoRA on FLUX.2 klein base 9B (gated) against fal's examples; FoxBaze's on Qwen-Image-Edit against its ComfyUI workflow (shift 3, 30 steps, CFG 2.5) |
 | NeDO | NeDO's example scenes: self-collision (hash-grid detection and DAT), body-mesh colliders, stitches and volumetric bodies |
 | Qwen2.5-Omni (7B, 3B) | Real weights vs transformers (text from audio / image / video, then speech); audio, image and speech out in `light run` / `serve` (text chat only so far) |
+| Text embedders | Real weights vs sentence-transformers on the CPU: Qwen/Qwen3-Embedding-0.6B (1.2 GB), answerdotai/ModernBERT-base and nomic-ai/modernbert-embed-base (0.6 GB each), FacebookAI/roberta-base and sentence-transformers/all-distilroberta-v1, nvidia/Nemotron-3.5-Embed-1B-BF16 (3.1 GB; its text path only, the Pixtral tower for page images is not wired); check each tokenizer's ids against HF (byte-level BPE for RoBERTa, the Nemotron retrieval template's marked brackets) |
 | CUDA runs | GPTQ act-order, DeepSeek routing, MiniMax lightning attention, MiMo and Qwen3.5 speculative decoding speed, 4-bit MoE experts |
 
 ## 3. Model coverage gaps
