@@ -92,6 +92,124 @@ func FillHoles(m *Mesh, maxEdges int) (*Mesh, int) {
 	return out, filled
 }
 
+// FillHolesFan closes boundary loops whose perimeter is below maxPerimeter
+// the way CuMesh's fill_holes does (TRELLIS.2's Mesh.fill_holes, 0.03 by
+// default): one new vertex per loop at the mean of its edges' midpoints and
+// a fan of triangles from each boundary edge to it. Unlike CuMesh, whose
+// fan faces take each edge's vertices in index order, the faces here
+// follow the loop so they keep the surrounding faces' orientation. Loops
+// through a non-manifold boundary vertex are left open. Returns the mesh
+// with the new vertices (coloured with the loop's mean colour) and faces
+// appended, and the number of holes filled.
+func FillHolesFan(m *Mesh, maxPerimeter float64) (*Mesh, int) {
+	type edge struct{ a, b int32 }
+	F := m.NumFaces()
+	half := make(map[edge]bool, 3*F)
+	for f := range F {
+		for k := range 3 {
+			half[edge{m.Faces[3*f+k], m.Faces[3*f+(k+1)%3]}] = true
+		}
+	}
+	next := map[int32][]int32{}
+	for e := range half {
+		if !half[edge{e.b, e.a}] {
+			next[e.b] = append(next[e.b], e.a)
+		}
+	}
+	out := &Mesh{Vertices: append([]float32(nil), m.Vertices...), Faces: append([]int32(nil), m.Faces...),
+		ColorChannels: m.ColorChannels}
+	if m.Colors != nil {
+		out.Colors = append([]float32(nil), m.Colors...)
+	}
+	pos := func(v int32) [3]float64 {
+		return [3]float64{float64(m.Vertices[3*v]), float64(m.Vertices[3*v+1]), float64(m.Vertices[3*v+2])}
+	}
+	starts := make([]int32, 0, len(next))
+	for v := range next {
+		starts = append(starts, v)
+	}
+	slices.Sort(starts)
+	used := map[int32]bool{}
+	filled := 0
+	for _, start := range starts {
+		if used[start] || len(next[start]) != 1 {
+			continue
+		}
+		loop := []int32{start}
+		ok := true
+		for v := next[start][0]; v != start; {
+			nv := next[v]
+			if len(nv) != 1 || used[v] || len(loop) > len(next) {
+				ok = false
+				break
+			}
+			loop = append(loop, v)
+			v = nv[0]
+		}
+		if !ok || len(loop) < 3 {
+			continue
+		}
+		for _, v := range loop {
+			used[v] = true
+		}
+		var per float64
+		var mid [3]float64
+		for i, a := range loop {
+			p, q := pos(a), pos(loop[(i+1)%len(loop)])
+			d := sub3(q, p)
+			per += math.Sqrt(dot3(d, d))
+			for k := range 3 {
+				mid[k] += (p[k] + q[k]) / 2
+			}
+		}
+		if per >= maxPerimeter {
+			continue
+		}
+		c := int32(out.NumVertices())
+		for k := range 3 {
+			out.Vertices = append(out.Vertices, float32(mid[k]/float64(len(loop))))
+		}
+		if out.Colors != nil {
+			C := out.ColorChannels
+			col := make([]float32, C)
+			for _, v := range loop {
+				for k := range C {
+					col[k] += m.Colors[int(v)*C+k] / float32(len(loop))
+				}
+			}
+			out.Colors = append(out.Colors, col...)
+		}
+		for i, a := range loop {
+			out.Faces = append(out.Faces, a, loop[(i+1)%len(loop)], c)
+		}
+		filled++
+	}
+	return out, filled
+}
+
+// Compact drops the vertices no face uses (with their colours) and
+// renumbers the faces.
+func Compact(m *Mesh) *Mesh {
+	V := m.NumVertices()
+	remap := make([]int32, V)
+	for i := range remap {
+		remap[i] = -1
+	}
+	out := &Mesh{ColorChannels: m.ColorChannels}
+	for _, f := range m.Faces {
+		if remap[f] < 0 {
+			remap[f] = int32(out.NumVertices())
+			out.Vertices = append(out.Vertices, m.Vertices[3*f:3*f+3]...)
+			if m.Colors != nil {
+				C := m.ColorChannels
+				out.Colors = append(out.Colors, m.Colors[int(f)*C:int(f+1)*C]...)
+			}
+		}
+		out.Faces = append(out.Faces, remap[f])
+	}
+	return out
+}
+
 // BoundaryEdges counts the edges with a single face (0 for a closed mesh).
 func BoundaryEdges(m *Mesh) int {
 	type edge struct{ a, b int32 }

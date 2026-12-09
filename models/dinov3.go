@@ -174,10 +174,11 @@ func dinov3Rotate(o *iop, x, cos, sin *tensor.Tensor) *tensor.Tensor {
 	return o.add(o.mul(x, cos), o.mul(rh, sin))
 }
 
-// Forward returns last_hidden_state (B, 1 + registers + patches, D) for
-// pixel values (B, 3, H, W) (already normalised), H and W multiples of the
-// patch size.
-func (m *DINOv3) Forward(pixels *tensor.Tensor) (*tensor.Tensor, error) {
+// Hidden returns the last layer's hidden states before the final LayerNorm
+// (B, 1 + registers + patches, D) for pixel values (B, 3, H, W) (already
+// normalised), H and W multiples of the patch size: what TRELLIS.2's
+// DinoV3FeatureExtractor reads.
+func (m *DINOv3) Hidden(pixels *tensor.Tensor) (*tensor.Tensor, error) {
 	o := &iop{}
 	cfg := m.Cfg
 	B, C, H, W := pixels.Dim(0), pixels.Dim(1), pixels.Dim(2), pixels.Dim(3)
@@ -253,8 +254,18 @@ func (m *DINOv3) Forward(pixels *tensor.Tensor) (*tensor.Tensor, error) {
 		}
 		x = o.add(x, o.mul(o.lin(ly.Down, f), ly.LS2))
 	}
-	out := o.do(func() (*tensor.Tensor, error) { return ops.LayerNorm(x, m.NormW, m.NormB, cfg.LayerNormEps) })
-	return out, o.err
+	return x, o.err
+}
+
+// Forward returns last_hidden_state (B, 1 + registers + patches, D) for
+// pixel values (B, 3, H, W) (already normalised), H and W multiples of the
+// patch size.
+func (m *DINOv3) Forward(pixels *tensor.Tensor) (*tensor.Tensor, error) {
+	x, err := m.Hidden(pixels)
+	if err != nil {
+		return nil, err
+	}
+	return ops.LayerNorm(x, m.NormW, m.NormB, m.Cfg.LayerNormEps)
 }
 
 func (m *DINOv3) act(o *iop, x *tensor.Tensor) *tensor.Tensor {
