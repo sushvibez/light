@@ -19,6 +19,8 @@ func GraphLaunch(uintptr, uintptr) error                         { return errNoC
 func GraphExecDestroy(uintptr) error                             { return errNoCUDA }
 func GraphDestroy(uintptr) error                                 { return errNoCUDA }
 func MemcpyHtoDAsyncOn(uintptr, uintptr, uintptr, uintptr) error { return errNoCUDA }
+func Malloc(uintptr) (uintptr, error)                            { return 0, errNoCUDA }
+func Free(uintptr) error                                         { return errNoCUDA }
 func MallocHost(uintptr) (uintptr, error)                        { return 0, errNoCUDA }
 func FreeHost(uintptr) error                                     { return errNoCUDA }
 func StoreHostInt64(uintptr, int64)                              {}
