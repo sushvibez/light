@@ -22,6 +22,8 @@ import (
 // decoded clip and soundtrack (mean / max |diff|), seconds per step. Runs
 // when LIGHT_MINIMAX_H3_REF names <dir>; LIGHT_MINIMAX_H3_PIPE is the
 // pipeline folder (default: the Hub's MiniMaxAI/MiniMax-H3).
+// LIGHT_MINIMAX_H3_LORA, when set, is an adapter file applied with its own
+// schedule (AnyFlow 2.0 against scripts/verify/ref_minimax_h3_anyflow_real.py).
 func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 	dir := os.Getenv("LIGHT_MINIMAX_H3_REF")
 	if dir == "" {
@@ -68,8 +70,13 @@ func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 		t.Logf("%s %v: mean |diff| %.3g, max %.3g (max |ref| %.3g)", name, got.Shape(), mean, max, mw)
 		return
 	}
+	lo := MiniMaxH3LoadOptions{Storage16: true, Mixed16: true}
+	steps := meta.Steps
+	if l := os.Getenv("LIGHT_MINIMAX_H3_LORA"); l != "" {
+		lo.Loras, steps = []FluxLoRA{{Path: l, Scale: 1}}, 0
+	}
 	t0 := time.Now()
-	p, err := LoadMiniMaxH3(repo, dev, MiniMaxH3LoadOptions{Storage16: true, Mixed16: true})
+	p, err := LoadMiniMaxH3(repo, dev, lo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +84,7 @@ func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 	var stepAt []time.Time
 	t0 = time.Now()
 	r, err := p.Generate(MiniMaxH3Options{Prompt: meta.Prompt, Width: meta.Width, Height: meta.Height,
-		Frames: meta.Frames, Steps: meta.Steps, VideoNoise: ref["noise_v"], AudioNoise: ref["noise_a_rows"],
+		Frames: meta.Frames, Steps: steps, VideoNoise: ref["noise_v"], AudioNoise: ref["noise_a_rows"],
 		OnStep: func(int, int) {
 			_ = cudart.DeviceSynchronize()
 			stepAt = append(stepAt, time.Now())
