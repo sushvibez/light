@@ -82,7 +82,12 @@ func TestKimiAudioDetokenizerMatchesReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			maxDiff(t, "vocoder", w0, f32(ref["voc_wav0"]), 1e-4)
+			// The tiny vocoder's random SnakeBeta parameters (log scale,
+			// N(0, 1)) make it ill-conditioned: Kimi-Audio's own BigVGAN in
+			// torch F32 is 3.0e-4 from the same model in F64 on this mel
+			// and up to 7.4e-4 on the detokenizer's chunk mels. Light is
+			// 2.9e-4 (CPU) and 4.3e-4 (WebGPU) from F64, the same floor.
+			maxDiff(t, "vocoder", w0, f32(ref["voc_wav0"]), 6e-4)
 
 			next := 0
 			d.Noise = func(n int) []float32 {
@@ -109,7 +114,7 @@ func TestKimiAudioDetokenizerMatchesReference(t *testing.T) {
 			if chunk != m.Chunks {
 				t.Errorf("%d chunks, want %d", chunk, m.Chunks)
 			}
-			maxDiff(t, "speech", wav, f32(ref["detok_wav"]), 5e-4)
+			maxDiff(t, "speech", wav, f32(ref["detok_wav"]), 1e-3) // the vocoder's F32 floor, above
 		})
 	}
 }

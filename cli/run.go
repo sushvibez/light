@@ -83,10 +83,10 @@ func cmdRun(args []string) error {
 	// dispatch by the model.
 	if name := fs.Arg(0); engine.IsKimiAudio(name) {
 		if len(audioPaths) > 1 {
-			return errors.New("light run: Kimi-Audio takes one -audio clip")
+			return errors.New("Kimi-Audio takes one -audio clip")
 		}
 		if *speaker != "" || len(imagePaths) > 0 {
-			return errors.New("light run: -speaker and -image are for Qwen3-Omni; Kimi-Audio takes audio and text, in one voice")
+			return errors.New("-speaker and -image are for Qwen3-Omni; Kimi-Audio takes audio and text, in one voice")
 		}
 		textTemp := 0.0
 		fs.Visit(func(f *flag.Flag) {
@@ -108,7 +108,7 @@ func cmdRun(args []string) error {
 				speaker: *speaker, maxTokens: *maxTok, temp: *temp, topP: *topP, topK: *topK, seed: *seed})
 		}
 		if len(audioPaths) > 0 || *speak != "" {
-			return fmt.Errorf("light run: -audio and -speak need an audio model (Qwen3-Omni, Kimi-Audio); %s is not one", name)
+			return fmt.Errorf("-audio and -speak need an audio model (Qwen3-Omni, Kimi-Audio); %s is not one", name)
 		}
 	}
 	entries, err := catalog()
