@@ -82,7 +82,7 @@ func TestDescribe(t *testing.T) {
 		{"stream", "minimax-h3", "int", "-1"},
 		{"ff-rows", "minimax-h3", "int", "0"},
 		{"lora", "minimax-h3", "list", ""},
-		{"ref-size", "minimax-h3", "int", "2048"},
+		{"ref-size", "minimax-h3", "int", "0"},
 		{"schedule", "minimax-h3", "string", ""},
 		{"video-shift", "minimax-h3", "float", "0"},
 		{"audio-shift", "minimax-h3", "float", "0"},
