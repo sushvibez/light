@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"image"
 	"math"
 	"os"
 	"slices"
@@ -327,4 +328,29 @@ func TestQwen25OmniMel(t *testing.T) {
 func TestQwen25OmniKaiserFilter(t *testing.T) {
 	_, ref := qwen25OmniRef(t)
 	qwen25OmniCmpSlice(t, "kaiser", kaiserSincFilter(0.25, 0.3, 12), tensor.MustSlice[float32](ref["kaiser"]), 1e-6)
+}
+
+// TestQwen25OmniImagePatches checks ImagePatches against the released
+// preprocessor (Qwen2VLImageProcessor, torchvision backend) on 50 x 70 of
+// noise, resized to 56 x 56: up in x, down in y.
+func TestQwen25OmniImagePatches(t *testing.T) {
+	_, ref := qwen25OmniRef(t)
+	src := ref["frontend.image"]
+	H, W := src.Dim(0), src.Dim(1)
+	img := image.NewRGBA(image.Rect(0, 0, W, H))
+	for i, v := range tensor.MustSlice[float32](src) {
+		img.Pix[i/3*4+i%3] = uint8(v)
+		if i%3 == 2 {
+			img.Pix[i/3*4+3] = 255
+		}
+	}
+	m := &Qwen25Omni{Cfg: Qwen25OmniConfig{Vision: Qwen25VisionConfig{PatchSize: 14, TemporalPatchSize: 2, SpatialMergeSize: 2, InChannels: 3}}}
+	v, err := m.ImagePatches(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Grid != [3]int{1, 4, 4} {
+		t.Fatalf("grid %v, want [1 4 4]", v.Grid)
+	}
+	qwen25OmniCmpSlice(t, "pixel values", tensor.MustSlice[float32](v.Pixels), tensor.MustSlice[float32](ref["frontend.pixel_values"]), 1e-5)
 }

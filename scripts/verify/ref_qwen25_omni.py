@@ -20,6 +20,7 @@ image / video features, the prompt logits and 5 greedy tokens. "speech":
 the full generate() on the audio case with a greedy talker (repetition
 penalty 1.05), then token2wav on the codes with seeded noise (DiT mel and
 BigVGAN waveform), plus the first talker logits and the first DiT output.
+Front ends: the Whisper log-mel and the Qwen2-VL image processor.
 """
 import json
 import os
@@ -191,6 +192,21 @@ h1 = model.talker.codec_head.register_forward_hook(lambda m, i, o: talker_logits
 dit = model.token2wav.code2wav_dit_model
 h2 = dit.register_forward_hook(lambda m, i, o: dit_out.append(o.detach().clone()))
 h3 = dit.input_embed.spk_encoder.register_forward_hook(lambda m, i, o: spk_out.append(o.detach().clone()))
+
+
+# transformers 5 generate() drops an all-ones attention mask, and the talker
+# computes its MRoPE positions and adds the codec bos / pad embeddings only
+# when it gets one: without it the talker runs on plain positions without
+# them (its 4.x behaviour, and the port's, needs the mask). Give it back.
+def talker_mask(m, args, kw):
+    if kw.get("attention_mask") is None:
+        x = kw["inputs_embeds"] if kw.get("inputs_embeds") is not None else kw["input_ids"]
+        past = kw["past_key_values"].get_seq_length() if kw.get("past_key_values") is not None else 0
+        kw["attention_mask"] = torch.ones(x.shape[0], past + x.shape[1], dtype=torch.long)
+    return args, kw
+
+
+h4 = model.talker.register_forward_pre_hook(talker_mask, with_kwargs=True)
 orig = model.token2wav.forward
 model.token2wav.forward = lambda code, conditioning, reference_mel, **kw: codes.append(code.clone()) or torch.zeros(1)
 with torch.no_grad():
@@ -200,6 +216,7 @@ with torch.no_grad():
                              talker_do_sample=False, talker_eos_token_id=[42], thinker_do_sample=False)
 model.token2wav.forward = orig
 h1.remove()
+h4.remove()
 code = codes[0]
 cases["speech"] = {"thinker_gen": seqs[0, len(audio_ids):].tolist(), "codes": code[0].tolist()}
 ref["speech.talker_logits0"] = talker_logits[0][0, -1].contiguous()
@@ -236,6 +253,20 @@ ref["frontend.wav"] = wav.contiguous()
 ref["frontend.mel"] = f["input_features"][0, :, :valid].float().contiguous()
 print("front end", tuple(f["input_features"].shape), "valid", valid)
 h2.remove(); h3.remove()
+
+# The image front end: the released preprocessor_config (Qwen2VLImageProcessor,
+# transformers 5's torchvision backend: antialiased bicubic on uint8, CLIP
+# mean / std) on 50 x 70 of noise, resized to 56 x 56 (up in x, down in y).
+from transformers import Qwen2VLImageProcessor
+ip = Qwen2VLImageProcessor(patch_size=14, temporal_patch_size=2, merge_size=2,
+                           size={"shortest_edge": 3136, "longest_edge": 12845056},
+                           image_mean=[0.48145466, 0.4578275, 0.40821073], image_std=[0.26862954, 0.26130258, 0.27577711])
+torch.manual_seed(5)
+img8 = torch.randint(0, 256, (3, 70, 50), dtype=torch.uint8)
+o = ip(images=img8, return_tensors="pt")
+assert o["image_grid_thw"].tolist() == [[1, 4, 4]], o["image_grid_thw"]
+ref["frontend.image"] = img8.permute(1, 2, 0).float().contiguous()  # (H, W, 3) RGB levels
+ref["frontend.pixel_values"] = o["pixel_values"].float().contiguous()
 
 save_file(ref, os.path.join(out, "ref.safetensors"))
 with open(os.path.join(out, "cases.json"), "w") as f:
