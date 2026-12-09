@@ -52,10 +52,10 @@ type LeffaLoadOptions struct {
 	DType   dtype.DType
 }
 
-// sdRefAttn is Leffa's reference attention, shared by one UNet's
-// transformer blocks: the reference UNet records each block's norm1 output
-// (record), the generative UNet appends the recorded features of the same
-// block to its self-attention's keys and values.
+// sdRefAttn is Leffa's reference attention (IDM-VTON's too), shared by one
+// UNet's transformer blocks: the reference UNet records each block's norm1
+// output (record), the generative UNet appends the recorded features of the
+// same block to its self-attention's keys and values.
 type sdRefAttn struct {
 	record bool
 	feats  []*tensor.Tensor
@@ -63,7 +63,7 @@ type sdRefAttn struct {
 
 func (r *sdRefAttn) attend(b *basicTransformerBlock, h *tensor.Tensor) (*tensor.Tensor, error) {
 	if b.refIdx >= len(r.feats) {
-		return nil, fmt.Errorf("leffa: transformer block %d of %d", b.refIdx, len(r.feats))
+		return nil, fmt.Errorf("reference attention: transformer block %d of %d", b.refIdx, len(r.feats))
 	}
 	if r.record {
 		r.feats[b.refIdx] = h
@@ -71,10 +71,10 @@ func (r *sdRefAttn) attend(b *basicTransformerBlock, h *tensor.Tensor) (*tensor.
 	}
 	f := r.feats[b.refIdx]
 	if f == nil {
-		return nil, fmt.Errorf("leffa: no reference features for block %d", b.refIdx)
+		return nil, fmt.Errorf("reference attention: no features for block %d", b.refIdx)
 	}
 	if f.Dim(0) != h.Dim(0) || f.Dim(2) != h.Dim(2) {
-		return nil, fmt.Errorf("leffa: reference features %v for hidden states %v", f.Shape(), h.Shape())
+		return nil, fmt.Errorf("reference attention: features %v for hidden states %v", f.Shape(), h.Shape())
 	}
 	kv, err := ops.Concat([]*tensor.Tensor{h, f}, 1)
 	if err != nil {

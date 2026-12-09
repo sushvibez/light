@@ -1,0 +1,5 @@
+{
+  "_class_name": "StableDiffusionXLInpaintPipeline",
+  "force_zeros_for_empty_prompt": true,
+  "requires_aesthetics_score": false
+}
