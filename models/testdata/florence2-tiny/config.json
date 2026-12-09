@@ -1,0 +1,102 @@
+{
+ "architectures": [
+  "Florence2ForConditionalGeneration"
+ ],
+ "model_type": "florence2",
+ "bos_token_id": 0,
+ "eos_token_id": 2,
+ "pad_token_id": 1,
+ "projection_dim": 32,
+ "vocab_size": 300,
+ "text_config": {
+  "vocab_size": 300,
+  "d_model": 32,
+  "encoder_layers": 2,
+  "decoder_layers": 2,
+  "encoder_attention_heads": 4,
+  "decoder_attention_heads": 4,
+  "encoder_ffn_dim": 64,
+  "decoder_ffn_dim": 64,
+  "max_position_embeddings": 64,
+  "activation_function": "gelu",
+  "dropout": 0.0,
+  "attention_dropout": 0.0,
+  "activation_dropout": 0.0,
+  "scale_embedding": false,
+  "pad_token_id": 1,
+  "bos_token_id": 0,
+  "eos_token_id": 2,
+  "decoder_start_token_id": 2,
+  "forced_bos_token_id": 0,
+  "forced_eos_token_id": 2,
+  "add_final_layer_norm": false,
+  "normalize_before": false,
+  "model_type": "bart"
+ },
+ "vision_config": {
+  "model_type": "davit",
+  "drop_path_rate": 0.0,
+  "patch_size": [
+   7,
+   3,
+   3,
+   3
+  ],
+  "patch_stride": [
+   4,
+   2,
+   2,
+   2
+  ],
+  "patch_padding": [
+   3,
+   1,
+   1,
+   1
+  ],
+  "patch_prenorm": [
+   false,
+   true,
+   true,
+   true
+  ],
+  "dim_embed": [
+   16,
+   32,
+   48,
+   64
+  ],
+  "num_heads": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "num_groups": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "depths": [
+   1,
+   1,
+   2,
+   1
+  ],
+  "window_size": 4,
+  "projection_dim": 32,
+  "visual_temporal_embedding": {
+   "type": "COSINE",
+   "max_temporal_embeddings": 4
+  },
+  "image_pos_embed": {
+   "type": "learned_abs_2d",
+   "max_pos_embeddings": 8
+  },
+  "image_feature_source": [
+   "spatial_avg_pool",
+   "temporal_avg_pool"
+  ]
+ }
+}

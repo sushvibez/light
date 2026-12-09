@@ -54,7 +54,6 @@ comparison only.
 | # | Model | What it is | What is needed | Licence |
 |---|-------|------------|----------------|---------|
 | 2 | LTX-2.5 | Video with sound, Gemma 4 text encoder | Gemma 4 Unified encoder, duration head, NATTEN diffusion decoder, keyframes, motion_speed (2.5 transformer options already done) | LTX-2 community licence |
-| 4 | RMBG-2.0, Florence-2 | Background removal; captioning and detection | New architectures | RMBG non-commercial; Florence MIT |
 | 5 | Qwen3-Embedding-0.6B, ModernBERT, RoBERTa, Nemotron 3.5 Embed | Text embeddings | Encoder variants | Apache 2.0 / MIT / OpenMDW |
 | 6 | TTS and voice: EnCodec, SNAC, IndicF5, Veena, indic-speak, Qwen3-Omni | Codec-token TTS and speech-to-speech | Codecs, token contracts, a Vocos vocoder | Check each |
 | 7 | WeVisOne-VL 2B / 4B | Detection, grounding, OCR, segmentation on Qwen3-VL | Box query decoder and mask head | Apache 2.0 |
@@ -83,6 +82,8 @@ Code done and tiny-verified; a real run against the reference is left.
 | LTX-2 upsamplers, LTX-2.3 | Real runs: two-stage with ltx-2-spatial-upscaler-x2 and the temporal upscaler (converted to diffusers), diffusers/LTX-2.3-Distilled-Diffusers vs diffusers |
 | MotionBricks | The released SOMA and G1 checkpoints (pose network 546 MB each) against MotionBricks' own code; `light motion`'s engine (alignment, boundary frames, endpoint correction, ported from its Warp kernels) on real clips; an animated GLB output |
 | MeshFM | The released .pth (Google Drive) against MeshFM's own code (WebGPU passes on tiny weights) |
+| RMBG-2.0 | The gated weights (CC BY-NC 4.0) against Bria's birefnet.py: the matte for a few photos, CPU and GPU |
+| Florence-2 | microsoft/Florence-2-base and -large against transformers: logits and greedy answers for each task, the added location tokens' ids; beam search (the cards use 3 beams) is not ported |
 | TRELLIS.2 | TRELLIS.2-4B (4 x 1.3B flows, gated DINOv3) against its own code on a GPU; speed and memory with up to 49k voxel tokens and millions of output voxels; CuMesh remeshing and to_glb's UV bake are not ported |
 | CatVTON | A mask shaped like its own mask maker's for tops (dresses already work) |
 | Leffa | The real virtual_tryon.pth (7.2 GB) vs Leffa's code; a DensePose map and Leffa's agnostic mask (SCHP parser + OpenPose) are not made in Light yet |
