@@ -422,6 +422,8 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 		return loadQwen2(repo, dev, weightDT)
 	case "qwen3_vl_moe":
 		return loadQwen3VLMoE(repo, dev, weightDT)
+	case "qwen2_5_omni": // the thinker's text decoder (text chat)
+		return LoadQwen25OmniThinkerLM(repo, dev, weightDT)
 	case "phi3":
 		return LoadPhi3FromHF(repo, dev, weightDT)
 	case "glm", "glm4":

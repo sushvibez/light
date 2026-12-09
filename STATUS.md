@@ -79,6 +79,7 @@ behind each row are in its commits.
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
 | Moshi (speech to speech) | ✅ Verified | Matches the reference and runs in real time on an L4. |
 | Qwen3-Omni (audio, image, video in; text and speech out) | Done | Thinker, talker and code2wav match transformers on tiny weights. |
+| Qwen2.5-Omni (7B, 3B) | Done | Audio, image and video in; text and speech out. Matches transformers on tiny weights. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
 
