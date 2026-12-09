@@ -35,6 +35,9 @@ type hfTokenizerJSON struct {
 		Special bool   `json:"special"`
 		LStrip  bool   `json:"lstrip"`
 		RStrip  bool   `json:"rstrip"`
+		// Normalized: matched in the normalized text rather than the raw
+		// input (byte-level BPE with a normalizer; see BPE.byteNorm).
+		Normalized bool `json:"normalized"`
 	} `json:"added_tokens"`
 }
 
@@ -196,6 +199,17 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 		return bpe, nil
 	}
 	bpe.SetIgnoreMerges(cfg.Model.IgnoreMerges)
+	norm, err := compileNormalizer(cfg.Normalizer)
+	if err != nil {
+		return nil, err
+	}
+	var normalized []string
+	for _, at := range cfg.AddedTokens {
+		if at.Normalized {
+			normalized = append(normalized, at.Content)
+		}
+	}
+	bpe.setByteLevelNormalizer(norm, normalized)
 	// Byte-level BPE: honour the model's own Split regexes (Qwen2 splits
 	// digits singly and glues a punctuation mark to a following word, Llama 3
 	// groups digits in threes; the GPT-2 pattern does neither). A bare

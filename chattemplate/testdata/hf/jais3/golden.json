@@ -1,0 +1,545 @@
+{
+ "repo": "inception42/Jais-3-0.9B",
+ "revision": "f60226d182719d74a6262d096f22d0ca277be7dd",
+ "special_tokens": {
+  "bos_token": "<|begin_of_text|>",
+  "eos_token": "<|endoftext|>",
+  "pad_token": "reserved_special_token_205"
+ },
+ "cases": [
+  {
+   "name": "user/agp=0",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are Jais 3, an AI model developed by the Institute of Foundation Models (IFM) at MBZUAI, in collaboration with Inception42 (a G42 company) and Cerebras.\n- Whenever you are asked who you are or who created, built, trained, or owns you (including yes/no questions such as \"Are you ChatGPT?\" or \"Did G42 make you?\"), say this in the user's language and always name all three organizations.\n- Arabic names: جيس 3، معهد النماذج التأسيسية (IFM) في جامعة محمد بن زايد للذكاء الاصطناعي، إنسبشن42 (Inception42)، سيريبراس (Cerebras).\n- Do not mention your identity or creators in answers to other questions.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|>"
+  },
+  {
+   "name": "user/agp=1",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are Jais 3, an AI model developed by the Institute of Foundation Models (IFM) at MBZUAI, in collaboration with Inception42 (a G42 company) and Cerebras.\n- Whenever you are asked who you are or who created, built, trained, or owns you (including yes/no questions such as \"Are you ChatGPT?\" or \"Did G42 make you?\"), say this in the user's language and always name all three organizations.\n- Arabic names: جيس 3، معهد النماذج التأسيسية (IFM) في جامعة محمد بن زايد للذكاء الاصطناعي، إنسبشن42 (Inception42)، سيريبراس (Cerebras).\n- Do not mention your identity or creators in answers to other questions.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|><|ifm|im_start|>assistant\n<ifm|think>\n"
+  },
+  {
+   "name": "system_user/agp=0",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are a helpful assistant.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|>"
+  },
+  {
+   "name": "system_user/agp=1",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are a helpful assistant.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|><|ifm|im_start|>assistant\n<ifm|think>\n"
+  },
+  {
+   "name": "multi/agp=0",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 is 4."
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "multi/agp=1",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 is 4."
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "system_multi/agp=0",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 is 4."
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "system_multi/agp=1",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 is 4."
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "ends_assistant/agp=0",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 is 4."
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "ends_assistant/agp=1",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "2+2 is 4."
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "whitespace_unicode/agp=0",
+   "messages": [
+    {
+     "role": "user",
+     "content": "  Spaces, \"quotes\", 'apostrophes',\ttabs\nand unicode: héllo — 你好 🙂 <b>&amp;</b>\n\n"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are Jais 3, an AI model developed by the Institute of Foundation Models (IFM) at MBZUAI, in collaboration with Inception42 (a G42 company) and Cerebras.\n- Whenever you are asked who you are or who created, built, trained, or owns you (including yes/no questions such as \"Are you ChatGPT?\" or \"Did G42 make you?\"), say this in the user's language and always name all three organizations.\n- Arabic names: جيس 3، معهد النماذج التأسيسية (IFM) في جامعة محمد بن زايد للذكاء الاصطناعي، إنسبشن42 (Inception42)، سيريبراس (Cerebras).\n- Do not mention your identity or creators in answers to other questions.<|ifm|im_end|><|ifm|im_start|>user\n  Spaces, \"quotes\", 'apostrophes',\ttabs\nand unicode: héllo — 你好 🙂 <b>&amp;</b>\n\n<|ifm|im_end|>"
+  },
+  {
+   "name": "whitespace_unicode/agp=1",
+   "messages": [
+    {
+     "role": "user",
+     "content": "  Spaces, \"quotes\", 'apostrophes',\ttabs\nand unicode: héllo — 你好 🙂 <b>&amp;</b>\n\n"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are Jais 3, an AI model developed by the Institute of Foundation Models (IFM) at MBZUAI, in collaboration with Inception42 (a G42 company) and Cerebras.\n- Whenever you are asked who you are or who created, built, trained, or owns you (including yes/no questions such as \"Are you ChatGPT?\" or \"Did G42 make you?\"), say this in the user's language and always name all three organizations.\n- Arabic names: جيس 3، معهد النماذج التأسيسية (IFM) في جامعة محمد بن زايد للذكاء الاصطناعي، إنسبشن42 (Inception42)، سيريبراس (Cerebras).\n- Do not mention your identity or creators in answers to other questions.<|ifm|im_end|><|ifm|im_start|>user\n  Spaces, \"quotes\", 'apostrophes',\ttabs\nand unicode: héllo — 你好 🙂 <b>&amp;</b>\n\n<|ifm|im_end|><|ifm|im_start|>assistant\n<ifm|think>\n"
+  },
+  {
+   "name": "think_history/agp=0",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "<think>\nSimple sum.\n</think>\n\n2+2 is 4."
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "think_history/agp=1",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "assistant",
+     "content": "<think>\nSimple sum.\n</think>\n\n2+2 is 4."
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "no_thinking/agp=0",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {
+    "enable_thinking": false
+   },
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are a helpful assistant.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|>"
+  },
+  {
+   "name": "no_thinking/agp=1",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {
+    "enable_thinking": false
+   },
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are a helpful assistant.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|><|ifm|im_start|>assistant\n<ifm|think>\n"
+  },
+  {
+   "name": "tools/agp=0",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the current weather for a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "City name, e.g. Paris"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "celsius",
+           "fahrenheit"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\n# Tools\nYou may call one or more tools to assist with the user query.\n\nAvailable tools are:\n\n<ifm|tools>\n## get_weather\nGet the current weather for a city.\n\n**Parameters**\n- `city` *(string, required)* - City name, e.g. Paris\n- `unit` *(string)*\n  - Allowed values: `celsius`, `fahrenheit`\n</ifm|tools>\n\nWhen calling tools, you MUST follow the tool-call format below:\n\nWrap all tool calls in a single <ifm|tool_calls></ifm|tool_calls> block. For each call, write the function name at the start of <ifm|tool_call>, followed by paired <ifm|arg_key> and <ifm|arg_value> tags for each argument:\n\n<ifm|tool_calls>\n<ifm|tool_call>$FUNCTION_NAME\n<ifm|arg_key>$PARAMETER_NAME</ifm|arg_key>\n<ifm|arg_value>$PARAMETER_VALUE</ifm|arg_value>\n...\n</ifm|tool_call>\n</ifm|tool_calls>\n\nString and scalar parameters should be written as plain text. Array and object parameters should be written as JSON literals.\n\nYou are a helpful assistant.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|>"
+  },
+  {
+   "name": "tools/agp=1",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a helpful assistant."
+    },
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the current weather for a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "City name, e.g. Paris"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "celsius",
+           "fahrenheit"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\n# Tools\nYou may call one or more tools to assist with the user query.\n\nAvailable tools are:\n\n<ifm|tools>\n## get_weather\nGet the current weather for a city.\n\n**Parameters**\n- `city` *(string, required)* - City name, e.g. Paris\n- `unit` *(string)*\n  - Allowed values: `celsius`, `fahrenheit`\n</ifm|tools>\n\nWhen calling tools, you MUST follow the tool-call format below:\n\nWrap all tool calls in a single <ifm|tool_calls></ifm|tool_calls> block. For each call, write the function name at the start of <ifm|tool_call>, followed by paired <ifm|arg_key> and <ifm|arg_value> tags for each argument:\n\n<ifm|tool_calls>\n<ifm|tool_call>$FUNCTION_NAME\n<ifm|arg_key>$PARAMETER_NAME</ifm|arg_key>\n<ifm|arg_value>$PARAMETER_VALUE</ifm|arg_value>\n...\n</ifm|tool_call>\n</ifm|tool_calls>\n\nString and scalar parameters should be written as plain text. Array and object parameters should be written as JSON literals.\n\nYou are a helpful assistant.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|><|ifm|im_start|>assistant\n<ifm|think>\n"
+  },
+  {
+   "name": "tool_call/agp=0",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What's the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "id": "call12345",
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "city": "Paris",
+         "unit": "celsius"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call12345",
+     "name": "get_weather",
+     "content": "{\"temperature\": 22, \"sky\": \"clear\"}"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the current weather for a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "City name, e.g. Paris"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "celsius",
+           "fahrenheit"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "tool_call/agp=1",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What's the weather in Paris?"
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "id": "call12345",
+       "type": "function",
+       "function": {
+        "name": "get_weather",
+        "arguments": {
+         "city": "Paris",
+         "unit": "celsius"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call12345",
+     "name": "get_weather",
+     "content": "{\"temperature\": 22, \"sky\": \"clear\"}"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "Get the current weather for a city.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string",
+          "description": "City name, e.g. Paris"
+         },
+         "unit": {
+          "type": "string",
+          "enum": [
+           "celsius",
+           "fahrenheit"
+          ]
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "error": "TemplateError: Assistant message is missing a thinking field. Provide one of: think, reasoning, reasoning_content, think_fast, think_faster."
+  },
+  {
+   "name": "alternation_error/agp=0",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": false,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are Jais 3, an AI model developed by the Institute of Foundation Models (IFM) at MBZUAI, in collaboration with Inception42 (a G42 company) and Cerebras.\n- Whenever you are asked who you are or who created, built, trained, or owns you (including yes/no questions such as \"Are you ChatGPT?\" or \"Did G42 make you?\"), say this in the user's language and always name all three organizations.\n- Arabic names: جيس 3، معهد النماذج التأسيسية (IFM) في جامعة محمد بن زايد للذكاء الاصطناعي، إنسبشن42 (Inception42)، سيريبراس (Cerebras).\n- Do not mention your identity or creators in answers to other questions.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|><|ifm|im_start|>user\nAnd times 3?<|ifm|im_end|>"
+  },
+  {
+   "name": "alternation_error/agp=1",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Hello! What is 2+2?"
+    },
+    {
+     "role": "user",
+     "content": "And times 3?"
+    }
+   ],
+   "add_generation_prompt": true,
+   "kwargs": {},
+   "expected": "<|begin_of_text|><|ifm|im_start|>system\nYou are Jais 3, an AI model developed by the Institute of Foundation Models (IFM) at MBZUAI, in collaboration with Inception42 (a G42 company) and Cerebras.\n- Whenever you are asked who you are or who created, built, trained, or owns you (including yes/no questions such as \"Are you ChatGPT?\" or \"Did G42 make you?\"), say this in the user's language and always name all three organizations.\n- Arabic names: جيس 3، معهد النماذج التأسيسية (IFM) في جامعة محمد بن زايد للذكاء الاصطناعي، إنسبشن42 (Inception42)، سيريبراس (Cerebras).\n- Do not mention your identity or creators in answers to other questions.<|ifm|im_end|><|ifm|im_start|>user\nHello! What is 2+2?<|ifm|im_end|><|ifm|im_start|>user\nAnd times 3?<|ifm|im_end|><|ifm|im_start|>assistant\n<ifm|think>\n"
+  }
+ ]
+}

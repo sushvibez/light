@@ -318,7 +318,7 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 	case m.Template.Source == "jinja":
 		// llama.cpp: add_bos still applies to GGUF models, but a BOS the
 		// template already wrote is not doubled (Generate checks ids[0]).
-	case m.Template.Family == "llama3" || m.Template.Family == "mistral" || m.Template.Family == "gemma":
+	case m.Template.Family == "llama3" || m.Template.Family == "mistral" || m.Template.Family == "gemma" || m.Template.Family == "jais3":
 		// Built-in templates that write the BOS token themselves must not
 		// get a second.
 		m.hasBOS = false

@@ -1,0 +1,45 @@
+{
+  "architectures": [
+    "Apertus1p5ForConditionalGeneration"
+  ],
+  "model_type": "apertus1p5",
+  "text_config": {
+    "model_type": "apertus1p5_text",
+    "vocab_size": 656,
+    "output_vocab_size": 520,
+    "hidden_size": 64,
+    "intermediate_size": 96,
+    "num_hidden_layers": 3,
+    "num_attention_heads": 4,
+    "num_key_value_heads": 2,
+    "hidden_act": "xielu",
+    "max_position_embeddings": 1024,
+    "rms_norm_eps": 1e-05,
+    "tie_word_embeddings": false,
+    "rope_parameters": {
+      "rope_type": "llama3",
+      "rope_theta": 4000000.0,
+      "factor": 32.0,
+      "original_max_position_embeddings": 64,
+      "low_freq_factor": 1.0,
+      "high_freq_factor": 4.0
+    },
+    "attention_bias": false,
+    "mlp_bias": false,
+    "qk_norm": true,
+    "post_norm": false,
+    "bos_token_id": 1,
+    "eos_token_id": [
+      2,
+      15
+    ],
+    "pad_token_id": 3,
+    "dtype": "float32"
+  },
+  "image_token_id": 524,
+  "audio_token_id": 527,
+  "image_token_offset": 528,
+  "audio_token_offset": 592,
+  "tie_word_embeddings": false,
+  "dtype": "float32"
+}

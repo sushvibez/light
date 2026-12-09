@@ -333,8 +333,10 @@ func mapHFToLlamaPrefix(m *Llama, hf map[string]*tensor.Tensor, prefix string) e
 			}
 			continue
 		}
-		if err := lin(blk.GateProj, p+"mlp.gate_proj.weight"); err != nil {
-			return err
+		if blk.GateProj != nil { // non-gated MLPs (Apertus) have up / down only
+			if err := lin(blk.GateProj, p+"mlp.gate_proj.weight"); err != nil {
+				return err
+			}
 		}
 		if err := lin(blk.UpProj, p+"mlp.up_proj.weight"); err != nil {
 			return err

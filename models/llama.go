@@ -72,6 +72,13 @@ type LlamaConfig struct {
 	Llama4ScalingOrig int
 	LayerNorm1P       bool // Nemotron: LayerNorm (mean-centred, with bias) instead of RMSNorm; loaders store gamma as 1 + w
 	ReLU2MLP          bool // Nemotron: non-gated MLP down(relu(up(x))²); GateProj is nil
+	// Apertus: non-gated MLP down(xielu(up(x))) with per-layer xIELU
+	// scalars (llamaBlock.XIELU, set by the loader); GateProj is nil.
+	XIELUMLP bool
+	// NormGroups > 1 (K2-Horizon / Jais 3 layernorm_num_groups): the input,
+	// post-attention and final RMSNorms normalise NormGroups equal slices of
+	// the hidden state separately (nn.RMSNorm.Groups).
+	NormGroups int
 	// Mixture-of-experts FFN (Qwen3-MoE / Mixtral / DeepSeek-style). NumExperts
 	// > 0 turns the FFN of every layer selected by DecoderSparseStep /
 	// MLPOnlyLayers into an nn.SparseMoE with NumExpertsPerTok routed experts
@@ -185,6 +192,7 @@ type llamaBlock struct {
 	MoE                        *nn.SparseMoE // routed-expert FFN; nil on dense layers
 	Shared                     *llamaShared  // gated shared expert beside MoE (Cfg.SharedExpertSize); nil otherwise
 	HeadGate                   *nn.Linear    // Spark-X g_proj (Cfg.HeadwiseGate); nil otherwise
+	XIELU                      *xielu        // Apertus MLP activation (Cfg.XIELUMLP); nil otherwise
 }
 
 // llamaShared is a gated shared expert: sigmoid(Gate(x)) · Down(silu(GateProj(x)) ⊙ UpProj(x)).
@@ -244,6 +252,14 @@ func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, 
 		N1: n1, QProj: q, KProj: k, VProj: v, OProj: o,
 		N2: n2,
 	}
+	if g := cfg.NormGroups; g > 1 {
+		if err := n1.SetGroups(g); err != nil {
+			return nil, err
+		}
+		if err := n2.SetGroups(g); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.IsMoELayer(layer) {
 		var moe *nn.SparseMoE
 		switch {
@@ -271,7 +287,10 @@ func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, 
 			blk.Shared = sh
 		}
 	} else {
-		if !cfg.ReLU2MLP {
+		if cfg.XIELUMLP {
+			blk.XIELU = newXIELU(0, 0, 0.5, -1e-6) // the loader installs the checkpoint's scalars
+		}
+		if !cfg.ReLU2MLP && !cfg.XIELUMLP {
 			if blk.GateProj, err = mkLinear(D, IM, false, wdt, dev); err != nil {
 				return nil, err
 			}
@@ -899,6 +918,9 @@ func NewLlama(cfg LlamaConfig, dev device.Device) (*Llama, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := fn.SetGroups(cfg.NormGroups); err != nil {
+		return nil, err
+	}
 	headDT := cfg.WeightDType
 	if headDT == dtype.F16 { // see newLlamaBlock — F16 zero-value means "default to F32".
 		headDT = dtype.F32
@@ -1435,16 +1457,22 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 		}
 		return mlpOut, nil
 	}
-	if blk.GateProj == nil { // Nemotron: down(relu(up(h))²)
+	if blk.GateProj == nil { // Nemotron: down(relu(up(h))²); Apertus: down(xielu(up(h)))
 		up, err := blk.UpProj.Forward(h)
 		if err != nil {
 			return nil, err
 		}
-		if up, err = ops.Relu(up); err != nil {
-			return nil, err
-		}
-		if up, err = ops.Sqr(up); err != nil {
-			return nil, err
+		if blk.XIELU != nil {
+			if up, err = blk.XIELU.forward(up); err != nil {
+				return nil, err
+			}
+		} else {
+			if up, err = ops.Relu(up); err != nil {
+				return nil, err
+			}
+			if up, err = ops.Sqr(up); err != nil {
+				return nil, err
+			}
 		}
 		mlpOut, err := blk.DownProj.Forward(up)
 		if err != nil {

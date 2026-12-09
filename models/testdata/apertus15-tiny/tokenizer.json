@@ -1,0 +1,3091 @@
+{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [
+    {
+      "id": 0,
+      "content": "<unk>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 1,
+      "content": "<s>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 2,
+      "content": "</s>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 3,
+      "content": "<pad>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 4,
+      "content": "<|inner_prefix|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": true,
+      "special": false
+    },
+    {
+      "id": 5,
+      "content": "<|inner_suffix|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": true,
+      "special": false
+    },
+    {
+      "id": 6,
+      "content": "<answer>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 7,
+      "content": "</answer>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 8,
+      "content": "<|system_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 9,
+      "content": "<|system_end|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 10,
+      "content": "<|developer_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 11,
+      "content": "<|developer_end|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 12,
+      "content": "<|user_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 13,
+      "content": "<|user_end|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 14,
+      "content": "<|assistant_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 15,
+      "content": "<|assistant_end|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 16,
+      "content": "<|tools_prefix|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 17,
+      "content": "<|tools_suffix|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 18,
+      "content": "<|tool_output_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 19,
+      "content": "<|tool_output_end|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 520,
+      "content": "<|img_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 521,
+      "content": "<|img_end|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 522,
+      "content": "<|img_token_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 523,
+      "content": "<|img_end_of_row|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 524,
+      "content": "<|image|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": true,
+      "special": true
+    },
+    {
+      "id": 525,
+      "content": "<|audio_start|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 526,
+      "content": "<|audio_end|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 527,
+      "content": "<|audio|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": true,
+      "special": true
+    },
+    {
+      "id": 528,
+      "content": "<|visual token 0|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 529,
+      "content": "<|visual token 1|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 530,
+      "content": "<|visual token 2|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 531,
+      "content": "<|visual token 3|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 532,
+      "content": "<|visual token 4|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 533,
+      "content": "<|visual token 5|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 534,
+      "content": "<|visual token 6|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 535,
+      "content": "<|visual token 7|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 536,
+      "content": "<|visual token 8|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 537,
+      "content": "<|visual token 9|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 538,
+      "content": "<|visual token 10|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 539,
+      "content": "<|visual token 11|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 540,
+      "content": "<|visual token 12|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 541,
+      "content": "<|visual token 13|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 542,
+      "content": "<|visual token 14|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 543,
+      "content": "<|visual token 15|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 544,
+      "content": "<|visual token 16|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 545,
+      "content": "<|visual token 17|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 546,
+      "content": "<|visual token 18|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 547,
+      "content": "<|visual token 19|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 548,
+      "content": "<|visual token 20|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 549,
+      "content": "<|visual token 21|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 550,
+      "content": "<|visual token 22|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 551,
+      "content": "<|visual token 23|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 552,
+      "content": "<|visual token 24|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 553,
+      "content": "<|visual token 25|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 554,
+      "content": "<|visual token 26|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 555,
+      "content": "<|visual token 27|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 556,
+      "content": "<|visual token 28|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 557,
+      "content": "<|visual token 29|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 558,
+      "content": "<|visual token 30|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 559,
+      "content": "<|visual token 31|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 560,
+      "content": "<|visual token 32|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 561,
+      "content": "<|visual token 33|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 562,
+      "content": "<|visual token 34|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 563,
+      "content": "<|visual token 35|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 564,
+      "content": "<|visual token 36|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 565,
+      "content": "<|visual token 37|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 566,
+      "content": "<|visual token 38|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 567,
+      "content": "<|visual token 39|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 568,
+      "content": "<|visual token 40|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 569,
+      "content": "<|visual token 41|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 570,
+      "content": "<|visual token 42|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 571,
+      "content": "<|visual token 43|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 572,
+      "content": "<|visual token 44|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 573,
+      "content": "<|visual token 45|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 574,
+      "content": "<|visual token 46|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 575,
+      "content": "<|visual token 47|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 576,
+      "content": "<|visual token 48|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 577,
+      "content": "<|visual token 49|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 578,
+      "content": "<|visual token 50|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 579,
+      "content": "<|visual token 51|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 580,
+      "content": "<|visual token 52|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 581,
+      "content": "<|visual token 53|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 582,
+      "content": "<|visual token 54|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 583,
+      "content": "<|visual token 55|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 584,
+      "content": "<|visual token 56|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 585,
+      "content": "<|visual token 57|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 586,
+      "content": "<|visual token 58|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 587,
+      "content": "<|visual token 59|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 588,
+      "content": "<|visual token 60|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 589,
+      "content": "<|visual token 61|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 590,
+      "content": "<|visual token 62|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 591,
+      "content": "<|visual token 63|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 592,
+      "content": "<|audio token 0|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 593,
+      "content": "<|audio token 1|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 594,
+      "content": "<|audio token 2|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 595,
+      "content": "<|audio token 3|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 596,
+      "content": "<|audio token 4|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 597,
+      "content": "<|audio token 5|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 598,
+      "content": "<|audio token 6|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 599,
+      "content": "<|audio token 7|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 600,
+      "content": "<|audio token 8|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 601,
+      "content": "<|audio token 9|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 602,
+      "content": "<|audio token 10|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 603,
+      "content": "<|audio token 11|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 604,
+      "content": "<|audio token 12|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 605,
+      "content": "<|audio token 13|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 606,
+      "content": "<|audio token 14|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 607,
+      "content": "<|audio token 15|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 608,
+      "content": "<|audio token 16|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 609,
+      "content": "<|audio token 17|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 610,
+      "content": "<|audio token 18|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 611,
+      "content": "<|audio token 19|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 612,
+      "content": "<|audio token 20|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 613,
+      "content": "<|audio token 21|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 614,
+      "content": "<|audio token 22|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 615,
+      "content": "<|audio token 23|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 616,
+      "content": "<|audio token 24|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 617,
+      "content": "<|audio token 25|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 618,
+      "content": "<|audio token 26|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 619,
+      "content": "<|audio token 27|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 620,
+      "content": "<|audio token 28|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 621,
+      "content": "<|audio token 29|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 622,
+      "content": "<|audio token 30|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 623,
+      "content": "<|audio token 31|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 624,
+      "content": "<|audio token 32|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 625,
+      "content": "<|audio token 33|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 626,
+      "content": "<|audio token 34|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 627,
+      "content": "<|audio token 35|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 628,
+      "content": "<|audio token 36|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 629,
+      "content": "<|audio token 37|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 630,
+      "content": "<|audio token 38|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 631,
+      "content": "<|audio token 39|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 632,
+      "content": "<|audio token 40|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 633,
+      "content": "<|audio token 41|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 634,
+      "content": "<|audio token 42|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 635,
+      "content": "<|audio token 43|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 636,
+      "content": "<|audio token 44|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 637,
+      "content": "<|audio token 45|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 638,
+      "content": "<|audio token 46|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 639,
+      "content": "<|audio token 47|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 640,
+      "content": "<|audio token 48|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 641,
+      "content": "<|audio token 49|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 642,
+      "content": "<|audio token 50|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 643,
+      "content": "<|audio token 51|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 644,
+      "content": "<|audio token 52|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 645,
+      "content": "<|audio token 53|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 646,
+      "content": "<|audio token 54|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 647,
+      "content": "<|audio token 55|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 648,
+      "content": "<|audio token 56|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 649,
+      "content": "<|audio token 57|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 650,
+      "content": "<|audio token 58|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 651,
+      "content": "<|audio token 59|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 652,
+      "content": "<|audio token 60|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 653,
+      "content": "<|audio token 61|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 654,
+      "content": "<|audio token 62|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    },
+    {
+      "id": 655,
+      "content": "<|audio token 63|>",
+      "single_word": false,
+      "lstrip": false,
+      "rstrip": false,
+      "normalized": false,
+      "special": true
+    }
+  ],
+  "normalizer": {
+    "type": "Sequence",
+    "normalizers": [
+      {
+        "type": "Replace",
+        "pattern": {
+          "Regex": "<\\|channel\\|?>thought\\s*\\n"
+        },
+        "content": "<|inner_prefix|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "<channel|>"
+        },
+        "content": "<|inner_suffix|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "<thought>"
+        },
+        "content": "<|inner_prefix|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "</thought>"
+        },
+        "content": "<|inner_suffix|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "</answer>"
+        },
+        "content": ""
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "<answer>"
+        },
+        "content": ""
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "Regex": "<\\|inner_suffix\\|>\\s+"
+        },
+        "content": "<|inner_suffix|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "<audio>"
+        },
+        "content": "<|audio|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "<image>"
+        },
+        "content": "<|image|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "<think>"
+        },
+        "content": "<|inner_prefix|>"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "</think>"
+        },
+        "content": "<|inner_suffix|>"
+      }
+    ]
+  },
+  "pre_tokenizer": {
+    "type": "Sequence",
+    "pretokenizers": [
+      {
+        "type": "Split",
+        "pattern": {
+          "Regex": "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+        },
+        "behavior": "Isolated",
+        "invert": false
+      },
+      {
+        "type": "ByteLevel",
+        "add_prefix_space": false,
+        "trim_offsets": true,
+        "use_regex": false
+      }
+    ]
+  },
+  "post_processor": {
+    "type": "TemplateProcessing",
+    "single": [
+      {
+        "SpecialToken": {
+          "id": "<s>",
+          "type_id": 0
+        }
+      },
+      {
+        "Sequence": {
+          "id": "A",
+          "type_id": 0
+        }
+      }
+    ],
+    "pair": [
+      {
+        "SpecialToken": {
+          "id": "<s>",
+          "type_id": 0
+        }
+      },
+      {
+        "Sequence": {
+          "id": "A",
+          "type_id": 0
+        }
+      },
+      {
+        "SpecialToken": {
+          "id": "<s>",
+          "type_id": 1
+        }
+      },
+      {
+        "Sequence": {
+          "id": "B",
+          "type_id": 1
+        }
+      }
+    ],
+    "special_tokens": {
+      "</s>": {
+        "id": "</s>",
+        "ids": [
+          2
+        ],
+        "tokens": [
+          "</s>"
+        ]
+      },
+      "<s>": {
+        "id": "<s>",
+        "ids": [
+          1
+        ],
+        "tokens": [
+          "<s>"
+        ]
+      }
+    }
+  },
+  "decoder": {
+    "type": "ByteLevel",
+    "add_prefix_space": true,
+    "trim_offsets": true,
+    "use_regex": true
+  },
+  "model": {
+    "type": "BPE",
+    "dropout": null,
+    "unk_token": null,
+    "continuing_subword_prefix": null,
+    "end_of_word_suffix": null,
+    "fuse_unk": false,
+    "byte_fallback": false,
+    "ignore_merges": true,
+    "vocab": {
+      "<unk>": 0,
+      "<s>": 1,
+      "</s>": 2,
+      "<pad>": 3,
+      "<|inner_prefix|>": 4,
+      "<|inner_suffix|>": 5,
+      "<answer>": 6,
+      "</answer>": 7,
+      "<|system_start|>": 8,
+      "<|system_end|>": 9,
+      "<|developer_start|>": 10,
+      "<|developer_end|>": 11,
+      "<|user_start|>": 12,
+      "<|user_end|>": 13,
+      "<|assistant_start|>": 14,
+      "<|assistant_end|>": 15,
+      "<|tools_prefix|>": 16,
+      "<|tools_suffix|>": 17,
+      "<|tool_output_start|>": 18,
+      "<|tool_output_end|>": 19,
+      "Ā": 20,
+      "ā": 21,
+      "Ă": 22,
+      "ă": 23,
+      "Ą": 24,
+      "ą": 25,
+      "Ć": 26,
+      "ć": 27,
+      "Ĉ": 28,
+      "ĉ": 29,
+      "Ċ": 30,
+      "ċ": 31,
+      "Č": 32,
+      "č": 33,
+      "Ď": 34,
+      "ď": 35,
+      "Đ": 36,
+      "đ": 37,
+      "Ē": 38,
+      "ē": 39,
+      "Ĕ": 40,
+      "ĕ": 41,
+      "Ė": 42,
+      "ė": 43,
+      "Ę": 44,
+      "ę": 45,
+      "Ě": 46,
+      "ě": 47,
+      "Ĝ": 48,
+      "ĝ": 49,
+      "Ğ": 50,
+      "ğ": 51,
+      "Ġ": 52,
+      "!": 53,
+      "\"": 54,
+      "#": 55,
+      "$": 56,
+      "%": 57,
+      "&": 58,
+      "'": 59,
+      "(": 60,
+      ")": 61,
+      "*": 62,
+      "+": 63,
+      ",": 64,
+      "-": 65,
+      ".": 66,
+      "/": 67,
+      "0": 68,
+      "1": 69,
+      "2": 70,
+      "3": 71,
+      "4": 72,
+      "5": 73,
+      "6": 74,
+      "7": 75,
+      "8": 76,
+      "9": 77,
+      ":": 78,
+      ";": 79,
+      "<": 80,
+      "=": 81,
+      ">": 82,
+      "?": 83,
+      "@": 84,
+      "A": 85,
+      "B": 86,
+      "C": 87,
+      "D": 88,
+      "E": 89,
+      "F": 90,
+      "G": 91,
+      "H": 92,
+      "I": 93,
+      "J": 94,
+      "K": 95,
+      "L": 96,
+      "M": 97,
+      "N": 98,
+      "O": 99,
+      "P": 100,
+      "Q": 101,
+      "R": 102,
+      "S": 103,
+      "T": 104,
+      "U": 105,
+      "V": 106,
+      "W": 107,
+      "X": 108,
+      "Y": 109,
+      "Z": 110,
+      "[": 111,
+      "\\": 112,
+      "]": 113,
+      "^": 114,
+      "_": 115,
+      "`": 116,
+      "a": 117,
+      "b": 118,
+      "c": 119,
+      "d": 120,
+      "e": 121,
+      "f": 122,
+      "g": 123,
+      "h": 124,
+      "i": 125,
+      "j": 126,
+      "k": 127,
+      "l": 128,
+      "m": 129,
+      "n": 130,
+      "o": 131,
+      "p": 132,
+      "q": 133,
+      "r": 134,
+      "s": 135,
+      "t": 136,
+      "u": 137,
+      "v": 138,
+      "w": 139,
+      "x": 140,
+      "y": 141,
+      "z": 142,
+      "{": 143,
+      "|": 144,
+      "}": 145,
+      "~": 146,
+      "ġ": 147,
+      "Ģ": 148,
+      "ģ": 149,
+      "Ĥ": 150,
+      "ĥ": 151,
+      "Ħ": 152,
+      "ħ": 153,
+      "Ĩ": 154,
+      "ĩ": 155,
+      "Ī": 156,
+      "ī": 157,
+      "Ĭ": 158,
+      "ĭ": 159,
+      "Į": 160,
+      "į": 161,
+      "İ": 162,
+      "ı": 163,
+      "Ĳ": 164,
+      "ĳ": 165,
+      "Ĵ": 166,
+      "ĵ": 167,
+      "Ķ": 168,
+      "ķ": 169,
+      "ĸ": 170,
+      "Ĺ": 171,
+      "ĺ": 172,
+      "Ļ": 173,
+      "ļ": 174,
+      "Ľ": 175,
+      "ľ": 176,
+      "Ŀ": 177,
+      "ŀ": 178,
+      "Ł": 179,
+      "ł": 180,
+      "¡": 181,
+      "¢": 182,
+      "£": 183,
+      "¤": 184,
+      "¥": 185,
+      "¦": 186,
+      "§": 187,
+      "¨": 188,
+      "©": 189,
+      "ª": 190,
+      "«": 191,
+      "¬": 192,
+      "Ń": 193,
+      "®": 194,
+      "¯": 195,
+      "°": 196,
+      "±": 197,
+      "²": 198,
+      "³": 199,
+      "´": 200,
+      "µ": 201,
+      "¶": 202,
+      "·": 203,
+      "¸": 204,
+      "¹": 205,
+      "º": 206,
+      "»": 207,
+      "¼": 208,
+      "½": 209,
+      "¾": 210,
+      "¿": 211,
+      "À": 212,
+      "Á": 213,
+      "Â": 214,
+      "Ã": 215,
+      "Ä": 216,
+      "Å": 217,
+      "Æ": 218,
+      "Ç": 219,
+      "È": 220,
+      "É": 221,
+      "Ê": 222,
+      "Ë": 223,
+      "Ì": 224,
+      "Í": 225,
+      "Î": 226,
+      "Ï": 227,
+      "Ð": 228,
+      "Ñ": 229,
+      "Ò": 230,
+      "Ó": 231,
+      "Ô": 232,
+      "Õ": 233,
+      "Ö": 234,
+      "×": 235,
+      "Ø": 236,
+      "Ù": 237,
+      "Ú": 238,
+      "Û": 239,
+      "Ü": 240,
+      "Ý": 241,
+      "Þ": 242,
+      "ß": 243,
+      "à": 244,
+      "á": 245,
+      "â": 246,
+      "ã": 247,
+      "ä": 248,
+      "å": 249,
+      "æ": 250,
+      "ç": 251,
+      "è": 252,
+      "é": 253,
+      "ê": 254,
+      "ë": 255,
+      "ì": 256,
+      "í": 257,
+      "î": 258,
+      "ï": 259,
+      "ð": 260,
+      "ñ": 261,
+      "ò": 262,
+      "ó": 263,
+      "ô": 264,
+      "õ": 265,
+      "ö": 266,
+      "÷": 267,
+      "ø": 268,
+      "ù": 269,
+      "ú": 270,
+      "û": 271,
+      "ü": 272,
+      "ý": 273,
+      "þ": 274,
+      "ÿ": 275,
+      "ĠĠ": 276,
+      "Ġt": 277,
+      "er": 278,
+      "in": 279,
+      "ĠĠĠĠ": 280,
+      "Ġa": 281,
+      "en": 282,
+      "on": 283,
+      "es": 284,
+      "Ġs": 285,
+      "Ġd": 286,
+      "ĊĊ": 287,
+      "he": 288,
+      "at": 289,
+      "or": 290,
+      "an": 291,
+      "Ġc": 292,
+      "re": 293,
+      "Ġp": 294,
+      "is": 295,
+      "it": 296,
+      "ar": 297,
+      "Ġthe": 298,
+      "al": 299,
+      "Ø§": 300,
+      "Ġo": 301,
+      "le": 302,
+      "Ġm": 303,
+      "Ġf": 304,
+      "Ġw": 305,
+      "ed": 306,
+      "âĢ": 307,
+      "as": 308,
+      "Ġb": 309,
+      "ic": 310,
+      "ro": 311,
+      "ion": 312,
+      "ĠĠĠ": 313,
+      "Ġin": 314,
+      "Ġl": 315,
+      "ãĢ": 316,
+      "ent": 317,
+      "nd": 318,
+      "el": 319,
+      "ĠÐ": 320,
+      "ĠĠĠĠĠĠĠĠ": 321,
+      "ing": 322,
+      "ÙĦ": 323,
+      "et": 324,
+      "ou": 325,
+      "à¤": 326,
+      "Ġof": 327,
+      "Ġn": 328,
+      "ĠØ": 329,
+      "Ġh": 330,
+      "Ġde": 331,
+      "Ġ|": 332,
+      "om": 333,
+      "st": 334,
+      "Ð°": 335,
+      "ct": 336,
+      "Ġto": 337,
+      "il": 338,
+      "Ġ(": 339,
+      "ãĢĤ": 340,
+      "Ġand": 341,
+      "ĠÙ": 342,
+      "Ð¾": 343,
+      "Ġe": 344,
+      "am": 345,
+      "Ġth": 346,
+      "id": 347,
+      "ur": 348,
+      "im": 349,
+      "Ġv": 350,
+      "ch": 351,
+      "ad": 352,
+      "Ġu": 353,
+      "Ðµ": 354,
+      "ĠS": 355,
+      "ol": 356,
+      "Ã©": 357,
+      ".ĊĊ": 358,
+      "ÙĬ": 359,
+      "ãģ": 360,
+      "ut": 361,
+      "ï¼": 362,
+      "Ġg": 363,
+      "Ġre": 364,
+      "ÙĨ": 365,
+      "os": 366,
+      "Ð¸": 367,
+      "qu": 368,
+      "ĠA": 369,
+      "Ø§ÙĦ": 370,
+      "ig": 371,
+      "Ø±": 372,
+      "ĠT": 373,
+      "iv": 374,
+      "ãĢĤĊĊ": 375,
+      "em": 376,
+      "ra": 377,
+      "##": 378,
+      "ĠC": 379,
+      "ot": 380,
+      "ÑĤ": 381,
+      "ĠI": 382,
+      "Ð½": 383,
+      "Ġ*": 384,
+      ";Ċ": 385,
+      "ul": 386,
+      "ÑĢ": 387,
+      "ce": 388,
+      "ĠĠĠĠĠĠĠ": 389,
+      "ation": 390,
+      "Ùħ": 391,
+      "est": 392,
+      "ĠM": 393,
+      "us": 394,
+      "ĠØ§ÙĦ": 395,
+      "Ġ=": 396,
+      "Ñģ": 397,
+      "ir": 398,
+      "à°": 399,
+      "ÙĪ": 400,
+      "à¦": 401,
+      "Ġr": 402,
+      "Ġcon": 403,
+      "un": 404,
+      "Ġì": 405,
+      "ie": 406,
+      "od": 407,
+      "Øª": 408,
+      "Ġst": 409,
+      "ĠP": 410,
+      "if": 411,
+      "ow": 412,
+      "ag": 413,
+      "Ġfor": 414,
+      "Ġis": 415,
+      "Ð¾Ð": 416,
+      "ter": 417,
+      "ĠB": 418,
+      "Ø¯": 419,
+      "te": 420,
+      "ab": 421,
+      "Ġbe": 422,
+      "um": 423,
+      "Ġy": 424,
+      "ly": 425,
+      "áĥ": 426,
+      "ĠD": 427,
+      "Ġon": 428,
+      "Ġk": 429,
+      "Ġal": 430,
+      "th": 431,
+      "Ġse": 432,
+      "ac": 433,
+      "âĢĿ": 434,
+      "se": 435,
+      "ist": 436,
+      "ay": 437,
+      "Ġen": 438,
+      "ate": 439,
+      "Ġan": 440,
+      "and": 441,
+      "Ùĩ": 442,
+      "ess": 443,
+      "ĠL": 444,
+      "ith": 445,
+      "à¥": 446,
+      "Ġla": 447,
+      "ers": 448,
+      "Ġ\"": 449,
+      "av": 450,
+      "Ġpro": 451,
+      "Ð»": 452,
+      "Ġà¤": 453,
+      "ĠR": 454,
+      "Ġas": 455,
+      "ĠE": 456,
+      "Ġcom": 457,
+      "**": 458,
+      "ĠF": 459,
+      "Ø§Ø": 460,
+      "ere": 461,
+      "Ġqu": 462,
+      "ĠH": 463,
+      "ri": 464,
+      "Ġ{": 465,
+      "pe": 466,
+      "Ġë": 467,
+      "Ø©": 468,
+      "ort": 469,
+      "ant": 470,
+      "à²": 471,
+      "Ġwh": 472,
+      "oc": 473,
+      "Ġwith": 474,
+      "Ġthat": 475,
+      ")Ċ": 476,
+      "Ġun": 477,
+      "ĉĉ": 478,
+      "Ġle": 479,
+      "à®": 480,
+      "ĠG": 481,
+      "Ġ-": 482,
+      "ĠĠĠĠĠĠĠĠĠĠĠ": 483,
+      "ĠN": 484,
+      "ver": 485,
+      "ap": 486,
+      "ÛĮ": 487,
+      ");Ċ": 488,
+      "ãĤ": 489,
+      "Ġsu": 490,
+      "âĢĻ": 491,
+      "Ñĥ": 492,
+      "ìĿ": 493,
+      "end": 494,
+      "Ġj": 495,
+      "ment": 496,
+      "ĠÙħ": 497,
+      "ht": 498,
+      "our": 499,
+      "Ġex": 500,
+      "Ðº": 501,
+      "âĢľ": 502,
+      "ĠØ§ÙĦØ": 503,
+      "op": 504,
+      "ia": 505,
+      "Ġwas": 506,
+      "à¸": 507,
+      "ĠW": 508,
+      "ak": 509,
+      "art": 510,
+      "ction": 511,
+      "ĠÃ": 512,
+      "ain": 513,
+      "Ġit": 514,
+      "Ġ}": 515,
+      "ãĥ": 516,
+      "pl": 517,
+      "ue": 518,
+      "rom": 519
+    },
+    "merges": [
+      [
+        "Ġ",
+        "Ġ"
+      ],
+      [
+        "Ġ",
+        "t"
+      ],
+      [
+        "e",
+        "r"
+      ],
+      [
+        "i",
+        "n"
+      ],
+      [
+        "ĠĠ",
+        "ĠĠ"
+      ],
+      [
+        "Ġ",
+        "a"
+      ],
+      [
+        "e",
+        "n"
+      ],
+      [
+        "o",
+        "n"
+      ],
+      [
+        "e",
+        "s"
+      ],
+      [
+        "Ġ",
+        "s"
+      ],
+      [
+        "Ġ",
+        "d"
+      ],
+      [
+        "Ċ",
+        "Ċ"
+      ],
+      [
+        "h",
+        "e"
+      ],
+      [
+        "a",
+        "t"
+      ],
+      [
+        "o",
+        "r"
+      ],
+      [
+        "a",
+        "n"
+      ],
+      [
+        "Ġ",
+        "c"
+      ],
+      [
+        "r",
+        "e"
+      ],
+      [
+        "Ġ",
+        "p"
+      ],
+      [
+        "i",
+        "s"
+      ],
+      [
+        "i",
+        "t"
+      ],
+      [
+        "a",
+        "r"
+      ],
+      [
+        "Ġt",
+        "he"
+      ],
+      [
+        "a",
+        "l"
+      ],
+      [
+        "Ø",
+        "§"
+      ],
+      [
+        "Ġ",
+        "o"
+      ],
+      [
+        "l",
+        "e"
+      ],
+      [
+        "Ġ",
+        "m"
+      ],
+      [
+        "Ġ",
+        "f"
+      ],
+      [
+        "Ġ",
+        "w"
+      ],
+      [
+        "e",
+        "d"
+      ],
+      [
+        "â",
+        "Ģ"
+      ],
+      [
+        "a",
+        "s"
+      ],
+      [
+        "Ġ",
+        "b"
+      ],
+      [
+        "i",
+        "c"
+      ],
+      [
+        "r",
+        "o"
+      ],
+      [
+        "i",
+        "on"
+      ],
+      [
+        "Ġ",
+        "ĠĠ"
+      ],
+      [
+        "Ġ",
+        "in"
+      ],
+      [
+        "Ġ",
+        "l"
+      ],
+      [
+        "ã",
+        "Ģ"
+      ],
+      [
+        "en",
+        "t"
+      ],
+      [
+        "n",
+        "d"
+      ],
+      [
+        "e",
+        "l"
+      ],
+      [
+        "Ġ",
+        "Ð"
+      ],
+      [
+        "ĠĠĠĠ",
+        "ĠĠĠĠ"
+      ],
+      [
+        "in",
+        "g"
+      ],
+      [
+        "Ù",
+        "Ħ"
+      ],
+      [
+        "e",
+        "t"
+      ],
+      [
+        "o",
+        "u"
+      ],
+      [
+        "à",
+        "¤"
+      ],
+      [
+        "Ġo",
+        "f"
+      ],
+      [
+        "Ġ",
+        "n"
+      ],
+      [
+        "Ġ",
+        "Ø"
+      ],
+      [
+        "Ġ",
+        "h"
+      ],
+      [
+        "Ġd",
+        "e"
+      ],
+      [
+        "Ġ",
+        "|"
+      ],
+      [
+        "o",
+        "m"
+      ],
+      [
+        "s",
+        "t"
+      ],
+      [
+        "Ð",
+        "°"
+      ],
+      [
+        "c",
+        "t"
+      ],
+      [
+        "Ġt",
+        "o"
+      ],
+      [
+        "i",
+        "l"
+      ],
+      [
+        "Ġ",
+        "("
+      ],
+      [
+        "ãĢ",
+        "Ĥ"
+      ],
+      [
+        "Ġa",
+        "nd"
+      ],
+      [
+        "Ġ",
+        "Ù"
+      ],
+      [
+        "Ð",
+        "¾"
+      ],
+      [
+        "Ġ",
+        "e"
+      ],
+      [
+        "a",
+        "m"
+      ],
+      [
+        "Ġt",
+        "h"
+      ],
+      [
+        "i",
+        "d"
+      ],
+      [
+        "u",
+        "r"
+      ],
+      [
+        "i",
+        "m"
+      ],
+      [
+        "Ġ",
+        "v"
+      ],
+      [
+        "c",
+        "h"
+      ],
+      [
+        "a",
+        "d"
+      ],
+      [
+        "Ġ",
+        "u"
+      ],
+      [
+        "Ð",
+        "µ"
+      ],
+      [
+        "Ġ",
+        "S"
+      ],
+      [
+        "o",
+        "l"
+      ],
+      [
+        "Ã",
+        "©"
+      ],
+      [
+        ".",
+        "ĊĊ"
+      ],
+      [
+        "Ù",
+        "Ĭ"
+      ],
+      [
+        "ã",
+        "ģ"
+      ],
+      [
+        "u",
+        "t"
+      ],
+      [
+        "ï",
+        "¼"
+      ],
+      [
+        "Ġ",
+        "g"
+      ],
+      [
+        "Ġ",
+        "re"
+      ],
+      [
+        "Ù",
+        "Ĩ"
+      ],
+      [
+        "o",
+        "s"
+      ],
+      [
+        "Ð",
+        "¸"
+      ],
+      [
+        "q",
+        "u"
+      ],
+      [
+        "Ġ",
+        "A"
+      ],
+      [
+        "Ø§",
+        "ÙĦ"
+      ],
+      [
+        "i",
+        "g"
+      ],
+      [
+        "Ø",
+        "±"
+      ],
+      [
+        "Ġ",
+        "T"
+      ],
+      [
+        "i",
+        "v"
+      ],
+      [
+        "ãĢĤ",
+        "ĊĊ"
+      ],
+      [
+        "e",
+        "m"
+      ],
+      [
+        "r",
+        "a"
+      ],
+      [
+        "#",
+        "#"
+      ],
+      [
+        "Ġ",
+        "C"
+      ],
+      [
+        "o",
+        "t"
+      ],
+      [
+        "Ñ",
+        "Ĥ"
+      ],
+      [
+        "Ġ",
+        "I"
+      ],
+      [
+        "Ð",
+        "½"
+      ],
+      [
+        "Ġ",
+        "*"
+      ],
+      [
+        ";",
+        "Ċ"
+      ],
+      [
+        "u",
+        "l"
+      ],
+      [
+        "Ñ",
+        "Ģ"
+      ],
+      [
+        "c",
+        "e"
+      ],
+      [
+        "ĠĠĠĠ",
+        "ĠĠĠ"
+      ],
+      [
+        "at",
+        "ion"
+      ],
+      [
+        "Ù",
+        "ħ"
+      ],
+      [
+        "e",
+        "st"
+      ],
+      [
+        "Ġ",
+        "M"
+      ],
+      [
+        "u",
+        "s"
+      ],
+      [
+        "Ġ",
+        "Ø§ÙĦ"
+      ],
+      [
+        "Ġ",
+        "="
+      ],
+      [
+        "Ñ",
+        "ģ"
+      ],
+      [
+        "i",
+        "r"
+      ],
+      [
+        "à",
+        "°"
+      ],
+      [
+        "Ù",
+        "Ī"
+      ],
+      [
+        "à",
+        "¦"
+      ],
+      [
+        "Ġ",
+        "r"
+      ],
+      [
+        "Ġc",
+        "on"
+      ],
+      [
+        "u",
+        "n"
+      ],
+      [
+        "Ġ",
+        "ì"
+      ],
+      [
+        "i",
+        "e"
+      ],
+      [
+        "o",
+        "d"
+      ],
+      [
+        "Ø",
+        "ª"
+      ],
+      [
+        "Ġ",
+        "st"
+      ],
+      [
+        "Ġ",
+        "P"
+      ],
+      [
+        "i",
+        "f"
+      ],
+      [
+        "o",
+        "w"
+      ],
+      [
+        "a",
+        "g"
+      ],
+      [
+        "Ġf",
+        "or"
+      ],
+      [
+        "Ġ",
+        "is"
+      ],
+      [
+        "Ð¾",
+        "Ð"
+      ],
+      [
+        "t",
+        "er"
+      ],
+      [
+        "Ġ",
+        "B"
+      ],
+      [
+        "Ø",
+        "¯"
+      ],
+      [
+        "t",
+        "e"
+      ],
+      [
+        "a",
+        "b"
+      ],
+      [
+        "Ġb",
+        "e"
+      ],
+      [
+        "u",
+        "m"
+      ],
+      [
+        "Ġ",
+        "y"
+      ],
+      [
+        "l",
+        "y"
+      ],
+      [
+        "á",
+        "ĥ"
+      ],
+      [
+        "Ġ",
+        "D"
+      ],
+      [
+        "Ġ",
+        "on"
+      ],
+      [
+        "Ġ",
+        "k"
+      ],
+      [
+        "Ġ",
+        "al"
+      ],
+      [
+        "t",
+        "h"
+      ],
+      [
+        "Ġs",
+        "e"
+      ],
+      [
+        "a",
+        "c"
+      ],
+      [
+        "âĢ",
+        "Ŀ"
+      ],
+      [
+        "s",
+        "e"
+      ],
+      [
+        "i",
+        "st"
+      ],
+      [
+        "a",
+        "y"
+      ],
+      [
+        "Ġ",
+        "en"
+      ],
+      [
+        "a",
+        "te"
+      ],
+      [
+        "Ġ",
+        "an"
+      ],
+      [
+        "a",
+        "nd"
+      ],
+      [
+        "Ù",
+        "ĩ"
+      ],
+      [
+        "es",
+        "s"
+      ],
+      [
+        "Ġ",
+        "L"
+      ],
+      [
+        "i",
+        "th"
+      ],
+      [
+        "à",
+        "¥"
+      ],
+      [
+        "Ġl",
+        "a"
+      ],
+      [
+        "er",
+        "s"
+      ],
+      [
+        "Ġ",
+        "\""
+      ],
+      [
+        "a",
+        "v"
+      ],
+      [
+        "Ġp",
+        "ro"
+      ],
+      [
+        "Ð",
+        "»"
+      ],
+      [
+        "Ġ",
+        "à¤"
+      ],
+      [
+        "Ġ",
+        "R"
+      ],
+      [
+        "Ġ",
+        "as"
+      ],
+      [
+        "Ġ",
+        "E"
+      ],
+      [
+        "Ġc",
+        "om"
+      ],
+      [
+        "*",
+        "*"
+      ],
+      [
+        "Ġ",
+        "F"
+      ],
+      [
+        "Ø§",
+        "Ø"
+      ],
+      [
+        "e",
+        "re"
+      ],
+      [
+        "Ġ",
+        "qu"
+      ],
+      [
+        "Ġ",
+        "H"
+      ],
+      [
+        "r",
+        "i"
+      ],
+      [
+        "Ġ",
+        "{"
+      ],
+      [
+        "p",
+        "e"
+      ],
+      [
+        "Ġ",
+        "ë"
+      ],
+      [
+        "Ø",
+        "©"
+      ],
+      [
+        "or",
+        "t"
+      ],
+      [
+        "an",
+        "t"
+      ],
+      [
+        "à",
+        "²"
+      ],
+      [
+        "Ġw",
+        "h"
+      ],
+      [
+        "o",
+        "c"
+      ],
+      [
+        "Ġw",
+        "ith"
+      ],
+      [
+        "Ġth",
+        "at"
+      ],
+      [
+        ")",
+        "Ċ"
+      ],
+      [
+        "Ġ",
+        "un"
+      ],
+      [
+        "ĉ",
+        "ĉ"
+      ],
+      [
+        "Ġ",
+        "le"
+      ],
+      [
+        "à",
+        "®"
+      ],
+      [
+        "Ġ",
+        "G"
+      ],
+      [
+        "Ġ",
+        "-"
+      ],
+      [
+        "ĠĠĠĠ",
+        "ĠĠĠĠĠĠĠ"
+      ],
+      [
+        "Ġ",
+        "N"
+      ],
+      [
+        "v",
+        "er"
+      ],
+      [
+        "a",
+        "p"
+      ],
+      [
+        "Û",
+        "Į"
+      ],
+      [
+        ")",
+        ";Ċ"
+      ],
+      [
+        "ã",
+        "Ĥ"
+      ],
+      [
+        "Ġs",
+        "u"
+      ],
+      [
+        "âĢ",
+        "Ļ"
+      ],
+      [
+        "Ñ",
+        "ĥ"
+      ],
+      [
+        "ì",
+        "Ŀ"
+      ],
+      [
+        "e",
+        "nd"
+      ],
+      [
+        "Ġ",
+        "j"
+      ],
+      [
+        "m",
+        "ent"
+      ],
+      [
+        "Ġ",
+        "Ùħ"
+      ],
+      [
+        "h",
+        "t"
+      ],
+      [
+        "o",
+        "ur"
+      ],
+      [
+        "Ġe",
+        "x"
+      ],
+      [
+        "Ð",
+        "º"
+      ],
+      [
+        "âĢ",
+        "ľ"
+      ],
+      [
+        "ĠØ§ÙĦ",
+        "Ø"
+      ],
+      [
+        "o",
+        "p"
+      ],
+      [
+        "i",
+        "a"
+      ],
+      [
+        "Ġw",
+        "as"
+      ],
+      [
+        "à",
+        "¸"
+      ],
+      [
+        "Ġ",
+        "W"
+      ],
+      [
+        "a",
+        "k"
+      ],
+      [
+        "ar",
+        "t"
+      ],
+      [
+        "ct",
+        "ion"
+      ],
+      [
+        "Ġ",
+        "Ã"
+      ],
+      [
+        "a",
+        "in"
+      ],
+      [
+        "Ġ",
+        "it"
+      ],
+      [
+        "Ġ",
+        "}"
+      ],
+      [
+        "ã",
+        "ĥ"
+      ],
+      [
+        "p",
+        "l"
+      ],
+      [
+        "u",
+        "e"
+      ],
+      [
+        "r",
+        "om"
+      ]
+    ]
+  }
+}

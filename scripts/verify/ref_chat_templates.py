@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Golden chat-template renders for chattemplate/hf_test.go.
 
-    python scripts/verify/ref_chat_templates.py [out_dir] [cache_dir]
+    python scripts/verify/ref_chat_templates.py [out_dir] [cache_dir] [--only name,name]
 
 For every repo below this fetches ONLY the tokenizer files (never weights),
 renders a set of conversations with transformers' `apply_chat_template`
@@ -13,6 +13,8 @@ chattemplate/testdata/hf/<name>/):
     chat_template.jinja     copied when the repo ships one
     special_tokens_map.json copied when the repo ships one
     golden.json             {repo, revision, special_tokens, cases: [...]}
+
+--only regenerates the named fixtures and leaves the rest untouched.
 
 Each case holds the messages, add_generation_prompt, extra kwargs (tools,
 enable_thinking, ...) and either the exact `expected` string or the
@@ -45,6 +47,10 @@ MODELS = [
     ("deepseek-r1-distill", "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B"),
     ("nemotron3-nano", "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"),
     ("nemotron-nano2", "nvidia/NVIDIA-Nemotron-Nano-9B-v2"),
+    ("jais3", "inception42/Jais-3-0.9B"),
+    # Apertus-v1.5-8B is gated; this ungated tokenizer fixture of swiss-ai's
+    # ships the 1.5 chat template with a 656-token vocabulary.
+    ("apertus1.5", "swiss-ai/tiny-processor-apertus1p5"),
 ]
 
 FILES = ["tokenizer_config.json", "chat_template.jinja", "special_tokens_map.json", "tokenizer.json"]
@@ -99,9 +105,17 @@ CONVS = [
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    out_root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "..", "..", "chattemplate", "testdata", "hf")
-    cache = sys.argv[2] if len(sys.argv) > 2 else None
+    args = sys.argv[1:]
+    only = None
+    if "--only" in args:
+        i = args.index("--only")
+        only = set(args[i + 1].split(","))
+        del args[i:i + 2]
+    out_root = args[0] if len(args) > 0 else os.path.join(here, "..", "..", "chattemplate", "testdata", "hf")
+    cache = args[1] if len(args) > 1 else None
     for name, repo in MODELS:
+        if only is not None and name not in only:
+            continue
         snap = snapshot_download(repo, allow_patterns=FILES, cache_dir=cache)
         revision = os.path.basename(snap)
         tok = AutoTokenizer.from_pretrained(snap)
