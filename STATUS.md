@@ -125,6 +125,7 @@ behind each row are in its commits.
 | IDM-VTON (try-on on SDXL) | Done | `light tryon -model idm-vton -densepose <map>` (the same DensePose map as Leffa and StableVITON; Light has no DensePose model); matches IDM-VTON's code on tiny weights. Non-commercial. |
 | Video try-on (CatV2TON) | Done | `light tryon -model catv2ton`: video in, video out, a clothes mask per frame; matches its code on tiny weights (CPU and WebGPU), with and without AdaCN. The DensePose video (`-densepose`) is yours to supply. |
 | BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
+| RMBG-2.0 cut-outs | Done | `light matte -matte briaai/RMBG-2.0`: BiRefNet with RMBG's own patch order and Pillow pipeline, matches its code on tiny weights (CPU and WebGPU); weights non-commercial. |
 | Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
 | TRELLIS.2 (image to textured 3D mesh) | Done | `light trellis2` matches TRELLIS.2's own code on tiny weights (CPU and WebGPU); vertex PBR colours instead of its baked-texture GLB. |
@@ -151,6 +152,7 @@ behind each row are in its commits.
 | MobileNetV2 | ✅ Verified | Pretrained weights match the reference. |
 | ViT-B/16, L/16, H/14 | ✅ Verified | Pretrained weights match the reference. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
+| Florence-2 (base, large) | Done | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; matches transformers on tiny weights (CPU and WebGPU), greedy decoding only. |
 
 ---
 
