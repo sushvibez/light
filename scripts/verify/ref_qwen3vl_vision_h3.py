@@ -9,7 +9,8 @@ models/qwen35_vision_h3_real_test.go.
 model.visual.* tensors (model-00014-of-00014.safetensors, 3.3 GB);
 <in.safetensors> has pixel_values (N, 1536) and grid (1, 3) as the H3
 processor makes them. Writes the merged image features, the deepstack
-features (deep0..2) and the inputs.
+features (deep0..2) and the inputs, and prints how far the same tower at
+BF16 lands from F32 (features_bf16 is saved too).
 """
 import glob, json, os, sys
 
@@ -39,5 +40,16 @@ res = {"pixel_values": x["pixel_values"].float().contiguous(), "grid": x["grid"]
        "features": o.pooler_output.float().cpu().contiguous()}
 for i, d in enumerate(o.deepstack_features):
     res[f"deep{i}"] = d.float().cpu().contiguous()
+# The same tower at BF16, as the conditioner runs it inside diffusers:
+# how far BF16 alone moves the features.
+mb = m.to(torch.bfloat16)
+with torch.no_grad():
+    ob = mb(x["pixel_values"].to(dev, torch.bfloat16), grid_thw=x["grid"].to(dev))
+def rel(a, b):
+    a, b = a.float().cpu(), b.float().cpu()
+    return float((a - b).pow(2).sum().sqrt() / b.pow(2).sum().sqrt())
+print("bf16 vs f32: features", rel(ob.pooler_output, res["features"]),
+      "deep", [rel(d, res[f"deep{i}"]) for i, d in enumerate(ob.deepstack_features)])
+res["features_bf16"] = ob.pooler_output.float().cpu().contiguous()
 print({k: tuple(v.shape) for k, v in res.items()}, "transformers", __import__("transformers").__version__)
 save_file(res, out)
