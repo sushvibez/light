@@ -82,6 +82,10 @@ type LlamaConfig struct {
 	NormTopKProb        bool
 	DecoderSparseStep   int   // layer i is MoE when (i+1) % step == 0 (HF semantics; 0 or 1 = every layer)
 	MLPOnlyLayers       []int // layers forced dense regardless of the step
+	// SharedExpertSize > 0 adds a gated shared expert to every MoE layer
+	// (Qwen2-MoE style, the Qwen3-Omni talker): the FFN output gains
+	// sigmoid(shared_expert_gate(x)) · down(silu(gate(x)) ⊙ up(x)).
+	SharedExpertSize int
 	// Qwen3-VL (qwen3_vl): interleaved MRoPE sections (t, h, w frequency
 	// counts) and the image placeholder token; ForwardQwen3VL uses them.
 	// Text-only forwards rotate with plain RoPE, which equals MRoPE when
@@ -175,7 +179,14 @@ type llamaBlock struct {
 	N2                         *nn.RMSNorm
 	GateProj, UpProj, DownProj *nn.Linear    // dense SwiGLU MLP; nil on MoE layers
 	MoE                        *nn.SparseMoE // routed-expert FFN; nil on dense layers
+	Shared                     *llamaShared  // gated shared expert beside MoE (Cfg.SharedExpertSize); nil otherwise
 	HeadGate                   *nn.Linear    // Spark-X g_proj (Cfg.HeadwiseGate); nil otherwise
+}
+
+// llamaShared is a gated shared expert: sigmoid(Gate(x)) · Down(silu(GateProj(x)) ⊙ UpProj(x)).
+type llamaShared struct {
+	GateProj, UpProj, DownProj *nn.Linear
+	Gate                       *nn.Linear // (1, D), no bias
 }
 
 func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, error) {
@@ -243,6 +254,18 @@ func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, 
 			return nil, err
 		}
 		blk.MoE = moe
+		if S := cfg.SharedExpertSize; S > 0 {
+			sh := &llamaShared{}
+			for _, l := range []struct {
+				p       **nn.Linear
+				in, out int
+			}{{&sh.GateProj, D, S}, {&sh.UpProj, D, S}, {&sh.DownProj, S, D}, {&sh.Gate, D, 1}} {
+				if *l.p, err = mkLinear(l.in, l.out, false, wdt, dev); err != nil {
+					return nil, err
+				}
+			}
+			blk.Shared = sh
+		}
 	} else {
 		if !cfg.ReLU2MLP {
 			if blk.GateProj, err = mkLinear(D, IM, false, wdt, dev); err != nil {
@@ -310,6 +333,11 @@ func (b *llamaBlock) parameters() []*tensor.Tensor {
 	if b.LN1 != nil {
 		ps = append(ps, b.LN1.Parameters()...)
 		ps = append(ps, b.LN2.Parameters()...)
+	}
+	if b.Shared != nil {
+		for _, l := range []*nn.Linear{b.Shared.GateProj, b.Shared.UpProj, b.Shared.DownProj, b.Shared.Gate} {
+			ps = append(ps, l.Parameters()...)
+		}
 	}
 	if b.MoE != nil {
 		ps = append(ps, b.MoE.Gate.Parameters()...)
@@ -392,6 +420,12 @@ type Llama struct {
 	// applied after the first len(deepstack) blocks.
 	mrope     *[2]*tensor.Tensor
 	deepstack []*tensor.Tensor
+	// CaptureLayer > 0 makes ForwardEmbeds keep the output of that many
+	// decoder layers (before any deepstack addition) in Captured:
+	// transformers' hidden_states[CaptureLayer] (the Qwen3-Omni talker
+	// reads the thinker's accept_hidden_layer).
+	CaptureLayer int
+	Captured     *tensor.Tensor
 
 	// full > 0 is the checkpoint's layer count when only the first
 	// Cfg.NumLayers were loaded (CausalLMOptions.Layers); stream, when set,
@@ -1107,6 +1141,9 @@ func (m *Llama) ForwardEmbeds(h *tensor.Tensor, cache *KVCache) (*tensor.Tensor,
 		if err != nil {
 			return nil, err
 		}
+		if i+1 == m.CaptureLayer {
+			m.Captured = h
+		}
 		if i < len(m.deepstack) {
 			if h, err = ops.Add(h, m.deepstack[i]); err != nil {
 				return nil, err
@@ -1382,6 +1419,11 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 		if err != nil {
 			return nil, err
 		}
+		if blk.Shared != nil {
+			if mlpOut, err = blk.Shared.add(h, mlpOut); err != nil {
+				return nil, err
+			}
+		}
 		if blk.PostMLPNorm != nil {
 			if mlpOut, err = blk.PostMLPNorm.Forward(mlpOut); err != nil {
 				return nil, err
@@ -1445,6 +1487,38 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 		}
 	}
 	return mlpOut, nil
+}
+
+// add returns y + sigmoid(Gate(h)) · Down(silu(GateProj(h)) ⊙ UpProj(h)).
+func (s *llamaShared) add(h, y *tensor.Tensor) (*tensor.Tensor, error) {
+	g, err := s.GateProj.Forward(h)
+	if err != nil {
+		return nil, err
+	}
+	if g, err = ops.SiLU(g); err != nil {
+		return nil, err
+	}
+	u, err := s.UpProj.Forward(h)
+	if err != nil {
+		return nil, err
+	}
+	if g, err = ops.Mul(g, u); err != nil {
+		return nil, err
+	}
+	if g, err = s.DownProj.Forward(g); err != nil {
+		return nil, err
+	}
+	w, err := s.Gate.Forward(h)
+	if err != nil {
+		return nil, err
+	}
+	if w, err = ops.Sigmoid(w); err != nil {
+		return nil, err
+	}
+	if g, err = ops.Mul(g, w); err != nil {
+		return nil, err
+	}
+	return ops.Add(y, g)
 }
 
 // llama4QScale applies the Llama 4 query scaling to q (B, NH, T, HD) at

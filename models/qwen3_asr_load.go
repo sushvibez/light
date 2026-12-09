@@ -134,21 +134,31 @@ func LoadQwen3ASRFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	if err != nil {
 		return nil, err
 	}
-	const ap = "model.audio_tower."
+	if err := m.loadEncoder(hf, "model.audio_tower.", "model.multi_modal_projector.linear_1", "model.multi_modal_projector.linear_2"); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// loadEncoder copies the AuT encoder (prefix ap: conv2d1-3, conv_out,
+// layers, ln_post) and the two projector linears (proj1, proj2: full
+// names without ".weight") from hf. Qwen3-ASR keeps the projector in
+// model.multi_modal_projector, Qwen3-Omni in the audio tower itself.
+func (m *Qwen3ASR) loadEncoder(hf map[string]*tensor.Tensor, ap, proj1, proj2 string) error {
 	cp := func(dst *tensor.Tensor, name string) error { return copyExactCast(dst, hf, name) }
 	for _, c := range []struct {
 		w, b *tensor.Tensor
 		name string
 	}{{m.Conv1W, m.Conv1B, "conv2d1"}, {m.Conv2W, m.Conv2B, "conv2d2"}, {m.Conv3W, m.Conv3B, "conv2d3"}} {
 		if err := cp(c.w, ap+c.name+".weight"); err != nil {
-			return nil, err
+			return err
 		}
 		if err := cp(c.b, ap+c.name+".bias"); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err := cp(m.ConvOut.W, ap+"conv_out.weight"); err != nil {
-		return nil, err
+		return err
 	}
 	lin := func(l *nn.Linear, name string) error {
 		if err := cp(l.W, name+".weight"); err != nil {
@@ -168,34 +178,31 @@ func LoadQwen3ASRFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	for i, l := range m.Layers {
 		p := fmt.Sprintf("%slayers.%d.", ap, i)
 		if err := ln(l.LN1, p+"self_attn_layer_norm"); err != nil {
-			return nil, err
+			return err
 		}
 		if err := ln(l.LN2, p+"final_layer_norm"); err != nil {
-			return nil, err
+			return err
 		}
 		for _, a := range []struct {
 			l    *nn.Linear
 			name string
 		}{{l.Attn.Q, "q_proj"}, {l.Attn.K, "k_proj"}, {l.Attn.V, "v_proj"}, {l.Attn.O, "out_proj"}} {
 			if err := lin(a.l, p+"self_attn."+a.name); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		if err := lin(l.FC1, p+"fc1"); err != nil {
-			return nil, err
+			return err
 		}
 		if err := lin(l.FC2, p+"fc2"); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err := ln(m.LNPost, ap+"ln_post"); err != nil {
-		return nil, err
+		return err
 	}
-	if err := lin(m.Proj1, "model.multi_modal_projector.linear_1"); err != nil {
-		return nil, err
+	if err := lin(m.Proj1, proj1); err != nil {
+		return err
 	}
-	if err := lin(m.Proj2, "model.multi_modal_projector.linear_2"); err != nil {
-		return nil, err
-	}
-	return m, nil
+	return lin(m.Proj2, proj2)
 }

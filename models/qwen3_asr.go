@@ -219,14 +219,21 @@ func (m *Qwen3ASR) Encode(mel []float32, validFrames int) (*tensor.Tensor, error
 		return nil, fmt.Errorf("Qwen3ASR.Encode: validFrames %d outside (0, %d]", validFrames, frames)
 	}
 	nChunks := frames / ch
-	// (nChunks, 1, nMel, ch): chunk c, bin b, frame t ← mel[b*frames + c*ch + t].
-	data := make([]float32, nChunks*nMel*ch)
+	// transformers pads every chunk to the longest one: a clip shorter than
+	// one chunk is convolved at its own length (zero padding past it would
+	// reach the last valid positions through the conv biases).
+	cl := ch
+	if nChunks == 1 && validFrames < ch {
+		cl = validFrames
+	}
+	// (nChunks, 1, nMel, cl): chunk c, bin b, frame t ← mel[b*frames + c*ch + t].
+	data := make([]float32, nChunks*nMel*cl)
 	for c := range nChunks {
 		for b := range nMel {
-			copy(data[(c*nMel+b)*ch:(c*nMel+b+1)*ch], mel[b*frames+c*ch:b*frames+(c+1)*ch])
+			copy(data[(c*nMel+b)*cl:(c*nMel+b+1)*cl], mel[b*frames+c*ch:b*frames+c*ch+cl])
 		}
 	}
-	x, err := tensor.New(data, []int{nChunks, 1, nMel, ch}, m.dev)
+	x, err := tensor.New(data, []int{nChunks, 1, nMel, cl}, m.dev)
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +247,17 @@ func (m *Qwen3ASR) Encode(mel []float32, validFrames int) (*tensor.Tensor, error
 	}
 	// (nChunks, C, freq, time) → (nChunks, time, C*freq)
 	C, freq, T := x.Dim(1), x.Dim(2), x.Dim(3)
-	if T != cfg.ChunkPositions {
-		return nil, fmt.Errorf("Qwen3ASR.Encode: %d post-conv frames per chunk, expected %d", T, cfg.ChunkPositions)
+	if T != postConvLen(cl) || T > cfg.ChunkPositions {
+		return nil, fmt.Errorf("Qwen3ASR.Encode: %d post-conv frames per chunk, expected %d", T, postConvLen(cl))
+	}
+	pos := m.Pos
+	if T < cfg.ChunkPositions {
+		if pos, err = pos.Narrow(0, 0, T); err != nil {
+			return nil, err
+		}
+		if pos, err = autograd.Contiguous(pos); err != nil {
+			return nil, err
+		}
 	}
 	if x, err = autograd.Permute(x, 0, 3, 1, 2); err != nil {
 		return nil, err
@@ -255,7 +271,7 @@ func (m *Qwen3ASR) Encode(mel []float32, validFrames int) (*tensor.Tensor, error
 	if x, err = m.ConvOut.Forward(x); err != nil {
 		return nil, err
 	}
-	if x, err = ops.Add(x, m.Pos); err != nil {
+	if x, err = ops.Add(x, pos); err != nil {
 		return nil, err
 	}
 	// Valid post-conv positions form a prefix of the flattened chunks
