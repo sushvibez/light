@@ -471,7 +471,7 @@ func (t *transformer2DModel) fusedOK(x, ctx *tensor.Tensor) bool {
 		return false
 	}
 	for _, b := range t.Blocks {
-		if b.ip.active() || b.ref != nil { // the fused path has no IP-Adapter or reference-attention branch
+		if b.ip.active() || b.ref != nil || b.ootd != nil { // the fused path has no IP-Adapter, reference-attention or OOTDiffusion branch
 			return false
 		}
 		if !sdFlashOn(x, t.c/b.heads) || b.FF.GEGLU.Proj.B == nil || b.FF.Out.B == nil || b.Attn1.OProj.B == nil || b.Attn2.OProj.B == nil ||
