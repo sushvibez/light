@@ -53,24 +53,23 @@ comparison only.
 
 | # | Model | What it is | What is needed | Licence |
 |---|-------|------------|----------------|---------|
-| 1 | IDM-VTON | Try-on on SDXL with a garment UNet | A second UNet feeding attention, IP-Adapter garment features | Non-commercial |
-| 2 | CatV2TON | Video try-on | A video DiT path for CatVTON | Non-commercial |
-| 3 | LTX-2 latent upsampler, LTX-2.3 / 2.5 | Two-stage higher-resolution video | The upsampler network, the newer DiTs | LTX-2 community licence |
-| 4 | MotionBricks | Real-time motion in-betweening (SOMA human, Unitree G1) | Three small networks, `light motion` with BVH / GLB out | Code Apache 2.0, weights NVIDIA open (commercial) |
-| 5 | RMBG-2.0, Florence-2 | Background removal; captioning and detection | New architectures | RMBG non-commercial; Florence MIT |
-| 6 | Qwen3-Embedding-0.6B, ModernBERT, RoBERTa, Nemotron 3.5 Embed | Text embeddings | Encoder variants | Apache 2.0 / MIT / OpenMDW |
-| 7 | TTS and voice: EnCodec, SNAC, IndicF5, Veena, indic-speak, Qwen3-Omni | Codec-token TTS and speech-to-speech | Codecs, token contracts, a Vocos vocoder | Check each |
-| 8 | WeVisOne-VL 2B / 4B | Detection, grounding, OCR, segmentation on Qwen3-VL | Box query decoder and mask head | Apache 2.0 |
-| 9 | LocateAnything-3B | Box and point grounding | MoonViT tower, parallel box decoding | Non-commercial |
-| 10 | Mirage | Image understanding and extraction | Identify the architecture first | Apache 2.0 |
-| 11 | TimesFM | Time-series forecasting | A forecasting API | Apache 2.0 |
-| 12 | Jais 3, Apertus 1.5 | Language models | Their architectures | Apache 2.0 |
-| 13 | Pixal3D | Image to 3D | Check its architecture (TRELLIS.2's sparse ops are in) | MIT |
-| 14 | PixelGen, Ideogram 4.0, Breeze TTS 2 | Image and speech | Check architectures and licences | Varies |
-| 15 | Torchvision catalogue (not started) | Classic vision models | See below | BSD |
-| 16 | Candle modules not ported | phi 1 / 2, gemma v1, starcoder2, mpt, olmo 2, stable_lm, SmolLM3, mamba, rwkv, llava, moondream, paligemma, pixtral, marian | Loaders on existing blocks; SSM scans | Varies |
+| 1 | CatV2TON | Video try-on | A video DiT path for CatVTON | Non-commercial |
+| 2 | LTX-2 latent upsampler, LTX-2.3 / 2.5 | Two-stage higher-resolution video | The upsampler network, the newer DiTs | LTX-2 community licence |
+| 3 | MotionBricks | Real-time motion in-betweening (SOMA human, Unitree G1) | Three small networks, `light motion` with BVH / GLB out | Code Apache 2.0, weights NVIDIA open (commercial) |
+| 4 | RMBG-2.0, Florence-2 | Background removal; captioning and detection | New architectures | RMBG non-commercial; Florence MIT |
+| 5 | Qwen3-Embedding-0.6B, ModernBERT, RoBERTa, Nemotron 3.5 Embed | Text embeddings | Encoder variants | Apache 2.0 / MIT / OpenMDW |
+| 6 | TTS and voice: EnCodec, SNAC, IndicF5, Veena, indic-speak, Qwen3-Omni | Codec-token TTS and speech-to-speech | Codecs, token contracts, a Vocos vocoder | Check each |
+| 7 | WeVisOne-VL 2B / 4B | Detection, grounding, OCR, segmentation on Qwen3-VL | Box query decoder and mask head | Apache 2.0 |
+| 8 | LocateAnything-3B | Box and point grounding | MoonViT tower, parallel box decoding | Non-commercial |
+| 9 | Mirage | Image understanding and extraction | Identify the architecture first | Apache 2.0 |
+| 10 | TimesFM | Time-series forecasting | A forecasting API | Apache 2.0 |
+| 11 | Jais 3, Apertus 1.5 | Language models | Their architectures | Apache 2.0 |
+| 12 | Pixal3D | Image to 3D | Check its architecture (TRELLIS.2's sparse ops are in) | MIT |
+| 13 | PixelGen, Ideogram 4.0, Breeze TTS 2 | Image and speech | Check architectures and licences | Varies |
+| 14 | Torchvision catalogue (not started) | Classic vision models | See below | BSD |
+| 15 | Candle modules not ported | phi 1 / 2, gemma v1, starcoder2, mpt, olmo 2, stable_lm, SmolLM3, mamba, rwkv, llava, moondream, paligemma, pixtral, marian | Loaders on existing blocks; SSM scans | Varies |
 
-**Torchvision catalogue (#15):**
+**Torchvision catalogue (#14):**
 - Classifiers: SqueezeNet, DenseNet, GoogLeNet, Inception v3, ResNeXt, Wide ResNet, MnasNet, MobileNet v3, ShuffleNet v2, EfficientNet and v2, RegNet, ConvNeXt, Swin, MaxViT.
 - Detection: YOLOv8 and v11, YOLOX, Faster and Mask R-CNN, RetinaNet, SSD, FCOS, DETR, pretrained YOLOv5 weights.
 - Segmentation: FCN, DeepLab v3, LRASPP, SAM 2.
@@ -90,6 +89,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | OOTDiffusion (hd, dc) | Real weights (two 3.4 GB F32 UNets per model, the .bin VAE and text encoder, CLIP-L) vs its pipeline on a GPU; its own masks (OpenPose arms and the ATR / LIP parsers) are not ported: Light's clothes parser or -mask stand in |
 | StableVITON | VITONHD.ckpt (10 GB) against its own inference.py, with a VITON-HD DensePose map; BF16 memory and speed |
 | FitDiT | Real weights (gated, CC BY-NC-SA 4.0) against FitDiT's own code; a DWPose pose image and FitDiT's relaxed mask are inputs Light cannot make yet |
+| IDM-VTON | A real try-on vs IDM-VTON's code (try-on UNet a 12 GB F32 .bin, garment UNet 10 GB; CC BY-NC-SA 4.0); the DensePose map comes from detectron2 |
 | Vidu S3 Editing Mini | A real edit vs Vidu's code (BF16 backbone + W8A8 refiner, 38 GB of weights; T5Gemma 9B encoder, 18 GB); check T5Gemma's tokenizer adds the same special tokens. Avatar Mini is not ported |
 | FastWan 2.2 | Quality check against FastVideo |
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
