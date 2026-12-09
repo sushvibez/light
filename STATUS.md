@@ -118,6 +118,7 @@ behind each row are in its commits.
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
 | AniGen (image to rigged 3D) | ✅ Verified | Matches the release code. |
 | LoopMap (structure from motion) | Done | `light loopmap` turns photos of one scene into cameras and a point cloud; tested against LoopMap's code on tiny weights. |
+| NeDO (learned cloth solver) | ✅ Verified | `light nedo` drops and drapes cloth with its learned solver; matches NeDO's code with its released checkpoint. |
 
 ### 1.4 Vision
 

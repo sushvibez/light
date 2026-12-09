@@ -57,6 +57,7 @@ func init() {
 		{"triposplat", "<image>", "one image of an object to a 3D Gaussian splat .ply / .splat (VAST-AI/TripoSplat)", cmdTripoSplat, []Positional{{Name: "image", Kind: "image"}}},
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis, []Positional{{Name: "image", Kind: "image"}}},
 		{"anigen", "<image>", "one image of a character or object to a rigged mesh: a GLB with a skeleton and skin weights (VAST-AI/AniGen)", cmdAniGen, []Positional{{Name: "image", Kind: "image"}}},
+		{"nedo", "-weights <nedo.pt> <cloth.obj | sheet>", "simulate cloth falling and draping with NeDO, a learned solver (frames as OBJ / PLY / GLB)", cmdNeDO, []Positional{{Name: "mesh", Kind: "text", Help: "a cloth .obj (y up), or sheet for a built-in 1 m sheet"}}},
 		{"energraft", "<prompt>", "continue a prompt with Energraft-EBT, an energy-based LM (gradient-refined next tokens)", cmdEnergraft, []Positional{{Name: "prompt", Kind: "prompt"}}},
 		{"classify", "-labels a,b <model> <image>", "zero-shot image classification (CLIP, SigLIP)", cmdClassify, []Positional{{Name: "model", Kind: "repo", Help: "CLIP or SigLIP repo or folder"}, {Name: "image", Kind: "image"}}},
 		{"tryon", "<person> <garment> [bottom]", "virtual try-on: the person redrawn wearing the garment (FLUX.2 klein 4B + a try-on LoRA; clothes parsed with SegFormer)", cmdTryOn, []Positional{{Name: "person", Kind: "image"}, {Name: "garment", Kind: "image"}, {Name: "bottom", Kind: "image", Optional: true}}},
