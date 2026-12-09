@@ -76,6 +76,7 @@ type qwen3OmniTextHF struct {
 	RopeTheta           float64 `json:"rope_theta"`
 	AttentionBias       bool    `json:"attention_bias"`
 	NumExperts          int     `json:"num_experts"`
+	NumLocalExperts     int     `json:"num_local_experts"` // the talker's num_experts as transformers writes it (attribute_map)
 	NumExpertsPerTok    int     `json:"num_experts_per_tok"`
 	MoEIntermediateSize int     `json:"moe_intermediate_size"`
 	NormTopKProb        bool    `json:"norm_topk_prob"`
@@ -123,6 +124,9 @@ func (t qwen3OmniTextHF) llama(wdt dtype.DType, moe bool) LlamaConfig {
 	}
 	if c.RopeBase == 0 {
 		c.RopeBase = 1e6
+	}
+	if t.NumExperts == 0 {
+		t.NumExperts = t.NumLocalExperts
 	}
 	if moe && t.NumExperts > 0 {
 		c.NumExperts, c.NumExpertsPerTok, c.MoEIntermediateSize = t.NumExperts, t.NumExpertsPerTok, t.MoEIntermediateSize
