@@ -163,3 +163,11 @@ func TestOpenAISpeech(t *testing.T) {
 		t.Error("status does not report the TTS model")
 	}
 }
+
+func TestVeenaSpeaker(t *testing.T) {
+	for in, want := range map[string]string{"": "kavya", "nova": "kavya", "onyx": "agastya", "maitri": "maitri", "<spk_vinaya>": "vinaya"} {
+		if got := VeenaSpeaker(in); got != want {
+			t.Errorf("VeenaSpeaker(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

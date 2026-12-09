@@ -1,0 +1,12 @@
+{
+ "START_OF_SPEECH": 257,
+ "END_OF_SPEECH": 258,
+ "START_OF_HUMAN": 259,
+ "END_OF_HUMAN": 260,
+ "START_OF_AI": 261,
+ "END_OF_AI": 262,
+ "AUDIO_CODE_BASE_OFFSET": 266,
+ "CODEBOOK": 32,
+ "TEXT_VOCAB": 256,
+ "repetition_penalty": 1.6
+}
