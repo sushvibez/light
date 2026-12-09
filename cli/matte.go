@@ -21,13 +21,13 @@ func cmdMatte(args []string) error {
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "", "output PNG for one image (default: <image name>_cutout.png beside it)")
 	dir := fs.String("dir", "", "folder for the outputs (several images; created if missing)")
-	weights := fs.String("matte", "ZhengPeng7/BiRefNet", "BiRefNet weights: a repo or folder with model.safetensors or birefnet.safetensors, or a .safetensors file (MIT)")
+	weights := fs.String("matte", "ZhengPeng7/BiRefNet", "BiRefNet weights: a repo or folder with model.safetensors or birefnet.safetensors, or a .safetensors file (ZhengPeng7/BiRefNet: MIT; briaai/RMBG-2.0: gated, CC BY-NC 4.0, non-commercial use only; a name with RMBG gets its pipeline)")
 	bg := fs.String("bg", "", "fill the background with a colour (white, black or #rrggbb) for an opaque picture, e.g. a marketplace white background (default: transparent)")
 	crop := fs.Float64("crop", -1, "crop to the object (alpha above one half) with this margin, a fraction of its larger side (e.g. 0.05; default: keep the image's size)")
 	square := fs.Bool("square", false, "with -crop: pad the crop to a square, the object centred")
 	mask := fs.Bool("mask", false, "also write the matte itself as a grayscale <name>_mask.png")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light matte [flags] <image> [image ...]\n\nCuts the main object out of each image with BiRefNet (dichotomous segmentation, 1024 x 1024 input):\nan RGBA PNG with the background transparent, or filled with -bg. The model loads once for all images.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light matte [flags] <image> [image ...]\n\nCuts the main object out of each image with BiRefNet or RMBG-2.0 (-matte briaai/RMBG-2.0), 1024 x 1024 input:\nan RGBA PNG with the background transparent, or filled with -bg. The model loads once for all images.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -69,7 +69,11 @@ func cmdMatte(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "loaded BiRefNet in %.1f s on %v\n", time.Since(t0).Seconds(), d)
+	name := "BiRefNet"
+	if m.RMBG {
+		name = "RMBG-2.0 (BiRefNet; weights for non-commercial use only)"
+	}
+	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s on %v\n", name, time.Since(t0).Seconds(), d)
 	for _, in := range fs.Args() {
 		img, err := engine.LoadImage(in)
 		if err != nil {
