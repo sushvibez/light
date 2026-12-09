@@ -101,6 +101,11 @@ type basicTransformerBlock struct {
 	ref    *sdRefAttn
 	refIdx int
 	refKV  sdFused
+	// ootd is OOTDiffusion's outfitting fusion (ootd.go; nil otherwise).
+	// Unlike ref it takes the outfitting UNet's block inputs, normed by
+	// this block's norm1, in the order the blocks run. At most one of ref
+	// and ootd is set.
+	ootd *ootdHook
 }
 
 func newBasicTransformerBlock(dim, numHeads, ctxDim int, wdt dtype.DType, dev device.Device) (*basicTransformerBlock, error) {
@@ -137,9 +142,12 @@ func (b *basicTransformerBlock) forward(x, ctx *tensor.Tensor) (*tensor.Tensor, 
 	if err != nil {
 		return nil, err
 	}
-	if b.ref != nil {
+	switch {
+	case b.ref != nil:
 		h, err = b.ref.attend(b, h)
-	} else {
+	case b.ootd != nil:
+		h, err = b.ootd.selfAttend(b, x, h)
+	default:
 		h, err = b.attend(b.Attn1, h, nil, &b.qkv)
 	}
 	if err != nil {
