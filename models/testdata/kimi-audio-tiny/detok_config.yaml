@@ -1,0 +1,22 @@
+mel_mean: -4.479605
+mel_std: 3.4584913
+model:
+  dit:
+    depth: 2
+    ffn_act_layer: gleu_tanh
+    ffn_conv_kernel_size: 5
+    ffn_gated_glu: false
+    ffn_type: vanilla_mlp
+    hidden_size: 64
+    input_size: 80
+    max_seq_len: 4096
+    mlp_ratio: 2.0
+    num_heads: 4
+    position_embedding_type: skip
+    rope_params:
+      max_position_embeddings: 4096
+      rope_base: 10000.0
+      rope_interpolation_factor: 1.0
+    semantic_vocab_size: 64
+    use_rope: true
+normalize_mel: true

@@ -247,5 +247,13 @@
     27
    ]
   }
+ },
+ "detok": {
+  "chunks": 4,
+  "max_kv_tokens": 200,
+  "look_ahead": 12,
+  "ode_steps": 30,
+  "upsample": 4,
+  "chunk": 30
  }
 }
