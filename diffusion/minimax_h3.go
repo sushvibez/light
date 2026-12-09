@@ -364,6 +364,11 @@ type MiniMaxH3Options struct {
 	RefShortEdge int
 	// OnStep, when set, sees each step's index.
 	OnStep func(step, steps int)
+	// Upscaler, when set, upscales the latents before decoding
+	// (Steppe-H3-Video) with the Upscale settings; frame-rate upscaling
+	// doubles FPS, the duration staying the same.
+	Upscaler *models.SteppeH3
+	Upscale  models.SteppeH3Options
 }
 
 // MiniMaxH3Result is a generated clip with its soundtrack.
@@ -1268,6 +1273,15 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	if p.opts.Sequential {
 		p.Transformer = nil
 		releaseMemory()
+	}
+	if o.Upscaler != nil {
+		if res.Latents, err = o.Upscaler.Upscale(res.Latents, o.Upscale); err != nil {
+			return nil, fmt.Errorf("steppe upscale: %w", err)
+		}
+		if o.Upscale.Temporal {
+			res.FPS *= 2
+		}
+		pt.mark("upscale latents", nil)
 	}
 	if p.VAE == nil {
 		if err := p.loadVAE(); err != nil {

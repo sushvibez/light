@@ -107,6 +107,7 @@ behind each row are in its commits.
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
 | MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
 | MiniMax-H3 AnyFlow 2.0 (4 steps) | Done | NVIDIA's 4-step adapters match AnyFlow's own code on tiny weights. |
+| Steppe-H3-Video (latent upscaler) | Done | Doubles H3's resolution and / or frame rate before decoding; matches Steppe's own code on tiny weights. |
 | Kandinsky 6.0 (video with sound, distilled) | Done | Text and image to video with sound match diffusers on tiny weights. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
 | Virtual try-on (klein 4B, OmniTry, CatVTON) | Done | `light tryon` with a clothes parser; all three match their code on tiny weights. |
