@@ -110,6 +110,16 @@ func TestTryOnTiny(t *testing.T) {
 	if err := cmdTryOn([]string{"-model", "catvton", person, dd + "flux2-ref.png", dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "one garment") {
 		t.Errorf("catvton with two garments: %v", err)
 	}
+	// -model leffa: one garment; -densepose / -ref-once are Leffa's only.
+	if err := cmdTryOn([]string{"-model", "leffa", person, dd + "flux2-ref.png", dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "one garment") {
+		t.Errorf("leffa with two garments: %v", err)
+	}
+	if err := cmdTryOn([]string{"-model", "catvton", "-densepose", person, person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "for -model leffa") {
+		t.Errorf("catvton with -densepose: %v", err)
+	}
+	if err := cmdTryOn([]string{"-weights", "viton_hd", person, dd + "flux2-ref.png"}); err == nil || !strings.Contains(err.Error(), "-weights is for") {
+		t.Errorf("klein with -weights: %v", err)
+	}
 	// cropKept: the box around the kept pixels plus a tenth, the rest white.
 	src := image.NewRGBA(image.Rect(0, 0, 40, 40))
 	kept := make([]bool, 40*40)

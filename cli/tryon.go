@@ -84,10 +84,12 @@ func cropKept(img image.Image, kept []bool, w, h int) image.Image {
 // [person, top, bottom].
 func cmdTryOn(args []string) error {
 	fs := flag.NewFlagSet("tryon", flag.ContinueOnError)
-	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial) or catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only)")
-	catWeights := fs.String("weights", "mix-48k-1024", "catvton: the attention weights, mix-48k-1024 (default; any clothes), vitonhd-16k-512 (tops) or dresscode-16k-512")
+	model := fs.String("model", "klein", "klein (FLUX.2 klein 4B + a try-on LoRA, Apache 2.0), omnitry (FLUX.1 Fill dev + OmniTry, non-commercial), catvton (SD 1.5 inpainting + CatVTON, CC BY-NC-SA 4.0: research only) or leffa (SD 1.5 inpainting + Leffa's reference UNet, MIT; trained on research-only photos)")
+	catWeights := fs.String("weights", "", "catvton: the attention weights, mix-48k-1024 (default; any clothes), vitonhd-16k-512 (tops) or dresscode-16k-512; leffa: viton_hd (default; tops) or dress_code")
+	densepose := fs.String("densepose", "", "leffa: the person's DensePose part map (Leffa's demo makes it with detectron2's DensePose R-50 FPN; not in Light), at the person's size or at the output's 3:4 size; default: none (a black map), which loses quality")
+	refOnce := fs.Bool("ref-once", false, "leffa: run the reference UNet once at the middle step instead of every step (Leffa's ref_acceleration: about 30% faster)")
 	class := fs.String("class", "", "omnitry: what is tried on (top clothes, bottom clothes, dress, shoe, earrings, bracelet, necklace, ring, sunglasses, glasses, belt, bag, hat, tie, bow tie)")
-	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton: classifier-free guidance on the garment (default 2.5)")
+	guidance := fs.Float64("guidance", 0, "omnitry: distilled guidance (default 30); catvton and leffa: classifier-free guidance on the garment (default 2.5)")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "tryon.png", "output PNG")
 	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline")
@@ -103,7 +105,7 @@ func cmdTryOn(args []string) error {
 	part := fs.String("part", "", "with one garment: top or bottom replaces only that part and keeps the person's other clothes (cropped from the photo as the other reference); default: the garment is the whole outfit (a dress, a saree)")
 	length := fs.String("length", "auto", "-part top: how far down the new top reaches over the person's bottoms: hip, thigh, knee, or auto (from the garment photo's shape: a tall one, like a kurta, reaches the knee)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tryon [flags] <person> <garment> | <person> <top> <bottom>\n       light tryon -model omnitry -class <class> [flags] <person> <object>\n\nVirtual try-on with FLUX.2 klein 4B and a try-on LoRA. The person's clothes are\ngreyed out (a clothes parser, or -mask), then the person is redrawn wearing the\ngarment: one garment (a dress, or a full outfit) goes in both reference slots;\notherwise a top and a bottom. With one garment, -part top (or bottom) replaces\nonly that part: the person's other clothes stay, cropped as the other reference.\nGarments are product photos on a plain background.\n\n-model omnitry runs OmniTry (FLUX.1 Fill dev, non-commercial; no mask): one\ngarment or accessory per run, named by -class.\n\n-model catvton and -model leffa run SD 1.5 try-ons on the same clothes mask, one\ngarment per run; leffa also takes the person's DensePose map (-densepose).\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -125,12 +127,19 @@ func cmdTryOn(args []string) error {
 		}
 		return tryOnOmni(fs, *repo, *lora, *class, *out, *dev, *steps, *guidance, *seed)
 	}
-	catvton := *model == "catvton"
+	leffa := *model == "leffa"
+	catvton := *model == "catvton" || leffa // the SD 1.5 try-ons share the mask path
 	if *model != "klein" && !catvton {
-		return fmt.Errorf("-model %q: klein, omnitry or catvton", *model)
+		return fmt.Errorf("-model %q: klein, omnitry, catvton or leffa", *model)
 	}
 	if *class != "" || (*guidance != 0 && !catvton) {
-		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry and catvton")
+		return fmt.Errorf("-class is for -model omnitry, -guidance for omnitry, catvton and leffa")
+	}
+	if (*densepose != "" || *refOnce) && !leffa {
+		return fmt.Errorf("-densepose and -ref-once are for -model leffa")
+	}
+	if *catWeights != "" && !catvton {
+		return fmt.Errorf("-weights is for -model catvton and leffa")
 	}
 	if catvton {
 		set := map[string]bool{}
@@ -141,7 +150,7 @@ func cmdTryOn(args []string) error {
 			}
 		}
 		if fs.NArg() != 2 {
-			return fmt.Errorf("-model catvton: a person and one garment")
+			return fmt.Errorf("-model %s: a person and one garment", *model)
 		}
 	}
 	if fs.NArg() != 2 && fs.NArg() != 3 {
@@ -293,7 +302,13 @@ func cmdTryOn(args []string) error {
 	if err := writePNG(agnPath, agn); err != nil {
 		return err
 	}
+	if leffa {
+		return tryOnLeffa(img, top, *densepose, clothes, *catWeights, *refOnce, *out, *dev, *size, *steps, *guidance, *seed)
+	}
 	if catvton {
+		if *catWeights == "" {
+			*catWeights = "mix-48k-1024"
+		}
 		return tryOnCatVTON(img, top, clothes, *catWeights, *out, *dev, *size, *steps, *guidance, *seed)
 	}
 	ow, oh := fitSize(w, h, *size)
@@ -561,6 +576,77 @@ func tryOnCatVTON(person image.Image, garmentPath string, clothes []bool, weight
 	t1 := time.Now()
 	res, err := c.Generate(models.CatVTONOptions{Person: person, Garment: garment, Mask: clothes, Width: W, Height: H,
 		Steps: steps, Guidance: float32(guidance), Seed: sd,
+		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return err
+	}
+	pix := tensor.MustSlice[float32](res.Image)
+	im := image.NewRGBA(image.Rect(0, 0, W, H))
+	for i := range W * H {
+		for ch := range 3 {
+			im.Pix[4*i+ch] = uint8(math.Round(float64(pix[3*i+ch]) * 255))
+		}
+		im.Pix[4*i+3] = 255
+	}
+	if err := writePNG(out, im); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "generated in %.1f s; wrote %s\n", time.Since(t1).Seconds(), out)
+	return nil
+}
+
+// leffaWeights are Leffa's try-on checkpoints in franciszzj/Leffa.
+var leffaWeights = map[string]string{"viton_hd": "virtual_tryon.pth", "dress_code": "virtual_tryon_dc.pth"}
+
+// tryOnLeffa runs Leffa on the person with clothes (true: repaint) at 3:4,
+// size pixels tall (default 1024; the person and garment fitted on white,
+// as Leffa's demo does), with the DensePose map when given, and writes the
+// PNG. Leffa's demo masks with its own human parser and OpenPose; here the
+// clothes parser's (or -mask's) mask stands in for it.
+func tryOnLeffa(person image.Image, garmentPath, densePath string, clothes []bool, weights string, refOnce bool, out, dev string, size, steps int, guidance float64, seed string) error {
+	if weights == "" {
+		weights = "viton_hd"
+	}
+	file, ok := leffaWeights[weights]
+	if !ok {
+		return fmt.Errorf("-weights %q: viton_hd or dress_code", weights)
+	}
+	d, err := engine.PickDevice(dev)
+	if err != nil {
+		return err
+	}
+	garment, err := engine.LoadImage(garmentPath)
+	if err != nil {
+		return err
+	}
+	var dp image.Image
+	if densePath != "" {
+		if dp, err = engine.LoadImage(densePath); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintln(os.Stderr, "no -densepose: Leffa runs with a blank DensePose map (lower quality)")
+	}
+	var sd uint64
+	if seed != "" {
+		if sd, err = strconv.ParseUint(seed, 10, 64); err != nil {
+			return fmt.Errorf("-seed %q: %w", seed, err)
+		}
+	} else {
+		sd = uint64(time.Now().UnixNano())
+	}
+	H := size / 8 * 8
+	W := H * 3 / 4 / 8 * 8
+	t0 := time.Now()
+	l, err := models.LoadLeffa(models.LeffaLoadOptions{Weights: file}, d)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded Leffa (%s) in %.1f s\n", weights, time.Since(t0).Seconds())
+	t1 := time.Now()
+	res, err := l.Generate(models.LeffaOptions{Person: person, Garment: garment, Mask: clothes, DensePose: dp, Width: W, Height: H,
+		Steps: steps, Guidance: float32(guidance), RefOnce: refOnce, Seed: sd,
 		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
