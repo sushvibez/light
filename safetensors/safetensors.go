@@ -353,6 +353,10 @@ func parseDType(s string) (dtype.DType, error) {
 		return dtype.I8, nil
 	case "U8":
 		return dtype.U8, nil
+	case "BOOL":
+		// One byte per flag (0 or 1), as torch saves bool buffers such
+		// as vector-quantize's "initted": loaded as U8.
+		return dtype.U8, nil
 	case "U16":
 		return dtype.U16, nil
 	case "U32":
