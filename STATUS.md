@@ -89,6 +89,7 @@ behind each row are in its commits.
 | SDXL base | ✅ Verified | Matches diffusers. |
 | SD3, SD3.5 (Large, Large Turbo, Medium) | ✅ Verified | Medium and Large Turbo match diffusers. |
 | FLUX.1 (schnell, dev) | ✅ Verified | Matches diffusers, with LoRAs. |
+| FLUX.1 Fill (inpainting) | ✅ Verified | Matches diffusers on the real weights. |
 | FLUX.2 (dev, klein) | ✅ Verified | Text to image and multi-reference editing match diffusers. |
 | FLUX 3 Image Klein | Done | Matches the reference on tiny weights. |
 | Z-Image (Turbo) | ✅ Verified | Matches diffusers, with LoRAs. |
