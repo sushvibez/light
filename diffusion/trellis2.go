@@ -351,19 +351,27 @@ func (p *Trellis2Pipeline) SampleSparseStructure(cond *tensor.Tensor, noise []fl
 	if latent, err = models.Trellis2Sample(p.SSFlow.Forward, n.Dim(0), n, cond, nil, o); err != nil {
 		return nil, nil, nil, err
 	}
+	logits, coords, err = p.decodeStructure(latent, res)
+	return latent, logits, coords, err
+}
+
+// decodeStructure is sample_sparse_structure's decoding of the latent: the
+// decoder's occupancy logits and the occupied voxels (b, x, y, z) of the
+// res³ grid.
+func (p *Trellis2Pipeline) decodeStructure(latent *tensor.Tensor, res int) (logits *tensor.Tensor, coords [][4]int32, err error) {
 	if logits, err = p.SSDecoder.Forward(latent); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	full, err := models.TrellisCoords(logits)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	D := logits.Dim(2)
 	if res == D {
-		return latent, logits, full, nil
+		return logits, full, nil
 	}
 	if res <= 0 || D%res != 0 {
-		return nil, nil, nil, fmt.Errorf("trellis2: sparse-structure resolution %d does not divide the decoder's %d", res, D)
+		return nil, nil, fmt.Errorf("trellis2: sparse-structure resolution %d does not divide the decoder's %d", res, D)
 	}
 	r := int32(D / res)
 	seen := map[[4]int32]bool{}
@@ -374,7 +382,7 @@ func (p *Trellis2Pipeline) SampleSparseStructure(cond *tensor.Tensor, noise []fl
 		coords = append(coords, c)
 	}
 	trellis2SortCoords(coords)
-	return latent, logits, coords, nil
+	return logits, coords, nil
 }
 
 func trellis2SortCoords(c [][4]int32) {
@@ -670,6 +678,18 @@ func (p *Trellis2Pipeline) Generate(o Trellis2Options) (*Trellis2Result, error) 
 	if err != nil {
 		return nil, err
 	}
+	r, err := p.decodeLatent(g, shape, tex, res, o.FillHoles)
+	if err != nil {
+		return nil, err
+	}
+	r.Input, r.Coords = crop, coords
+	return r, nil
+}
+
+// decodeLatent is decode_latent: both decoders, the mesh with its holes
+// filled (fillHoles: Trellis2Options.FillHoles) and the PBR attributes
+// sampled at its vertices.
+func (p *Trellis2Pipeline) decodeLatent(g *models.TrellisGrid, shape, tex *tensor.Tensor, res int, fillHoles float64) (*Trellis2Result, error) {
 	_, _, subs, m, err := p.DecodeShape(g, shape, res)
 	if err != nil {
 		return nil, err
@@ -678,8 +698,8 @@ func (p *Trellis2Pipeline) Generate(o Trellis2Options) (*Trellis2Result, error) 
 	if err != nil {
 		return nil, err
 	}
-	if o.FillHoles >= 0 {
-		per := o.FillHoles
+	if fillHoles >= 0 {
+		per := fillHoles
 		if per == 0 {
 			per = 0.03
 		}
@@ -688,7 +708,7 @@ func (p *Trellis2Pipeline) Generate(o Trellis2Options) (*Trellis2Result, error) 
 	m = mesh.Compact(m)
 	m.Colors = models.Trellis2SampleVoxels(vg.Coords, attrs, 6, res, m.Vertices)
 	m.ColorChannels = 6
-	return &Trellis2Result{Input: crop, Coords: coords, Res: res, Mesh: m, Voxels: vg.Coords, Attrs: attrs}, nil
+	return &Trellis2Result{Res: res, Mesh: m, Voxels: vg.Coords, Attrs: attrs}, nil
 }
 
 // trellis2Opaque is an already composited image as opaque NRGBA.
@@ -711,6 +731,12 @@ func trellis2Opaque(img image.Image) *image.NRGBA {
 // v1; outside the image is transparent), premultiply by alpha and
 // truncate to 8 bits. The encoder resizes the crop itself (trellisPixels).
 func trellis2Preprocess(img image.Image, matte idolMatte) (*image.NRGBA, error) {
+	return trellis2PreprocessMargin(img, matte, 1, "trellis2")
+}
+
+// trellis2PreprocessMargin is trellis2Preprocess with the crop's side
+// int(side · margin) (Pixal3D: 1.1); name prefixes the errors.
+func trellis2PreprocessMargin(img image.Image, matte idolMatte, margin float64, name string) (*image.NRGBA, error) {
 	p := idolPlanesOf(img)
 	hasAlpha := idolHasAlpha(img)
 	if sc := 1024 / float64(max(p.w, p.h)); sc < 1 {
@@ -718,7 +744,7 @@ func trellis2Preprocess(img image.Image, matte idolMatte) (*image.NRGBA, error) 
 	}
 	if !hasAlpha {
 		if matte == nil {
-			return nil, fmt.Errorf("trellis2: the image has no transparent background and no background remover is loaded (Trellis2LoadOptions.Matte, light trellis2 -matte); give an RGBA image with the object cut out")
+			return nil, fmt.Errorf("%s: the image has no transparent background and no background remover is loaded (-matte); give an RGBA image with the object cut out", name)
 		}
 		n := p.w * p.h
 		rgb := make([]float32, 3*n)
@@ -730,7 +756,7 @@ func trellis2Preprocess(img image.Image, matte idolMatte) (*image.NRGBA, error) 
 		}
 		a, err := matte(rgb, p.w, p.h)
 		if err != nil {
-			return nil, fmt.Errorf("trellis2: background removal: %w", err)
+			return nil, fmt.Errorf("%s: background removal: %w", name, err)
 		}
 		for i := range n {
 			p.a[i] = float64(a[i]) / 255
@@ -746,10 +772,10 @@ func trellis2Preprocess(img image.Image, matte idolMatte) (*image.NRGBA, error) 
 		}
 	}
 	if right < 0 {
-		return nil, fmt.Errorf("trellis2: no object found in the image (no alpha above 0.8)")
+		return nil, fmt.Errorf("%s: no object found in the image (no alpha above 0.8)", name)
 	}
 	cx, cy := float64(left+right)/2, float64(top+bottom)/2
-	side := max(right-left, bottom-top)
+	side := int(float64(max(right-left, bottom-top)) * margin)
 	half := float64(side / 2)
 	x0, y0 := int(math.RoundToEven(cx-half)), int(math.RoundToEven(cy-half))
 	x1, y1 := int(math.RoundToEven(cx+half)), int(math.RoundToEven(cy+half))

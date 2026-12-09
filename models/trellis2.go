@@ -50,6 +50,12 @@ type Trellis2FlowArgs struct {
 	QKRMSNorm       bool       `json:"qk_rms_norm"`
 	QKRMSNormCross  bool       `json:"qk_rms_norm_cross"`
 	DType           string     `json:"dtype"`
+	// ImageAttnMode is Pixal3D's addition: "proj" adds, in each block,
+	// proj_linear of per-token projected image features to the cross
+	// attention's output ((Sparse)ProjectAttention); "" or "cross" is
+	// TRELLIS.2's plain cross attention.
+	ImageAttnMode  string `json:"image_attn_mode"`
+	ProjInChannels int    `json:"proj_in_channels"` // proj mode: the features' width (default cond_channels)
 }
 
 // trellis2ReadConfig reads a TRELLIS.2 checkpoint config ({"name",
@@ -78,6 +84,7 @@ type trellis2Block struct {
 	AdaLN       *nn.Linear     // after SiLU, 6C; nil with share_mod
 	Mod         *tensor.Tensor // share_mod: the block's modulation (6C)
 	Self, Cross *idolMHA
+	Proj        *nn.Linear // Pixal3D's proj_linear (proj mode only)
 	Norm2       idolNorm
 	FFN         idolFFN
 }
@@ -152,7 +159,7 @@ func (b *trellis2Block) selfAttn(o *iop, c *idolCommon, x *tensor.Tensor, rope t
 	return o.lin(a.Out, idolSelfAttend(o, a.QKV, q, k, v))
 }
 
-func (b *trellis2Block) forward(o *iop, c *idolCommon, x, temb, ctx *tensor.Tensor, rope trellis2Rope) *tensor.Tensor {
+func (b *trellis2Block) forward(o *iop, c *idolCommon, x, temb, ctx, proj *tensor.Tensor, rope trellis2Rope) *tensor.Tensor {
 	if o.err != nil {
 		return nil
 	}
@@ -165,7 +172,11 @@ func (b *trellis2Block) forward(o *iop, c *idolCommon, x, temb, ctx *tensor.Tens
 	m := idolChunks(o, mod, 6) // shift, scale, gate (msa), shift, scale, gate (mlp)
 	h := idolModulate(o, c.norm(o, idolNorm{}, x), m[0], m[1])
 	x = o.add(x, o.mul(b.selfAttn(o, c, h, rope), m[2]))
-	x = o.add(x, b.Cross.forward(o, c, c.norm(o, b.Norm2, x), ctx))
+	cross := b.Cross.forward(o, c, c.norm(o, b.Norm2, x), ctx)
+	if b.Proj != nil { // ProjectAttention: proj_linear(proj) + cross attention
+		cross = o.add(o.lin(b.Proj, proj), cross)
+	}
+	x = o.add(x, cross)
 	h = idolModulate(o, c.norm(o, idolNorm{}, x), m[3], m[4])
 	return o.add(x, o.mul(b.FFN.forward(o, h), m[5]))
 }
@@ -211,6 +222,17 @@ func LoadTrellis2Flow(base string, dev device.Device) (*Trellis2Flow, error) {
 	if a.PEMode != "ape" && a.PEMode != "rope" {
 		return nil, fmt.Errorf("trellis2 flow: pe_mode %q", a.PEMode)
 	}
+	proj := false
+	switch a.ImageAttnMode {
+	case "", "cross":
+	case "proj":
+		proj = true
+		if a.ProjInChannels == 0 {
+			m.Args.ProjInChannels = a.CondChannels
+		}
+	default:
+		return nil, fmt.Errorf("trellis2 flow %s: image_attn_mode %q (want cross or proj)", base, a.ImageAttnMode)
+	}
 	l, err := newIdolLoader(base + ".safetensors")
 	if err != nil {
 		return nil, err
@@ -238,8 +260,12 @@ func LoadTrellis2Flow(base string, dev device.Device) (*Trellis2Flow, error) {
 	}
 	for i := range a.NumBlocks {
 		p := fmt.Sprintf("blocks.%d", i)
-		b := &trellis2Block{Self: mha(p+".self_attn", false, a.QKRMSNorm), Cross: mha(p+".cross_attn", true, a.QKRMSNormCross),
-			Norm2: l.norm(p + ".norm2"), FFN: l.ffn(p + ".mlp")}
+		b := &trellis2Block{Self: mha(p+".self_attn", false, a.QKRMSNorm), Norm2: l.norm(p + ".norm2"), FFN: l.ffn(p + ".mlp")}
+		if proj {
+			b.Cross, b.Proj = mha(p+".cross_attn.cross_attn_block", true, a.QKRMSNormCross), l.linear(p+".cross_attn.proj_linear")
+		} else {
+			b.Cross = mha(p+".cross_attn", true, a.QKRMSNormCross)
+		}
 		if a.ShareMod {
 			b.Mod = l.param(p + ".modulation")
 		} else {
@@ -291,8 +317,29 @@ func (m *Trellis2Flow) rope(g *TrellisGrid) (trellis2Rope, error) {
 	return m.lastT, nil
 }
 
+// Proj reports whether the model takes projected image features
+// (image_attn_mode "proj", Pixal3D).
+func (m *Trellis2Flow) Proj() bool { return m.Args.ImageAttnMode == "proj" }
+
+// checkProj checks proj (B, L, P) against the model's mode and tokens.
+func (m *Trellis2Flow) checkProj(proj *tensor.Tensor, B, L int) error {
+	if !m.Proj() {
+		if proj != nil {
+			return fmt.Errorf("trellis2 flow: projected features given to a cross-attention model")
+		}
+		return nil
+	}
+	if proj == nil {
+		return fmt.Errorf("trellis2 flow: the model (image_attn_mode proj) needs projected features")
+	}
+	if proj.Rank() != 3 || proj.Dim(0) != B || proj.Dim(1) != L || proj.Dim(2) != m.Args.ProjInChannels {
+		return fmt.Errorf("trellis2 flow: projected features %v, want (%d, %d, %d)", proj.Shape(), B, L, m.Args.ProjInChannels)
+	}
+	return nil
+}
+
 // run is the shared torso on tokens h (B, L, in) at times t.
-func (m *Trellis2Flow) run(o *iop, h *tensor.Tensor, t []float32, cond, pe *tensor.Tensor, rope trellis2Rope) *tensor.Tensor {
+func (m *Trellis2Flow) run(o *iop, h *tensor.Tensor, t []float32, cond, proj, pe *tensor.Tensor, rope trellis2Rope) *tensor.Tensor {
 	c := m.c
 	h = o.lin(m.Input, h)
 	if pe != nil {
@@ -304,7 +351,7 @@ func (m *Trellis2Flow) run(o *iop, h *tensor.Tensor, t []float32, cond, pe *tens
 		temb = o.lin(m.AdaLN, o.un(ops.SiLU, temb))
 	}
 	for _, b := range m.Blocks {
-		h = b.forward(o, c, h, temb, cond, rope)
+		h = b.forward(o, c, h, temb, cond, proj, rope)
 	}
 	return o.lin(m.Out, c.norm(o, idolFinalNorm, h))
 }
@@ -313,6 +360,13 @@ func (m *Trellis2Flow) run(o *iop, h *tensor.Tensor, t []float32, cond, pe *tens
 // R) of the latent x (B, in, R, R, R) at times t (per batch element, in [0,
 // 1000]) given the image tokens cond (B, L, cond_channels).
 func (m *Trellis2Flow) Forward(x *tensor.Tensor, t []float32, cond *tensor.Tensor) (*tensor.Tensor, error) {
+	return m.ForwardProj(x, t, cond, nil)
+}
+
+// ForwardProj is Forward for a proj-mode model (Pixal3D): proj (B, R³,
+// proj_in_channels) are the image features projected to each voxel token
+// (meshgrid "ij" order), cond the global tokens.
+func (m *Trellis2Flow) ForwardProj(x *tensor.Tensor, t []float32, cond, proj *tensor.Tensor) (*tensor.Tensor, error) {
 	a := m.Args
 	R := a.Resolution
 	if m.Sparse {
@@ -325,15 +379,18 @@ func (m *Trellis2Flow) Forward(x *tensor.Tensor, t []float32, cond *tensor.Tenso
 	if err != nil {
 		return nil, err
 	}
-	o := &iop{}
 	B, N := x.Dim(0), R*R*R
+	if err := m.checkProj(proj, B, N); err != nil {
+		return nil, err
+	}
+	o := &iop{}
 	if a.PEMode == "ape" && m.pe == nil {
 		m.pe = o.do(func() (*tensor.Tensor, error) {
 			return tensor.New(TrellisPosEmbed(R, a.ModelChannels), []int{1, N, a.ModelChannels}, m.c.dev)
 		})
 	}
 	h := o.perm(o.reshape(x, B, a.InChannels, N), 0, 2, 1)
-	h = m.run(o, h, t, cond, m.pe, rope)
+	h = m.run(o, h, t, cond, proj, m.pe, rope)
 	return o.reshape(o.perm(h, 0, 2, 1), B, a.OutChannels, R, R, R), o.err
 }
 
@@ -343,6 +400,12 @@ func (m *Trellis2Flow) Forward(x *tensor.Tensor, t []float32, cond *tensor.Tenso
 // and, for the texture model, concat (N, C') (concat_cond: the normalised
 // shape latent) appended to x's channels.
 func (m *Trellis2Flow) ForwardSparse(g *TrellisGrid, x *tensor.Tensor, t []float32, cond, concat *tensor.Tensor) (*tensor.Tensor, error) {
+	return m.ForwardSparseProj(g, x, t, cond, nil, concat)
+}
+
+// ForwardSparseProj is ForwardSparse for a proj-mode model (Pixal3D): proj
+// (N, proj_in_channels) are the image features projected to each voxel.
+func (m *Trellis2Flow) ForwardSparseProj(g *TrellisGrid, x *tensor.Tensor, t []float32, cond, proj, concat *tensor.Tensor) (*tensor.Tensor, error) {
 	a := m.Args
 	if !m.Sparse {
 		return nil, fmt.Errorf("trellis2 flow: ForwardSparse is the SLat model's; use Forward")
@@ -360,6 +423,15 @@ func (m *Trellis2Flow) ForwardSparse(g *TrellisGrid, x *tensor.Tensor, t []float
 	if x.Rank() != 2 || x.Dim(0) != g.N() || x.Dim(1) != a.InChannels {
 		return nil, fmt.Errorf("trellis2 slat flow: input %v, want (%d, %d)", x.Shape(), g.N(), a.InChannels)
 	}
+	if proj != nil {
+		if proj.Rank() != 2 {
+			return nil, fmt.Errorf("trellis2 slat flow: projected features %v, want (%d, %d)", proj.Shape(), g.N(), a.ProjInChannels)
+		}
+		proj = o.reshape(proj, 1, proj.Dim(0), proj.Dim(1))
+	}
+	if err := m.checkProj(proj, 1, g.N()); err != nil {
+		return nil, err
+	}
 	rope, err := m.rope(g)
 	if err != nil {
 		return nil, err
@@ -368,7 +440,7 @@ func (m *Trellis2Flow) ForwardSparse(g *TrellisGrid, x *tensor.Tensor, t []float
 	if a.PEMode == "ape" {
 		pe = o.reshape(g.posEmbed(o, a.ModelChannels), 1, g.N(), a.ModelChannels)
 	}
-	h := m.run(o, o.reshape(x, 1, g.N(), a.InChannels), t, cond, pe, rope)
+	h := m.run(o, o.reshape(x, 1, g.N(), a.InChannels), t, cond, proj, pe, rope)
 	return o.reshape(h, g.N(), a.OutChannels), o.err
 }
 
@@ -412,16 +484,25 @@ func (o *Trellis2SampleOptions) defaults() {
 // sparse object's (N, C) rows). negCond nil means zeros.
 func Trellis2Sample(v func(x *tensor.Tensor, t []float32, cond *tensor.Tensor) (*tensor.Tensor, error),
 	batch int, noise, cond, negCond *tensor.Tensor, o Trellis2SampleOptions) (*tensor.Tensor, error) {
+	if negCond == nil && o.Guidance != 1 {
+		var err error
+		if negCond, err = tensor.Zeros(cond.DType(), cond.Shape().Dims(), cond.Device()); err != nil {
+			return nil, err
+		}
+	}
+	return Trellis2SampleCond(v, batch, noise, cond, negCond, o)
+}
+
+// Trellis2SampleCond is Trellis2Sample over any conditioning type (e.g.
+// Pixal3D's global tokens plus projected features); negCond is used as
+// given (the caller builds the zeros).
+func Trellis2SampleCond[C any](v func(x *tensor.Tensor, t []float32, cond C) (*tensor.Tensor, error),
+	batch int, noise *tensor.Tensor, cond, negCond C, o Trellis2SampleOptions) (*tensor.Tensor, error) {
 	o.defaults()
 	if batch < 1 || noise.NumElements()%batch != 0 {
 		return nil, fmt.Errorf("trellis2 sampler: batch %d for noise %v", batch, noise.Shape())
 	}
 	var err error
-	if negCond == nil && o.Guidance != 1 {
-		if negCond, err = tensor.Zeros(cond.DType(), cond.Shape().Dims(), cond.Device()); err != nil {
-			return nil, err
-		}
-	}
 	grid := make([]float64, o.Steps+1)
 	for i := range grid {
 		t := float64(i)*(-1/float64(o.Steps)) + 1 // np.linspace(1, 0, steps + 1)
