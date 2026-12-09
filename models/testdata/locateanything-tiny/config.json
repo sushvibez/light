@@ -1,0 +1,51 @@
+{
+ "vision_config": {
+  "model_type": "moonvit",
+  "patch_size": 4,
+  "init_pos_emb_height": 8,
+  "init_pos_emb_width": 8,
+  "num_attention_heads": 2,
+  "num_hidden_layers": 2,
+  "hidden_size": 32,
+  "intermediate_size": 48,
+  "merge_kernel_size": [
+   2,
+   2
+  ]
+ },
+ "text_config": {
+  "architectures": [
+   "Qwen2ForCausalLM"
+  ],
+  "model_type": "qwen2",
+  "hidden_size": 64,
+  "intermediate_size": 96,
+  "num_hidden_layers": 2,
+  "num_attention_heads": 4,
+  "num_key_value_heads": 2,
+  "vocab_size": 160,
+  "rms_norm_eps": 1e-06,
+  "rope_theta": 1000000.0,
+  "max_position_embeddings": 512,
+  "sliding_window": 512,
+  "use_sliding_window": false,
+  "tie_word_embeddings": false,
+  "hidden_act": "silu",
+  "block_size": 6,
+  "causal_attn": false,
+  "text_mask_token_id": 16,
+  "null_token_id": 17,
+  "switch_token_id": 19,
+  "eos_token_id": 18,
+  "bos_token_id": 0,
+  "_attn_implementation": "sdpa"
+ },
+ "image_token_index": 15,
+ "box_start_token_id": 10,
+ "box_end_token_id": 11,
+ "coord_start_token_id": 40,
+ "coord_end_token_id": 140,
+ "ref_start_token_id": 12,
+ "ref_end_token_id": 13,
+ "none_token_id": 14
+}
