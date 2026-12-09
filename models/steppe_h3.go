@@ -29,6 +29,7 @@ type SteppeH3 struct {
 
 	dev     device.Device
 	condEps float64
+	bf16    bool
 
 	sigProj, hffProj, guidProj [2]*nn.Linear
 	nullHFF                    *tensor.Tensor
@@ -233,6 +234,33 @@ func LoadSteppeH3(path string, dev device.Device) (*SteppeH3, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// Use16 runs the network's linear layers as BF16 GEMMs with F32
+// accumulation (their F32 activations rounded to BF16 on the way in) and
+// its window attention in BF16 on CUDA, as Steppe's own code runs by
+// default; the residual stream, norms and convolutions stay F32. Half the
+// weight memory, and on CUDA the tensor cores.
+func (m *SteppeH3) Use16() error {
+	ls := []*nn.Linear{m.outMod, m.out}
+	for _, b := range m.blocks {
+		ls = append(ls, b.mod, b.attn.qkv, b.attn.out, b.tIn, b.tOut, b.ffIn, b.ffOut)
+		if b.st != nil {
+			ls = append(ls, b.st.qkv, b.st.out)
+		}
+	}
+	for _, l := range ls {
+		if l.W.DType() == dtype.BF16 {
+			continue
+		}
+		w, err := ops.Cast(l.W, dtype.BF16)
+		if err != nil {
+			return err
+		}
+		l.W, l.Mixed16 = w, true
+	}
+	m.bf16 = true
+	return nil
 }
 
 // SteppeH3Options are the sampling settings; zero values pick the model's
@@ -718,7 +746,20 @@ func (m *SteppeH3) attend(o *iop, a *steppeAttn, x *tensor.Tensor, rope [2]*tens
 		return o.reshape(o.perm(y, 0, 2, 1, 3), N, nh, L, hd)
 	}
 	q, k, v := part(0, a.qn), part(1, a.kn), part(2, nil)
-	y := o.do(func() (*tensor.Tensor, error) { return ops.FlashAttention(q, k, v, false) })
+	var y *tensor.Tensor
+	if m.bf16 && o.err == nil && device.IsCUDA(q.Device()) {
+		c := func(t *tensor.Tensor) *tensor.Tensor {
+			return o.do(func() (*tensor.Tensor, error) { return ops.Cast(t, dtype.BF16) })
+		}
+		qb, kb, vb := c(q), c(k), c(v)
+		if o.err == nil && ops.FlashAttentionBF16OK(qb, kb, vb) {
+			y = o.do(func() (*tensor.Tensor, error) { return ops.FlashAttentionBF16(qb, kb, vb, false) })
+			y = o.do(func() (*tensor.Tensor, error) { return ops.Cast(y, dtype.F32) })
+		}
+	}
+	if y == nil {
+		y = o.do(func() (*tensor.Tensor, error) { return ops.FlashAttention(q, k, v, false) })
+	}
 	y = o.reshape(o.perm(y, 0, 2, 1, 3), N, L, D)
 	return o.lin(a.out, y)
 }
