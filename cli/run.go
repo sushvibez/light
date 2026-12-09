@@ -13,6 +13,7 @@ import (
 
 	"light/device"
 	"light/engine"
+	"light/models"
 )
 
 // specUsage documents -spec of run and serve.
@@ -61,7 +62,11 @@ func cmdRun(args []string) error {
 	spec := fs.String("spec", "", specUsage)
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	var imagePaths stringList
-	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3)")
+	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni)")
+	var audioPaths stringList
+	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt; repeatable (Qwen3-Omni)")
+	speak := fs.String("speak", "", "also speak the reply into this WAV file (24 kHz; Qwen3-Omni)")
+	speaker := fs.String("speaker", "", "voice for -speak (Qwen3-Omni: ethan, chelsie, aiden; default the first)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
 		fs.PrintDefaults()
@@ -72,6 +77,18 @@ func cmdRun(args []string) error {
 	if fs.NArg() < 1 {
 		fs.Usage()
 		return errors.New("missing model")
+	}
+	// Qwen3-Omni (audio / image in, text and speech out) runs its own
+	// one-shot pipeline, outside the chat engine.
+	if name := fs.Arg(0); len(audioPaths) > 0 || *speak != "" || strings.Contains(strings.ToLower(name), "omni") {
+		if models.IsQwen3OmniRepo(name) {
+			return runOmni(omniRequest{repo: name, device: mf.device, dtype: mf.dtype, system: *system,
+				prompt: strings.Join(fs.Args()[1:], " "), images: imagePaths, audios: audioPaths, speak: *speak,
+				speaker: *speaker, maxTokens: *maxTok, temp: *temp, topP: *topP, topK: *topK, seed: *seed})
+		}
+		if len(audioPaths) > 0 || *speak != "" {
+			return fmt.Errorf("light run: -audio and -speak need a Qwen3-Omni checkpoint; %s is not one", name)
+		}
 	}
 	entries, err := catalog()
 	if err != nil {

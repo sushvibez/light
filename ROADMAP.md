@@ -42,10 +42,9 @@ and one of a new kind tests how far Light reaches. In order.
 | # | Model | What it is | What it tests in Light | Licence |
 |---|-------|------------|------------------------|---------|
 | 1 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (after it is in) | Not stated |
-| 2 | Qwen3-Omni (30B-A3B) | One model that listens, sees, thinks and speaks: audio / image / video in, text and streamed speech out | A MoE thinker plus a talker and a streaming speech codec, end to end; would join Moshi as an all-in-one voice model | Apache 2.0 |
-| 3 | Qwen2.5-Omni (7B, 3B) | The smaller thinker-talker omni model | The same thinker-talker path at a size that fits a 16 GB card | 7B Apache 2.0, 3B Qwen research licence |
-| 4 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
-| 5 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
+| 2 | Qwen2.5-Omni (7B, 3B) | The smaller thinker-talker omni model | The same thinker-talker path at a size that fits a 16 GB card | 7B Apache 2.0, 3B Qwen research licence |
+| 3 | Kimi-Audio (7B) | Audio understanding, speech recognition and spoken chat in one model | Continuous audio features plus discrete audio tokens in one LLM, a flow-matching detokenizer | MIT |
+| 4 | GLM-4-Voice (9B) | End-to-end spoken chat in Chinese and English | A speech tokenizer, the GLM-4 LM and a flow-matching speech decoder | GLM-4 licence (check) |
 
 Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
 OrthoSLAM (drone SLAM, mostly geometry). Not found yet: Span-03, MoLT; Span-02 has no open weights on the Hub.
@@ -102,6 +101,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | MiniMax-H3 AnyFlow 2.0 | Ref2VA off vs NVlabs/AnyFlow (video 0.079 of the range; T2VA 0.041 is verified): the conditioner already differs (mean 0.238 vs 0.044), but the resized image, pixel patches and rope positions equal diffusers' exactly and the 32B vision tower matches transformers (6e-5): the conditioner's text rows are 1.3% off (relative RMS) but its 578 vision rows 25%: check how the vision features enter Qwen3-VL-32B (the pad rows they replace, the deepstack additions after layers 0 to 2) |
 | Wan 2.2 A14B, Lightning 4-step | Real check still off: without the LoRAs step 1 matches (0.07%), with them block 0 is already 0.92% off; diffusers attaches all 400 adapters with the same 0.125 scale as Light, so the cause is elsewhere in the LoRA path |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Nemotron-H | Real weights and CUDA |
+| Qwen3-Omni 30B-A3B | Real weights (70 GB) vs transformers on a GPU; `light voice` wiring (`light run -audio / -image / -speak` only) |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
 | GPT-2 large | Standalone check: the engine does not load model_type gpt2 yet (TestLLMRealGreedy) |
 | Phi-4 14B | A 4-bit path |

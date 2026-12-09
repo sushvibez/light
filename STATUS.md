@@ -78,6 +78,7 @@ behind each row are in its commits.
 | Qwen3-ASR (0.6B, 1.7B) | ✅ Verified | 1.7B matches transformers. |
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
 | Moshi (speech to speech) | ✅ Verified | Matches the reference and runs in real time on an L4. |
+| Qwen3-Omni (audio, image, video in; text and speech out) | Done | Thinker, talker and code2wav match transformers on tiny weights. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
 
