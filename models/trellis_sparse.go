@@ -38,7 +38,7 @@ import (
 type TrellisGrid struct {
 	Coords [][3]int32
 	dev    device.Device
-	index  map[uint32]int32
+	index  map[uint64]int32
 
 	nbr      *[27]trellisPairs // 3³ submanifold neighbour pairs
 	down, up *TrellisGrid      // the grid downsampled by 2 / the one this came from
@@ -63,10 +63,13 @@ type trellisPairs struct {
 	n        int // P
 }
 
-func trellisKey(x, y, z int32) uint32 { return uint32(x)<<20 | uint32(y)<<10 | uint32(z) }
+// trellisMaxCoord bounds the voxel coordinates (21 bits per axis in the keys).
+const trellisMaxCoord = 1<<21 - 1
+
+func trellisKey(x, y, z int32) uint64 { return uint64(x)<<42 | uint64(y)<<21 | uint64(z) }
 
 // NewTrellisGrid wraps the occupied voxels (b, x, y, z) of one object
-// (b = 0, coordinates in [0, 1023]) for the sparse layers on dev.
+// (b = 0, coordinates in [0, 2^21 - 1]) for the sparse layers on dev.
 func NewTrellisGrid(coords [][4]int32, dev device.Device) (*TrellisGrid, error) {
 	c := make([][3]int32, len(coords))
 	for i, v := range coords {
@@ -82,11 +85,11 @@ func newTrellisGrid(c [][3]int32, dev device.Device) (*TrellisGrid, error) {
 	if len(c) == 0 {
 		return nil, fmt.Errorf("trellis grid: no voxels")
 	}
-	g := &TrellisGrid{Coords: c, dev: dev, index: make(map[uint32]int32, len(c))}
+	g := &TrellisGrid{Coords: c, dev: dev, index: make(map[uint64]int32, len(c))}
 	for i, v := range c {
 		for _, x := range v {
-			if x < 0 || x > 1023 {
-				return nil, fmt.Errorf("trellis grid: coordinate %v outside [0, 1023]", v)
+			if x < 0 || x > trellisMaxCoord {
+				return nil, fmt.Errorf("trellis grid: coordinate %v outside [0, %d]", v, trellisMaxCoord)
 			}
 		}
 		k := trellisKey(v[0], v[1], v[2])
@@ -124,7 +127,7 @@ func (g *TrellisGrid) neighbours() (*[27]trellisPairs, error) {
 		for i, v := range g.Coords {
 			x, y, z := v[0]+d[0], v[1]+d[1], v[2]+d[2]
 			j, ok := int32(-1), false
-			if x >= 0 && y >= 0 && z >= 0 && x <= 1023 && y <= 1023 && z <= 1023 {
+			if x >= 0 && y >= 0 && z >= 0 && x <= trellisMaxCoord && y <= trellisMaxCoord && z <= trellisMaxCoord {
 				j, ok = g.index[trellisKey(x, y, z)]
 			}
 			if !ok {
@@ -166,8 +169,8 @@ func (g *TrellisGrid) Down() (*TrellisGrid, error) {
 	if g.down != nil {
 		return g.down, nil
 	}
-	keys := make([]uint32, 0, g.N())
-	seen := map[uint32]bool{}
+	keys := make([]uint64, 0, g.N())
+	seen := map[uint64]bool{}
 	for _, v := range g.Coords {
 		k := trellisKey(v[0]/2, v[1]/2, v[2]/2)
 		if !seen[k] {
@@ -178,7 +181,7 @@ func (g *TrellisGrid) Down() (*TrellisGrid, error) {
 	sort.Slice(keys, func(a, b int) bool { return keys[a] < keys[b] })
 	c := make([][3]int32, len(keys))
 	for i, k := range keys {
-		c[i] = [3]int32{int32(k >> 20), int32(k >> 10 & 1023), int32(k & 1023)}
+		c[i] = [3]int32{int32(k >> 42), int32(k >> 21 & trellisMaxCoord), int32(k & trellisMaxCoord)}
 	}
 	d, err := newTrellisGrid(c, g.dev)
 	if err != nil {
@@ -361,16 +364,28 @@ func (cv *trellisSparseConv) forward(o *iop, g *TrellisGrid, x *tensor.Tensor) *
 // sparseConv loads an spconv SubMConv3d (<name>.conv.weight (out, 3, 3, 3,
 // in), KRSC as spconv 2 stores it, and .bias) as a trellisSparseConv.
 func (l *idolLoader) sparseConv(name string) *trellisSparseConv {
+	return l.sparseConvFrom(name, name+".conv.weight", name+".conv.bias")
+}
+
+// sparseConvFlex loads a FlexGEMM SparseConv3d (TRELLIS.2): <name>.weight
+// (out, 3, 3, 3, in), the same layout and offset order as spconv's (FlexGEMM's
+// neighbour v = (i0·3 + i1)·3 + i2 at (x, y, z) + (i0, i1, i2) − 1), and
+// <name>.bias.
+func (l *idolLoader) sparseConvFlex(name string) *trellisSparseConv {
+	return l.sparseConvFrom(name, name+".weight", name+".bias")
+}
+
+func (l *idolLoader) sparseConvFrom(name, wKey, bKey string) *trellisSparseConv {
 	if l.err != nil {
 		return nil
 	}
-	w, ok := l.hf[name+".conv.weight"]
+	w, ok := l.hf[wKey]
 	if !ok || w.Rank() != 5 || w.Dim(1) != 3 || w.Dim(2) != 3 || w.Dim(3) != 3 {
-		l.err = fmt.Errorf("missing or non-3³ sparse conv %s.conv.weight", name)
+		l.err = fmt.Errorf("missing or non-3³ sparse conv %s", wKey)
 		return nil
 	}
 	co, ci := w.Dim(0), w.Dim(4)
-	src := l.host(name + ".conv.weight")
+	src := l.host(wKey)
 	if l.err != nil {
 		return nil
 	}
@@ -385,13 +400,13 @@ func (l *idolLoader) sparseConv(name string) *trellisSparseConv {
 			return nil
 		}
 		if k == 13 {
-			if b, ok := l.hf[name+".conv.bias"]; ok {
+			if b, ok := l.hf[bKey]; ok {
 				l.hf[key+".bias"] = b
 			}
 		}
 		cv.W[k] = l.linear(key)
 	}
-	delete(l.hf, name+".conv.weight")
+	delete(l.hf, wKey)
 	return cv
 }
 
@@ -414,8 +429,8 @@ func (g *TrellisGrid) windowPartition(size, shift int) (*trellisWindows, error) 
 	if w, ok := g.windows[key]; ok {
 		return w, nil
 	}
-	win := map[uint32][]int64{}
-	var order []uint32
+	win := map[uint64][]int64{}
+	var order []uint64
 	for i, v := range g.Coords {
 		k := trellisKey((v[0]+int32(shift))/int32(size), (v[1]+int32(shift))/int32(size), (v[2]+int32(shift))/int32(size))
 		if _, ok := win[k]; !ok {
@@ -424,7 +439,7 @@ func (g *TrellisGrid) windowPartition(size, shift int) (*trellisWindows, error) 
 		win[k] = append(win[k], int64(i))
 	}
 	sort.Slice(order, func(a, b int) bool { return order[a] < order[b] })
-	byLen := map[int][]uint32{}
+	byLen := map[int][]uint64{}
 	var lens []int
 	for _, k := range order {
 		L := len(win[k])
