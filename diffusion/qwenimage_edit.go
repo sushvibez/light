@@ -19,8 +19,10 @@ import (
 )
 
 // QwenImageEdit is diffusers' QwenImageEditPlusPipeline (Qwen-Image-Edit-2509
-// and -2511): one to three condition images and an instruction. Each image
-// is read twice: by Qwen2.5-VL (resized to about 384² pixels; its vision
+// and -2511): one to three condition images and an instruction; with Single,
+// its QwenImageEditPipeline (the first Qwen-Image-Edit, the same transformer
+// architecture): one image, read by both at about 1024² pixels, and no
+// "Picture 1:" label in the prompt. Each image is read twice: by Qwen2.5-VL (resized to about 384² pixels; its vision
 // tokens stand in the prompt as "Picture i") and by the VAE (about 1024²;
 // its latents join the target's in the transformer's sequence, numbered on
 // RoPE's frame axis). The text encoder's last-layer states (final norm
@@ -34,6 +36,8 @@ type QwenImageEdit struct {
 	VAE       *models.QwenImageVAE
 	Scheduler *FlowMatchEuler
 	Dev       device.Device
+	// Single is the first Qwen-Image-Edit's pipeline (QwenImageEditPipeline).
+	Single bool
 
 	encDev device.Device
 	dir    string
@@ -110,9 +114,9 @@ func (p *QwenImageEdit) sub(s string) string {
 	return filepath.Join(p.dir, s)
 }
 
-// LoadQwenImageEdit opens a QwenImageEditPlusPipeline folder (or Hub repo):
-// the tokenizer, VAE and scheduler; the encoders and transformer load per
-// edit.
+// LoadQwenImageEdit opens a QwenImageEditPlusPipeline or QwenImageEditPipeline
+// folder (or Hub repo): the tokenizer, VAE and scheduler; the encoders and
+// transformer load per edit.
 func LoadQwenImageEdit(repo string, dev device.Device, o QwenImageEditLoadOptions) (*QwenImageEdit, error) {
 	dir, err := snapshotExcept(repo, o.Components)
 	if err != nil {
@@ -128,10 +132,10 @@ func LoadQwenImageEdit(repo string, dev device.Device, o QwenImageEditLoadOption
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return nil, err
 	}
-	if idx.Class != "QwenImageEditPlusPipeline" {
-		return nil, fmt.Errorf("qwen-image edit: %s is a %s, not a QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511)", repo, idx.Class)
+	if idx.Class != "QwenImageEditPlusPipeline" && idx.Class != "QwenImageEditPipeline" {
+		return nil, fmt.Errorf("qwen-image edit: %s is a %s, not a QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511) or QwenImageEditPipeline (Qwen-Image-Edit)", repo, idx.Class)
 	}
-	p := &QwenImageEdit{dir: dir, opts: o, Dev: dev, encDev: dev}
+	p := &QwenImageEdit{dir: dir, opts: o, Dev: dev, encDev: dev, Single: idx.Class == "QwenImageEditPipeline"}
 	if o.EncoderDevice != nil {
 		p.encDev = o.EncoderDevice
 	}
@@ -266,17 +270,27 @@ func readQwenEditProcessor(dir string, c *models.Qwen35ImageConfig) error {
 	return nil
 }
 
-// encode is _get_qwen_prompt_embeds: the templated prompt with a
-// "Picture i: <|vision_start|><|image_pad|><|vision_end|>" per image in
-// front, the pads repeated once per merged vision token, through the text
-// encoder with MRoPE positions; the last layer's states without the
+// qwenEditPictures is what stands in front of the prompt for n images:
+// "Picture i: <|vision_start|><|image_pad|><|vision_end|>" for each, or,
+// for the first Qwen-Image-Edit (single), the one image's tokens unlabelled.
+func qwenEditPictures(n int, single bool) string {
+	const tok = "<|vision_start|><|image_pad|><|vision_end|>"
+	if single {
+		return tok
+	}
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "Picture %d: %s", i+1, tok)
+	}
+	return b.String()
+}
+
+// encode is _get_qwen_prompt_embeds: the templated prompt with
+// qwenEditPictures in front, the pads repeated once per merged vision
+// token, through the text encoder with MRoPE positions; the last layer's states without the
 // template's first 64 tokens.
 func (p *QwenImageEdit) encode(enc *models.Llama, prompt string, v *qwenEditVision) (*tensor.Tensor, error) {
-	var pics strings.Builder
-	for i := range v.grids {
-		fmt.Fprintf(&pics, "Picture %d: <|vision_start|><|image_pad|><|vision_end|>", i+1)
-	}
-	raw := p.Tok.Encode(fmt.Sprintf(qwenImageEditTemplate, pics.String()+prompt))
+	raw := p.Tok.Encode(fmt.Sprintf(qwenImageEditTemplate, qwenEditPictures(len(v.grids), p.Single)+prompt))
 	pad := enc.Cfg.ImageTokenID
 	if pad == 0 || int64(p.Tok.TokenToID("<|image_pad|>")) != pad {
 		return nil, fmt.Errorf("qwen-image edit: the text encoder's image_token_id %d is not the tokenizer's <|image_pad|>", pad)
@@ -419,6 +433,9 @@ func (p *QwenImageEdit) Generate(o QwenImageEditOptions) (*QwenImageEditResult, 
 	if n := len(o.Images); n == 0 || n > 3 {
 		return nil, fmt.Errorf("qwen-image edit: %d condition images, want 1 to 3", n)
 	}
+	if p.Single && len(o.Images) != 1 {
+		return nil, fmt.Errorf("qwen-image edit: Qwen-Image-Edit (QwenImageEditPipeline) edits one image, not %d (2509 / 2511 take up to 3)", len(o.Images))
+	}
 	if o.Steps == 0 {
 		o.Steps = 40
 	}
@@ -427,6 +444,9 @@ func (p *QwenImageEdit) Generate(o QwenImageEditOptions) (*QwenImageEditResult, 
 	}
 	if o.ConditionArea == 0 {
 		o.ConditionArea = 384 * 384
+		if p.Single { // the vision tower sees the VAE's image
+			o.ConditionArea = 1024 * 1024
+		}
 	}
 	if o.VAEArea == 0 {
 		o.VAEArea = 1024 * 1024
