@@ -99,7 +99,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Qwen-Image-Edit | FP8 weights (lightx2v's scaled FP8) |
 | Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, MiniMax-H3-Image, Ming-Image | Real weights vs the reference, speed and memory on a 16 GB card |
 | FLUX.1 Fill, IP-Adapter (h94, XLabs) | Real runs |
-| MiniMax-H3 AnyFlow 2.0 | Ref2VA vs NVlabs/AnyFlow (T2VA is verified); -ref-size 2048 makes Ref2VA clips 2x slower |
+| MiniMax-H3 AnyFlow 2.0 | Ref2VA off vs NVlabs/AnyFlow (video 0.079 of the range; T2VA 0.041 is verified): the conditioner already differs (mean 0.238 vs 0.044), so compare the 768 reference image's preprocessing for Qwen3-VL (resize, cap_pixels_per_frame off) |
 | Wan 2.2 A14B, Lightning 4-step | Real check still off: without the LoRAs step 1 matches (0.07%), with them block 0 is already 0.92% off; diffusers attaches all 400 adapters with the same 0.125 scale as Light, so the cause is elsewhere in the LoRA path |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Nemotron-H | Real weights and CUDA |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
