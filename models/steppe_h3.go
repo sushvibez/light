@@ -97,7 +97,10 @@ type steppeBlock struct {
 	tIn, tOut   *nn.Linear
 	tW          [3]*tensor.Tensor
 	ffIn, ffOut *nn.Linear
-	ffW, ffB    *tensor.Tensor
+	// ffK are the depthwise 3x3 convolution's taps, one (hidden) vector
+	// per offset (dy, dx) in row order; ffB its bias.
+	ffK [9]*tensor.Tensor
+	ffB *tensor.Tensor
 }
 
 // LoadSteppeH3 loads a Steppe-H3-Video .safetensors file (weights at F32).
@@ -189,7 +192,22 @@ func LoadSteppeH3(path string, dev device.Device) (*SteppeH3, error) {
 			attn: steppeAttn{qkv: l.linear(p + "qkv"), out: l.linear(p + "attention_output"), qn: l.param(p + "query_norm.weight"), kn: l.param(p + "key_norm.weight")},
 			tIn:  l.linear(p + "temporal.input"), tOut: l.linear(p + "temporal.output"),
 			ffIn: l.linear(p + "feed_forward_input"), ffOut: l.linear(p + "feed_forward_output"),
-			ffW: l.param(p + "feed_forward_conv.weight"), ffB: l.param(p + "feed_forward_conv.bias")}
+			ffB: l.param(p + "feed_forward_conv.bias")}
+		if kw := l.host(p + "feed_forward_conv.weight"); l.err == nil {
+			hid := cfg.MLPRatio * cfg.Width
+			if len(kw) != hid*9 {
+				return nil, fmt.Errorf("steppe: %sfeed_forward_conv.weight has %d values", p, len(kw))
+			}
+			for k := range 9 {
+				v := make([]float32, hid)
+				for c := range hid {
+					v[c] = kw[c*9+k]
+				}
+				if b.ffK[k], err = tensor.New(v, []int{hid}, dev); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if i%2 == 1 {
 			b.shift = steppeWindow / 2
 		}
@@ -722,12 +740,21 @@ func (m *SteppeH3) block(o *iop, b *steppeBlock, x, cond *tensor.Tensor, rst [2]
 	}
 	// Feed-forward with a depthwise 3x3 convolution.
 	hid := m.Cfg.MLPRatio * D
-	h := o.lin(b.ffIn, modn(t, mods[6], mods[7]))
-	hi := o.reshape(o.perm(h, 0, 3, 1, 2), T, hid, H, W)
-	hi = o.do(func() (*tensor.Tensor, error) {
-		return ops.Conv2dGrouped(hi, b.ffW, b.ffB, [2]int{1, 1}, [2]int{1, 1}, hid)
-	})
-	h = o.un(ops.Gelu, o.reshape(o.perm(hi, 0, 2, 3, 1), T, H, W, hid))
+	h := o.reshape(o.lin(b.ffIn, modn(t, mods[6], mods[7])), T, H, W, hid)
+	// The depthwise 3x3 convolution (zero padding) as nine shifted
+	// multiply-adds in this channels-last layout.
+	hp := o.do(func() (*tensor.Tensor, error) { return ops.Pad(h, 1, 1, 1) })
+	hp = o.do(func() (*tensor.Tensor, error) { return ops.Pad(hp, 2, 1, 1) })
+	var acc *tensor.Tensor
+	for k := range 9 {
+		tap := o.mul(o.narrow(o.narrow(hp, 1, k/3, H), 2, k%3, W), b.ffK[k])
+		if acc == nil {
+			acc = tap
+		} else {
+			acc = o.add(acc, tap)
+		}
+	}
+	h = o.un(ops.Gelu, o.add(acc, b.ffB))
 	return o.add(t, o.mul(mods[8], o.lin(b.ffOut, h)))
 }
 
