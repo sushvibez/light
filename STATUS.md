@@ -123,7 +123,7 @@ behind each row are in its commits.
 | StableVITON try-on | Done | `light tryon -model stableviton -densepose <map>` (CC BY-NC-SA 4.0); matches its code on tiny weights. |
 | Try-on LoRAs (klein base 9B, Qwen-Image-Edit) | Done | `light tryon -model klein9b-fal` / `klein9b-avisw` (one file) and `qwen-edit-tryon` (FoxBaze's, on the first Qwen-Image-Edit) with their cards' settings; every LoRA tensor name maps. The first Qwen-Image-Edit's pipeline (one image) matches diffusers on tiny weights. |
 | IDM-VTON (try-on on SDXL) | Done | `light tryon -model idm-vton -densepose <map>` (the same DensePose map as Leffa and StableVITON; Light has no DensePose model); matches IDM-VTON's code on tiny weights. Non-commercial. |
-| Video try-on (CatV2TON) | Done | `light tryon -model catv2ton`: video in, video out, a clothes mask per frame; matches its code on tiny weights. The DensePose video is yours to supply. |
+| Video try-on (CatV2TON) | Done | `light tryon -model catv2ton`: video in, video out, a clothes mask per frame; matches its code on tiny weights (CPU and WebGPU), with and without AdaCN. The DensePose video (`-densepose`) is yours to supply. |
 | BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
 | Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
