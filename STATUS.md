@@ -132,6 +132,7 @@ behind each row are in its commits.
 | LoopMap (structure from motion) | Done | `light loopmap` turns photos of one scene into cameras and a point cloud; tested against LoopMap's code on tiny weights. |
 | NeDO (learned cloth solver) | ✅ Verified | `light nedo` drops and drapes cloth with its learned solver; matches NeDO's code with its released checkpoint. |
 | MeshFM (per-point 3D shape features) | Done | `light meshfm` matches MeshFM's own code on tiny weights; its repo has no licence yet. |
+| MotionBricks (motion in-betweening, SOMA human and Unitree G1) | Done | `light motion` fills gaps in a SOMA BVH or G1 robot CSV; its test compares the networks with MotionBricks' own code on tiny weights (CPU and WebGPU); no GLB out yet. |
 
 ### 1.4 Vision
 
