@@ -115,6 +115,8 @@ with torch.inference_mode():
     tr.to("cpu")
     gc.collect()
     (torch.cuda.empty_cache() if DEV == "cuda" else None)
+    for k in ("latents", "audio_latents"):
+        state.set(k, state.get(k).to(DEV))
     try:
         _, state = blk.sub_blocks["decode"](pipe.pipeline, state)
     except Exception as e:  # the latents are the check; the decode is extra

@@ -70,7 +70,9 @@ func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 		t.Logf("%s %v: mean |diff| %.3g, max %.3g (max |ref| %.3g)", name, got.Shape(), mean, max, mw)
 		return
 	}
-	lo := MiniMaxH3LoadOptions{Storage16: true, Mixed16: true}
+	// One model on the card at a time, the DiT placed to fit (as light video
+	// runs it), so a 96 GB card is enough.
+	lo := MiniMaxH3LoadOptions{Storage16: true, Mixed16: true, Sequential: true, FitDevice: true}
 	steps := meta.Steps
 	if l := os.Getenv("LIGHT_MINIMAX_H3_LORA"); l != "" {
 		lo.Loras, steps = []FluxLoRA{{Path: l, Scale: 1}}, 0
@@ -111,6 +113,10 @@ func TestMiniMaxH3RealMatchesDiffusers(t *testing.T) {
 	compare("conditioner state", r.Embeds, ref["prompt_embeds"])
 	compare("video latents", r.Latents, ref["latents"])
 	compare("audio latents", r.AudioLatents, ref["audio_latents"])
+	if ref["videos"] == nil || ref["audio"] == nil {
+		t.Log("the reference has no decoded clip: latents only")
+		return
+	}
 	if m, _ := compare("video", r.Video, ref["videos"]); m > 0.06 {
 		t.Errorf("video differs: mean %.3g of the [0, 1] range", m)
 	}
