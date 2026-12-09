@@ -32,6 +32,7 @@ if os.environ.get("DIFFUSERS_SRC"):
     sys.path.insert(0, os.environ["DIFFUSERS_SRC"])
 sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))
 import torch  # noqa: E402
+from diffusers import MiniMaxH3Scheduler  # noqa: E402
 from diffusers.modular_pipelines import MiniMaxH3ImageBlocks  # noqa: E402
 
 import real_image_common as c  # noqa: E402
@@ -94,7 +95,7 @@ t0 = time.time()
 den = blocks_without("before_encode", "text_encoder").init_pipeline(repo)
 load(den, ["transformer", "vae"], ["scheduler"])
 load_s += time.time() - t0
-rec = c.Steps(den.scheduler)
+rec = c.Steps(getattr(den, "scheduler", None) or MiniMaxH3Scheduler)
 t0 = time.time()
 for k in ("height", "width", "min_generation_area"):
     if state.get(k) is None:  # not an input of the first pipeline's blocks

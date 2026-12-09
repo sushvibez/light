@@ -18,7 +18,7 @@ import os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import torch  # noqa: E402
-from diffusers import ModularPipeline  # noqa: E402
+from diffusers import FlowMatchEulerDiscreteScheduler, ModularPipeline  # noqa: E402
 
 import real_image_common as c  # noqa: E402
 
@@ -45,7 +45,7 @@ try:
 except Exception as e:  # the ids are a side check
     print("ids:", e)
 
-rec = c.Steps(pipe.scheduler)
+rec = c.Steps(getattr(pipe, "scheduler", None) or FlowMatchEulerDiscreteScheduler)
 t0 = time.time()
 state = pipe(prompt=c.PROMPT, height=H, width=W, num_inference_steps=STEPS, latents=noise.to("cuda", torch.bfloat16),
              output_type="pt")
