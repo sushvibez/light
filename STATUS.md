@@ -106,7 +106,7 @@ behind each row are in its commits.
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
 | MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
-| MiniMax-H3 AnyFlow 2.0 (4 steps) | Done | NVIDIA's 4-step adapters match AnyFlow's own code on tiny weights. |
+| MiniMax-H3 AnyFlow 2.0 (4 steps) | ✅ Verified | NVIDIA's 4-step adapters match AnyFlow's own pipeline on the real weights (text to video); Ref2VA runs too. |
 | Steppe-H3-Video (latent upscaler) | ✅ Verified | Doubles H3's resolution and / or frame rate before decoding; matches Steppe's own code on the real weights. |
 | Kandinsky 6.0 (video with sound, distilled) | Done | Text and image to video with sound match diffusers on tiny weights. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
