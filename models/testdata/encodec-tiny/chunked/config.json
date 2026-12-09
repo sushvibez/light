@@ -1,0 +1,37 @@
+{
+  "architectures": [
+    "EncodecModel"
+  ],
+  "audio_channels": 2,
+  "chunk_length_s": 0.1,
+  "codebook_dim": 16,
+  "codebook_size": 32,
+  "compress": 2,
+  "dilation_growth_rate": 2,
+  "dtype": "float32",
+  "hidden_size": 16,
+  "kernel_size": 7,
+  "last_kernel_size": 7,
+  "model_type": "encodec",
+  "norm_type": "time_group_norm",
+  "normalize": true,
+  "num_filters": 4,
+  "num_lstm_layers": 1,
+  "num_residual_layers": 2,
+  "overlap": 0.1,
+  "pad_mode": "reflect",
+  "residual_kernel_size": 3,
+  "sampling_rate": 600,
+  "target_bandwidths": [
+    1.0,
+    2.0
+  ],
+  "transformers_version": "5.21.0",
+  "trim_right_ratio": 1.0,
+  "upsampling_ratios": [
+    3,
+    2
+  ],
+  "use_causal_conv": false,
+  "use_conv_shortcut": true
+}
