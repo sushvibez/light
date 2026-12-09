@@ -1,0 +1,101 @@
+{
+ "input_size": 32,
+ "output_size": 16,
+ "spk_embed_dim": 24,
+ "vocab_size": 64,
+ "input_frame_rate": 12.5,
+ "encoder": {
+  "output_size": 32,
+  "attention_heads": 2,
+  "linear_units": 64,
+  "num_blocks": 2,
+  "block_size": 4
+ },
+ "length_regulator": {
+  "sampling_ratios": [
+   1,
+   1
+  ]
+ },
+ "cfm": {
+  "sigma_min": 1e-06,
+  "t_scheduler": "cosine",
+  "inference_cfg_rate": 0.7,
+  "n_timesteps": 10
+ },
+ "estimator": {
+  "in_channels": 64,
+  "out_channels": 16,
+  "channels": [
+   32,
+   32
+  ],
+  "attention_head_dim": 8,
+  "n_blocks": 1,
+  "num_mid_blocks": 2,
+  "num_heads": 2,
+  "act_fn": "gelu"
+ },
+ "hift": {
+  "in_channels": 16,
+  "base_channels": 32,
+  "nb_harmonics": 8,
+  "sampling_rate": 22050,
+  "nsf_alpha": 0.1,
+  "nsf_sigma": 0.003,
+  "nsf_voiced_threshold": 10,
+  "upsample_rates": [
+   8,
+   8
+  ],
+  "upsample_kernel_sizes": [
+   16,
+   16
+  ],
+  "istft_params": {
+   "n_fft": 16,
+   "hop_len": 4
+  },
+  "resblock_kernel_sizes": [
+   3,
+   7,
+   11
+  ],
+  "resblock_dilation_sizes": [
+   [
+    1,
+    3,
+    5
+   ],
+   [
+    1,
+    3,
+    5
+   ],
+   [
+    1,
+    3,
+    5
+   ]
+  ],
+  "source_resblock_kernel_sizes": [
+   7,
+   11
+  ],
+  "source_resblock_dilation_sizes": [
+   [
+    1,
+    3,
+    5
+   ],
+   [
+    1,
+    3,
+    5
+   ]
+  ],
+  "lrelu_slope": 0.1,
+  "audio_limit": 0.99,
+  "f0_cond_channels": 32
+ }
+}

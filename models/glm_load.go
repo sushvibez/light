@@ -9,6 +9,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/hub"
+	"light/tensor"
 )
 
 // glmHFConfig is a glm / glm4 config.json (GLM-4-9B-chat-hf, GLM-4-0414).
@@ -111,6 +112,12 @@ func LoadGLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*Llama
 	if err != nil {
 		return nil, fmt.Errorf("LoadGLMFromHF: %w", err)
 	}
+	return loadGLMWeights(cfg, hf, dev)
+}
+
+// loadGLMWeights builds a GLM-4 *Llama from HF glm / glm4 tensors (fused
+// gate_up_proj, interleaved partial RoPE rows).
+func loadGLMWeights(cfg LlamaConfig, hf map[string]*tensor.Tensor, dev device.Device) (*Llama, error) {
 	if err := splitPhi3Fused(hf, cfg); err != nil {
 		return nil, err
 	}
