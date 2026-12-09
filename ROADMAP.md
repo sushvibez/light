@@ -98,7 +98,6 @@ Code done and tiny-verified; a real run against the reference is left.
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
 | Qwen-Image-Edit | FP8 weights (lightx2v's scaled FP8) |
 | Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, MiniMax-H3-Image, Ming-Image | Real weights vs the reference, speed and memory on a 16 GB card |
-| FLUX.1-dev + XLabs IP-Adapter | Real run (in progress; the gated repos need a Hub token on the rental, which light-remote does not pass) |
 | MiniMax-H3 AnyFlow 2.0 | Ref2VA off vs NVlabs/AnyFlow (video 0.079 of the range; T2VA 0.041 is verified): the conditioner already differs (mean 0.238 vs 0.044), but the resized image, pixel patches and rope positions equal diffusers' exactly and the 32B vision tower matches transformers (6e-5): the conditioner's text rows are 1.3% off (relative RMS) but its 578 vision rows 25%: check how the vision features enter Qwen3-VL-32B (the pad rows they replace, the deepstack additions after layers 0 to 2) |
 | Wan 2.2 A14B, Lightning 4-step | Real check still off: without the LoRAs step 1 matches (0.07%), with them block 0 is already 0.92% off; diffusers attaches all 400 adapters with the same 0.125 scale as Light, so the cause is elsewhere in the LoRA path |
 | Qwen4-35B-A3B, Qwen3.8-Flash-Next, Nemotron-H | Real weights and CUDA |
