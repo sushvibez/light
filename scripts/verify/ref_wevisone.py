@@ -89,7 +89,7 @@ def main():
     qwen.save_pretrained(out, safe_serialization=True)
 
     dcfg = cfgmod.Qwen3VLSegConfig(
-        vision_feature_layers=(0, 1, 2, 3), hidden_dim=32, mask_feature_dim=16, num_fourier_freqs=8,
+        vision_feature_layers=(0, 1, 2, 3), hidden_dim=32, mask_feature_dim=16, num_fourier_freqs=32,
         msda_encoder_layers=2, msda_num_levels=4, msda_num_points=2, transformer_layers=2,
         transformer_heads=4, transformer_ffn_dim=64, group_norm_groups=8, stem_mid_dim=16,
         alpha_cascade_dim=8, alpha_cascade_blocks=1, cnn_image_size=96)
@@ -117,6 +117,10 @@ def main():
     torch.manual_seed(2)
     pv = torch.randn(40, 3 * 2 * 16 * 16)
     n_img = 10
+    # num_fourier_freqs is the release's 32, so the box phases reach 2^31. The
+    # boxes' widths and heights are ones where torch's F32 log (MKL on the CPU)
+    # equals the correctly rounded log Light uses; on about 3.5% of widths they
+    # differ by an ulp and the high-frequency width / height features with them.
     reply = "<ref>cat</ref><box><120><200><640><880><OBJ>,<505><92><980><941><OBJ></box>"
     # ids: system / user text, the image, the prompt, then the reply's tokens with
     # SEG at the two <OBJ> positions (the tokenizer is not part of the reference).
