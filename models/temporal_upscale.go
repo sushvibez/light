@@ -189,9 +189,15 @@ func (o *iop) conv(c tvConvW, x *tensor.Tensor) *tensor.Tensor {
 	})
 }
 
-func (o *iop) leaky(x *tensor.Tensor) *tensor.Tensor {
-	return o.do(func() (*tensor.Tensor, error) { return ops.LeakyReLU(x, 0.2) })
+// convF is conv with its epilogue fused (one kernel on WebGPU's tiled
+// conv): the activation, a pixel shuffle, then a residual.
+func (o *iop) convF(c tvConvW, x *tensor.Tensor, f ops.ConvFusion) *tensor.Tensor {
+	return o.do(func() (*tensor.Tensor, error) {
+		return ops.Conv2dFused(x, c.w, c.b, [2]int{1, 1}, [2]int{c.w.Dim(2) / 2, c.w.Dim(3) / 2}, f)
+	})
 }
+
+var tecoLeaky = ops.ConvFusion{Act: "leaky", Alpha: 0.2}
 
 // replicatePad pads the last two axes by repeating the edges.
 func (o *iop) replicatePad(x *tensor.Tensor, left, right, top, bottom int) *tensor.Tensor {
@@ -241,12 +247,12 @@ func (u *TemporalUpscaler) Flow(cur, prev *tensor.Tensor) (*tensor.Tensor, error
 	o := &iop{}
 	x := o.cat(1, cur, prev)
 	for i := range 7 {
-		x = o.leaky(o.conv(u.fnet[2*i], x))
-		x = o.conv(u.fnet[2*i+1], x)
+		x = o.convF(u.fnet[2*i], x, tecoLeaky)
 		if i == 6 {
+			x = o.conv(u.fnet[2*i+1], x)
 			break
 		}
-		x = o.leaky(x)
+		x = o.convF(u.fnet[2*i+1], x, tecoLeaky)
 		if i < 3 {
 			x = o.do(func() (*tensor.Tensor, error) { return ops.MaxPool2d(x, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}) })
 		} else {
@@ -287,9 +293,10 @@ func (o *iop) spaceToDepth(x *tensor.Tensor, s int) *tensor.Tensor {
 // folded to (N, 3·s², H, W), to (N, 3, H·s, W·s).
 func (u *TemporalUpscaler) SR(cur, prevWarpS2D *tensor.Tensor) (*tensor.Tensor, error) {
 	o := &iop{}
-	x := o.un(ops.Relu, o.conv(u.convIn, o.cat(1, cur, prevWarpS2D)))
+	relu := ops.ConvFusion{Act: "relu"}
+	x := o.convF(u.convIn, o.cat(1, cur, prevWarpS2D), relu)
 	for _, r := range u.res {
-		x = o.add(o.conv(r[1], o.un(ops.Relu, o.conv(r[0], x))), x)
+		x = o.convF(r[1], o.convF(r[0], x, relu), ops.ConvFusion{Residual: x})
 	}
 	for _, c := range u.up {
 		// ConvTranspose2d(3, stride 2, padding 1, output_padding 1): a 2x2
@@ -297,12 +304,12 @@ func (u *TemporalUpscaler) SR(cur, prevWarpS2D *tensor.Tensor) (*tensor.Tensor, 
 		// then a pixel shuffle.
 		x = o.do(func() (*tensor.Tensor, error) { return ops.Pad(x, 3, 0, 1) })
 		x = o.do(func() (*tensor.Tensor, error) { return ops.Pad(x, 2, 0, 1) })
-		x = o.do(func() (*tensor.Tensor, error) { return ops.Conv2d(x, c.w, c.b, [2]int{1, 1}, [2]int{0, 0}) })
-		x = o.un(ops.Relu, x)
-		x = o.do(func() (*tensor.Tensor, error) { return ops.PixelShuffle(x, 2) })
+		x = o.do(func() (*tensor.Tensor, error) {
+			return ops.Conv2dFused(x, c.w, c.b, [2]int{1, 1}, [2]int{0, 0}, ops.ConvFusion{Act: "relu", Shuffle: 2})
+		})
 	}
-	x = o.conv(u.convOut, x)
-	return o.add(x, u.upsample(o, cur)), o.err
+	x = o.convF(u.convOut, x, ops.ConvFusion{Residual: u.upsample(o, cur)})
+	return x, o.err
 }
 
 // tecoSubpixel rewrites a ConvTranspose2d(k 3, stride 2, padding 1,
