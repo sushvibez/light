@@ -126,7 +126,7 @@ func (s *TVSegmenter) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 // TVSegmentation is a per-pixel class map at the image's size.
 type TVSegmentation struct {
 	W, H    int
-	Classes []int   // row-major, len W·H
+	Classes []int     // row-major, len W·H
 	Logits  []float32 // (classes, H, W) at the image's size
 }
 

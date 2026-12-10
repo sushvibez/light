@@ -473,10 +473,10 @@ func (b *tvDenseBranch) forward(o *iop, x *tensor.Tensor) []*tensor.Tensor {
 }
 
 type tvRetinaNet struct {
-	Backbone  *tvFPNBackbone
-	Cls, Reg  *tvDenseBranch
-	A         int
-	Classes   int
+	Backbone *tvFPNBackbone
+	Cls, Reg *tvDenseBranch
+	A        int
+	Classes  int
 }
 
 func (l *tvLoader) retinaNet() *tvRetinaNet {
