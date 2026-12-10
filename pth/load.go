@@ -235,13 +235,16 @@ func tensorInfo(obj any, dir string) (TensorInfo, bool, error) {
 			return TensorInfo{}, false, fmt.Errorf("_rebuild_parameter: bad args")
 		}
 		return tensorInfo(args.items[0], dir)
-	case c.module == "torch._utils" && c.name == "_rebuild_tensor_v2":
+	case c.module == "torch._utils" && (c.name == "_rebuild_tensor_v2" || c.name == "_rebuild_tensor"):
+		// _rebuild_tensor (torch 0.3 / 0.4 saves, e.g. pytorch/examples'
+		// fast_neural_style saved_models) takes the same first four
+		// arguments, without requires_grad and backward_hooks.
 	default:
 		return TensorInfo{}, false, nil
 	}
-	// (storage, storage_offset, size, stride, requires_grad, backward_hooks[, metadata])
+	// (storage, storage_offset, size, stride[, requires_grad, backward_hooks[, metadata]])
 	if args == nil || len(args.items) < 4 {
-		return TensorInfo{}, false, fmt.Errorf("_rebuild_tensor_v2: bad args")
+		return TensorInfo{}, false, fmt.Errorf("%s: bad args", c.name)
 	}
 	pid, ok := args.items[0].(persID)
 	if !ok {
