@@ -27,11 +27,22 @@
 # cache after its checks.
 #
 # Environment:
-#   HF_TOKEN     for briaai/RMBG-2.0 (accept its terms on the Hub first)
+#   HF_TOKEN     for briaai/RMBG-2.0: the token's account must have been
+#                granted access on the model's page (a 403 "not in the
+#                authorized list" means the token was sent but not granted;
+#                the preflight checks it)
 #   PY           Python with torch, torchvision, transformers >= 4.56,
 #                huggingface_hub, safetensors, numpy, pillow, plus timm and
 #                kornia (RMBG-2.0's remote code) and snac (pip install snac);
-#                sentence-transformers is optional (a cross-check) (python3)
+#                sentence-transformers is optional (a cross-check) (python3).
+#                Run with: torch 2.8.0+cu128, torchvision 0.23.0,
+#                transformers 4.57.1, huggingface_hub 0.36.2, safetensors
+#                0.8.0, numpy 2.5.4, timm 1.0.32, kornia 0.9.2, snac 1.2.1,
+#                sentence-transformers 5.7.0
+#   TF5_PACKAGES a folder with transformers 5.12.1 and its dependencies for
+#                Nemotron-3.5-Embed (its text model is ministral3, which
+#                transformers 4.x lacks); default <out>/_src/tf5-packages,
+#                filled once by pip install --target (about 60 MB)
 #   REF_DEVICE   cpu (default) or cuda for the F32 references
 #   REDO_REF=1   run a reference again although its ref.json exists
 #   NO_GO=1      references only
@@ -103,6 +114,18 @@ import torch
 print("cuda", torch.cuda.is_available())
 PY
 [ -n "${HF_TOKEN:-}" ] || echo "HF_TOKEN is not set: RMBG-2.0 is gated and will not download"
+if [[ " ${MODELS[*]} " == *" rmbg2 "* ]]; then
+	$PY - <<'PY'
+# huggingface_hub reads HF_TOKEN itself; 401: no token, 403: not granted.
+from huggingface_hub import get_hf_file_metadata, hf_hub_url
+try:
+    get_hf_file_metadata(hf_hub_url("briaai/RMBG-2.0", "config.json"))
+    print("briaai/RMBG-2.0: access ok")
+except Exception as e:
+    print(f"briaai/RMBG-2.0: no access ({e.__class__.__name__}): ask for access on "
+          "https://huggingface.co/briaai/RMBG-2.0 with the HF_TOKEN account; rmbg2 will fail")
+PY
+fi
 GO_OK=1
 if [ -n "${NO_GO:-}" ]; then
 	GO_OK=0
@@ -136,6 +159,24 @@ for m in "${MODELS[@]}"; do
 		SECS[$m.ref]=$(($(date +%s) - t0))
 		STATUS[$m.ref]=$([ "$rc" = 0 ] && echo ok || echo "failed ($rc)")
 		echo "$m reference: ${STATUS[$m.ref]} in ${SECS[$m.ref]} s"
+	fi
+	nemo=nvidia/Nemotron-3.5-Embed-1B-BF16
+	if [ "$m" = embed ] && { [ ! -f "$dir/${nemo//\//--}/ref.json" ] || [ -n "${REDO_REF:-}" ]; }; then
+		# Nemotron needs transformers 5 (ref_embeddings_real.py skips it on 4.x):
+		# a run of its own with transformers 5.12.1 first on sys.path.
+		TF5=${TF5_PACKAGES:-$OUT/_src/tf5-packages}
+		if [ ! -d "$TF5/transformers" ]; then
+			say "transformers 5.12.1 for $nemo"
+			$PY -m pip install -q --target "$TF5" transformers==5.12.1 || echo "pip install failed"
+		fi
+		say "$m: reference for $nemo (transformers 5)"
+		t0=$(date +%s)
+		env ${REF_DEVICE:+DEVICE=$REF_DEVICE} TRANSFORMERS_PACKAGES="$TF5" timeout "${REF_TIMEOUT:-2h}" \
+			$PY -I scripts/verify/ref_embeddings_real.py "$dir" "$nemo" 2>&1 | tee "$LOGS/$m-ref-nemotron.log"
+		rc=${PIPESTATUS[0]}
+		SECS[$m.ref_nemotron]=$(($(date +%s) - t0))
+		STATUS[$m.ref_nemotron]=$([ "$rc" = 0 ] && echo ok || echo "failed ($rc)")
+		echo "$nemo reference: ${STATUS[$m.ref_nemotron]} in ${SECS[$m.ref_nemotron]} s"
 	fi
 	if [ "$GO_OK" = 1 ] && { [ -f "$dir/ref.json" ] || ls "$dir"/*/ref.json >/dev/null 2>&1; }; then
 		say "$m: Light"
@@ -175,11 +216,18 @@ def fails(m):
     subs = re.findall(r"--- (PASS|FAIL|SKIP): (\S+)", text)
     bad = [n for r, n in subs if r == "FAIL" and "/" in n]
     passed = sum(1 for r, n in subs if r == "PASS" and "/" in n)
+    if not any("/" in n for r, n in subs):
+        # no subtests (Veena): the test's own result and its first lines
+        top = [r for r, n in subs]
+        return (top[0] if top else "no result") + ("; " + " / ".join(
+            l.strip() for l in text.splitlines() if re.search(r"(differ|parts from|want|failed)", l))[:300]
+            if "FAIL" in top else "")
     return f"{passed} passed, {len(bad)} failed" + (f": {', '.join(bad[:4])}" if bad else "")
 print("| model | reference | s | Light | s | subtests |")
 print("|---|---|---|---|---|---|")
 for m in models:
-    print(f"| {m} | {st.get(m + '.ref', '-')} | {secs.get(m + '.ref', '-')} | {st.get(m + '.light', '-')} | "
+    ref = st.get(m + '.ref', '-') + (f"; Nemotron {st[m + '.ref_nemotron']}" if m + '.ref_nemotron' in st else "")
+    print(f"| {m} | {ref} | {secs.get(m + '.ref', '-')} | {st.get(m + '.light', '-')} | "
           f"{secs.get(m + '.light', '-')} | {fails(m)} |")
 print()
 print(f"Numbers per check in {out}/<model>/light.json and the logs in {out}/logs")

@@ -21,8 +21,19 @@ token ids; hidden.<i>, the last hidden state (T, D); emb.<i>, the pooled
 embedding) and ref.json (repo, pooling, normalize, the cases: text,
 prefix; the largest gap to sentence-transformers' encode when it ran).
 DEVICE=cuda runs the reference on the GPU instead (TF32 off).
+
+Nemotron-3.5-Embed needs transformers 5 (its text model is ministral3 and
+its tokenizer_config names TokenizersBackend; the checkpoint was saved by
+5.12.1): with transformers 4.x it is skipped with a note. Give it a folder
+holding transformers 5.12.1 and its dependencies (pip install --target
+<dir> transformers==5.12.1) as TRANSFORMERS_PACKAGES, in a run of its own:
+
+    TRANSFORMERS_PACKAGES=<dir> python -I scripts/verify/ref_embeddings_real.py <out_dir> nvidia/Nemotron-3.5-Embed-1B-BF16
 """
 import json, os, sys, time
+
+if os.environ.get("TRANSFORMERS_PACKAGES"):
+    sys.path.insert(0, os.path.abspath(os.environ["TRANSFORMERS_PACKAGES"]))
 
 import torch
 import torch.nn.functional as F
@@ -63,7 +74,12 @@ def prefixes(repo, d):
     return [""] + [p for p in prompts.values() if p]
 
 
+TF_MAJOR = int(__import__("transformers").__version__.split(".")[0])
 for repo in repos:
+    if "Nemotron" in repo and TF_MAJOR < 5:
+        print(f"{repo}: skipped, it needs transformers >= 5 (this is {__import__('transformers').__version__}); "
+              "run it alone with TRANSFORMERS_PACKAGES", flush=True)
+        continue
     t0 = time.time()
     d = snapshot_download(repo, allow_patterns=PATTERNS)
     cfg = read_json(d, "config.json")
@@ -81,7 +97,7 @@ for repo in repos:
         from transformers import AutoProcessor
         proc = AutoProcessor.from_pretrained(d)
     tok = AutoTokenizer.from_pretrained(d)
-    model = AutoModel.from_pretrained(d, torch_dtype=torch.float32).to(dev).eval()
+    model = AutoModel.from_pretrained(d, dtype=torch.float32).to(dev).eval()
     load_s = time.time() - t0
 
     tensors, cases, embs = {}, [], []
@@ -113,7 +129,7 @@ for repo in repos:
     if "sentence_transformers.models.Pooling" in modules and not nemotron:
         try:
             from sentence_transformers import SentenceTransformer
-            st = SentenceTransformer(d, device=dev, model_kwargs={"torch_dtype": torch.float32})
+            st = SentenceTransformer(d, device=dev, model_kwargs={"dtype": torch.float32})
             got = st.encode([c["prefix"] + c["text"] for c in cases], convert_to_tensor=True,
                             normalize_embeddings=False).float().cpu()
             st_gap = float((got - torch.stack(embs)).abs().max())

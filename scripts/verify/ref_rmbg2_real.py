@@ -52,7 +52,19 @@ if not paths:
 from transformers import AutoModelForImageSegmentation  # noqa: E402
 
 t0 = time.time()
-model = AutoModelForImageSegmentation.from_pretrained(repo, trust_remote_code=True).float().to(dev).eval()
+try:
+    model = AutoModelForImageSegmentation.from_pretrained(repo, trust_remote_code=True)
+except RuntimeError as e:
+    # transformers >= 4.5x builds models on the meta device, where remote
+    # code calling .item() at construction (BiRefNet's drop-path rates in
+    # some revisions) fails: build on the CPU instead and load again.
+    if "meta" not in str(e):
+        raise
+    from transformers import modeling_utils
+    print("building on the CPU, not the meta device:", e, flush=True)
+    modeling_utils.PreTrainedModel.get_init_context = classmethod(lambda cls, *a, **k: [modeling_utils.no_init_weights()])
+    model = AutoModelForImageSegmentation.from_pretrained(repo, trust_remote_code=True)
+model = model.float().to(dev).eval()
 load_s = time.time() - t0
 transform = transforms.Compose([
     transforms.Resize((1024, 1024)),
