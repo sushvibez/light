@@ -58,9 +58,9 @@ comparison only.
 | 9 | Mirage (Cactus-Compute/mirage, 54M, F32 safetensors) | Image understanding and extraction: scene, boxes, masks, OCR and forms as JSON | Its own architecture: conv stem, 16 HConvGLU blocks (65-tap conv), 12 attention layers with registers, a dense box / mask head, a CTC text reader, an 8-layer decoder (4 hyper-connection lanes, engram n-gram memory, Hadamard MLP); the tokenizer is only in mirage.cact. No official model code: Cactus runs it in a closed engine (libcactus); the only open code is an unofficial Rust port, swedishembedded/brain crates/mirage (Apache 2.0). Port from that crate, then check end to end against the vendor engine | Apache 2.0 |
 | 13 | PixelGen, Ideogram 4.0, Breeze TTS 2 | Image and speech | Check architectures and licences | Varies |
 | 14 | Torchvision catalogue (classifiers done) | Detection, segmentation, video and quantized models | See below | BSD |
-| 15 | Candle modules not ported | phi 1 / 2, gemma v1, starcoder2, mpt, olmo 2, stable_lm, SmolLM3, mamba, rwkv, llava, moondream, paligemma, pixtral, marian | Loaders on existing blocks; SSM scans | Varies |
+| 15 | Candle modules not ported | rwkv v5 / v6 (transformers has only RWKV-4: needs its own reference), llava, moondream, paligemma, pixtral, marian; mamba on CUDA (the scan kernel is CPU and WebGPU only) | Time-mix kernels; vision towers on existing blocks | Varies |
 
-**Torchvision catalogue (#13):**
+**Torchvision catalogue (#14):**
 - Classifiers: done (`light classify -model`); quantized (INT8) variants not ported.
 - Detection: YOLOv8 and v11, YOLOX, Faster and Mask R-CNN, RetinaNet, SSD, FCOS, DETR, pretrained YOLOv5 weights.
 - Segmentation: FCN, DeepLab v3, LRASPP, SAM 2.
@@ -131,6 +131,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Qwen2.5-Omni (7B, 3B) | Real weights vs transformers (text from audio / image / video, then speech); audio, image and speech out in `light run` / `serve` (text chat only so far) |
 | Text embedders | Real weights vs sentence-transformers on the CPU: Qwen/Qwen3-Embedding-0.6B (1.2 GB), answerdotai/ModernBERT-base and nomic-ai/modernbert-embed-base (0.6 GB each), FacebookAI/roberta-base and sentence-transformers/all-distilroberta-v1, nvidia/Nemotron-3.5-Embed-1B-BF16 (3.1 GB; its text path only, the Pixtral tower for page images is not wired); check each tokenizer's ids against HF (byte-level BPE for RoBERTa, the Nemotron retrieval template's marked brackets) |
 | TimesFM 2.5, 2.0 | google/timesfm-2.5-200m-pytorch (0.9 GB) and timesfm-2.0-500m-pytorch (2 GB) on the CPU against the official 2.5 code and transformers: `python -I scripts/verify/ref_timesfm.py` builds tiny ones only, a real script is still to write |
+| Phi-2, Gemma 1.1 2B, StarCoder2-3B, StableLM 2 1.6B, OLMo 2 1B, SmolLM3-3B, MPT-7B, Mamba-130m / 370m | Small real runs vs transformers, CPU is fine: microsoft/phi-1_5 and phi-2, google/gemma-1.1-2b-it (gated), bigcode/starcoder2-3b, stabilityai/stablelm-2-1_6b, allenai/OLMo-2-0425-1B-Instruct, HuggingFaceTB/SmolLM3-3B, state-spaces/mamba-130m-hf; MPT-7B (13 GB, .bin shards) on a bigger box; their chat templates through the engine |
 | CUDA runs | GPTQ act-order, DeepSeek routing, MiniMax lightning attention, MiMo and Qwen3.5 speculative decoding speed, 4-bit MoE experts |
 
 ## 3. Model coverage gaps
