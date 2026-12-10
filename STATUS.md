@@ -142,7 +142,7 @@ behind each row are in its commits.
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
 | LTX-2 two-stage (spatial and temporal latent upsamplers) | Done | Half size or half frame rate, the x2 upsampler, then a short refinement (`-upscale`, `-temporal-upscale`); matches diffusers on tiny weights. |
-| LTX-2.3 | Done | Gated attention, prompt modulation, STG, the 48 kHz vocoder; matches diffusers on tiny weights, the distilled 8-step recipe too. Real weights: step 1 matches (1e-4), the run drifts from step 5 (0.27 at step 8); the real check now has a teacher pass to tell a per-step error from drift. |
+| LTX-2.3 | Done | Gated attention, prompt modulation, STG, the 48 kHz vocoder; matches diffusers on tiny weights, the distilled 8-step recipe too. Real weights: step 1 matches (1e-4), the run drifts from step 5 (0.27 at step 8); the teacher pass shows per-step video velocity errors of 0.016 to 0.14 (audio flat at 0.015) that code review does not explain; LTX_REF_DIAG=1 adds a diffusers F32-activation yardstick and per-block dumps to decide which side is off, and a real-grid tiny test is in. |
 | LTX-2.5 | Done | Gemma 4 Unified text encoder, the duration head (clip length from the prompt), the NATTEN diffusion decoder, keyframes and motion speed (`-keyframe`, `-motion-speed`); matches diffusers on tiny weights, CPU and WebGPU. |
 | MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
 | MiniMax-H3 AnyFlow 2.0 (4 steps) | ✅ Verified | NVIDIA's 4-step adapters match AnyFlow's own pipeline on the real weights (text to video); Ref2VA runs too. |

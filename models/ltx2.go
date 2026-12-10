@@ -192,6 +192,11 @@ type LTX2Transformer struct {
 	ProjOut, AudioProj   *nn.Linear
 	Blocks               []*ltx2Block
 
+	// OnBlock (diagnostics, nil otherwise) sees the video and audio hidden
+	// states (B, S, D), (B, A, Da) after every block of a Forward; they are
+	// the forward's own tensors, valid during the call.
+	OnBlock func(i int, x, ax *tensor.Tensor)
+
 	stream               *ltx2Stream
 	ones, aones          *tensor.Tensor
 	zeros, azeros        *tensor.Tensor
@@ -1508,6 +1513,9 @@ func (m *LTX2Transformer) Forward(in LTX2Inputs) (*tensor.Tensor, *tensor.Tensor
 		var err error
 		if x, ax, err = m.block(i, b, x, ax, st); err != nil {
 			return fmt.Errorf("ltx2 block %d: %w", i, err)
+		}
+		if m.OnBlock != nil {
+			m.OnBlock(i, x, ax)
 		}
 		return nil
 	})
