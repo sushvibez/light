@@ -448,7 +448,7 @@ func (m *PixelGen) ForwardClass(x *tensor.Tensor, t []float32, labels []int) (*t
 		h = m.block(o, b, h, cs, nil, rope)
 	}
 	if m.Cfg.InContextLen > 0 && o.err == nil {
-		h = o.narrow(h, 1, m.Cfg.InContextLen, h.Dim(1)-m.Cfg.InContextLen)
+		h = o.narrowC(h, 1, m.Cfg.InContextLen, h.Dim(1)-m.Cfg.InContextLen)
 	}
 	mv := o.lin(m.modF, cs)
 	shift, scale := o.reshape(o.narrow(mv, 1, 0, D), B, 1, D), o.reshape(o.narrow(mv, 1, D, D), B, 1, D)
@@ -543,7 +543,7 @@ func (m *PixelGen) block(o *iop, b *pixelGenBlock, x, cs, y *tensor.Tensor, rope
 		return nil
 	}
 	half := hid.Dim(2) / 2
-	g := o.mul(o.un(ops.SiLU, o.narrow(hid, 2, 0, half)), o.narrow(hid, 2, half, half))
+	g := o.mul(o.un(ops.SiLU, o.narrowC(hid, 2, 0, half)), o.narrowC(hid, 2, half, half))
 	return o.add(x, o.mul(mod(5), o.lin(b.w3, g)))
 }
 
