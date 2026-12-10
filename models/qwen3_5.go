@@ -66,6 +66,9 @@ type Qwen35Config struct {
 	// fp8Block is the weight_block_size of a fine-grained FP8 checkpoint
 	// (zero otherwise).
 	fp8Block [2]int
+	// nvfp4: a Model Optimizer checkpoint; its NVFP4 linears are recognised
+	// by their weight_scale_2 (see qwen3_5_nvfp4.go).
+	nvfp4 bool
 	// mlx is the affine quantization of an MLX checkpoint (nil otherwise).
 	mlx *mlxQuant
 }
