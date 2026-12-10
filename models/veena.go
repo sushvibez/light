@@ -115,8 +115,14 @@ type VeenaOptions struct {
 // has its logit divided by the penalty (multiplied when negative) before
 // temperature and top-p.
 func GenerateVeena(m *Llama, v VeenaTokens, prompt []int64, o VeenaOptions) ([]int64, error) {
+	return generateUntil(m, prompt, func(t int64) bool { return t == v.EndOfSpeech || t == v.EndOfAI }, o)
+}
+
+// generateUntil continues a prompt until stop accepts a token (left out of
+// the reply) or o.MaxTokens tokens, with transformers' repetition penalty.
+func generateUntil(m *Llama, prompt []int64, stop func(int64) bool, o VeenaOptions) ([]int64, error) {
 	if o.MaxTokens <= 0 {
-		return nil, fmt.Errorf("veena: MaxTokens must be positive")
+		return nil, fmt.Errorf("generate: MaxTokens must be positive")
 	}
 	dev := m.scaleDev
 	cache := NewKVCache(m.NumLayers())
@@ -148,7 +154,7 @@ func GenerateVeena(m *Llama, v VeenaTokens, prompt []int64, o VeenaOptions) ([]i
 			}
 		}
 		next := int64(SampleLogits(row, o.Sample))
-		if next == v.EndOfSpeech || next == v.EndOfAI {
+		if stop(next) {
 			break
 		}
 		reply = append(reply, next)

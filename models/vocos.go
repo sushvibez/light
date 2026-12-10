@@ -260,44 +260,51 @@ func (m *Vocos) Features(x *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	for _, b := range m.blocks {
-		c, err := transposeC(h) // (D, T)
-		if err != nil {
-			return nil, err
-		}
-		if c, err = c.Reshape(1, D, T); err != nil {
-			return nil, err
-		}
-		if c, err = b.dw.forward(c); err != nil {
-			return nil, err
-		}
-		if c, err = transposeC(c); err != nil {
-			return nil, err
-		}
-		if c, err = c.Reshape(T, D); err != nil {
-			return nil, err
-		}
-		if c, err = b.norm.forward(c); err != nil {
-			return nil, err
-		}
-		if c, err = b.pw1.forward(c); err != nil {
-			return nil, err
-		}
-		if c, err = ops.GeluErf(c); err != nil {
-			return nil, err
-		}
-		if c, err = b.pw2.forward(c); err != nil {
-			return nil, err
-		}
-		if b.gamma != nil {
-			if c, err = ops.Mul(c, b.gamma); err != nil {
-				return nil, err
-			}
-		}
-		if h, err = ops.Add(h, c); err != nil {
+		if h, err = b.forward(h); err != nil {
 			return nil, err
 		}
 	}
 	return m.final.forward(h)
+}
+
+// forward is one ConvNeXt block on (T, D): depthwise conv, LayerNorm,
+// pointwise MLP with GELU, layer scale, residual.
+func (b *vocosBlock) forward(h *tensor.Tensor) (*tensor.Tensor, error) {
+	T, D := h.Dim(0), h.Dim(1)
+	c, err := transposeC(h) // (D, T)
+	if err != nil {
+		return nil, err
+	}
+	if c, err = c.Reshape(1, D, T); err != nil {
+		return nil, err
+	}
+	if c, err = b.dw.forward(c); err != nil {
+		return nil, err
+	}
+	if c, err = transposeC(c); err != nil {
+		return nil, err
+	}
+	if c, err = c.Reshape(T, D); err != nil {
+		return nil, err
+	}
+	if c, err = b.norm.forward(c); err != nil {
+		return nil, err
+	}
+	if c, err = b.pw1.forward(c); err != nil {
+		return nil, err
+	}
+	if c, err = ops.GeluErf(c); err != nil {
+		return nil, err
+	}
+	if c, err = b.pw2.forward(c); err != nil {
+		return nil, err
+	}
+	if b.gamma != nil {
+		if c, err = ops.Mul(c, b.gamma); err != nil {
+			return nil, err
+		}
+	}
+	return ops.Add(h, c)
 }
 
 // vocosISTFT is ISTFTHead's synthesis from (frames, n_fft + 2) head
@@ -306,6 +313,14 @@ func (m *Vocos) Features(x *tensor.Tensor) (*tensor.Tensor, error) {
 // summed squared window; center trims n_fft/2 at each end (torch.istft),
 // "same" trims (n_fft − hop)/2.
 func vocosISTFT(x []float32, frames, nfft, hop int, center bool) []float32 {
+	return istftMag(x, frames, nfft, hop, center, func(v float32) float64 {
+		return min(float64(float32(math.Exp(float64(v)))), 100)
+	})
+}
+
+// istftMag is the ISTFT synthesis with the magnitude of each head output
+// given by mag.
+func istftMag(x []float32, frames, nfft, hop int, center bool, mag func(float32) float64) []float32 {
 	bins := nfft/2 + 1
 	win := hann(nfft)
 	cs, sn := dftTables(nfft)
@@ -318,10 +333,10 @@ func vocosISTFT(x []float32, frames, nfft, hop int, center bool) []float32 {
 	for f := range frames {
 		row := x[f*(nfft+2) : (f+1)*(nfft+2)]
 		for k := range bins {
-			mag := min(float64(float32(math.Exp(float64(row[k])))), 100)
+			amp := mag(row[k])
 			p := float64(row[bins+k])
-			re[k] = mag * float64(float32(math.Cos(p)))
-			im[k] = mag * float64(float32(math.Sin(p)))
+			re[k] = amp * float64(float32(math.Cos(p)))
+			im[k] = amp * float64(float32(math.Sin(p)))
 		}
 		for i := range nfft {
 			v := re[0]

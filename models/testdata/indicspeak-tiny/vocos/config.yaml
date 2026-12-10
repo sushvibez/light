@@ -1,0 +1,8 @@
+model:
+  dim: 16
+  hop: 128
+  intermediate_dim: 32
+  n_fft: 512
+  num_blocks_post: 3
+  num_blocks_pre: 2
+  upsample: 4
