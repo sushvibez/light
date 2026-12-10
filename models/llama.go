@@ -111,6 +111,52 @@ type LlamaConfig struct {
 	// other (transformers' text_config.is_causal = false; the Nemotron 3.5
 	// Embed text model). Only cache-free forwards (HiddenStates) make sense.
 	Bidirectional bool
+
+	// Families from Candle's list (phi-1 / phi-2, Gemma v1, StarCoder2,
+	// StableLM, OLMo 2, SmolLM3, MPT); every switch off = plain Llama.
+	//
+	// LayerNorm: mean-centred LayerNorm (weight and bias, the bias zero
+	// when the checkpoint has none) instead of RMSNorm, gamma / beta at
+	// the activation dtype (LN1, LN2, FinalLN).
+	LayerNorm bool
+	// ParallelBlock: x + attn(n(x)) + mlp(n(x)) with one norm per block
+	// (phi, StableLM use_parallel_residual); N2 / LN2 are unused.
+	ParallelBlock bool
+	// DenseMLP != "": the non-gated down(act(up(x))) with act "gelu_tanh"
+	// (gelu_new / gelu_pytorch_tanh) or "gelu" (erf); GateProj is nil.
+	DenseMLP string
+	// GELUTanhMLP: the gated MLP with tanh-approximate GELU (Gemma GeGLU).
+	GELUTanhMLP bool
+	// Biases beyond QKVBias: o_proj (OBias), the MLP projections (MLPBias),
+	// the untied LM head (LMHeadBias, phi).
+	OBias, MLPBias, LMHeadBias bool
+	// NoPreNorm (OLMo 2): no input / post-attention pre-norms; the block is
+	// x + PostAttnNorm(attn(x)), then + PostMLPNorm(mlp(·)) (needs PostNorms).
+	NoPreNorm bool
+	// QKNormFull (OLMo 2): QKNorm's RMSNorm runs over the whole q / k
+	// projections (NumHeads·HeadDim, NumKVHeads·HeadDim) before the head split.
+	QKNormFull bool
+	// QKLayerNorm: LayerNorm over the head dim of q and k before RoPE: one
+	// shared (weight, bias) pair (phi qk_layernorm) or, with QKHeadNorm,
+	// a bias-free weight per head (StableLM qk_layernorm).
+	QKLayerNorm bool
+	QKHeadNorm  bool
+	// NoRopeLayers[i] true: layer i skips RoPE (SmolLM3's NoPE layers).
+	NoRopeLayers []bool
+	// Alibi (MPT): no RoPE; scores get slope_h · (j − last key) per head
+	// with MPT's slopes for AlibiBiasMax (8 when 0).
+	Alibi        bool
+	AlibiBiasMax float64
+	// ClipQKV > 0 clamps the q / k / v projections to ±ClipQKV (MPT clip_qkv).
+	ClipQKV float64
+}
+
+// layerNorms reports whether the blocks use LayerNorm (LN1 / LN2 / FinalLN).
+func (cfg LlamaConfig) layerNorms() bool { return cfg.LayerNorm1P || cfg.LayerNorm }
+
+// ropeOff reports whether layer skips RoPE (ALiBi, a NoPE layer).
+func (cfg LlamaConfig) ropeOff(layer int) bool {
+	return cfg.Alibi || (layer < len(cfg.NoRopeLayers) && cfg.NoRopeLayers[layer])
 }
 
 // IsMoELayer reports whether layer i uses the routed-expert FFN.
@@ -193,6 +239,11 @@ type llamaBlock struct {
 	Shared                     *llamaShared  // gated shared expert beside MoE (Cfg.SharedExpertSize); nil otherwise
 	HeadGate                   *nn.Linear    // Spark-X g_proj (Cfg.HeadwiseGate); nil otherwise
 	XIELU                      *xielu        // Apertus MLP activation (Cfg.XIELUMLP); nil otherwise
+	// Cfg.QKLayerNorm: LayerNorm over HeadDim of q / k; with Cfg.QKHeadNorm
+	// QLN / KLN carry no affine part and QHeadW (1, NH, 1, HD) / KHeadW
+	// (1, KH, 1, HD) are the per-head weights.
+	QLN, KLN       *nn.LayerNorm
+	QHeadW, KHeadW *tensor.Tensor
 }
 
 // llamaShared is a gated shared expert: sigmoid(Gate(x)) · Down(silu(GateProj(x)) ⊙ UpProj(x)).
@@ -240,7 +291,7 @@ func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, 
 	if err != nil {
 		return nil, err
 	}
-	o, err := mkLinear(NH*HD, D, false, wdt, dev)
+	o, err := mkLinear(NH*HD, D, cfg.OBias, wdt, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -290,15 +341,15 @@ func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, 
 		if cfg.XIELUMLP {
 			blk.XIELU = newXIELU(0, 0, 0.5, -1e-6) // the loader installs the checkpoint's scalars
 		}
-		if !cfg.ReLU2MLP && !cfg.XIELUMLP {
-			if blk.GateProj, err = mkLinear(D, IM, false, wdt, dev); err != nil {
+		if !cfg.ReLU2MLP && !cfg.XIELUMLP && cfg.DenseMLP == "" {
+			if blk.GateProj, err = mkLinear(D, IM, cfg.MLPBias, wdt, dev); err != nil {
 				return nil, err
 			}
 		}
-		if blk.UpProj, err = mkLinear(D, IM, false, wdt, dev); err != nil {
+		if blk.UpProj, err = mkLinear(D, IM, cfg.MLPBias, wdt, dev); err != nil {
 			return nil, err
 		}
-		if blk.DownProj, err = mkLinear(IM, D, false, wdt, dev); err != nil {
+		if blk.DownProj, err = mkLinear(IM, D, cfg.MLPBias, wdt, dev); err != nil {
 			return nil, err
 		}
 	}
@@ -308,19 +359,45 @@ func newLlamaBlock(cfg LlamaConfig, layer int, dev device.Device) (*llamaBlock, 
 		}
 	}
 	if cfg.QKNorm {
-		if blk.QNorm, err = nn.NewRMSNormWithDType(HD, cfg.RmsEps, wdt, dev); err != nil {
+		qn, kn := HD, HD
+		if cfg.QKNormFull {
+			qn, kn = NH*HD, KH*HD
+		}
+		if blk.QNorm, err = nn.NewRMSNormWithDType(qn, cfg.RmsEps, wdt, dev); err != nil {
 			return nil, err
 		}
-		if blk.KNorm, err = nn.NewRMSNormWithDType(HD, cfg.RmsEps, wdt, dev); err != nil {
+		if blk.KNorm, err = nn.NewRMSNormWithDType(kn, cfg.RmsEps, wdt, dev); err != nil {
 			return nil, err
 		}
 	}
-	if cfg.LayerNorm1P {
-		if blk.LN1, err = nn.NewLayerNormWithDType(D, cfg.RmsEps, dtype.F32, dev); err != nil {
+	// Nemotron's loader installs its LayerNorm1P parameters itself; plain
+	// LayerNorms are allocated at the activation dtype and filled in place.
+	lnDT := dtype.F32
+	if cfg.LayerNorm && !cfg.LayerNorm1P && wdt == dtype.BF16 {
+		lnDT = dtype.BF16
+	}
+	if cfg.layerNorms() {
+		if blk.LN1, err = nn.NewLayerNormWithDType(D, cfg.RmsEps, lnDT, dev); err != nil {
 			return nil, err
 		}
-		if blk.LN2, err = nn.NewLayerNormWithDType(D, cfg.RmsEps, dtype.F32, dev); err != nil {
+		if blk.LN2, err = nn.NewLayerNormWithDType(D, cfg.RmsEps, lnDT, dev); err != nil {
 			return nil, err
+		}
+	}
+	if cfg.QKLayerNorm {
+		if blk.QLN, err = nn.NewLayerNormWithDType(HD, cfg.RmsEps, lnDT, dev); err != nil {
+			return nil, err
+		}
+		if blk.KLN, err = nn.NewLayerNormWithDType(HD, cfg.RmsEps, lnDT, dev); err != nil {
+			return nil, err
+		}
+		if cfg.QKHeadNorm {
+			if blk.QHeadW, err = tensor.Ones(lnDT, []int{1, NH, 1, HD}, dev); err != nil {
+				return nil, err
+			}
+			if blk.KHeadW, err = tensor.Ones(lnDT, []int{1, KH, 1, HD}, dev); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if cfg.PostNorms {
@@ -356,6 +433,13 @@ func (b *llamaBlock) parameters() []*tensor.Tensor {
 	if b.LN1 != nil {
 		ps = append(ps, b.LN1.Parameters()...)
 		ps = append(ps, b.LN2.Parameters()...)
+	}
+	if b.QLN != nil {
+		ps = append(ps, b.QLN.Parameters()...)
+		ps = append(ps, b.KLN.Parameters()...)
+	}
+	if b.QHeadW != nil {
+		ps = append(ps, b.QHeadW, b.KHeadW)
 	}
 	if b.Shared != nil {
 		for _, l := range []*nn.Linear{b.Shared.GateProj, b.Shared.UpProj, b.Shared.DownProj, b.Shared.Gate} {
@@ -456,6 +540,12 @@ type Llama struct {
 	// and Blocks is empty.
 	full   int
 	stream *llamaStream
+
+	// alibi caches Cfg.Alibi's (NH, 1, alibiT) score bias for one key
+	// length on alibiDev.
+	alibi    *tensor.Tensor
+	alibiT   int
+	alibiDev device.Device
 }
 
 // keptLayers is the number of decoder layers HiddenStates can run.
@@ -726,6 +816,9 @@ func (m *Llama) DecodeGraphOK() error {
 	if m.diffBlock > 0 {
 		return errors.New("diffusion decoding")
 	}
+	if m.Cfg.Alibi {
+		return errors.New("ALiBi attention")
+	}
 	return nil
 }
 
@@ -909,8 +1002,12 @@ func NewLlama(cfg LlamaConfig, dev device.Device) (*Llama, error) {
 		rmsDT = dtype.F32
 	}
 	var finalLN *nn.LayerNorm
-	if cfg.LayerNorm1P {
-		if finalLN, err = nn.NewLayerNormWithDType(cfg.HiddenSize, cfg.RmsEps, dtype.F32, dev); err != nil {
+	if cfg.layerNorms() {
+		lnDT := dtype.F32
+		if cfg.LayerNorm && !cfg.LayerNorm1P && rmsDT == dtype.BF16 {
+			lnDT = dtype.BF16
+		}
+		if finalLN, err = nn.NewLayerNormWithDType(cfg.HiddenSize, cfg.RmsEps, lnDT, dev); err != nil {
 			return nil, err
 		}
 	}
@@ -936,9 +1033,9 @@ func NewLlama(cfg LlamaConfig, dev device.Device) (*Llama, error) {
 	} else if cfg.LazyLinear {
 		head, err = nn.NewLinearPlaceholder(cfg.HiddenSize, cfg.VocabSize, false, dev)
 	} else if cfg.SkipInit {
-		head, err = nn.NewLinearEmpty(cfg.HiddenSize, cfg.VocabSize, false, headDT, dev)
+		head, err = nn.NewLinearEmpty(cfg.HiddenSize, cfg.VocabSize, cfg.LMHeadBias, headDT, dev)
 	} else {
-		head, err = nn.NewLinearWithDType(cfg.HiddenSize, cfg.VocabSize, false, headDT, dev)
+		head, err = nn.NewLinearWithDType(cfg.HiddenSize, cfg.VocabSize, cfg.LMHeadBias, headDT, dev)
 	}
 	if err != nil {
 		return nil, err
@@ -1109,7 +1206,12 @@ func (m *Llama) HiddenStatesPadPos(tokens *tensor.Tensor, layers []int, valid in
 		// transformers normalises the last layer's entry only: never a
 		// truncated model's last kept layer.
 		if i+1 == m.fullLayers() && !m.noFinalNorm {
-			if h, err = m.FinalNorm.Forward(h); err != nil {
+			if m.FinalLN != nil {
+				h, err = m.FinalLN.Forward(h)
+			} else {
+				h, err = m.FinalNorm.Forward(h)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -1224,9 +1326,12 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 
 	var h *tensor.Tensor
 	var err error
-	if blk.LN1 != nil {
+	switch {
+	case cfg.NoPreNorm: // OLMo 2: the norms sit on the branch outputs
+		h = x
+	case blk.LN1 != nil:
 		h, err = blk.LN1.Forward(x)
-	} else {
+	default:
 		h, err = blk.N1.Forward(x)
 	}
 	if err != nil {
@@ -1251,6 +1356,25 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 			return nil, err
 		}
 	}
+	if c := cfg.ClipQKV; c > 0 { // MPT: the fused qkv projection clamped
+		if q, err = ops.Clamp(q, -c, c); err != nil {
+			return nil, err
+		}
+		if k, err = ops.Clamp(k, -c, c); err != nil {
+			return nil, err
+		}
+		if v, err = ops.Clamp(v, -c, c); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.QKNormFull && blk.QNorm != nil { // OLMo 2: RMSNorm over the whole projection
+		if q, err = blk.QNorm.Forward(q); err != nil {
+			return nil, err
+		}
+		if k, err = blk.KNorm.Forward(k); err != nil {
+			return nil, err
+		}
+	}
 	q, err = headsForward(q, B, T, NH, HD)
 	if err != nil {
 		return nil, err
@@ -1263,11 +1387,19 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 	if err != nil {
 		return nil, err
 	}
-	if blk.QNorm != nil { // Qwen3: per-head RMSNorm over HD, before RoPE
+	if blk.QNorm != nil && !cfg.QKNormFull { // Qwen3: per-head RMSNorm over HD, before RoPE
 		if q, err = blk.QNorm.Forward(q); err != nil {
 			return nil, err
 		}
 		if k, err = blk.KNorm.Forward(k); err != nil {
+			return nil, err
+		}
+	}
+	if blk.QLN != nil { // phi / StableLM qk_layernorm, before RoPE
+		if q, err = headLayerNorm(q, blk.QLN, blk.QHeadW); err != nil {
+			return nil, err
+		}
+		if k, err = headLayerNorm(k, blk.KLN, blk.KHeadW); err != nil {
 			return nil, err
 		}
 	}
@@ -1284,16 +1416,19 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 	if err != nil {
 		return nil, err
 	}
-	q, err = m.applyRoPE(q, pos, prior+T, layerIdx, dev)
-	if err != nil {
-		return nil, err
+	rope := !cfg.ropeOff(layerIdx)
+	if rope {
+		if q, err = m.applyRoPE(q, pos, prior+T, layerIdx, dev); err != nil {
+			return nil, err
+		}
 	}
 	if q, err = m.llama4QScale(q, T, prior, dev); err != nil {
 		return nil, err
 	}
-	k, err = m.applyRoPE(k, pos, prior+T, layerIdx, dev)
-	if err != nil {
-		return nil, err
+	if rope {
+		if k, err = m.applyRoPE(k, pos, prior+T, layerIdx, dev); err != nil {
+			return nil, err
+		}
 	}
 
 	// Append-then-attend. With a cache, K and V grow by T along the seqlen
@@ -1304,7 +1439,7 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 	kvPrior := 0
 	var ctx *tensor.Tensor // (B, NH, T, HD)
 	fixedCache := cache != nil && window == 0 && m.diffBlock == 0 && !k.RequiresGrad()
-	if fixedCache && T == 1 && m.keyValid == 0 && !q.RequiresGrad() {
+	if fixedCache && T == 1 && m.keyValid == 0 && !q.RequiresGrad() && !cfg.Alibi {
 		// Decode step: append and attend with the position read on the
 		// device, the same launches at every position.
 		if ctx, err = cache.decodeAttend(layerIdx, q, k, v, pos, float64(m.scaleVal), 0); err != nil {
@@ -1355,7 +1490,7 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 			}
 		}
 	}
-	flash := ctx == nil && fixedCache && kvPrior == 0 && q.DType() == dtype.BF16 && !cfg.Bidirectional && m.wholePrefill(T, dev)
+	flash := ctx == nil && fixedCache && kvPrior == 0 && q.DType() == dtype.BF16 && !cfg.Bidirectional && !cfg.Alibi && m.wholePrefill(T, dev)
 	if flash {
 		if ctx, err = flashAttend(q, k, v); err != nil {
 			return nil, err
@@ -1410,15 +1545,30 @@ func (m *Llama) runBlock(blk *llamaBlock, x *tensor.Tensor, B, T, prior int, dev
 			return nil, err
 		}
 	}
+	if cfg.ParallelBlock {
+		// phi / StableLM parallel residual: attention and MLP both read the
+		// one normed input; x + (attn + mlp) as transformers sums them.
+		mlpOut, err := m.feedForward(blk, h)
+		if err != nil {
+			return nil, err
+		}
+		if attnOut, err = ops.Add(attnOut, mlpOut); err != nil {
+			return nil, err
+		}
+		return m.residual(x, attnOut)
+	}
 	x, err = m.residual(x, attnOut)
 	if err != nil {
 		return nil, err
 	}
 
 	// SwiGLU MLP, or the routed-expert FFN on MoE layers.
-	if blk.LN2 != nil {
+	switch {
+	case cfg.NoPreNorm:
+		h = x
+	case blk.LN2 != nil:
 		h, err = blk.LN2.Forward(x)
-	} else {
+	default:
 		h, err = blk.N2.Forward(x)
 	}
 	if err != nil {
@@ -1457,22 +1607,27 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 		}
 		return mlpOut, nil
 	}
-	if blk.GateProj == nil { // Nemotron: down(relu(up(h))²); Apertus: down(xielu(up(h)))
+	if blk.GateProj == nil { // Nemotron: down(relu(up(h))²); Apertus: down(xielu(up(h))); phi / StarCoder2 / MPT: down(gelu(up(h)))
 		up, err := blk.UpProj.Forward(h)
 		if err != nil {
 			return nil, err
 		}
-		if blk.XIELU != nil {
-			if up, err = blk.XIELU.forward(up); err != nil {
-				return nil, err
+		switch {
+		case blk.XIELU != nil:
+			up, err = blk.XIELU.forward(up)
+		case m.Cfg.DenseMLP == "gelu_tanh":
+			up, err = ops.Gelu(up)
+		case m.Cfg.DenseMLP == "gelu":
+			up, err = ops.GeluErf(up)
+		case m.Cfg.DenseMLP == "":
+			if up, err = ops.Relu(up); err == nil {
+				up, err = ops.Sqr(up)
 			}
-		} else {
-			if up, err = ops.Relu(up); err != nil {
-				return nil, err
-			}
-			if up, err = ops.Sqr(up); err != nil {
-				return nil, err
-			}
+		default:
+			err = fmt.Errorf("llama: DenseMLP activation %q not supported", m.Cfg.DenseMLP)
+		}
+		if err != nil {
+			return nil, err
 		}
 		mlpOut, err := blk.DownProj.Forward(up)
 		if err != nil {
@@ -1482,7 +1637,7 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 	}
 	var mlpIn *tensor.Tensor
 	var err error
-	if fusedRow(h, blk.GateProj, blk.UpProj) {
+	if !m.Cfg.GELUTanhMLP && fusedRow(h, blk.GateProj, blk.UpProj) {
 		// Decode: gate and up projections, the activation and the
 		// product in one launch.
 		if mlpIn, err = ops.GatedLinear(h, blk.GateProj.W, blk.UpProj.W, m.Cfg.GELUMLP); err != nil {
@@ -1493,7 +1648,9 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 		if err != nil {
 			return nil, err
 		}
-		if m.Cfg.GELUMLP {
+		if m.Cfg.GELUTanhMLP {
+			gate, err = ops.Gelu(gate)
+		} else if m.Cfg.GELUMLP {
 			gate, err = ops.GeluErf(gate)
 		} else {
 			gate, err = autograd.SiLU(gate)
@@ -1760,6 +1917,11 @@ func (m *Llama) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior, window, la
 	}
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Alibi {
+		if scores, err = m.addAlibi(scores, B, T, totalT, dev); err != nil {
+			return nil, err
+		}
 	}
 	// Mask: only when there's potential ambiguity among new queries (T > 1)
 	// or a sliding window excludes some cached keys. In plain single-token
