@@ -50,6 +50,10 @@ type Template struct {
 	// Special holds bos_token, eos_token, ... as transformers'
 	// tokenizer.special_tokens_map passes them to the template.
 	Special map[string]string
+	// ListContent renders every message's content as a list of parts
+	// ([{"type": "text", ...}]), not only those with images: processor
+	// templates (LLaVA's) read the parts and drop a plain string.
+	ListContent bool
 
 	def  *jinja.Template
 	tool *jinja.Template // the "tool_use" named template, if any
@@ -248,7 +252,7 @@ func (t *Template) Render(msgs []Message, opt Options) (string, error) {
 	for _, m := range msgs {
 		d := jinja.NewDict()
 		d.Set("role", m.Role)
-		if m.Images > 0 {
+		if m.Images > 0 || t.ListContent {
 			parts := jinja.NewList()
 			for range m.Images {
 				p := jinja.NewDict()

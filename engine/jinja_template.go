@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"light/chattemplate"
 	"light/gguf"
 	"light/hub"
+	"light/models"
 	"light/tokenizer"
 )
 
@@ -29,7 +32,7 @@ func hfChatTemplate(repo string) (*chattemplate.Template, error) {
 		// which a weights-only download may not have fetched yet.
 		p, err := hub.Download(repo, "main", "chat_template.jinja")
 		if err != nil {
-			return nil, chattemplate.ErrNoTemplate
+			return processorChatTemplate(repo)
 		}
 		if filepath.Dir(p) != dir {
 			src, err := os.ReadFile(p)
@@ -40,6 +43,33 @@ func hfChatTemplate(repo string) (*chattemplate.Template, error) {
 		}
 	}
 	return chattemplate.LoadDir(dir)
+}
+
+// processorChatTemplate reads chat_template.json, the processor's template
+// that VLM repos keep beside (or instead of) the tokenizer's (LLaVA-NeXT,
+// Pixtral 12B): {"chat_template": "..."}. It is the one that places the
+// image tokens; llava-v1.6-mistral's tokenizer template has none.
+func processorChatTemplate(repo string) (*chattemplate.Template, error) {
+	cfgPath, err := hub.Download(repo, "main", "tokenizer_config.json")
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(cfgPath)
+	p, err := hub.Download(repo, "main", "chat_template.json")
+	if err != nil {
+		return nil, chattemplate.ErrNoTemplate
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var ct struct {
+		ChatTemplate string `json:"chat_template"`
+	}
+	if err := json.Unmarshal(raw, &ct); err != nil || ct.ChatTemplate == "" {
+		return nil, chattemplate.ErrNoTemplate
+	}
+	return chattemplate.New(ct.ChatTemplate, chattemplate.SpecialTokens(dir))
 }
 
 // ggufChatTemplate compiles the GGUF's tokenizer.chat_template, with
@@ -104,6 +134,10 @@ func loadChatTemplate(spec Spec, tok *tokenizer.BPE) *chattemplate.Template {
 		cands = append(cands, func() (*chattemplate.Template, error) { return ggufChatTemplate(spec.GGUF, tok) })
 	}
 	if spec.Repo != "" {
+		if spec.GGUF == "" && models.LlavaVisionType(spec.Repo) != "" {
+			// transformers' processor.apply_chat_template reads the processor's.
+			cands = append(cands, func() (*chattemplate.Template, error) { return processorChatTemplate(spec.Repo) })
+		}
 		cands = append(cands, func() (*chattemplate.Template, error) { return hfChatTemplate(spec.Repo) })
 	}
 	for _, load := range cands {
@@ -111,8 +145,15 @@ func loadChatTemplate(spec Spec, tok *tokenizer.BPE) *chattemplate.Template {
 		if err != nil {
 			continue
 		}
-		if _, err := ct.Render(probe, chattemplate.Options{AddGenerationPrompt: true}); err != nil {
-			continue
+		out, err := ct.Render(probe, chattemplate.Options{AddGenerationPrompt: true})
+		if err != nil || !strings.Contains(out, probe[0].Content) {
+			// A processor template that reads content parts only (LLaVA's
+			// drops or rejects a plain string): give it parts for every
+			// message.
+			ct.ListContent = true
+			if out, err = ct.Render(probe, chattemplate.Options{AddGenerationPrompt: true}); err != nil || !strings.Contains(out, probe[0].Content) {
+				continue
+			}
 		}
 		return ct
 	}

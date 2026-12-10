@@ -158,6 +158,7 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 	if err != nil {
 		return LlamaConfig{}, err
 	}
+	raw = withTextDefaults(raw)
 	var hf qwenHFConfig
 	if err := json.Unmarshal(raw, &hf); err != nil {
 		return LlamaConfig{}, fmt.Errorf("fetchQwenConfig: parse: %w", err)

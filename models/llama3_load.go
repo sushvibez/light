@@ -300,7 +300,7 @@ func fetchLlamaConfig(repo string) (LlamaConfig, error) {
 	if err != nil {
 		return LlamaConfig{}, err
 	}
-	raw = textConfigJSON(raw)
+	raw = textConfigJSON(withTextDefaults(raw))
 	var hf llamaHFConfig
 	if err := json.Unmarshal(raw, &hf); err != nil {
 		return LlamaConfig{}, fmt.Errorf("fetchLlamaConfig: parse: %w", err)
@@ -492,6 +492,10 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	case "nemotron":
 		return LoadNemotronFromHF(repo, dev, weightDT)
 	case "mistral3", "ministral3", "ministral":
+		return LoadMinistralFromHF(repo, dev, weightDT)
+	case "llava", "llava_next":
+		// LLaVA 1.5 / 1.6, Pixtral 12B: the text model (Llama / Mistral)
+		// under language_model.*; the vision side is LoadLlavaFromHF's.
 		return LoadMinistralFromHF(repo, dev, weightDT)
 	case "granite", "granitemoehybrid":
 		return LoadGraniteFromHF(repo, dev, weightDT)

@@ -61,6 +61,10 @@ type Model struct {
 	vision       *models.Qwen35Vision // loaded on the first image
 	pixtral      *models.Pixtral
 	gemma4Vision *models.Gemma4Vision
+	llava        *models.Llava
+	// modelType is config.json's model_type ("" for GGUF files): it picks
+	// the image path of the wrappers whose decoder is a plain Llama.
+	modelType string
 	// QwenImage, when set, replaces the Qwen3.5 / Qwen3-VL tower's image
 	// processor geometry (WeVisOne-VL resizes to 16 to 2025 32x32 tiles
 	// with torchvision's bicubic).
@@ -268,7 +272,7 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 		return nil, err
 	}
 
-	m := &Model{Spec: spec, LM: lm, Tok: tok, Dev: dev, eos: map[int64]bool{}, w16: w16, store16: store16}
+	m := &Model{Spec: spec, LM: lm, Tok: tok, Dev: dev, eos: map[int64]bool{}, w16: w16, store16: store16, modelType: modelType}
 	m.Template = TemplateFor(tok)
 	if isQwen4(modelType) {
 		m.Template = qwen4Template(tok)
