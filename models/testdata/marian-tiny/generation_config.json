@@ -1,0 +1,15 @@
+{
+ "bad_words_ids": [
+  [
+   220
+  ]
+ ],
+ "bos_token_id": 0,
+ "decoder_start_token_id": 220,
+ "eos_token_id": 0,
+ "forced_eos_token_id": 0,
+ "max_length": 16,
+ "num_beams": 4,
+ "pad_token_id": 220,
+ "renormalize_logits": true
+}
