@@ -208,6 +208,7 @@ behind each row are in its commits.
 | AdaIN style transfer | ✅ Verified | Any style image, several blended (`light stylize -model adain -style s.png`); the released vgg_normalised.pth and decoder.pth match pytorch-AdaIN's style_transfer within one grey level (alpha 1 and 0.6, CPU and CUDA); 77 ms per 1080p frame on an RTX 4090. |
 | Florence-2 (base, large) | ✅ Verified | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; real base and large match transformers (logits 3e-6, boxes within 1 px), greedy decoding only. |
 | Mirage (Cactus-Compute/mirage, 54M) | Done | `light vision -model mirage`: scene, objects with boxes and masks, regions, OCR'd text lines, relations and events as JSON, or a filled `-form`; matches a numpy transcription of swedishembedded/brain's port on tiny weights (CPU and WebGPU), and the real weights give a sensible scene on CPU in 2 s. |
+| Moondream 2 | Done | `light vision -model moondream -task caption` (or query, detect, point) and `light run moondream -image x.png "question"`; tiny weights match the repo's own code on CPU and WebGPU. |
 
 ### 1.5 Time series
 
@@ -668,7 +669,7 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | GGUF | llama / qwen2 / qwen3 / mistral / qwen3moe, qwen35, muse-glimmer, moshi | — | the other Candle quantized modules |
 | Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder), marian (encoder-decoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali |
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
-| Multimodal | llava (1.5, NeXT), paligemma (1, 2), pixtral | clip (SD text tower) | siglip, blip, moondream, qwen3_vl, paddleocr_vl, voxtral |
+| Multimodal | llava (1.5, NeXT), paligemma (1, 2), pixtral, moondream (2) | clip (SD text tower) | siglip, blip, qwen3_vl, paddleocr_vl, voxtral |
 | Diffusion | flux, stable_diffusion (1.5, XL) | SD 2.x (tiny weights only) | mmdit (SD3), wuerstchen, z_image |
 | Audio | whisper, mimi, moshi, parler_tts, dac (decoder), encodec, snac (+ qwen3_asr) | kokoro (+ misaki G2P) | metavoice, csm |
 
