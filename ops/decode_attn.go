@@ -190,6 +190,12 @@ func DecodeAttentionInto(outBuf, part, q, kBuf, vBuf, pos *tensor.Tensor, scale 
 	return ctx.Reshape(B, NH, 1, HD)
 }
 
+// DecodeAttentionOnDevice reports whether DecodeAttention of head dim hd
+// and GQA group g reads the position on the device (the fused kernel; the
+// composed path reads it back to the host, so a captured CUDA graph would
+// replay one attention length).
+func DecodeAttentionOnDevice(hd, g int) bool { return decodeAttnKernelOK(hd, g) }
+
 // decodeAttnKernelOK mirrors the CUDA kernel's limits (head dim a multiple
 // of 32, GQA group up to 16, query rows and scores within 48 KB of shared
 // memory); other shapes compose.
