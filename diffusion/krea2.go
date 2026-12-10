@@ -42,6 +42,7 @@ type Krea2 struct {
 	// prompt's under guidance).
 	promptMemo
 	residency
+	teach *teacherForcing // tests: cond["states"] (and "neg" under guidance)
 }
 
 // Krea2LoadOptions adjust LoadKrea2; the fields are ZImageLoadOptions' and
@@ -287,6 +288,12 @@ func (p *Krea2) encode(prompt string, maxLen int) (*tensor.Tensor, []int64, erro
 // under guidance): the last image's when nothing changed, else encoded,
 // loading and freeing the text encoder as the residency says.
 func (p *Krea2) conditioning(o Krea2Options, cfg bool, pt *phaseTimer) (pos, neg *tensor.Tensor, ids []int64, err error) {
+	if p.teach.forced() {
+		if pos, err = p.teach.need("states"); err == nil && cfg {
+			neg, err = p.teach.need("neg")
+		}
+		return pos, neg, nil, err
+	}
 	key := fmt.Sprintf("%q %q %d", o.Prompt, o.NegativePrompt, o.MaxSeqLen)
 	if c, ok := p.reuse(key, cfg); ok {
 		return c.embeds, c.neg, c.ids, nil
@@ -400,6 +407,9 @@ func (p *Krea2) Generate(o Krea2Options) (*Krea2Result, error) {
 	sigmas := p.sigmas(o.Steps, h*w)
 	scalar := func(v float32) (*tensor.Tensor, error) { return tensor.New([]float32{v}, []int{1}, p.Dev) }
 	for i := range o.Steps {
+		if x, err = p.teach.start(i, x); err != nil {
+			return nil, err
+		}
 		t := sigmas[i] * 1000 / 1000 // the scheduler's timestep over 1000, in F32
 		endProfile := stepProfile(i, p.Dev)
 		v, err := p.Transformer.Forward(x, ctx, t, h, w)

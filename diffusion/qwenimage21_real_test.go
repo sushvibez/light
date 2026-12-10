@@ -12,7 +12,7 @@ import (
 // ids, the prompt embeddings, the latents after every step, the RGBA image,
 // time per step and peak memory (image_real_check_test.go).
 //
-//	LIGHT_QWENIMAGE21_REF=<out>/qwenimage21 [LIGHT_QWENIMAGE21_PIPE=<folder or repo>] \
+//	LIGHT_QWENIMAGE21_REF=<out>/qwenimage21 [LIGHT_QWENIMAGE21_PIPE=<folder or repo>] [LIGHT_REAL_TEACHER=1] \
 //	  go test ./diffusion -run TestQwenImage21RealMatchesDiffusers -v -timeout 60m
 func TestQwenImage21RealMatchesDiffusers(t *testing.T) {
 	r := newImageReal(t, "qwenimage21", "LIGHT_QWENIMAGE21_REF", "LIGHT_QWENIMAGE21_PIPE")
@@ -27,15 +27,31 @@ func TestQwenImage21RealMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Loaded()
-	res, err := p.Generate(QwenImage21Options{Prompt: r.meta.Prompt, Width: r.meta.Width, Height: r.meta.Height, Steps: r.meta.Steps,
-		Latents: r.Noise("noise"), OnStep: func(i int, x, _ *tensor.Tensor) { r.Step(i, x) }})
+	r.Precision("f32", "mixed16")
+	gen := func(onStep func(int, *tensor.Tensor, *tensor.Tensor)) (*QwenImage21Result, error) {
+		return p.Generate(QwenImage21Options{Prompt: r.meta.Prompt, Width: r.meta.Width, Height: r.meta.Height, Steps: r.meta.Steps,
+			Latents: r.Noise("noise"), OnStep: onStep})
+	}
+	res, err := gen(func(i int, x, _ *tensor.Tensor) { r.Step(i, x) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.Generated()
 	r.CompareIDs(res.IDs)
-	r.Compare("prompt embeddings", res.PromptEmbeds, "prompt_embeds", realTolEmbeds)
+	r.CompareCond("prompt embeddings", res.PromptEmbeds, "prompt_embeds")
 	r.CompareSteps()
-	r.Compare("image (RGBA)", res.Image, "image", realTolImage)
+	r.CompareInfo("image (RGBA)", res.Image, "image", realTolImage)
+	if r.Teacher() {
+		cond := map[string]*tensor.Tensor{"embeds": r.RefLike("prompt_embeds", res.PromptEmbeds)}
+		r.Teach(cond, nil, "image", "", func(tf *teacherForcing, onStep func(int, *tensor.Tensor, *tensor.Tensor)) (*tensor.Tensor, *tensor.Tensor, error) {
+			p.teach = tf
+			defer func() { p.teach = nil }()
+			res, err := gen(onStep)
+			if err != nil {
+				return nil, nil, err
+			}
+			return res.Image, nil, nil
+		})
+	}
 	r.Finish(res.Image)
 }

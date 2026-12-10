@@ -40,6 +40,7 @@ type QwenImage21 struct {
 	// prompt's under guidance).
 	promptMemo
 	residency
+	teach *teacherForcing // tests: cond["embeds"] for the text states
 }
 
 // QwenImage21LoadOptions adjust LoadQwenImage21.
@@ -321,6 +322,16 @@ func (p *QwenImage21) encode(prompt string, vis *qwen21Vision) (*tensor.Tensor, 
 // loading and freeing the text encoder as the residency says.
 func (p *QwenImage21) conditioning(o QwenImage21Options, refs *qwen21Refs, pt *phaseTimer) (promptCache, error) {
 	cfg := o.TrueCFG > 1
+	if p.teach.forced() {
+		if len(refs.items) > 0 || cfg {
+			return promptCache{}, fmt.Errorf("qwen-image 2.1: forced conditioning is for text to image without guidance")
+		}
+		e, err := p.teach.need("embeds")
+		if err != nil {
+			return promptCache{}, err
+		}
+		return promptCache{embeds: e, ids: make([]int64, e.Dim(1))}, nil // no system tokens to drop
+	}
 	key := fmt.Sprintf("%q %q %s", o.Prompt, o.Negative, refs.key)
 	if c, ok := p.reuse(key, cfg); ok {
 		return c, nil
@@ -498,6 +509,9 @@ func (p *QwenImage21) Generate(o QwenImage21Options) (*QwenImage21Result, error)
 	}
 	pt.mark("prefix", nil)
 	for i := first; i < o.Steps; i++ {
+		if x, err = p.teach.start(i, x); err != nil {
+			return nil, err
+		}
 		t := (sigmas[i] * 1000) / 1000
 		endProfile := stepProfile(i, p.Dev)
 		v, err := p.Transformer.Denoise(x, h, w, t, prefix)

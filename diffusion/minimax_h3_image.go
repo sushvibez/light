@@ -56,7 +56,8 @@ type MiniMaxH3Image struct {
 	bounds   h3ImageBounds
 	streamed bool
 	promptMemo
-	tags []int // of the remembered prompt
+	tags  []int           // of the remembered prompt
+	teach *teacherForcing // tests: cond["embeds"] with its tags
 }
 
 // MiniMaxH3ImageLoadOptions adjust LoadMiniMaxH3Image.
@@ -536,6 +537,9 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 	}
 	pt.mark("host adaln", nil)
 	for i := range steps {
+		if gen, err = p.teach.start(i, gen); err != nil {
+			return nil, err
+		}
 		minimaxRowTimesteps(l, nref, 0, 1-p.Sigmas[i], 0, minimaxH3NoiseAug)
 		endProfile := stepProfile(i, p.Dev)
 		rows := gen
@@ -603,6 +607,16 @@ func (p *MiniMaxH3Image) Generate(o MiniMaxH3ImageOptions) (*MiniMaxH3ImageResul
 // conditioning is the states of the references and the prompt, the last
 // image's when they are the same.
 func (p *MiniMaxH3Image) conditioning(prompt string, refs *h3ImageRefs, pt *phaseTimer) (*tensor.Tensor, []int64, []int, error) {
+	if p.teach.forced() {
+		if len(refs.items) > 0 {
+			return nil, nil, nil, errors.New("minimax-h3-image: forced conditioning is for text to image")
+		}
+		e, err := p.teach.need("embeds")
+		if err == nil && len(p.teach.tags) == 0 {
+			err = errors.New("minimax-h3-image: forced conditioning without its token tags")
+		}
+		return e, nil, p.teach.tags, err
+	}
 	key := refs.key + " " + prompt
 	if c, ok := p.reuse(key, false); ok {
 		return c.embeds, c.ids, p.tags, nil

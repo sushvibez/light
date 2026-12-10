@@ -44,6 +44,7 @@ type Flux3 struct {
 	// run; Notes and Encodes come with it.
 	promptMemo
 	residency
+	teach *teacherForcing // tests: cond["embeds"] for the stacked text states
 }
 
 // Flux3LoadOptions adjust LoadFlux3.
@@ -397,6 +398,9 @@ func (p *Flux3) Generate(o Flux3Options) (*Flux3Result, error) {
 	// The model sees timestep / 1000 of the scheduler's timestep = σ · 1000 (F32).
 	tm := func(s float32) float32 { return (s * 1000) / 1000 }
 	for i := range o.Steps {
+		if x, err = p.teach.start(i, x); err != nil {
+			return nil, err
+		}
 		v, err := p.Transformer.Forward(models.Flux3Inputs{Image: x, Text: embeds,
 			Timestep: []float32{tm(sigmas[i])}, TargetTimestep: []float32{tm(sigmas[i+1])},
 			ImgIDs: imgIDs, TxtIDs: txtIDs, Cond: refs, CondIDs: refIDs})
@@ -656,6 +660,10 @@ func (p *Flux3) encodeReferences(imgs []image.Image) (*tensor.Tensor, []float32,
 // run), else encoded, loading the text encoder (deep enough for the
 // layers) if needed and freeing it after when the models load in turn.
 func (p *Flux3) conditioning(o Flux3Options, pt *phaseTimer) (embeds *tensor.Tensor, ids []int64, err error) {
+	if p.teach.forced() {
+		embeds, err = p.teach.need("embeds")
+		return embeds, nil, err
+	}
 	key := fmt.Sprintf("%q %d %v", o.Prompt, o.MaxSeqLen, o.Layers)
 	if c, ok := p.reuse(key, false); ok {
 		return c.embeds, c.ids, nil

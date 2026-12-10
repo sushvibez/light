@@ -15,7 +15,55 @@
 # test replays it with Light on the whole card and, with VRAM16=1 (the
 # default), again with all but 16 GB of the card held back
 # (LIGHT_REAL_VRAM_GB=16; files end in -16gb). One model failing does not
-# stop the others. Logs go to <out>/logs/, a table to <out>/summary.md.
+# stop the others. Logs go to <out>/logs/, two tables to <out>/summary.md
+# (run time and memory; accuracy).
+#
+# What the checks tell apart. Both sides run BF16 and round differently,
+# and a few-step sampler carries any difference to the end, so the free
+# run's final numbers cannot tell a bug from drift. The full-card run of
+# the Go test (LIGHT_REAL_TEACHER=1, the default here) therefore runs
+# Light twice more (diffusion/image_real_check_test.go):
+#   free         Light's own text encoder and trajectory, as a user runs it
+#   cond-forced  the reference's conditioning tensors in place of Light's
+#                text side, Light's own trajectory
+#   teacher      the reference's conditioning, and every step started from
+#                the reference's latents before that step (ref pre<i>);
+#                Light's velocity is compared with the reference's model
+#                output (v<i>) and its latents after the step with step<i>
+# so a gap splits into the text side's (free against cond-forced), each
+# step's own transformer error (teacher) and what the steps add up
+# (cond-forced against teacher).
+#
+# Bars (relative RMS):
+#   conditioning       2e-2, enforced only where the reference's text side
+#                      computes in Light's precision (ref.json's precision,
+#                      or the F32 pass below); otherwise information: a BF16
+#                      encoder against an F32 one differs by 1-10% here.
+#                      Light: Qwen-Image, FLUX 3, Krea 2 and H3 run their
+#                      text encoders at F32 arithmetic on BF16 weights
+#                      ("f32"), Ming-Image its language model with BF16
+#                      GEMMs ("mixed16"); every transformer "mixed16"
+#                      (BF16 GEMMs, F32 accumulation and the rest F32); the
+#                      references run everything "bf16".
+#   step 1             3e-2 on the latents after the first step, free and
+#                      teacher (the same noise on both sides): enforced.
+#   teacher, per step  a step's velocity error at most 3x the first step's,
+#                      and never less than 1e-2: enforced. The first run
+#                      measured step 1 at 6e-4 to 2.3e-3 of the latents; a
+#                      step with no bug stays near its first step's error,
+#                      while a wrong timestep, schedule or cache shows as one
+#                      step far off. The velocity is free of the step size
+#                      and of the reference rounding its latents to BF16;
+#                      when the reference has no model outputs, or the first
+#                      step's velocities differ by more than 25% (the two
+#                      write different quantities), the bar takes the update
+#                      (latents after minus before) instead.
+#   free / cond-forced last step 8e-2 and image 8e-2: information only.
+# REF_TEXT_F32=1 (the default here) adds an F32 text encoder pass to the
+# Qwen-Image, FLUX 3 and Krea 2 references (ref_f32.safetensors; the
+# encoder loaded again at F32 beside the pipeline: 34, 32 and 20 GB). Light's
+# conditioning is then also held to 2e-2 against that one, which runs in its
+# precision. Ming-Image's and H3's encoders do not fit at F32 (80, 130 GB).
 #
 # The weights cache is HF_HOME for both (diffusers and Light read
 # <cache>/hub): a reference downloads a model once and Light reads the same
@@ -32,19 +80,24 @@
 #   MING_CODE      a clone of inclusionAI/Ming-Image (cloned into <out>/_src when unset)
 #   MING_PACKAGES  its pinned packages (pip install --target into <out>/_src when unset)
 #   SIZE, STEPS, PROMPT, SEED   the references' inputs (real_image_common.py)
-#   REDO_REF=1     run a reference again although its ref.json exists
+#   REDO_REF=1     run a reference again although its ref.json exists (a
+#                  reference from before the teacher passes has no pre<i>,
+#                  v<i> or precision: the passes then fall back to step<i-1>
+#                  and the update, and no conditioning bar is enforced)
+#   REF_TEXT_F32=0 skip the references' F32 text encoder pass
+#   TEACHER=0      skip the cond-forced and teacher runs
 #   VRAM16=0       skip the 16 GB runs
 #   NO_GO=1        references only
 #
 # Run from the repo root in a shell where Light's CUDA build works (cgo set
 # up as for any CUDA test: go test -run TestDeviceCount ./internal/cudart).
 # Then, for any model alone, the two steps by hand are:
-#   HF_HOME=<cache> python3 -I scripts/verify/ref_qwenimage21_real.py <out>/qwenimage21
-#   HF_HOME=<cache> LIGHT_QWENIMAGE21_REF=<out>/qwenimage21 go test ./diffusion -run TestQwenImage21RealMatchesDiffusers -count=1 -v -timeout 120m
+#   HF_HOME=<cache> REF_TEXT_F32=1 python3 -I scripts/verify/ref_qwenimage21_real.py <out>/qwenimage21
+#   HF_HOME=<cache> LIGHT_QWENIMAGE21_REF=<out>/qwenimage21 LIGHT_REAL_TEACHER=1 go test ./diffusion -run TestQwenImage21RealMatchesDiffusers -count=1 -v -timeout 180m
 set -u
 
 if [ $# -lt 2 ]; then
-	sed -n '2,45p' "$0"
+	sed -n '2,96p' "$0"
 	exit 2
 fi
 CACHE=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -55,6 +108,7 @@ ROOT=$(pwd)
 PY=${PY:-python3}
 export HF_HOME=$CACHE
 export PYTHONUNBUFFERED=1
+export REF_TEXT_F32=${REF_TEXT_F32:-1}
 LOGS=$OUT/logs
 mkdir -p "$LOGS" "$OUT/_src"
 
@@ -158,8 +212,10 @@ for m in "${MODELS[@]}"; do
 		for gb in "${runs[@]}"; do
 			tag=light${gb:+-${gb}gb}
 			say "$m: Light ($tag)"
-			env "${REFVAR[$m]}=$dir" ${gb:+LIGHT_REAL_VRAM_GB=$gb} \
-				go test ./diffusion -run "^${TEST[$m]}\$" -count=1 -v -timeout "${GO_TIMEOUT:-180m}" 2>&1 | tee "$LOGS/$m-$tag.log" |
+			teach=
+			[ -z "$gb" ] && [ "${TEACHER:-1}" = 1 ] && teach=1 # the teacher passes: the full-card run only
+			env "${REFVAR[$m]}=$dir" ${gb:+LIGHT_REAL_VRAM_GB=$gb} ${teach:+LIGHT_REAL_TEACHER=1} \
+				go test ./diffusion -run "^${TEST[$m]}\$" -count=1 -v -timeout "${GO_TIMEOUT:-300m}" 2>&1 | tee "$LOGS/$m-$tag.log" |
 				grep -E '^(=== RUN|\s*--- |ok|FAIL|panic)|_test\.go:[0-9]+:'
 			rc=${PIPESTATUS[0]}
 			STATUS[$m.$tag]=$([ "$rc" = 0 ] && echo ok || echo "failed ($rc)")
@@ -183,24 +239,54 @@ def load(m, f):
         return json.load(open(os.path.join(out, m, f)))
     except Exception:
         return {}
+g = lambda v: f"{v:.3g}" if isinstance(v, (int, float)) else "-"
 def rel(j, k):
-    v = j.get("compare", {}).get(k, {}).get("relative_rms")
-    return f"{v:.3g}" if v is not None else "-"
-def last_step(j):
-    ks = sorted((k for k in j.get("compare", {}) if k.startswith("step")), key=lambda k: int(k[4:]))
-    return rel(j, ks[-1]) if ks else "-"
+    return g(j.get("compare", {}).get(k, {}).get("relative_rms"))
+def last_step(j, prefix=""):
+    ks = [k[len(prefix):] for k in j.get("compare", {}) if k.startswith(prefix + "step")]
+    ks = sorted(ks, key=lambda k: int(k[4:]))
+    return rel(j, prefix + ks[-1]) if ks else "-"
 f = lambda v, p=2: f"{v:.{p}f}" if isinstance(v, (int, float)) else "-"
-print("| model | reference | Light | Light 16 GB | s/step ref | s/step Light | s/step 16 GB | peak GB ref | peak GB Light | peak GB 16 GB | step 1 | last step | image |")
-print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
-runs = set()
+print("| model | reference | Light | Light 16 GB | s/step ref | s/step Light | s/step 16 GB | peak GB ref | peak GB Light | peak GB 16 GB |")
+print("|---|---|---|---|---|---|---|---|---|---|")
+runs, accuracy = set(), []
 for m in models:
     r, l, s = load(m, "ref.json"), load(m, "light.json"), load(m, "light-16gb.json")
     if r:
         runs.add(f"{r.get('width')}x{r.get('height')}, {r.get('steps')} steps")
     st =lambda t: status.get(f"{m}.{t}", "-")
     print(f"| {m} | {st('ref')} | {st('light')} | {st('light-16gb')} | {f(r.get('steady_step_s'))} | {f(l.get('steady_step_s'))} | "
-          f"{f(s.get('steady_step_s'))} | {f(r.get('peak_gib'), 1)} | {f(l.get('peak_gib'), 1)} | {f(s.get('peak_gib'), 1)} | "
-          f"{rel(l, 'step0')} | {last_step(l)} | {rel(l, 'image')} |")
+          f"{f(s.get('steady_step_s'))} | {f(r.get('peak_gib'), 1)} | {f(l.get('peak_gib'), 1)} | {f(s.get('peak_gib'), 1)} |")
+    pr = l.get("precision") or {}
+    ref_p, light_p = pr.get("reference") or r.get("precision") or {}, pr.get("light") or {}
+    pair = lambda part: f"{ref_p.get(part, '?')} / {light_p.get(part, '?')}"
+    # Each conditioning tensor: relative RMS, "(bar)" where enforced; and against the F32 text encoder pass.
+    cond, cond32 = [], []
+    for c in (l.get("conditioning") or {}).values():
+        cond.append(g(c.get("relative_rms")) + (" (bar)" if c.get("enforced") else ""))
+        if "relative_rms_f32" in c:
+            cond32.append(g(c["relative_rms_f32"]) + (" (bar)" if c.get("enforced_f32") else "") +
+                          f"; ref {g(c.get('reference_bf16_vs_f32'))}")
+    te = l.get("teacher") or {}
+    worst = "-"
+    if "worst" in te:
+        worst = f"{g(te['worst'])} at {te.get('worst_step')} ({te['worst'] / max(te.get('step1') or 1e-30, 1e-30):.1f}x; bar {g(te.get('bar'))})"
+    accuracy.append(f"| {m} | {pair('text_encoder')} | {pair('transformer')} | {', '.join(cond) or '-'} | {', '.join(cond32) or '-'} | "
+                    f"{rel(l, 'step0')} | {last_step(l)} | {rel(l, 'image')} | {g(te.get('forced_last_step'))} | {g(te.get('forced_image'))} | "
+                    f"{te.get('metric', '-')} | {g(te.get('step1'))} | {worst} | {g(te.get('worst_latents'))} |")
 print()
-print(f"{'; '.join(sorted(runs)) or 'no references'}. Relative RMS of Light's full-card run against the reference; logs in {out}/logs")
+print(f"{'; '.join(sorted(runs)) or 'no references'}; logs in {out}/logs")
+print()
+print("| model | text side ref / Light | DiT ref / Light | conditioning | conditioning vs F32 text encoder | step 1 | last step | image | "
+      "cond-forced last step | cond-forced image | teacher metric | teacher step 1 | teacher worst step | teacher worst latents |")
+print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+print("\n".join(accuracy))
+print()
+print("Relative RMS of Light's full-card run against the reference. Precision: bf16 = BF16 arithmetic, f32 = F32 arithmetic "
+      "(on BF16 weights), mixed16 = BF16 GEMMs with F32 accumulation, F32 elsewhere. conditioning: \"(bar)\" where held to 2e-2 "
+      "(the same precision on both sides); vs F32 text encoder: Light against the reference's REF_TEXT_F32 pass, and the "
+      "reference's own BF16 against that pass (ref). step 1 / last step / image: the free run. cond-forced: the reference's "
+      "conditioning, Light's trajectory. teacher: every step from the reference's latents before it; its error is the "
+      "velocity's (or the update's) relative RMS, held to the bar; teacher worst latents: the largest error of the latents "
+      "after one step.")
 PY

@@ -15,7 +15,7 @@ import (
 // memory (image_real_check_test.go). FitDevice keeps the language model
 // resident only when it fits (on a 16 GB card its layers and experts stream).
 //
-//	LIGHT_MING_REF=<out>/ming_image [LIGHT_MING_PIPE=<folder or repo>] \
+//	LIGHT_MING_REF=<out>/ming_image [LIGHT_MING_PIPE=<folder or repo>] [LIGHT_REAL_TEACHER=1] \
 //	  go test ./diffusion -run TestMingImageRealMatchesReference -v -timeout 60m
 func TestMingImageRealMatchesReference(t *testing.T) {
 	r := newImageReal(t, "ming_image", "LIGHT_MING_REF", "LIGHT_MING_PIPE")
@@ -29,17 +29,34 @@ func TestMingImageRealMatchesReference(t *testing.T) {
 	}
 	p.exactSize = true // the reference samples at the size it is given
 	r.Loaded()
-	res, err := p.Generate(MingImageOptions{Prompt: r.meta.Prompt, Width: r.meta.Width, Height: r.meta.Height, Steps: r.meta.Steps,
-		Guidance: float32(r.meta.Guidance), Latents: r.Noise("noise"), OnStep: func(i int, x, _ *tensor.Tensor) { r.Step(i, x) }})
+	// The language model, connector and projector load under store16(..., mixed): BF16 GEMMs.
+	r.Precision("mixed16", "mixed16")
+	gen := func(onStep func(int, *tensor.Tensor, *tensor.Tensor)) (*MingImageResult, error) {
+		return p.Generate(MingImageOptions{Prompt: r.meta.Prompt, Width: r.meta.Width, Height: r.meta.Height, Steps: r.meta.Steps,
+			Guidance: float32(r.meta.Guidance), Latents: r.Noise("noise"), OnStep: onStep})
+	}
+	res, err := gen(func(i int, x, _ *tensor.Tensor) { r.Step(i, x) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.Generated()
 	r.CompareIDs(res.IDs)
-	r.Compare("condition (learnable tokens)", res.Cond, "cond1", realTolEmbeds)
-	r.Compare("condition (prompt states)", res.Direct, "cond2", realTolEmbeds)
+	r.CompareCond("condition (learnable tokens)", res.Cond, "cond1")
+	r.CompareCond("condition (prompt states)", res.Direct, "cond2")
 	r.CompareSteps()
-	r.Compare("final latents", res.Latents, "latents", realTolLatents)
-	r.Compare("decoded RGBA", res.Decoded, "image", realTolImage)
+	r.CompareInfo("final latents", res.Latents, "latents", realTolLatents)
+	r.CompareInfo("decoded RGBA", res.Decoded, "image", realTolImage)
+	if r.Teacher() {
+		cond := map[string]*tensor.Tensor{"cond": r.RefLike("cond1", res.Cond), "direct": r.RefLike("cond2", res.Direct)}
+		r.Teach(cond, nil, "image", "latents", func(tf *teacherForcing, onStep func(int, *tensor.Tensor, *tensor.Tensor)) (*tensor.Tensor, *tensor.Tensor, error) {
+			p.teach = tf
+			defer func() { p.teach = nil }()
+			res, err := gen(onStep)
+			if err != nil {
+				return nil, nil, err
+			}
+			return res.Decoded, res.Latents, nil
+		})
+	}
 	r.Finish(res.Decoded)
 }
