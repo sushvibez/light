@@ -27,3 +27,18 @@ func TestRealtimeOpsParity(t *testing.T) {
 	s := mustNew(t, randF32(2*12*3*4, 94), []int{2, 12, 3, 4}, cpu)
 	parity1(t, "pixel_shuffle", s, func(a *tensor.Tensor) (*tensor.Tensor, error) { return ops.PixelShuffle(a, 2) }, 0)
 }
+
+// ops.WarpBilinear (the temporal upscaler's reprojection): WebGPU against
+// the CPU kernel, with motion of several pixels that runs off every edge.
+func TestWarpBilinearParity(t *testing.T) {
+	cpu := device.CPU()
+	x := mustNew(t, randF32(2*3*9*13, 95), []int{2, 3, 9, 13}, cpu)
+	fv := randF32(2*2*9*13, 96)
+	for i := range fv {
+		fv[i] *= 6
+	}
+	flow := mustNew(t, fv, []int{2, 2, 9, 13}, cpu)
+	parity2(t, "warp_bilinear", x, flow, ops.WarpBilinear, 1e-6)
+	zero := mustNew(t, make([]float32, 2*2*9*13), []int{2, 2, 9, 13}, cpu)
+	parity2(t, "warp_bilinear identity", x, zero, ops.WarpBilinear, 0)
+}

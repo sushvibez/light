@@ -147,3 +147,50 @@ func PReLU(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	return out, nil
 }
+
+// WarpBilinear backward-warps x by a motion field: out[n, c, y, x] is x
+// sampled bilinearly at (x + flow[n, 0, y, x], y + flow[n, 1, y, x]), in
+// pixels, with the coordinates clamped to the image (border padding).
+// It is `F.grid_sample(x, grid, padding_mode="border",
+// align_corners=True)` with the grid built from pixel offsets, as
+// TecoGAN's and SPyNet's backward_warp do: it moves the last output frame
+// onto the new one with a frame's motion vectors.
+//
+//	x:    (N, C, H, W)
+//	flow: (N, 2, H, W), same dtype and device; channel 0 is x, 1 is y
+//
+// One gather kernel on the CPU and WebGPU.
+func WarpBilinear(x, flow *tensor.Tensor) (*tensor.Tensor, error) {
+	if x.Rank() != 4 || flow.Rank() != 4 {
+		return nil, fmt.Errorf("WarpBilinear: want (N, C, H, W) and (N, 2, H, W), got %v and %v", x.Shape(), flow.Shape())
+	}
+	if flow.Dim(0) != x.Dim(0) || flow.Dim(1) != 2 || flow.Dim(2) != x.Dim(2) || flow.Dim(3) != x.Dim(3) {
+		return nil, fmt.Errorf("WarpBilinear: flow %v for input %v, want (N, 2, H, W)", flow.Shape(), x.Shape())
+	}
+	if !x.Device().SameAs(flow.Device()) || x.DType() != flow.DType() {
+		return nil, fmt.Errorf("WarpBilinear: x and flow differ in device or dtype")
+	}
+	src, err := ensureContig(x)
+	if err != nil {
+		return nil, err
+	}
+	fc, err := ensureContig(flow)
+	if err != nil {
+		return nil, err
+	}
+	k, err := registry.Lookup(registry.Key{Op: "warp_bilinear", Dev: src.Device().Kind(), DType: src.DType()})
+	if err != nil {
+		return nil, fmt.Errorf("WarpBilinear: %w", err)
+	}
+	out, err := tensor.Empty(src.DType(), src.Shape().Dims(), src.Device())
+	if err != nil {
+		return nil, err
+	}
+	if out.NumElements() == 0 {
+		return out, nil
+	}
+	if err := k(&registry.Context{Inputs: []*tensor.Tensor{src, fc}, Output: out}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

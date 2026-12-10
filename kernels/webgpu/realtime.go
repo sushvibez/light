@@ -12,6 +12,23 @@ import (
 func init() {
 	registry.Register(registry.Key{Op: "reflection_pad2d", Dev: device.KindWebGPU, DType: dtype.F32}, reflectionPad2dF32)
 	registry.Register(registry.Key{Op: "prelu", Dev: device.KindWebGPU, DType: dtype.F32}, preluF32)
+	registry.Register(registry.Key{Op: "warp_bilinear", Dev: device.KindWebGPU, DType: dtype.F32}, warpBilinearF32)
+}
+
+// warpBilinearF32: ops.WarpBilinear on contiguous (N, C, H, W) and
+// (N, 2, H, W) F32, one invocation per output element.
+func warpBilinearF32(ctx *registry.Context) error {
+	x, flow, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
+	d, err := dev()
+	if err != nil {
+		return err
+	}
+	params, err := d.Uniform(uint32(x.Dim(1)), uint32(x.Dim(2)), uint32(x.Dim(3)), 0)
+	if err != nil {
+		return err
+	}
+	defer params.Release()
+	return run1D(d, "warp_bilinear", []wgpudev.Binding{rd(raw(x)), rd(raw(flow)), rw(raw(out)), uni(params)}, out.NumElements())
 }
 
 // reflectionPad2dF32: ops.ReflectionPad2d on a contiguous (N, C, H, W) F32,

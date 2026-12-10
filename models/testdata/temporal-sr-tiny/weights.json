@@ -1,0 +1,823 @@
+{
+ "bd4": [
+  {
+   "name": "fnet.encoder1.0.weight",
+   "shape": [
+    32,
+    6,
+    3,
+    3
+   ],
+   "seed": 0,
+   "gain": 0.27216553688049316
+  },
+  {
+   "name": "fnet.encoder1.0.bias",
+   "shape": [
+    32
+   ],
+   "seed": 1,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder1.2.weight",
+   "shape": [
+    32,
+    32,
+    3,
+    3
+   ],
+   "seed": 2,
+   "gain": 0.1178511306643486
+  },
+  {
+   "name": "fnet.encoder1.2.bias",
+   "shape": [
+    32
+   ],
+   "seed": 3,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder2.0.weight",
+   "shape": [
+    64,
+    32,
+    3,
+    3
+   ],
+   "seed": 4,
+   "gain": 0.1178511306643486
+  },
+  {
+   "name": "fnet.encoder2.0.bias",
+   "shape": [
+    64
+   ],
+   "seed": 5,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder2.2.weight",
+   "shape": [
+    64,
+    64,
+    3,
+    3
+   ],
+   "seed": 6,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.encoder2.2.bias",
+   "shape": [
+    64
+   ],
+   "seed": 7,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder3.0.weight",
+   "shape": [
+    128,
+    64,
+    3,
+    3
+   ],
+   "seed": 8,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.encoder3.0.bias",
+   "shape": [
+    128
+   ],
+   "seed": 9,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder3.2.weight",
+   "shape": [
+    128,
+    128,
+    3,
+    3
+   ],
+   "seed": 10,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.encoder3.2.bias",
+   "shape": [
+    128
+   ],
+   "seed": 11,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder1.0.weight",
+   "shape": [
+    256,
+    128,
+    3,
+    3
+   ],
+   "seed": 12,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.decoder1.0.bias",
+   "shape": [
+    256
+   ],
+   "seed": 13,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder1.2.weight",
+   "shape": [
+    256,
+    256,
+    3,
+    3
+   ],
+   "seed": 14,
+   "gain": 0.0416666679084301
+  },
+  {
+   "name": "fnet.decoder1.2.bias",
+   "shape": [
+    256
+   ],
+   "seed": 15,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder2.0.weight",
+   "shape": [
+    128,
+    256,
+    3,
+    3
+   ],
+   "seed": 16,
+   "gain": 0.0416666679084301
+  },
+  {
+   "name": "fnet.decoder2.0.bias",
+   "shape": [
+    128
+   ],
+   "seed": 17,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder2.2.weight",
+   "shape": [
+    128,
+    128,
+    3,
+    3
+   ],
+   "seed": 18,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.decoder2.2.bias",
+   "shape": [
+    128
+   ],
+   "seed": 19,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder3.0.weight",
+   "shape": [
+    64,
+    128,
+    3,
+    3
+   ],
+   "seed": 20,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.decoder3.0.bias",
+   "shape": [
+    64
+   ],
+   "seed": 21,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder3.2.weight",
+   "shape": [
+    64,
+    64,
+    3,
+    3
+   ],
+   "seed": 22,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.decoder3.2.bias",
+   "shape": [
+    64
+   ],
+   "seed": 23,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.flow.0.weight",
+   "shape": [
+    32,
+    64,
+    3,
+    3
+   ],
+   "seed": 24,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.flow.0.bias",
+   "shape": [
+    32
+   ],
+   "seed": 25,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.flow.2.weight",
+   "shape": [
+    2,
+    32,
+    3,
+    3
+   ],
+   "seed": 26,
+   "gain": 1.1785112619400024
+  },
+  {
+   "name": "fnet.flow.2.bias",
+   "shape": [
+    2
+   ],
+   "seed": 27,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.conv_in.0.weight",
+   "shape": [
+    8,
+    51,
+    3,
+    3
+   ],
+   "seed": 28,
+   "gain": 0.09335200488567352
+  },
+  {
+   "name": "srnet.conv_in.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 29,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.0.conv.0.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 30,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.0.conv.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 31,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.0.conv.2.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 32,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.0.conv.2.bias",
+   "shape": [
+    8
+   ],
+   "seed": 33,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.1.conv.0.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 34,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.1.conv.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 35,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.1.conv.2.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 36,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.1.conv.2.bias",
+   "shape": [
+    8
+   ],
+   "seed": 37,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.conv_up.0.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 38,
+   "gain": 0.4714045226573944
+  },
+  {
+   "name": "srnet.conv_up.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 39,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.conv_up.2.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 40,
+   "gain": 0.4714045226573944
+  },
+  {
+   "name": "srnet.conv_up.2.bias",
+   "shape": [
+    8
+   ],
+   "seed": 41,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.conv_out.weight",
+   "shape": [
+    3,
+    8,
+    3,
+    3
+   ],
+   "seed": 42,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.conv_out.bias",
+   "shape": [
+    3
+   ],
+   "seed": 43,
+   "gain": 0.10000000149011612
+  }
+ ],
+ "bi2": [
+  {
+   "name": "fnet.encoder1.0.weight",
+   "shape": [
+    32,
+    6,
+    3,
+    3
+   ],
+   "seed": 0,
+   "gain": 0.27216553688049316
+  },
+  {
+   "name": "fnet.encoder1.0.bias",
+   "shape": [
+    32
+   ],
+   "seed": 1,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder1.2.weight",
+   "shape": [
+    32,
+    32,
+    3,
+    3
+   ],
+   "seed": 2,
+   "gain": 0.1178511306643486
+  },
+  {
+   "name": "fnet.encoder1.2.bias",
+   "shape": [
+    32
+   ],
+   "seed": 3,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder2.0.weight",
+   "shape": [
+    64,
+    32,
+    3,
+    3
+   ],
+   "seed": 4,
+   "gain": 0.1178511306643486
+  },
+  {
+   "name": "fnet.encoder2.0.bias",
+   "shape": [
+    64
+   ],
+   "seed": 5,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder2.2.weight",
+   "shape": [
+    64,
+    64,
+    3,
+    3
+   ],
+   "seed": 6,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.encoder2.2.bias",
+   "shape": [
+    64
+   ],
+   "seed": 7,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder3.0.weight",
+   "shape": [
+    128,
+    64,
+    3,
+    3
+   ],
+   "seed": 8,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.encoder3.0.bias",
+   "shape": [
+    128
+   ],
+   "seed": 9,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.encoder3.2.weight",
+   "shape": [
+    128,
+    128,
+    3,
+    3
+   ],
+   "seed": 10,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.encoder3.2.bias",
+   "shape": [
+    128
+   ],
+   "seed": 11,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder1.0.weight",
+   "shape": [
+    256,
+    128,
+    3,
+    3
+   ],
+   "seed": 12,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.decoder1.0.bias",
+   "shape": [
+    256
+   ],
+   "seed": 13,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder1.2.weight",
+   "shape": [
+    256,
+    256,
+    3,
+    3
+   ],
+   "seed": 14,
+   "gain": 0.0416666679084301
+  },
+  {
+   "name": "fnet.decoder1.2.bias",
+   "shape": [
+    256
+   ],
+   "seed": 15,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder2.0.weight",
+   "shape": [
+    128,
+    256,
+    3,
+    3
+   ],
+   "seed": 16,
+   "gain": 0.0416666679084301
+  },
+  {
+   "name": "fnet.decoder2.0.bias",
+   "shape": [
+    128
+   ],
+   "seed": 17,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder2.2.weight",
+   "shape": [
+    128,
+    128,
+    3,
+    3
+   ],
+   "seed": 18,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.decoder2.2.bias",
+   "shape": [
+    128
+   ],
+   "seed": 19,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder3.0.weight",
+   "shape": [
+    64,
+    128,
+    3,
+    3
+   ],
+   "seed": 20,
+   "gain": 0.0589255653321743
+  },
+  {
+   "name": "fnet.decoder3.0.bias",
+   "shape": [
+    64
+   ],
+   "seed": 21,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.decoder3.2.weight",
+   "shape": [
+    64,
+    64,
+    3,
+    3
+   ],
+   "seed": 22,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.decoder3.2.bias",
+   "shape": [
+    64
+   ],
+   "seed": 23,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.flow.0.weight",
+   "shape": [
+    32,
+    64,
+    3,
+    3
+   ],
+   "seed": 24,
+   "gain": 0.0833333358168602
+  },
+  {
+   "name": "fnet.flow.0.bias",
+   "shape": [
+    32
+   ],
+   "seed": 25,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "fnet.flow.2.weight",
+   "shape": [
+    2,
+    32,
+    3,
+    3
+   ],
+   "seed": 26,
+   "gain": 1.1785112619400024
+  },
+  {
+   "name": "fnet.flow.2.bias",
+   "shape": [
+    2
+   ],
+   "seed": 27,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.conv_in.0.weight",
+   "shape": [
+    8,
+    15,
+    3,
+    3
+   ],
+   "seed": 28,
+   "gain": 0.17213259637355804
+  },
+  {
+   "name": "srnet.conv_in.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 29,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.0.conv.0.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 30,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.0.conv.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 31,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.0.conv.2.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 32,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.0.conv.2.bias",
+   "shape": [
+    8
+   ],
+   "seed": 33,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.1.conv.0.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 34,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.1.conv.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 35,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.resblocks.1.conv.2.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 36,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.resblocks.1.conv.2.bias",
+   "shape": [
+    8
+   ],
+   "seed": 37,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.conv_up.0.weight",
+   "shape": [
+    8,
+    8,
+    3,
+    3
+   ],
+   "seed": 38,
+   "gain": 0.4714045226573944
+  },
+  {
+   "name": "srnet.conv_up.0.bias",
+   "shape": [
+    8
+   ],
+   "seed": 39,
+   "gain": 0.10000000149011612
+  },
+  {
+   "name": "srnet.conv_out.weight",
+   "shape": [
+    3,
+    8,
+    3,
+    3
+   ],
+   "seed": 40,
+   "gain": 0.2357022613286972
+  },
+  {
+   "name": "srnet.conv_out.bias",
+   "shape": [
+    3
+   ],
+   "seed": 41,
+   "gain": 0.10000000149011612
+  }
+ ]
+}
