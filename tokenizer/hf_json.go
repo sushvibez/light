@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 )
 
 // hfTokenizerJSON mirrors the subset of HuggingFace's tokenizer.json format
@@ -214,7 +215,9 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 	// digits singly and glues a punctuation mark to a following word, Llama 3
 	// groups digits in threes; the GPT-2 pattern does neither). A bare
 	// ByteLevel pre-tokenizer keeps the GPT-2 regex.
-	if pats := cfg.splitRegexes(); len(pats) > 0 {
+	if pats := cfg.splitRegexes(); len(pats) == 1 && pats[0] == starmieSplitPattern {
+		bpe.SetPreTokenizer(starmieSplit)
+	} else if len(pats) > 0 {
 		split, err := newRegexChain(pats)
 		if err != nil {
 			return nil, err
@@ -222,6 +225,39 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 		bpe.SetPreTokenizer(split)
 	}
 	return bpe, nil
+}
+
+// starmieSplitPattern is the only pre-tokenizer of moondream/starmie-v1
+// (Moondream 2's tokenizer): zero-width splits that group digits in threes
+// from the right, cut digit / non-digit boundaries and "-|" / "|-", with no
+// GPT-2 regex after them (ByteLevel use_regex false). RE2 has no lookbehind,
+// so starmieSplit implements it by hand.
+const starmieSplitPattern = `(?<=\d)(?=(?:\d{3})+(?!\d))|(?<=\D)(?=\d)|(?<=\d)(?=\D)|(?<=-)(?=\|)|(?<=\|)(?=-)`
+
+func starmieSplit(s string) []string {
+	rs := []rune(s)
+	var out []string
+	start := 0
+	for i := 1; i < len(rs); i++ {
+		p, c := rs[i-1], rs[i]
+		pd, cd := unicode.IsDigit(p), unicode.IsDigit(c)
+		cut := pd != cd || (p == '-' && c == '|') || (p == '|' && c == '-')
+		if pd && cd {
+			n := 0
+			for j := i; j < len(rs) && unicode.IsDigit(rs[j]); j++ {
+				n++
+			}
+			cut = n%3 == 0
+		}
+		if cut {
+			out = append(out, string(rs[start:i]))
+			start = i
+		}
+	}
+	if start < len(rs) {
+		out = append(out, string(rs[start:]))
+	}
+	return out
 }
 
 // splitRegexes collects the `Split` regex patterns (behavior Isolated) of

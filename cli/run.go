@@ -62,7 +62,7 @@ func cmdRun(args []string) error {
 	spec := fs.String("spec", "", specUsage)
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	var imagePaths stringList
-	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2)")
+	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2, Moondream 2)")
 	var audioPaths stringList
 	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question)")
 	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen3-Omni, 24 kHz; Kimi-Audio)")
@@ -77,6 +77,32 @@ func cmdRun(args []string) error {
 	if fs.NArg() < 1 {
 		fs.Usage()
 		return errors.New("missing model")
+	}
+	// Moondream 2 answers one question (about one -image, or none) with its
+	// own pipeline: its sampling defaults unless -temp / -top-p are given.
+	if name := fs.Arg(0); models.IsMoondreamRepo(name) {
+		if len(imagePaths) > 1 || len(audioPaths) > 0 || *speak != "" {
+			return errors.New("Moondream 2 takes at most one -image and a question")
+		}
+		mt, mp := 0.5, 0.3
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "temp":
+				mt = *temp
+			case "top-p":
+				mp = *topP
+			}
+		})
+		q := strings.Join(fs.Args()[1:], " ")
+		if q == "" {
+			return errors.New("Moondream 2: give the question after the model (light vision -model moondream captions, detects and points)")
+		}
+		img := ""
+		if len(imagePaths) == 1 {
+			img = imagePaths[0]
+		}
+		return runMoondream(moondreamRequest{repo: name, device: mf.device, task: "query", text: q, image: img,
+			temp: mt, topP: mp, seed: *seed, maxTokens: *maxTok})
 	}
 	// Kimi-Audio and Qwen3-Omni (audio in, text and speech out) run their
 	// own one-shot pipelines, outside the chat engine; -audio and -speak
