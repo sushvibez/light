@@ -173,6 +173,26 @@ func LoadFlorence2Config(path string) (Florence2Config, error) {
 		ForcedBOS: or(t.ForcedBOS, -1), ForcedEOS: or(t.ForcedEOS, -1), NoRepeatNgram: t.NoRepeat, NumBeams: t.NumBeams,
 		ScaleEmbedding: t.Scale,
 	}
+	// transformers' layout (florence-community/) keeps the generation
+	// settings in generation_config.json only (forced_eos_token_id among
+	// them); generate() reads that file first, so its values win.
+	if raw, err := os.ReadFile(filepath.Join(filepath.Dir(path), "generation_config.json")); err == nil {
+		var g struct {
+			BOS       *int `json:"bos_token_id"`
+			EOS       *int `json:"eos_token_id"`
+			Pad       *int `json:"pad_token_id"`
+			DecStart  *int `json:"decoder_start_token_id"`
+			ForcedBOS *int `json:"forced_bos_token_id"`
+			ForcedEOS *int `json:"forced_eos_token_id"`
+			NoRepeat  *int `json:"no_repeat_ngram_size"`
+			NumBeams  *int `json:"num_beams"`
+		}
+		if json.Unmarshal(raw, &g) == nil {
+			c.BOS, c.EOS, c.Pad, c.DecoderStart = or(g.BOS, c.BOS), or(g.EOS, c.EOS), or(g.Pad, c.Pad), or(g.DecStart, c.DecoderStart)
+			c.ForcedBOS, c.ForcedEOS = or(g.ForcedBOS, c.ForcedBOS), or(g.ForcedEOS, c.ForcedEOS)
+			c.NoRepeatNgram, c.NumBeams = or(g.NoRepeat, c.NoRepeatNgram), or(g.NumBeams, c.NumBeams)
+		}
+	}
 	if c.Dims == nil {
 		c.Dims = v.EmbedDim
 	}

@@ -44,6 +44,37 @@ func TestFlorence2Key(t *testing.T) {
 	}
 }
 
+// florence-community/Florence-2-* hold forced_eos_token_id only in
+// generation_config.json: without it the last of max_new_tokens was not
+// forced to </s> (the real-weight run parted from transformers there).
+func TestFlorence2ConfigReadsGenerationConfig(t *testing.T) {
+	raw, err := os.ReadFile("testdata/florence2-tiny/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var j map[string]any
+	if err := json.Unmarshal(raw, &j); err != nil {
+		t.Fatal(err)
+	}
+	delete(j["text_config"].(map[string]any), "forced_eos_token_id")
+	dir := t.TempDir()
+	b, _ := json.Marshal(j)
+	if err := os.WriteFile(dir+"/config.json", b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := LoadFlorence2Config(dir + "/config.json"); err != nil || cfg.ForcedEOS != -1 {
+		t.Fatalf("without generation_config.json: forced EOS %d, %v", cfg.ForcedEOS, err)
+	}
+	gen := `{"forced_bos_token_id": 0, "forced_eos_token_id": 2, "no_repeat_ngram_size": 3, "num_beams": 3}`
+	if err := os.WriteFile(dir+"/generation_config.json", []byte(gen), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFlorence2Config(dir + "/config.json")
+	if err != nil || cfg.ForcedEOS != 2 || cfg.ForcedBOS != 0 || cfg.NoRepeatNgram != 3 || cfg.NumBeams != 3 {
+		t.Fatalf("with generation_config.json: %+v, %v", cfg, err)
+	}
+}
+
 // A tiny Florence-2 (scripts/verify/ref_florence2.py: transformers'
 // Florence2ForConditionalGeneration with random weights, saved in
 // microsoft/Florence-2's layout): preprocessing, image features, the BART
