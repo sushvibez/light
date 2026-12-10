@@ -38,7 +38,7 @@ func TestStyleNetMatchesReference(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				relCompare(t, name, y, want, 3e-5)
+				relCompare(t, name, y, want, 1e-5)
 			}
 			if err := n.SetStyle(1); err != nil {
 				t.Fatal(err)
@@ -89,7 +89,7 @@ func TestAdaINMatchesReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			relCompare(t, "relu4_1", f, ref["content_feat"], 3e-5)
+			relCompare(t, "relu4_1", f, ref["content_feat"], 1e-5)
 
 			if err := a.SetStyles([]*tensor.Tensor{sa}, []float64{1}); err != nil {
 				t.Fatal(err)
@@ -99,7 +99,7 @@ func TestAdaINMatchesReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			relCompare(t, "style a, alpha 0.8", y, ref["out_a"], 3e-5)
+			relCompare(t, "style a, alpha 0.8", y, ref["out_a"], 1e-5)
 
 			if err := a.SetStyles([]*tensor.Tensor{sa, sb}, []float64{0.3, 0.7}); err != nil {
 				t.Fatal(err)
@@ -108,7 +108,7 @@ func TestAdaINMatchesReference(t *testing.T) {
 			if y, err = a.Forward(content); err != nil {
 				t.Fatal(err)
 			}
-			relCompare(t, "0.3 a + 0.7 b", y, ref["out_mix"], 3e-5)
+			relCompare(t, "0.3 a + 0.7 b", y, ref["out_mix"], 1e-5)
 		})
 	}
 }
