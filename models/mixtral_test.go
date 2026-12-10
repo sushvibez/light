@@ -1,10 +1,14 @@
 package models
 
 import (
+	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"light/device"
 	"light/dtype"
+	"light/safetensors"
 	"light/tensor"
 )
 
@@ -46,6 +50,79 @@ func TestMixtralMatchesTransformers(t *testing.T) {
 			return m, err
 		})
 	})
+}
+
+// TestMixtralRealLayers compares a real Mixtral checkpoint layer by layer
+// with scripts/verify/ref_mixtral_real_layers.py's output (LIGHT_MIXTRAL_REF
+// = its out_dir, LIGHT_MIXTRAL_REPO = the repo or a local copy;
+// LIGHT_MIXTRAL_DEVICE=cuda for the GPU): every hidden state, relative to
+// the layer's largest value, and the last position's argmax. It logs each
+// layer so the first one that drifts is named.
+func TestMixtralRealLayers(t *testing.T) {
+	dir, repo := os.Getenv("LIGHT_MIXTRAL_REF"), os.Getenv("LIGHT_MIXTRAL_REPO")
+	if dir == "" || repo == "" {
+		t.Skip("LIGHT_MIXTRAL_REF / LIGHT_MIXTRAL_REPO not set (scripts/verify/ref_mixtral_real_layers.py)")
+	}
+	ref, _, err := safetensors.LoadFiles([]string{filepath.Join(dir, "ref.safetensors")}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := device.CPU()
+	if os.Getenv("LIGHT_MIXTRAL_DEVICE") == "cuda" {
+		if dev, err = device.CUDA(0); err != nil {
+			t.Skip("no CUDA device")
+		}
+	}
+	m, err := LoadCausalLMFromHF(repo, dev, dtype.F32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := tensor.MustSlice[int64](ref["ids"])
+	x, err := tensor.New(ids, []int{1, len(ids)}, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hid := ref["hidden"] // (n+1, T, H)
+	n := hid.Dim(0) - 1
+	layers := make([]int, n+1)
+	for i := range layers {
+		layers[i] = i
+	}
+	got, err := m.HiddenStates(x, layers, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tensor.MustSlice[float32](hid)
+	per := hid.Dim(1) * hid.Dim(2)
+	for k := range layers {
+		g, err := kHost(got[k])
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := want[k*per : (k+1)*per]
+		md := 0.0
+		for i := range w {
+			md = math.Max(md, math.Abs(float64(g[i]-w[i])))
+		}
+		rel := md / math.Max(maxAbs(w), 1e-30)
+		t.Logf("hidden %2d: max diff %.3g (relative %.3g)", k, md, rel)
+		if rel > 1e-4 || math.IsNaN(rel) {
+			t.Errorf("hidden state %d differs: max diff %.3g, relative %.3g", k, md, rel)
+		}
+	}
+	logits, err := m.ForwardWithCache(x, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lg, err := kHost(logits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	V := m.VocabSize()
+	wl := tensor.MustSlice[float32](ref["logits"])
+	if a, b := top5(lg[len(lg)-V:])[0], top5(wl[len(wl)-V:])[0]; a != b {
+		t.Errorf("last position argmax %d, transformers %d", a, b)
+	}
 }
 
 // renameMixtralMoE maps every tensor of the Hub layout, quantized suffixes
