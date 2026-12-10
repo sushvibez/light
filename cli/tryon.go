@@ -127,7 +127,7 @@ func cmdTryOn(args []string) error {
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 		for _, n := range []string{"prompt", "lora", "repo", "class", "mask", "agnostic", "size", "part", "length", "ref-once",
-			"pose", "clip", "ckpt", "vae", "desc", "bf16", "subject"} {
+			"pose", "clip", "ckpt", "vae", "desc", "bf16", "subject", "mask-style"} {
 			if set[n] {
 				return fmt.Errorf("-%s is not for -model catv2ton", n)
 			}
