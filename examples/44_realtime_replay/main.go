@@ -16,6 +16,12 @@
 //	host ms   time until the call returns (upload + encoding + submit)
 //	total ms  host ms plus waiting for the GPU (realtime.Sync)
 //
+// Eager frames free their device buffers only when the Go GC collects
+// their tensors, and the GC does not see GPU memory: the loop collects
+// between frames, outside the timing (as light upscale -bench does), or
+// eager 1080p frames fill an integrated GPU's memory within a few dozen
+// frames and the driver resets the device.
+//
 // for eager (every op allocates, stages parameters and makes bind groups),
 // replay with a host upload of the input (Plan.Write) and replay with the
 // input already on the GPU (an engine buffer: no upload at all).
@@ -28,6 +34,7 @@ import (
 	"log"
 	"math"
 	"math/rand/v2"
+	"runtime"
 	"time"
 
 	"light/device"
@@ -194,8 +201,9 @@ func main() {
 	}{{"eager", eager}, {"replay + Plan.Write", withWrite}, {"replay, input on GPU", resident}} {
 		for i := 0; i < 5; i++ { // warm-up: pipelines, pool
 			m.fn(i)
+			must(realtime.Sync())
+			runtime.GC()
 		}
-		must(realtime.Sync())
 		s0, d0 := realtime.Counters()
 		var hostT, total time.Duration
 		for i := 0; i < *frames; i++ {
@@ -205,6 +213,7 @@ func main() {
 			must(realtime.Sync())
 			hostT += t1.Sub(t0)
 			total += time.Since(t0)
+			runtime.GC() // eager frames' buffers back to the pool (not timed)
 		}
 		s1, d1 := realtime.Counters()
 		f := float64(*frames)

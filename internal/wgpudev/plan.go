@@ -309,6 +309,9 @@ func (p *Plan) Run() error {
 	if d.rec != nil {
 		return errors.New("wgpudev: Plan.Run during a recording")
 	}
+	if gpu.DeviceLost() {
+		return gpu.ErrDeviceLost
+	}
 	d.submitLocked()
 	d.Device.Replay(d.Queue, p.ops, &p.slot)
 	d.Submits++

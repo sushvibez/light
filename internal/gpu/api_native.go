@@ -3,9 +3,11 @@
 package gpu
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -519,6 +521,8 @@ func (a *Adapter) RequestDevice() (*Device, error) {
 	desc := deviceDescriptor{
 		requiredFeatureCount: uintptr(len(feats)),
 		requiredLimits:       uintptr(unsafe.Pointer(&limits)),
+		deviceLostMode:       callbackModeAllowSpontaneous,
+		deviceLostCallback:   deviceLostCallback(),
 		uncapturedCallback:   errorCallback(),
 	}
 	if len(feats) > 0 {
@@ -548,10 +552,50 @@ func (d *Device) Limits() Limits { return d.limits }
 var errorCallback = sync.OnceValue(func() uintptr {
 	return ffi.Callback(func(_, errType, msgA, msgB, _, _ uintptr) uintptr {
 		atomic.AddUint64(&errorCount, 1)
-		fmt.Fprintf(os.Stderr, "gpu: uncaptured error (type %d): %s\n", errType, svMessage(msgA, msgB))
+		if deviceLost.Load() {
+			return 0 // every call on a lost device fails; one report is enough
+		}
+		msg := svMessage(msgA, msgB)
+		fmt.Fprintf(os.Stderr, "gpu: uncaptured error (type %d): %s\n", errType, msg)
+		if strings.Contains(strings.ToLower(msg), "device is lost") {
+			markDeviceLost(msg) // an adopted device may have no lost callback of ours
+		}
 		return 0
 	})
 })
+
+// deviceLostCallback receives (device, reason, WGPUStringView message, ud1,
+// ud2). Reasons 2 (Destroyed) and 3 (CallbackCancelled) come from our own
+// release or shutdown and are not a loss.
+var deviceLostCallback = sync.OnceValue(func() uintptr {
+	return ffi.Callback(func(_, reason, msgA, msgB, _, _ uintptr) uintptr {
+		if reason == 2 || reason == 3 {
+			return 0
+		}
+		markDeviceLost(fmt.Sprintf("reason %d: %s", reason, svMessage(msgA, msgB)))
+		return 0
+	})
+})
+
+// ErrDeviceLost is returned once the GPU device is lost: the driver reset
+// it (on Windows a dispatch that runs past the GPU timeout, about 2 s) or
+// it ran out of memory. Nothing on the device can be used afterwards.
+var ErrDeviceLost = errors.New("gpu: device lost (driver reset: a dispatch over the GPU timeout or out of memory); the WebGPU device cannot be used any more")
+
+// deviceLost is set once a device loss is reported. wgpu-native treats a
+// failed queue submit or device poll as fatal and aborts the process, and
+// on a lost device every submit fails, so Submit, Flush, Replay, Poll and
+// the read-backs check it first and do nothing (or return ErrDeviceLost).
+var deviceLost atomic.Bool
+
+func markDeviceLost(msg string) {
+	if deviceLost.CompareAndSwap(false, true) {
+		fmt.Fprintf(os.Stderr, "gpu: device lost: %s\n", msg)
+	}
+}
+
+// DeviceLost reports whether the WebGPU device has been lost.
+func DeviceLost() bool { return deviceLost.Load() }
 
 // errorCount counts the uncaptured device errors seen so far. wgpu reports
 // a validation failure through this callback and still hands back a
@@ -1117,6 +1161,12 @@ func (q *Queue) Submit(bufs ...*CommandBuffer) {
 	}
 	if q.pending != nil {
 		*q.pending = 0
+	}
+	if deviceLost.Load() { // a submit on a lost device aborts the process
+		for _, b := range bufs {
+			wgpuCommandBufferRelease(b.h)
+		}
+		return
 	}
 	wgpuQueueSubmit(q.h, uintptr(len(handles)), &handles[0])
 	runtime.KeepAlive(handles)
