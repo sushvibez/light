@@ -51,6 +51,10 @@ type LTX2 struct {
 	// DurationHead (LTX-2.5's duration_head/, optional) picks the frame
 	// count from the prompt when LTX2Options.Frames is 0.
 	DurationHead *models.LTX2DurationHead
+	// DiffusionDecoder (LTX-2.5's diffusion_decoder/) replaces the VAE's
+	// convolutional decoder when present (LTX2LoadOptions.VAEDecoder keeps
+	// the VAE's).
+	DiffusionDecoder *models.LTX2DiffusionDecoder
 	// TemporalUpsampler is the temporal latent upsampler (x2 frames),
 	// loaded by UpsampleTemporal.
 	TemporalUpsampler *models.LTX2LatentUpsampler
@@ -126,7 +130,10 @@ type LTX2LoadOptions struct {
 	// DurationHead replaces <repo>/duration_head (a folder or the
 	// original ltx-2.5-duration-head-bf16.safetensors).
 	DurationHead string
-	Notes        io.Writer
+	// VAEDecoder decodes with the VAE's convolutional decoder even when the
+	// pipeline has a diffusion decoder (LTX-2.5).
+	VAEDecoder bool
+	Notes      io.Writer
 }
 
 // ltx2Snapshot fetches what LoadLTX2 reads from a Hub repo: the component
@@ -324,6 +331,13 @@ func LoadLTX2(repo string, dev device.Device, o LTX2LoadOptions) (*LTX2, error) 
 			return nil, fmt.Errorf("ltx2 duration_head: %w", err)
 		}
 	}
+	if dd := filepath.Join(dir, "diffusion_decoder"); !o.VAEDecoder {
+		if _, err := os.Stat(filepath.Join(dd, "config.json")); err == nil {
+			if p.DiffusionDecoder, err = models.LoadLTX2DiffusionDecoder(dd, dev); err != nil {
+				return nil, fmt.Errorf("ltx2 diffusion_decoder: %w", err)
+			}
+		}
+	}
 	if p.Scheduler, err = LoadFlowMatchEuler(filepath.Join(dir, "scheduler")); err != nil {
 		return nil, fmt.Errorf("ltx2 scheduler: %w", err)
 	}
@@ -457,6 +471,9 @@ type LTX2Options struct {
 	// MinSeconds / MaxSeconds bound the duration head's pick when Frames
 	// is 0 (default 1 and 20 s).
 	MinSeconds, MaxSeconds float64
+	// DecoderSteps is the diffusion decoder's step count (0: its config's,
+	// 1 for LTX-2.5); its noise comes from Seed.
+	DecoderSteps int
 
 	keepTransformer bool // GenerateTwoStage's first pass: no Sequential release
 }
@@ -1024,7 +1041,12 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		return nil, err
 	}
 	if !o.SkipVideoDecode {
-		vid, err := p.VAE.Decode(res.Latents)
+		var vid *tensor.Tensor
+		if p.DiffusionDecoder != nil {
+			vid, err = p.DiffusionDecoder.Decode(res.Latents, nil, o.DecoderSteps, o.Seed^0xd1ffd3c0de)
+		} else {
+			vid, err = p.VAE.Decode(res.Latents)
+		}
 		if err != nil {
 			return nil, err
 		}
