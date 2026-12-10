@@ -35,7 +35,7 @@ behind each row are in its commits.
 | Qwen3 (dense) | ✅ Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
 | Qwen3-MoE | Done | Matches transformers on tiny weights, both expert layouts. |
 | Qwen3.5, 3.6, 3.8 text | ✅ Verified | 0.8B, 9B and 27B match transformers, with image input. |
-| Qwen4-35B-A3B, Qwen3.8-Flash-Next | Done | Matches the reference on tiny weights. |
+| Qwen4-35B-A3B, Qwen3.8-Flash-Next | Done | Matches the reference on tiny weights; NVFP4 (Model Optimizer) checkpoints load with 4-bit experts. |
 | Qwen3-VL (dense, MoE) | ✅ Verified | Text and image input match transformers. |
 | Llama 3, 3.1, 3.2 | ✅ Verified | Llama-3.2-1B matches transformers, including GGUF and GPTQ. |
 | Mistral 7B | ✅ Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
@@ -367,6 +367,7 @@ behind each row are in its commits.
 - [x] Quantize Q4_0 / Q5_0 / Q8_0 (`quant.Quantize`, ggml reference rounding; round-trip tested)
 - [x] Int8 per-column weight quant (`quant.QuantizeInt8PerColumn`) + int8 × F32 matmul
 - [x] Block-scaled FP8 for any loader using the shared helper (ragged edge blocks and non-FP8 devices widened on the host), FP4 / MXFP4 experts with E8M0 scales widened at load (DeepSeek-V4.1, Kimi K3.1), GPTQ / AWQ for Gemma 4
+- [x] **NVFP4 experts** (Model Optimizer checkpoints, `ops.MoENVFP4`): E2M1 codes, FP8 scales per 16 values and a per-tensor scale stay 4-bit on the device (or pinned host RAM when the card is full); CUDA decode GEMV and BF16 tensor-core tiles for prefill (not yet run on a GPU), CPU and WebGPU reference kernels; `light bench -preset basalt` runs Basalt's community preset
 - [x] **INT8 W8A8 GEMM** (`ops.MatMulW8A8`): activations quantised per row to int8 on the device, int8 × int8 → int32 through `cublasGemmEx(CUBLAS_COMPUTE_32I)` (tensor-core IMMA), row × column scale epilogue; Go reference on other devices (bit-exact int32 path); 88–93 TOPS at M ≥ 512 vs 41–44 TFLOPS for BF16 cuBLAS on the RTX 5060 Ti
 - [x] **GGUF quantized inference**: `ops.MatMulQ` (fused dequant-matmul CUDA kernels for Q4_0 / Q5_0 / Q8_0 / Q4_K / Q5_K / Q6_K; dequant+matmul fallback for the rest), `nn.Linear` accepts quantized weights, `models.LoadLlamaGGUF` (Q/K un-permute for llama arch, `rope_freqs` factors). Qwen2-0.5B Q8_0 / Q4_K_M and Llama-3.2-1B Q4_K_M match transformers greedy; logits within quant noise
 - [x] **Quantized CPU kernels**: GGUF `matmul_q` for Q4_0 / Q5_0 / Q8_0 / Q4_K / Q6_K and GPTQ / AWQ `int4_gemv` keep weights quantized; AVX2 row decoders (`kernels/cpu/qdecode_amd64.s`, bit-identical to the Go decoders, 5–9× faster per row) feed 48-row tiles into `simd.MatTB`; GGUF tied heads stay quantized (`MatMulQFusedOn`)
