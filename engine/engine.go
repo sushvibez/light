@@ -62,6 +62,7 @@ type Model struct {
 	pixtral      *models.Pixtral
 	gemma4Vision *models.Gemma4Vision
 	llava        *models.Llava
+	pali         *models.PaliGemmaVision
 	// modelType is config.json's model_type ("" for GGUF files): it picks
 	// the image path of the wrappers whose decoder is a plain Llama.
 	modelType string
@@ -277,6 +278,8 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 	if isQwen4(modelType) {
 		m.Template = qwen4Template(tok)
 		qwen4Reserved(tok, lm.VocabSize())
+	} else if modelType == "paligemma" && spec.GGUF == "" {
+		m.Template = paligemmaTemplate(tok)
 	} else if ct := loadChatTemplate(spec, tok); ct != nil {
 		m.Template = withJinja(m.Template, ct)
 	}

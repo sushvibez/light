@@ -62,7 +62,7 @@ func cmdRun(args []string) error {
 	spec := fs.String("spec", "", specUsage)
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	var imagePaths stringList
-	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B)")
+	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2)")
 	var audioPaths stringList
 	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question)")
 	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen3-Omni, 24 kHz; Kimi-Audio)")

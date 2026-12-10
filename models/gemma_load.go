@@ -34,13 +34,33 @@ type gemmaHFConfig struct {
 	FinalLogitSoftcap    *float64       `json:"final_logit_softcapping"`
 	AttnLogitSoftcap     *float64       `json:"attn_logit_softcapping"`
 	RopeScaling          *gemmaRopeHF   `json:"rope_scaling"`
-	// RopeParameters is transformers >= 5's per-layer-type RoPE config
-	// (full_attention / sliding_attention), replacing rope_theta,
-	// rope_local_base_freq and rope_scaling.
-	RopeParameters map[string]struct {
-		gemmaRopeHF
-		Theta float64 `json:"rope_theta"`
-	} `json:"rope_parameters"`
+	// RopeParameters is transformers >= 5's RoPE config replacing
+	// rope_theta, rope_local_base_freq and rope_scaling: per layer type
+	// (full_attention / sliding_attention; Gemma 3) or one flat entry for
+	// every layer (Gemma 1 / 2), read by ropeParams.
+	RopeParameters json.RawMessage `json:"rope_parameters"`
+}
+
+type gemmaRopeParams struct {
+	gemmaRopeHF
+	Theta float64 `json:"rope_theta"`
+}
+
+// ropeParams returns rope_parameters per layer type; a flat entry applies
+// to both.
+func (hf gemmaHFConfig) ropeParams() map[string]gemmaRopeParams {
+	if len(hf.RopeParameters) == 0 || string(hf.RopeParameters) == "null" {
+		return nil
+	}
+	var flat gemmaRopeParams
+	if json.Unmarshal(hf.RopeParameters, &flat) == nil && flat.Theta > 0 {
+		return map[string]gemmaRopeParams{"full_attention": flat, "sliding_attention": flat}
+	}
+	var per map[string]gemmaRopeParams
+	if json.Unmarshal(hf.RopeParameters, &per) != nil {
+		return nil
+	}
+	return per
 }
 
 type gemmaRopeHF struct {
@@ -67,23 +87,32 @@ func fetchGemma3Config(repo string) (Gemma3Config, error) {
 
 // gemma3ConfigFromHF converts a Gemma 2 / 3 config.json.
 func gemma3ConfigFromHF(hf gemmaHFConfig) (Gemma3Config, error) {
+	if hf.ModelType == "paligemma" && hf.TextConfig != nil {
+		// PaliGemma 1 / 2: the Gemma 1 / Gemma 2 language model; the SigLIP
+		// tower and projector are LoadPaliGemmaVisionFromHF's.
+		hf = paligemmaTextDefaults(*hf.TextConfig)
+	}
 	if hf.ModelType == "gemma3" && hf.TextConfig != nil {
 		// Gemma3ForConditionalGeneration (4B/12B/27B): text-only load of the
 		// language model; the SigLIP tower and projector are skipped.
 		hf = *hf.TextConfig
 		hf.ModelType = "gemma3_text"
 	}
-	if hf.ModelType != "gemma3_text" && hf.ModelType != "gemma2" {
-		return Gemma3Config{}, fmt.Errorf("fetchGemma3Config: model_type %q not supported (gemma3, gemma3_text, gemma2)", hf.ModelType)
+	if hf.ModelType != "gemma3_text" && hf.ModelType != "gemma2" && hf.ModelType != "gemma" {
+		return Gemma3Config{}, fmt.Errorf("fetchGemma3Config: model_type %q not supported (gemma3, gemma3_text, gemma2, gemma, paligemma)", hf.ModelType)
 	}
-	if full, ok := hf.RopeParameters["full_attention"]; ok {
+	if hf.ModelType == "gemma" && hf.HeadDim == 0 {
+		hf.HeadDim = 256 // GemmaConfig's default
+	}
+	rp := hf.ropeParams()
+	if full, ok := rp["full_attention"]; ok {
 		hf.RopeTheta = full.Theta
 		if full.Type != "" && full.Type != "default" {
 			r := full.gemmaRopeHF
 			hf.RopeScaling = &r
 		}
 	}
-	if local, ok := hf.RopeParameters["sliding_attention"]; ok {
+	if local, ok := rp["sliding_attention"]; ok {
 		hf.RopeLocalBaseFreq = local.Theta
 	}
 	ropeScale := 1.0
@@ -115,7 +144,11 @@ func gemma3ConfigFromHF(hf gemmaHFConfig) (Gemma3Config, error) {
 		RopeLocalBase: hf.RopeLocalBaseFreq, RmsEps: hf.RmsNormEps, QueryPreAttnScalar: hf.QueryPreAttnScalar,
 		SlidingWindow: hf.SlidingWindow, RopeScale: ropeScale,
 	}
-	cfg.NoQKNorm = hf.ModelType == "gemma2"
+	cfg.NoQKNorm = hf.ModelType == "gemma2" || hf.ModelType == "gemma"
+	cfg.Gemma1 = hf.ModelType == "gemma"
+	if cfg.Gemma1 {
+		cfg.SlidingWindow = 0 // full attention everywhere
+	}
 	if hf.FinalLogitSoftcap != nil {
 		cfg.FinalLogitSoftcap = *hf.FinalLogitSoftcap
 	}
@@ -208,15 +241,25 @@ func loadGemma3Weights(m *Gemma3, hf map[string]*tensor.Tensor, prefix string, d
 	}
 	for i, b := range m.Blocks {
 		p := prefix + "layers." + strconv.Itoa(i) + "."
-		for _, pair := range []struct {
+		norms := []struct {
 			n    **tensor.Tensor
 			name string
 		}{
 			{&b.InNorm.Weight, p + "input_layernorm.weight"},
-			{&b.PostAttnNorm.Weight, p + "post_attention_layernorm.weight"},
 			{&b.PreFFNorm.Weight, p + "pre_feedforward_layernorm.weight"},
-			{&b.PostFFNorm.Weight, p + "post_feedforward_layernorm.weight"},
-		} {
+		}
+		if cfg.Gemma1 { // Gemma 1's post_attention_layernorm is the pre-MLP norm
+			norms[1].name = p + "post_attention_layernorm.weight"
+		} else {
+			norms = append(norms, struct {
+				n    **tensor.Tensor
+				name string
+			}{&b.PostAttnNorm.Weight, p + "post_attention_layernorm.weight"}, struct {
+				n    **tensor.Tensor
+				name string
+			}{&b.PostFFNorm.Weight, p + "post_feedforward_layernorm.weight"})
+		}
+		for _, pair := range norms {
 			if err := normPlusOne(pair.n, pair.name); err != nil {
 				return err
 			}
@@ -249,6 +292,37 @@ func loadGemma3Weights(m *Gemma3, hf map[string]*tensor.Tensor, prefix string, d
 	return normPlusOne(&m.FinalNorm.Weight, prefix+"norm.weight")
 }
 
+// paligemmaTextDefaults fills a PaliGemma text_config (often sparse) with
+// GemmaConfig's / Gemma2Config's defaults.
+func paligemmaTextDefaults(t gemmaHFConfig) gemmaHFConfig {
+	if t.ModelType == "" {
+		t.ModelType = "gemma"
+	}
+	if t.HeadDim == 0 {
+		t.HeadDim = 256
+	}
+	if t.MaxPositionEmbed == 0 {
+		t.MaxPositionEmbed = 8192
+	}
+	if t.ModelType == "gemma2" {
+		if t.QueryPreAttnScalar == 0 {
+			t.QueryPreAttnScalar = 256
+		}
+		if t.SlidingWindow == 0 {
+			t.SlidingWindow = 4096
+		}
+		if t.FinalLogitSoftcap == nil {
+			v := 30.0
+			t.FinalLogitSoftcap = &v
+		}
+		if t.AttnLogitSoftcap == nil {
+			v := 50.0
+			t.AttnLogitSoftcap = &v
+		}
+	}
+	return t
+}
+
 // LoadChatModelFromHF dispatches on config.json's model_type across every
 // decoder family Light supports and returns the CausalLM interface.
 func LoadChatModelFromHF(repo string, dev device.Device, weightDT dtype.DType) (CausalLM, error) {
@@ -267,7 +341,7 @@ func LoadChatModelFromHF(repo string, dev device.Device, weightDT dtype.DType) (
 		return nil, err
 	}
 	switch hf.ModelType {
-	case "gemma3", "gemma3_text", "gemma2":
+	case "gemma3", "gemma3_text", "gemma2", "gemma", "paligemma":
 		return LoadGemma3FromHF(repo, dev, weightDT)
 	case "gemma4", "gemma4_text":
 		return LoadGemma4FromHF(repo, dev, weightDT)

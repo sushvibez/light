@@ -38,7 +38,11 @@ type Gemma3Config struct {
 	FinalLogitSoftcap  float64 // 0 = none (Gemma 3); 30 for Gemma 2
 	AttnLogitSoftcap   float64 // 0 = none (Gemma 3); 50 for Gemma 2
 	NoQKNorm           bool    // Gemma 2 has no q_norm / k_norm (Gemma 3 does)
-	WeightDType        dtype.DType
+	// Gemma1: two norms per block (input_layernorm before attention,
+	// post_attention_layernorm before the MLP; PreFFNorm holds the latter),
+	// no post-attention / post-MLP norms (Gemma 1, PaliGemma 1).
+	Gemma1      bool
+	WeightDType dtype.DType
 
 	// Muse Glimmer (meta-models/Muse-Glimmer-30B) runs on this skeleton
 	// with the following switches; all zero for Gemma 2 / 3.
@@ -83,9 +87,12 @@ type Gemma3 struct {
 	// attnScaleVal is attnScale's value as the decode kernel takes it (a
 	// scalar argument), rounded like the tensor.
 	attnScaleVal float64
-	masks        map[[3]int]*tensor.Tensor
+	masks        map[[4]int]*tensor.Tensor
 	masksDev     device.Device
-	invFreq      *tensor.Tensor // (HeadDim/2,) global-layer table with RopeScale applied; nil when RopeScale ≤ 1
+	// prefix > 0 while ForwardEmbeds runs a prefix-LM prefill: positions
+	// below it attend each other both ways (PaliGemma's image + prompt).
+	prefix  int
+	invFreq *tensor.Tensor // (HeadDim/2,) global-layer table with RopeScale applied; nil when RopeScale ≤ 1
 }
 
 func (cfg Gemma3Config) activationDType() dtype.DType {
@@ -148,12 +155,14 @@ func NewGemma3(cfg Gemma3Config, dev device.Device) (*Gemma3, error) {
 		}
 		b.InNorm, err = norm(D)
 		push(err)
-		b.PostAttnNorm, err = postNorm(D)
-		push(err)
 		b.PreFFNorm, err = norm(D)
 		push(err)
-		b.PostFFNorm, err = postNorm(D)
-		push(err)
+		if !cfg.Gemma1 {
+			b.PostAttnNorm, err = postNorm(D)
+			push(err)
+			b.PostFFNorm, err = postNorm(D)
+			push(err)
+		}
 		if !cfg.NoQKNorm {
 			b.QNorm, err = norm(HD)
 			push(err)
@@ -286,8 +295,7 @@ func (m *Gemma3) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 	if tokens.Rank() != 2 || tokens.DType() != dtype.I64 {
 		return nil, fmt.Errorf("Gemma3.Forward: tokens must be (B, T) I64, got %v %v", tokens.Shape(), tokens.DType())
 	}
-	B, T := tokens.Dim(0), tokens.Dim(1)
-	dev := tokens.Device()
+	T := tokens.Dim(1)
 	prior := 0
 	if cache != nil {
 		if len(cache.K) != m.Cfg.NumLayers {
@@ -298,18 +306,56 @@ func (m *Gemma3) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 	if prior+T > m.Cfg.MaxPosition {
 		return nil, fmt.Errorf("Gemma3.Forward: sequence length %d > MaxPosition %d", prior+T, m.Cfg.MaxPosition)
 	}
+	h, err := m.Embed(tokens)
+	if err != nil {
+		return nil, err
+	}
+	return m.decoder(h, cache, prior)
+}
+
+// Embed is the scaled token embedding the decoder layers take (× √D, or
+// Muse Glimmer's weightless norm): transformers' GemmaTextScaledWordEmbedding.
+func (m *Gemma3) Embed(tokens *tensor.Tensor) (*tensor.Tensor, error) {
 	h, err := m.TokenEmb.Forward(tokens)
 	if err != nil {
 		return nil, err
 	}
 	if m.embNorm != nil {
-		h, err = m.embNorm.Forward(h)
-	} else {
-		h, err = ops.Mul(h, m.embScale)
+		return m.embNorm.Forward(h)
 	}
-	if err != nil {
-		return nil, err
+	return ops.Mul(h, m.embScale)
+}
+
+// ForwardEmbeds runs input embeddings h (B, T, D), already scaled as Embed
+// does (PaliGemma scatters its image rows into them unscaled), and returns
+// F32 logits (B, T, V). With prefix > 0 the first prefix positions of the
+// sequence attend each other both ways, on sliding layers too, as
+// transformers' blockwise overlay for token_type_ids 0: PaliGemma's
+// prefix-LM prefill over the image and the prompt; later tokens are causal.
+func (m *Gemma3) ForwardEmbeds(h *tensor.Tensor, cache *KVCache, prefix int) (*tensor.Tensor, error) {
+	if h.Rank() != 3 || h.Dim(2) != m.Cfg.HiddenSize {
+		return nil, fmt.Errorf("Gemma3.ForwardEmbeds: embeddings %v, want (B, T, %d)", h.Shape(), m.Cfg.HiddenSize)
 	}
+	prior := 0
+	if cache != nil {
+		if len(cache.K) != m.Cfg.NumLayers {
+			return nil, fmt.Errorf("Gemma3.ForwardEmbeds: cache has %d layers, model %d", len(cache.K), m.Cfg.NumLayers)
+		}
+		prior = cache.Len
+	}
+	if prior+h.Dim(1) > m.Cfg.MaxPosition {
+		return nil, fmt.Errorf("Gemma3.ForwardEmbeds: sequence length %d > MaxPosition %d", prior+h.Dim(1), m.Cfg.MaxPosition)
+	}
+	m.prefix = prefix
+	defer func() { m.prefix = 0 }()
+	return m.decoder(h, cache, prior)
+}
+
+// decoder runs the layers, the final norm and the LM head on embeddings h.
+func (m *Gemma3) decoder(h *tensor.Tensor, cache *KVCache, prior int) (*tensor.Tensor, error) {
+	B, T := h.Dim(0), h.Dim(1)
+	dev := h.Device()
+	var err error
 	var pos *tensor.Tensor
 	if cache != nil && T == 1 {
 		pos, err = cache.position(dev) // the device-side position, kept in step with Len
@@ -569,8 +615,10 @@ func (m *Gemma3) runBlock(blk *gemmaBlock, x *tensor.Tensor, B, T int, pos *tens
 	if err != nil {
 		return nil, err
 	}
-	if o, err = blk.PostAttnNorm.Forward(o); err != nil {
-		return nil, err
+	if blk.PostAttnNorm != nil {
+		if o, err = blk.PostAttnNorm.Forward(o); err != nil {
+			return nil, err
+		}
 	}
 	if x, err = ops.Add(x, o); err != nil {
 		return nil, err
@@ -604,8 +652,10 @@ func (m *Gemma3) runBlock(blk *gemmaBlock, x *tensor.Tensor, B, T int, pos *tens
 	if err != nil {
 		return nil, err
 	}
-	if mlp, err = blk.PostFFNorm.Forward(mlp); err != nil {
-		return nil, err
+	if blk.PostFFNorm != nil {
+		if mlp, err = blk.PostFFNorm.Forward(mlp); err != nil {
+			return nil, err
+		}
 	}
 	return ops.Add(x, mlp)
 }
@@ -651,7 +701,7 @@ func (m *Gemma3) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior, window, g
 			return nil, err
 		}
 	}
-	if T > 1 || (window > 0 && totalT > window) {
+	if T > 1 || (window > 0 && totalT > window) || m.prefix > 0 {
 		mask, err := m.mask(T, kvPrior, window, scores.DType(), dev)
 		if err != nil {
 			return nil, err
@@ -670,10 +720,10 @@ func (m *Gemma3) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior, window, g
 // mask returns the cached (T, prior+T) additive causal / sliding-window mask.
 func (m *Gemma3) mask(T, prior, window int, dt dtype.DType, dev device.Device) (*tensor.Tensor, error) {
 	if m.masks == nil || m.masksDev == nil || !m.masksDev.SameAs(dev) {
-		m.masks = map[[3]int]*tensor.Tensor{}
+		m.masks = map[[4]int]*tensor.Tensor{}
 		m.masksDev = dev
 	}
-	key := [3]int{T, prior, window}
+	key := [4]int{T, prior, window, m.prefix}
 	if t, ok := m.masks[key]; ok && t.DType() == dt {
 		return t, nil
 	}
@@ -700,6 +750,11 @@ func (m *Gemma3) mask(T, prior, window int, dt dtype.DType, dev device.Device) (
 				data[i*total+j] = negInf
 			}
 		}
+		if p < m.prefix { // prefix-LM block: both ways, whatever the window
+			for j := range min(m.prefix, total) {
+				data[i*total+j] = 0
+			}
+		}
 	}
 	t, err := tensor.New(data, []int{T, total}, dev)
 	if err != nil {
@@ -711,7 +766,7 @@ func (m *Gemma3) mask(T, prior, window int, dt dtype.DType, dev device.Device) (
 		}
 	}
 	if len(m.masks) > 64 {
-		m.masks = map[[3]int]*tensor.Tensor{}
+		m.masks = map[[4]int]*tensor.Tensor{}
 	}
 	m.masks[key] = t
 	return t, nil
