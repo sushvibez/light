@@ -61,6 +61,11 @@ def randomise(m, seed):
                 n = mod.weight.numel()
                 mod.weight.copy_(torch.rand(n, generator=g).reshape(mod.weight.shape) + 0.5)
                 mod.bias.copy_(torch.randn(n, generator=g).reshape(mod.bias.shape) * 0.1)
+        for mod in m.modules():  # zero-initialised heads (ViT) would hide everything
+            if isinstance(mod, nn.Linear) and not mod.weight.any():
+                mod.weight.normal_(0, 0.05, generator=g)
+                if mod.bias is not None:
+                    mod.bias.normal_(0, 0.05, generator=g)
         for name, p in m.named_parameters():
             if "layer_scale" in name:
                 p.copy_(torch.rand(p.shape, generator=g) * 0.5 + 0.5)
@@ -192,6 +197,23 @@ def tiny_regnet(se):
     return tvm.RegNet(p, num_classes=NUM_CLASSES)
 
 
+def tiny_convnext():
+    from torchvision.models.convnext import CNBlockConfig as C
+    return tvm.ConvNeXt([C(8, 16, 1), C(16, 24, 1), C(24, 32, 2), C(32, None, 1)], num_classes=NUM_CLASSES)
+
+
+def tiny_vit():
+    return tvm.VisionTransformer(image_size=32, patch_size=8, num_layers=2, num_heads=2, hidden_dim=16, mlp_dim=32,
+                                 num_classes=NUM_CLASSES)
+
+
+def tiny_swin(v2):
+    from torchvision.models import swin_transformer as S
+    kw = dict(block=S.SwinTransformerBlockV2, downsample_layer=S.PatchMergingV2) if v2 else {}
+    return S.SwinTransformer(patch_size=[4, 4], embed_dim=8, depths=[2, 2, 2, 1], num_heads=[1, 2, 2, 4], window_size=[4, 4],
+                             num_classes=NUM_CLASSES, **kw)
+
+
 # name: (arch, builder, input shape)
 CASES = {
     "resnet18": ("resnet18", lambda: TinyResNet(resnet.BasicBlock, [1, 1, 1, 1], 8), (2, 3, 40, 48)),
@@ -218,13 +240,17 @@ CASES = {
     "squeezenet1_1": ("squeezenet1_1", lambda: tiny_squeezenet("1_1"), (1, 3, 64, 64)),
     "googlenet": ("googlenet", tiny_googlenet, (1, 3, 70, 64)),
     "inception_v3": ("inception_v3", tiny_inception3, (1, 3, 79, 83)),
+    "convnext": ("convnext_tiny", tiny_convnext, (1, 3, 64, 64)),
+    "vit": ("vit_b_16", tiny_vit, (2, 3, 32, 32)),
+    "swin": ("swin_t", lambda: tiny_swin(False), (1, 3, 72, 64)),
+    "swin_v2": ("swin_v2_t", lambda: tiny_swin(True), (1, 3, 72, 64)),
 }
 
 # Checkpoints with DenseNet's older "norm.1" names, which torchvision's loader rewrites
 OLD_DENSE_NAMES = {"densenet121"}
 
 LEGACY = {"alexnet"}
-HEADS = {}
+HEADS = {"vit": 2}
 
 
 def run(name):
