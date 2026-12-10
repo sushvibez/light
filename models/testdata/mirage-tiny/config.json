@@ -1,0 +1,77 @@
+{
+ "model_type": "mirage",
+ "architecture": {
+  "text": 64,
+  "dim": 32,
+  "kv_heads": 2,
+  "qk_dim": 4,
+  "v_dim": 8,
+  "dec_layers": 2,
+  "taps": 3,
+  "lanes": 4,
+  "sites": [
+   1
+  ],
+  "orders": [
+   2,
+   3
+  ],
+  "slots": 16,
+  "hashes": 2,
+  "rope": 10000.0,
+  "canvas": 512,
+  "stem": [
+   4,
+   8,
+   8,
+   16,
+   32
+  ],
+  "body_layers": 2,
+  "hconv_kernel": 5,
+  "mix_kernel": 3,
+  "attn_layers": 2,
+  "attn_heads": 2,
+  "attn_kv_heads": 1,
+  "attn_qk_dim": 4,
+  "attn_v_dim": 8,
+  "enc_rope": 10000.0,
+  "registers": 2,
+  "pooled_slots": true,
+  "grn": true,
+  "neck": true,
+  "level_memory": true,
+  "conv_norm": true,
+  "max_tokens": 64,
+  "buckets": [
+   32,
+   64
+  ],
+  "form_share": 0.1,
+  "trace_share": 0.2,
+  "name_loss": 0.5,
+  "seg_loss": 0.0,
+  "detections": 4,
+  "regions": 2,
+  "reads": 2,
+  "heat_alpha": 0.5,
+  "head_grad": 0.1,
+  "stride": 8,
+  "dense_dim": 8,
+  "reader_dim": 16,
+  "reader_blocks": 1,
+  "read_width": 320,
+  "pad": 0,
+  "eos": 1,
+  "bos": 2,
+  "dtype": "float32"
+ },
+ "training_step": 1,
+ "source_checkpoint_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "cact_bits": 2,
+ "cact_bits_map": {
+  "embedding": 4,
+  "mhc": 4,
+  "default": 2
+ }
+}

@@ -21,7 +21,7 @@ import (
 func cmdVision(args []string) error {
 	fs := flag.NewFlagSet("vision", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	repo := fs.String("model", "microsoft/Florence-2-base", "Florence-2 repo or folder: microsoft/Florence-2-base (0.23B) or -large (0.77B), or florence-community/Florence-2-* (MIT)")
+	repo := fs.String("model", "microsoft/Florence-2-base", "Florence-2 repo or folder: microsoft/Florence-2-base (0.23B) or -large (0.77B), or florence-community/Florence-2-* (MIT); or mirage (Cactus-Compute/mirage, 54M, Apache 2.0) or a Mirage folder")
 	task := fs.String("task", "caption", "caption, detailed, more-detailed, od, dense, proposal, ocr, ocr-region, ground, refseg, region-seg, ovd, region-category, region-describe, region-ocr, or a task token such as <OD>")
 	text := fs.String("text", "", "the task's input: the caption for ground, the expression for refseg / ovd")
 	region := fs.String("region", "", "x0,y0,x1,y1 in pixels: the region for region-seg and the region-* tasks")
@@ -29,8 +29,9 @@ func cmdVision(args []string) error {
 	ngram := fs.Int("no-repeat-ngram", -1, "ban repeating n-grams of this size (-1: the model's, 3; 0: off)")
 	asJSON := fs.Bool("json", false, "print the result as JSON (detection, OCR regions and polygons always are)")
 	raw := fs.Bool("raw", false, "also print the decoded answer with its location tokens")
+	mf := mirageFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light vision [flags] <image>\n\nRuns a Florence-2 task on an image (greedy decoding; the checkpoints' cards use 3 beams):\na caption, objects with boxes (JSON, pixels x0, y0, x1, y1), text, phrases of a caption\nlocated, a region described, segmentation polygons.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light vision [flags] <image>\n\nRuns a Florence-2 task on an image (greedy decoding; the checkpoints' cards use 3 beams):\na caption, objects with boxes (JSON, pixels x0, y0, x1, y1), text, phrases of a caption\nlocated, a region described, segmentation polygons.\n\nWith -model mirage (Cactus-Compute/mirage): scene, objects with boxes and masks, regions,\ntext lines read by its OCR head, relations and events as JSON, or a filled -form.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -39,6 +40,9 @@ func cmdVision(args []string) error {
 	if fs.NArg() != 1 {
 		fs.Usage()
 		return fmt.Errorf("want one image")
+	}
+	if isMirage(*repo) {
+		return runMirage(fs, mf, *repo, *dev, *maxNew, *raw)
 	}
 	token, needsInput, err := models.Florence2TaskToken(*task)
 	if err != nil {
