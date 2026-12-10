@@ -32,7 +32,12 @@ from torchvision import models as tvm
 
 PORTED = {"fasterrcnn_resnet50_fpn", "fasterrcnn_resnet50_fpn_v2", "maskrcnn_resnet50_fpn", "maskrcnn_resnet50_fpn_v2",
           "retinanet_resnet50_fpn", "retinanet_resnet50_fpn_v2", "fcos_resnet50_fpn", "fcn_resnet50", "fcn_resnet101",
+          "keypointrcnn_resnet50_fpn", "fasterrcnn_mobilenet_v3_large_fpn", "fasterrcnn_mobilenet_v3_large_320_fpn",
+          "ssd300_vgg16", "ssdlite320_mobilenet_v3_large",
           "deeplabv3_resnet50", "deeplabv3_resnet101", "deeplabv3_mobilenet_v3_large", "lraspp_mobilenet_v3_large"}
+
+
+EPS0 = {"fasterrcnn_resnet50_fpn", "maskrcnn_resnet50_fpn", "retinanet_resnet50_fpn", "keypointrcnn_resnet50_fpn"}
 
 
 def find_enum(fname):
@@ -62,6 +67,12 @@ def main():
             kw["aux_loss"] = any(k.startswith("aux_classifier.") for k in torch.load(os.path.join(wdir, fname), map_location="cpu", weights_only=True))
         m = builder(weights=None, weights_backbone=None, **kw)
         m.load_state_dict(torch.load(os.path.join(wdir, fname), map_location="cpu", weights_only=True))
+        if w.name == "COCO_V1" and arch in EPS0:
+            # The builder's overwrite_eps(model, 0.0) on these weights (its
+            # FrozenBatchNorm2d is a BatchNorm2d here, weights=None).
+            for mod in m.backbone.body.modules():
+                if isinstance(mod, torch.nn.BatchNorm2d):
+                    mod.eps = 0.0
         m.eval()
         stem = fname[:-4]
         ref = {"arch": arch, "file": fname, "kind": kind, "image": os.path.abspath(img_path),
@@ -72,6 +83,8 @@ def main():
                 ref["boxes"] = o["boxes"].flatten().tolist()
                 ref["labels"] = o["labels"].tolist()
                 ref["scores"] = o["scores"].tolist()
+                if "keypoints" in o:
+                    ref["keypoints"] = o["keypoints"].flatten().tolist()
                 if "masks" in o:
                     ref["mask_pixels"] = (o["masks"][:, 0] > 0.5).sum((1, 2)).tolist()
             else:

@@ -20,11 +20,39 @@ import (
 // of the last level) or LastLevelP6P7 (P6 from P5 when the widths match,
 // else from C5; P7 from ReLU(P6)).
 type tvFPNBackbone struct {
-	Body         *tvResNet
-	From         int // the first returned stage (0: layer1)
+	Body         tvFPNBody
 	Inner, Layer []*tvConv
 	P6, P7       *tvConv
 	UseP5        bool
+}
+
+// tvFPNBody is the network under an FPN: its stage outputs, finest first;
+// the FPN takes the last len(Inner) of them.
+type tvFPNBody interface {
+	stages(o *iop, x *tensor.Tensor) []*tensor.Tensor
+}
+
+// tvMBFPNBody is _mobilenet_extractor's body (fpn=True): MobileNet v3's
+// features returning the stage outputs: the stem, each strided bneck (C1
+// .. Cn-1) and the last conv.
+type tvMBFPNBody struct {
+	Net *tvMBNet
+	Idx []int // feature indices of the stages
+}
+
+func (b *tvMBFPNBody) stages(o *iop, x *tensor.Tensor) []*tensor.Tensor {
+	return b.Net.taps(o, x, b.Idx...)
+}
+
+func (l *tvLoader) mbFPNBody(p, arch string) *tvMBFPNBody {
+	b := &tvMBFPNBody{Net: l.mobileNetV3Features(p, arch, false, l.bnEps()), Idx: []int{0}}
+	for i, bn := range tvMBV3Table(arch) {
+		if bn.Stride > 1 {
+			b.Idx = append(b.Idx, i+1)
+		}
+	}
+	b.Idx = append(b.Idx, len(tvMBV3Table(arch))+1)
+	return b
 }
 
 // convNA reads a Conv2dNormActivation at p (p.0 the conv, p.1 a BatchNorm
@@ -41,13 +69,19 @@ func (l *tvLoader) convNA(p string, stride, pad int) *tvConv {
 }
 
 func (l *tvLoader) fpnBackbone(p string) *tvFPNBackbone {
-	b := &tvFPNBackbone{Body: l.resnet(p+"body.", [3]bool{})}
+	b := &tvFPNBackbone{}
+	maxLevels := 4
+	if l.has(p + "body.conv1.weight") {
+		b.Body = l.resnet(p+"body.", [3]bool{})
+	} else {
+		mb := l.mbFPNBody(p+"body.", "mobilenet_v3_large")
+		b.Body, maxLevels = mb, len(mb.Idx)
+	}
 	n := l.count(p + "fpn.inner_blocks.")
-	if n == 0 || n > 4 {
+	if n == 0 || n > maxLevels {
 		l.fail("%d FPN levels under %sfpn.inner_blocks", n, p)
 		return b
 	}
-	b.From = 4 - n
 	for i := range n {
 		b.Inner = append(b.Inner, l.convNA(fmt.Sprintf("%sfpn.inner_blocks.%d", p, i), 1, 0))
 		b.Layer = append(b.Layer, l.convNA(fmt.Sprintf("%sfpn.layer_blocks.%d", p, i), 1, 1))
@@ -69,8 +103,8 @@ func (b *tvFPNBackbone) forward(o *iop, x *tensor.Tensor) []*tensor.Tensor {
 	if o.err != nil {
 		return nil
 	}
-	cs = cs[b.From:]
-	n := len(cs)
+	n := len(b.Inner)
+	cs = cs[len(cs)-n:]
 	res := make([]*tensor.Tensor, n)
 	last := b.Inner[n-1].forward(o, cs[n-1])
 	res[n-1] = b.Layer[n-1].forward(o, last)
@@ -119,6 +153,16 @@ type tvRCNN struct {
 	MaskUp    *tensor.Tensor // ConvTranspose2d 2 x 2 / 2 weight (in, out, 2, 2)
 	MaskUpB   *tensor.Tensor
 	MaskOut   *tvConv
+	// keypoint head (Keypoint R-CNN): 3 x 3 convs + ReLU, then
+	// kps_score_lowres (ConvTranspose2d 4 x 4 / 2, padding 1)
+	KpConvs   []*tvConv
+	KpUp, KpB *tensor.Tensor
+	// RPN settings: pre / post NMS top-n per image, the objectness score
+	// threshold, and the anchor sizes of every level (nil: one size per
+	// level, 32 .. 512).
+	PreNMS, PostNMS int
+	RPNScore        float32
+	AnchorSizes     []float32
 }
 
 func (l *tvLoader) rcnn() *tvRCNN {
@@ -163,23 +207,28 @@ func (l *tvLoader) rcnn() *tvRCNN {
 		m.MaskUpB = l.param("roi_heads.mask_predictor.conv5_mask.bias")
 		m.MaskOut = l.conv("roi_heads.mask_predictor.mask_fcn_logits", "", 1, 0, 0)
 	}
+	if l.has("roi_heads.keypoint_predictor.kps_score_lowres.weight") {
+		for _, i := range l.indices("roi_heads.keypoint_head.") {
+			m.KpConvs = append(m.KpConvs, l.conv(fmt.Sprintf("roi_heads.keypoint_head.%d", i), "", 1, 1, 0))
+		}
+		m.KpUp = l.param("roi_heads.keypoint_predictor.kps_score_lowres.weight")
+		m.KpB = l.param("roi_heads.keypoint_predictor.kps_score_lowres.bias")
+	}
+	m.PreNMS, m.PostNMS = 1000, 1000
 	return m
 }
 
 // torchvision's R-CNN defaults (eval).
 const (
-	tvRPNPreNMS     = 1000
-	tvRPNPostNMS    = 1000
-	tvRPNNMS        = 0.7
-	tvRPNMinSize    = 1e-3
-	tvBoxScore      = 0.05
-	tvBoxNMS        = 0.5
-	tvBoxDets       = 100
-	tvBoxMinSize    = 1e-2
-	tvRoISampling   = 2
-	tvBoxPool       = 7
-	tvMaskPool      = 14
-	tvRPNScoreThres = 0.0
+	tvRPNNMS      = 0.7
+	tvRPNMinSize  = 1e-3
+	tvBoxScore    = 0.05
+	tvBoxNMS      = 0.5
+	tvBoxDets     = 100
+	tvBoxMinSize  = 1e-2
+	tvRoISampling = 2
+	tvBoxPool     = 7
+	tvMaskPool    = 14
 )
 
 // tvRCNNAnchors are _default_anchorgen: sizes 32 .. 512, one per level,
@@ -275,7 +324,113 @@ func (m *tvRCNN) detect(o *iop, x *tensor.Tensor, sizes [][2]int) [][]tvRawDet {
 	if m.MaskOut != nil && len(detBatch) > 0 {
 		m.masks(o, maps, scales, detBoxes, detBatch, out)
 	}
+	if m.KpUp != nil && len(detBatch) > 0 {
+		m.keypoints(o, maps, scales, detBoxes, detBatch, out)
+	}
 	return out
+}
+
+// keypoints is the keypoint branch: RoI Align 14 x 14 on the detections,
+// the head's 3 x 3 convs + ReLU, kps_score_lowres and a 2x bilinear
+// upsample to heatmaps, then heatmaps_to_keypoints per detection.
+func (m *tvRCNN) keypoints(o *iop, maps []*tensor.Tensor, scales []float32, boxes []float32, batch []int, out [][]tvRawDet) {
+	h := o.do(func() (*tensor.Tensor, error) {
+		return ops.MultiScaleRoIAlign(maps, scales, boxes, batch, tvMaskPool, tvRoISampling)
+	})
+	for _, c := range m.KpConvs {
+		h = o.un(ops.Relu, c.forward(o, h))
+	}
+	h = o.do(func() (*tensor.Tensor, error) {
+		return ops.ConvTranspose2d(h, m.KpUp, m.KpB, ops.ConvTranspose2dOpts{Stride: [2]int{2, 2}, Padding: [2]int{1, 1}})
+	})
+	if o.err != nil {
+		return
+	}
+	h = o.do(func() (*tensor.Tensor, error) { return ops.UpsampleBilinear2d(h, 2*h.Dim(2), 2*h.Dim(3), false) })
+	if o.err != nil {
+		return
+	}
+	K, M := h.Dim(1), h.Dim(2)
+	hm := o.toHost(h)
+	if o.err != nil {
+		return
+	}
+	k := 0
+	for i := range out {
+		for j := range out[i] {
+			out[i][j].Keypoints, out[i][j].KpScores = tvHeatmapsToKeypoints(hm[k*K*M*M:(k+1)*K*M*M], K, M, out[i][j].Box)
+			k++
+		}
+	}
+}
+
+// tvHeatmapsToKeypoints is heatmaps_to_keypoints for one RoI: each of the
+// K M x M maps resized bicubically (torch's, align_corners false) to the
+// box's ceil(w) x ceil(h), its first maximum mapped back into the box.
+// Returns (x, y, 1) per keypoint and the map's value there.
+func tvHeatmapsToKeypoints(maps []float32, K, M int, roi [4]float32) ([][3]float32, []float32) {
+	w, h := max(roi[2]-roi[0], 1), max(roi[3]-roi[1], 1)
+	wc, hc := int(math.Ceil(float64(w))), int(math.Ceil(float64(h)))
+	wCorr, hCorr := w/float32(wc), h/float32(hc)
+	xs, ys := tvCubicTaps(M, wc), tvCubicTaps(M, hc)
+	kps, scores := make([][3]float32, K), make([]float32, K)
+	for k := range K {
+		src := maps[k*M*M : (k+1)*M*M]
+		best, bx, by := float32(0), 0, 0
+		first := true
+		for y := range hc {
+			ty := ys[y]
+			for x := range wc {
+				tx := xs[x]
+				// Height outer, width inner, as torch's separable
+				// interpolate: Σ_j wy_j · Σ_i wx_i · src.
+				var v float32
+				for j := range 4 {
+					r := src[ty.idx[j]*M:]
+					t := r[tx.idx[0]] * tx.w[0]
+					for i := 1; i < 4; i++ {
+						t += r[tx.idx[i]] * tx.w[i]
+					}
+					if j == 0 {
+						v = t * ty.w[0]
+					} else {
+						v += t * ty.w[j]
+					}
+				}
+				if first || v > best {
+					best, bx, by, first = v, x, y, false
+				}
+			}
+		}
+		kps[k] = [3]float32{(float32(bx)+0.5)*wCorr + roi[0], (float32(by)+0.5)*hCorr + roi[1], 1}
+		scores[k] = best
+	}
+	return kps, scores
+}
+
+type tvCubicTap struct {
+	idx [4]int
+	w   [4]float32
+}
+
+// tvCubicTaps are torch's bicubic taps (A = −0.75, align_corners false)
+// for resizing in to out samples in F32: src = in/out · (dst + 0.5) −
+// 0.5, guard_index_and_lambda, the four indices clamped to the edges.
+func tvCubicTaps(in, out int) []tvCubicTap {
+	scale := float32(in) / float32(out)
+	conv1 := func(x float32) float32 { const A = -0.75; return ((A+2)*x-(A+3))*x*x + 1 }
+	conv2 := func(x float32) float32 { const A = -0.75; return ((A*x-5*A)*x+8*A)*x - 4*A }
+	t := make([]tvCubicTap, out)
+	for i := range t {
+		real := scale*(float32(i)+0.5) - 0.5
+		idx := min(int(math.Floor(float64(real))), in-1)
+		lam := min(max(real-float32(idx), 0), 1)
+		t[i].w = [4]float32{conv2(lam + 1), conv1(lam), conv1(1 - lam), conv2(1 - lam + 1)}
+		for j := range 4 {
+			t[i].idx[j] = max(min(idx-1+j, in-1), 0)
+		}
+	}
+	return t
 }
 
 // rpn is RegionProposalNetwork in eval: the head on every level, anchors,
@@ -283,12 +438,19 @@ func (m *tvRCNN) detect(o *iop, x *tensor.Tensor, sizes [][2]int) [][]tvRawDet {
 // clipped, small and low boxes dropped, NMS per level, post_nms_top_n.
 func (m *tvRCNN) rpn(o *iop, feats []*tensor.Tensor, N, ph, pw int, sizes [][2]int) [][]float32 {
 	asz, art := tvRCNNAnchors(len(feats))
+	if m.AnchorSizes != nil {
+		asz, art = nil, nil
+		for range feats {
+			asz = append(asz, m.AnchorSizes)
+			art = append(art, []float32{0.5, 1, 2})
+		}
+	}
 	anchors, err := tvAnchors(feats, asz, art, ph, pw)
 	if err != nil {
 		o.err = err
 		return nil
 	}
-	A := len(art[0])
+	A := len(asz[0]) * len(art[0])
 	obj := make([][]float32, len(feats)) // host (N, A, H, W)
 	del := make([][]float32, len(feats)) // host (N, 4A, H, W)
 	for l, f := range feats {
@@ -316,7 +478,7 @@ func (m *tvRCNN) rpn(o *iop, feats []*tensor.Tensor, N, ph, pw int, sizes [][2]i
 			for i := range idx {
 				idx[i] = i
 			}
-			top := tvTopK(ob, idx, tvRPNPreNMS)
+			top := tvTopK(ob, idx, m.PreNMS)
 			b := coder.Decode(tvGather4(dl, top), tvGather4(anchors[l], top))
 			for _, i := range top {
 				scores = append(scores, tvSigmoid(ob[i]))
@@ -328,13 +490,13 @@ func (m *tvRCNN) rpn(o *iop, feats []*tensor.Tensor, N, ph, pw int, sizes [][2]i
 		keep := ops.RemoveSmallBoxes(boxes, tvRPNMinSize)
 		var k2 []int
 		for _, i := range keep {
-			if scores[i] >= tvRPNScoreThres {
+			if scores[i] >= m.RPNScore {
 				k2 = append(k2, i)
 			}
 		}
 		boxes, scores, levels = tvGather4(boxes, k2), tvGatherF(scores, k2), tvGatherI(levels, k2)
 		keep = ops.BatchedNMS(boxes, scores, levels, tvRPNNMS)
-		keep = keep[:min(tvRPNPostNMS, len(keep))]
+		keep = keep[:min(m.PostNMS, len(keep))]
 		out[n] = tvGather4(boxes, keep)
 	}
 	return out

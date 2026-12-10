@@ -86,10 +86,10 @@ func LoadTorchvisionSegmentation(arch, path string, dev device.Device) (*TVSegme
 		n := &tvDeepLab{Body: l.resnet("backbone.", [3]bool{false, true, true}), Head: l.deepLabHead("classifier.")}
 		net, classes = n, tvOutChannels(n.Head.Out)
 	case arch == "deeplabv3_mobilenet_v3_large":
-		n := &tvDeepLab{MB: l.mobileNetV3Features("backbone.", "mobilenet_v3_large", true), Head: l.deepLabHead("classifier.")}
+		n := &tvDeepLab{MB: l.mobileNetV3Features("backbone.", "mobilenet_v3_large", true, 1e-3), Head: l.deepLabHead("classifier.")}
 		net, classes = n, tvOutChannels(n.Head.Out)
 	case arch == "lraspp_mobilenet_v3_large":
-		n := &tvLRASPP{MB: l.mobileNetV3Features("backbone.", "mobilenet_v3_large", true),
+		n := &tvLRASPP{MB: l.mobileNetV3Features("backbone.", "mobilenet_v3_large", true, 1e-3),
 			CBR: l.conv("classifier.cbr.0", "classifier.cbr.1", 1, 0, 1e-5), Scale: l.conv("classifier.scale.1", "", 1, 0, 0),
 			Low: l.conv("classifier.low_classifier", "", 1, 0, 0), High: l.conv("classifier.high_classifier", "", 1, 0, 0)}
 		net, classes = n, tvOutChannels(n.Low)

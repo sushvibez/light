@@ -406,6 +406,17 @@ func TVTopK(logits []float32, labels []string, k int) []TVPrediction {
 // tvLoader builds layers from a torchvision state_dict.
 type tvLoader struct {
 	*idolLoader
+	// eps overrides the ResNet / MobileNet bodies' BatchNorm eps (1e-5):
+	// torchvision sets FrozenBatchNorm2d's to 0 for some COCO_V1 weights.
+	eps *float64
+}
+
+// bnEps is the body BatchNorm eps: the override, else 1e-5.
+func (l *tvLoader) bnEps() float64 {
+	if l.eps != nil {
+		return *l.eps
+	}
+	return 1e-5
 }
 
 func newTVLoader(path string, dev device.Device) (*tvLoader, error) {
@@ -431,7 +442,7 @@ func newTVLoader(path string, dev device.Device) (*tvLoader, error) {
 		}
 		hf = m
 	}
-	return &tvLoader{&idolLoader{hf: hf, dev: dev}}, nil
+	return &tvLoader{idolLoader: &idolLoader{hf: hf, dev: dev}}, nil
 }
 
 func (l *tvLoader) has(name string) bool {

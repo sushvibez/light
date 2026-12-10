@@ -38,6 +38,7 @@ func TestTorchvisionDetRealMatchesTorchvision(t *testing.T) {
 			Arch, File, Kind, Image string
 			Boxes, Scores           []float32
 			Labels                  []int
+			Keypoints               []float32 // Keypoint R-CNN: (x, y, v) x 17 per detection
 		}
 		raw, err := os.ReadFile(rp)
 		if err != nil {
@@ -82,6 +83,17 @@ func TestTorchvisionDetRealMatchesTorchvision(t *testing.T) {
 					}
 					if g.Label == ref.Labels[j] && bd < 0.5 && math.Abs(float64(g.Score-s)) < 1e-3 {
 						found++
+						if ref.Keypoints != nil {
+							// Each keypoint within 1.5 pixels (an argmax
+							// may move by one heatmap pixel).
+							K := len(ref.Keypoints) / (3 * len(ref.Scores))
+							for k := 0; k < K && k < len(g.Keypoints); k++ {
+								w := ref.Keypoints[(j*K+k)*3:]
+								if dx, dy := g.Keypoints[k][0]-w[0], g.Keypoints[k][1]-w[1]; math.Hypot(float64(dx), float64(dy)) > 1.5 {
+									t.Errorf("detection %d keypoint %d at %v, torchvision %v", j, k, g.Keypoints[k], w[:3])
+								}
+							}
+						}
 						break
 					}
 				}

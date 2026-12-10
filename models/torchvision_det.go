@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -14,12 +15,13 @@ import (
 )
 
 // torchvision's detection models (torchvision.models.detection): Faster
-// R-CNN and Mask R-CNN (ResNet-50 FPN, v1 and v2), RetinaNet (v1, v2) and
-// FCOS (ResNet-50 FPN), with GeneralizedRCNNTransform in front
-// (normalise, resize so the shorter side is min_size unless the longer one
-// would pass max_size, zero-pad the batch to multiples of 32) and its
-// postprocess after (boxes scaled back to each image, Mask R-CNN's masks
-// pasted into it). The networks run on the device; anchors, box decoding,
+// R-CNN (ResNet-50 FPN v1 / v2, MobileNet v3 large FPN and 320 FPN), Mask
+// R-CNN and Keypoint R-CNN (ResNet-50 FPN), RetinaNet (v1, v2), FCOS, SSD300
+// VGG16 and SSDlite320 MobileNet v3, with GeneralizedRCNNTransform in
+// front (normalise, resize so the shorter side is min_size unless the
+// longer one would pass max_size, zero-pad the batch to multiples of 32;
+// SSD: resize to its fixed size) and its postprocess after (boxes and
+// keypoints scaled back to each image, Mask R-CNN's masks pasted into it). The networks run on the device; anchors, box decoding,
 // score thresholds, top-k and NMS run on the host with torchvision's F32
 // arithmetic (ops.BatchedNMS etc.), so the kept sets and their order
 // match. Widths, class counts, FPN levels and v1 / v2 layouts (BatchNorm
@@ -40,20 +42,36 @@ var TVCOCOKeypoints = []string{"nose", "left_eye", "right_eye", "left_ear", "rig
 	"right_knee", "left_ankle", "right_ankle"}
 
 // tvDetArch is one detection builder: its weights file and defaults.
+// Fixed is SSD's fixed input size (the transform resizes every image to
+// it, no padding). Eps0 marks the builders whose COCO_V1 weights run with
+// FrozenBatchNorm2d eps 0 (overwrite_eps); Legacy is a weights file that
+// keeps 1e-5.
 type tvDetArch struct {
 	File             string
 	MinSize, MaxSize int
+	Fixed            int
+	Eps0             bool
+	Legacy           string
 }
 
 var tvDetArchs = map[string]tvDetArch{
-	"fasterrcnn_resnet50_fpn":    {"fasterrcnn_resnet50_fpn_coco-258fb6c6.pth", 800, 1333},
-	"fasterrcnn_resnet50_fpn_v2": {"fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth", 800, 1333},
-	"maskrcnn_resnet50_fpn":      {"maskrcnn_resnet50_fpn_coco-bf2d0c1e.pth", 800, 1333},
-	"maskrcnn_resnet50_fpn_v2":   {"maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth", 800, 1333},
-	"retinanet_resnet50_fpn":     {"retinanet_resnet50_fpn_coco-eeacb38b.pth", 800, 1333},
-	"retinanet_resnet50_fpn_v2":  {"retinanet_resnet50_fpn_v2_coco-5905b1c5.pth", 800, 1333},
-	"fcos_resnet50_fpn":          {"fcos_resnet50_fpn_coco-99b0c9b7.pth", 800, 1333},
+	"fasterrcnn_resnet50_fpn":               {File: "fasterrcnn_resnet50_fpn_coco-258fb6c6.pth", MinSize: 800, MaxSize: 1333, Eps0: true},
+	"fasterrcnn_resnet50_fpn_v2":            {File: "fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth", MinSize: 800, MaxSize: 1333},
+	"fasterrcnn_mobilenet_v3_large_fpn":     {File: "fasterrcnn_mobilenet_v3_large_fpn-fb6a3cc7.pth", MinSize: 800, MaxSize: 1333},
+	"fasterrcnn_mobilenet_v3_large_320_fpn": {File: "fasterrcnn_mobilenet_v3_large_320_fpn-907ea3f9.pth", MinSize: 320, MaxSize: 640},
+	"maskrcnn_resnet50_fpn":                 {File: "maskrcnn_resnet50_fpn_coco-bf2d0c1e.pth", MinSize: 800, MaxSize: 1333, Eps0: true},
+	"maskrcnn_resnet50_fpn_v2":              {File: "maskrcnn_resnet50_fpn_v2_coco-73cbd019.pth", MinSize: 800, MaxSize: 1333},
+	"keypointrcnn_resnet50_fpn": {File: "keypointrcnn_resnet50_fpn_coco-fc266e95.pth", MinSize: 800, MaxSize: 1333, Eps0: true,
+		Legacy: "keypointrcnn_resnet50_fpn_coco-9f466800"},
+	"retinanet_resnet50_fpn":        {File: "retinanet_resnet50_fpn_coco-eeacb38b.pth", MinSize: 800, MaxSize: 1333, Eps0: true},
+	"retinanet_resnet50_fpn_v2":     {File: "retinanet_resnet50_fpn_v2_coco-5905b1c5.pth", MinSize: 800, MaxSize: 1333},
+	"fcos_resnet50_fpn":             {File: "fcos_resnet50_fpn_coco-99b0c9b7.pth", MinSize: 800, MaxSize: 1333},
+	"ssd300_vgg16":                  {File: "ssd300_vgg16_coco-b556d3b4.pth", Fixed: 300},
+	"ssdlite320_mobilenet_v3_large": {File: "ssdlite320_mobilenet_v3_large_coco-a79551df.pth", Fixed: 320},
 }
+
+// TVCOCOPersonClasses are Keypoint R-CNN's labels.
+var TVCOCOPersonClasses = []string{"no person", "person"}
 
 // TVDetArchs lists the detection architectures.
 func TVDetArchs() []string {
@@ -68,20 +86,34 @@ func TVDetArchs() []string {
 // TVDetWeightsFile is the weights file torchvision downloads for arch.
 func TVDetWeightsFile(arch string) string { return tvDetArchs[arch].File }
 
-// TVDetOptions override the transform's sizes (0: the architecture's).
+// TVDetOptions override the transform's sizes (0: the architecture's)
+// and the backbone's FrozenBatchNorm2d eps (nil: as torchvision loads the
+// weights: 0 for the COCO_V1 weights of Faster / Mask / Keypoint R-CNN
+// and RetinaNet v1, else 1e-5).
 type TVDetOptions struct {
 	MinSize, MaxSize int
+	BNEps            *float64
 }
 
 // TVDetector is a torchvision detector with its transform.
 type TVDetector struct {
 	Arch             string
-	Classes          int // including the background (R-CNN) or not (RetinaNet, FCOS), as the weights
+	Classes          int // including the background (R-CNN, SSD) or not (RetinaNet, FCOS), as the weights
 	Labels           []string
 	MinSize, MaxSize int
+	Fixed            int // SSD: every image resized to Fixed x Fixed
 	Mean, Std        [3]float32
+	Keypoints        []string // Keypoint R-CNN's keypoint names
 	net              tvDetNet
 	dev              device.Device
+}
+
+// ResizedSize is the transform's resized (h, w) of an h x w image.
+func (d *TVDetector) ResizedSize(h, w int) (int, int) {
+	if d.Fixed > 0 {
+		return d.Fixed, d.Fixed
+	}
+	return TVDetResizedSize(h, w, d.MinSize, d.MaxSize)
 }
 
 // TVMask is a Mask R-CNN mask pasted into the image: probabilities for
@@ -106,6 +138,10 @@ type TVDetection struct {
 	Name  string
 	Score float32
 	Mask  *TVMask
+	// Keypoint R-CNN: (x, y, visibility 1) per keypoint in image pixels,
+	// and each keypoint's heatmap score.
+	Keypoints      [][3]float32
+	KeypointScores []float32
 }
 
 // tvDetNet runs a padded, normalised batch (N, 3, H, W) of images whose
@@ -120,6 +156,9 @@ type tvRawDet struct {
 	Label int
 	Score float32
 	Mask  []float32 // M x M, Mask R-CNN
+	// Keypoint R-CNN, in resized coordinates
+	Keypoints [][3]float32
+	KpScores  []float32
 }
 
 // LoadTorchvisionDetection loads a detector: arch is the builder's name
@@ -138,14 +177,41 @@ func LoadTorchvisionDetectionWith(arch, path string, dev device.Device, opt TVDe
 	if err != nil {
 		return nil, err
 	}
-	d := &TVDetector{Arch: arch, MinSize: a.MinSize, MaxSize: a.MaxSize, dev: dev,
+	switch {
+	case opt.BNEps != nil:
+		l.eps = opt.BNEps
+	case a.Eps0 && (a.Legacy == "" || !strings.HasPrefix(filepath.Base(path), a.Legacy)):
+		l.eps = new(float64)
+	}
+	d := &TVDetector{Arch: arch, MinSize: a.MinSize, MaxSize: a.MaxSize, Fixed: a.Fixed, dev: dev,
 		Mean: [3]float32{0.485, 0.456, 0.406}, Std: [3]float32{0.229, 0.224, 0.225}}
 	switch {
-	case strings.HasPrefix(arch, "fasterrcnn"), strings.HasPrefix(arch, "maskrcnn"):
+	case strings.HasPrefix(arch, "fasterrcnn"), strings.HasPrefix(arch, "maskrcnn"), strings.HasPrefix(arch, "keypointrcnn"):
 		n := l.rcnn()
 		d.net = n
 		if n.Cls != nil {
 			d.Classes = n.Cls.W.Dim(0)
+		}
+		if strings.HasPrefix(arch, "fasterrcnn_mobilenet") {
+			// _fasterrcnn_mobilenet_v3_large_fpn: 5 anchor sizes on
+			// every level, rpn_score_thresh 0.05; the 320 model keeps
+			// 150 proposals.
+			n.AnchorSizes, n.RPNScore = []float32{32, 64, 128, 256, 512}, 0.05
+			if strings.Contains(arch, "_320_") {
+				n.PreNMS, n.PostNMS = 150, 150
+			}
+		}
+		if n.KpUp != nil {
+			d.Keypoints = TVCOCOKeypoints
+		}
+	case strings.HasPrefix(arch, "ssd"):
+		n := l.ssd(arch)
+		d.net = n
+		d.Classes = n.Classes
+		if arch == "ssd300_vgg16" {
+			d.Mean, d.Std = [3]float32{0.48235, 0.45882, 0.40784}, [3]float32{1.0 / 255, 1.0 / 255, 1.0 / 255}
+		} else {
+			d.Mean, d.Std = [3]float32{0.5, 0.5, 0.5}, [3]float32{0.5, 0.5, 0.5}
 		}
 	case strings.HasPrefix(arch, "retinanet"):
 		n := l.retinaNet()
@@ -165,8 +231,11 @@ func LoadTorchvisionDetectionWith(arch, path string, dev device.Device, opt TVDe
 	if opt.MaxSize > 0 {
 		d.MaxSize = opt.MaxSize
 	}
-	if d.Classes == len(TVCOCOClasses) {
+	switch {
+	case d.Classes == len(TVCOCOClasses):
 		d.Labels = TVCOCOClasses
+	case d.Keypoints != nil && d.Classes == len(TVCOCOPersonClasses):
+		d.Labels = TVCOCOPersonClasses
 	}
 	return d, nil
 }
@@ -207,6 +276,14 @@ func (d *TVDetector) Detect(images [][]float32, sizes [][2]int) ([][]TVDetection
 			if r.Mask != nil {
 				det.Mask = tvPasteMask(r.Mask, det.Box, sizes[i][0], sizes[i][1])
 			}
+			if r.Keypoints != nil {
+				// resize_keypoints: x and y by the same F32 ratios.
+				det.Keypoints = make([][3]float32, len(r.Keypoints))
+				for k, p := range r.Keypoints {
+					det.Keypoints[k] = [3]float32{p[0] * rw, p[1] * rh, p[2]}
+				}
+				det.KeypointScores = r.KpScores
+			}
 			out[i] = append(out[i], det)
 		}
 	}
@@ -246,7 +323,7 @@ func (d *TVDetector) transform(images [][]float32, sizes [][2]int) (*tensor.Tens
 			}
 		}
 		x := o.do(func() (*tensor.Tensor, error) { return tensor.New(norm, []int{1, 3, h, w}, d.dev) })
-		rh, rw := TVDetResizedSize(h, w, d.MinSize, d.MaxSize)
+		rh, rw := d.ResizedSize(h, w)
 		if rh != h || rw != w {
 			x = tvResize(o, x, rh, rw)
 		}
@@ -255,6 +332,9 @@ func (d *TVDetector) transform(images [][]float32, sizes [][2]int) (*tensor.Tens
 		ts = append(ts, x)
 	}
 	ph, pw := (maxH+31)/32*32, (maxW+31)/32*32
+	if d.Fixed > 0 { // size_divisible 1
+		ph, pw = maxH, maxW
+	}
 	for i, x := range ts {
 		if o.err != nil {
 			break

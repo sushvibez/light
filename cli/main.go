@@ -79,7 +79,7 @@ func init() {
 		{"translate", "[-model repo] [-beams N] [text ...]", "translate text with a Marian model (Helsinki-NLP/opus-mt-*, beam search as transformers): sentences as arguments or stdin lines", cmdTranslate, []Positional{{Name: "texts", Kind: "text", Optional: true, Variadic: true, Help: "sentences to translate; none: one per line from stdin"}}},
 		{"forecast", "-horizon N [-quantiles] [-json] [file]", "forecast time series from CSV / JSON (stdin or a file) with TimesFM 2.5 / 2.0: point and quantile forecasts", cmdForecast, []Positional{{Name: "file", Kind: "text", Optional: true, Help: "a CSV or JSON file of series (default: stdin)"}}},
 		{"segment", "-point x,y | -box .. <image> | -model deeplabv3_resnet50 -weights f.pth <image>", "promptable segmentation into a mask PNG + overlay (SAM), or semantic classes (torchvision FCN, DeepLab v3, LRASPP)", cmdSegment, []Positional{{Name: "image", Kind: "image"}}},
-		{"detect", "-model maskrcnn_resnet50_fpn -weights f.pth <image>", "COCO object detection as JSON (+ mask PNGs): torchvision Faster / Mask R-CNN, RetinaNet, FCOS", cmdDetect, []Positional{{Name: "image", Kind: "image"}}},
+		{"detect", "-model maskrcnn_resnet50_fpn -weights f.pth <image>", "COCO object detection as JSON (+ mask PNGs, keypoints): torchvision Faster / Mask / Keypoint R-CNN, RetinaNet, FCOS, SSD, SSDlite", cmdDetect, []Positional{{Name: "image", Kind: "image"}}},
 		{"commands", "[-json]", "every command with its flags (JSON: what Light Studio builds its forms from)", cmdCommands, nil},
 	}
 }
