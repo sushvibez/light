@@ -273,7 +273,7 @@ func (d *ltx23Diag) report(n int, vel func(g int) (v, a []float32)) {
 		r.results[fmt.Sprintf("teacher/diag%d", g)] = res
 	}
 	if len(save) > 0 {
-		p := filepath.Join(r.dir, "light_teacher.npz")
+		p := filepath.Join(r.dir, "light_teacher"+r.suffix+".npz")
 		if err := npy.WriteNpz(p, save); err != nil {
 			t.Logf("teacher diag: %v", err)
 		} else {

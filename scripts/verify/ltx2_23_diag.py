@@ -27,6 +27,15 @@ ref_diag.safetensors:
                           VAE and vocoder as in the reference run; keyed as
                           ref.safetensors' step<i> / audio_step<i> / video
                           / wav (free_run)
+  x32_step<i>, x32_audio_step<i>, x32_video, x32_wav  the same free run
+                          with exact F32 linears (their inputs not rounded
+                          to BF16: the BF16 weights widened, F32 product),
+                          Light's LIGHT_LTX2_F32_ACT=exact; LTX_DIAG_EXACT=0
+                          skips it. Without the BF16 rounding of the
+                          linears' inputs on either side, the two
+                          implementations differ by F32 summation order
+                          only, so a free run that still parts there is
+                          a code difference, not precision
 
 The velocities are the transformer outputs as F32 (the pipeline's x0 round
 trip without guidance changes them by F32 rounding only).
@@ -78,9 +87,16 @@ def _call(tr, kw, dt, pre=None):
     return v.detach().float().cpu().contiguous(), a.detach().float().cpu().contiguous()
 
 
+# _ROUND_LINEAR_INPUTS: the F32-activation linears round their input to BF16
+# (Light's Mixed16 GEMM); False for the exact free run (x32_*).
+_ROUND_LINEAR_INPUTS = True
+
+
 def _f32_linear(self, x):
     b = None if self.bias is None else self.bias.float()
-    return F.linear(x.to(torch.bfloat16).float(), self.weight.float(), b)
+    if _ROUND_LINEAR_INPUTS:
+        x = x.to(torch.bfloat16)
+    return F.linear(x.float(), self.weight.float(), b)
 
 
 def _to_f32_activations(tr):
@@ -99,7 +115,7 @@ def _to_f32_activations(tr):
                 setattr(m, name, b.float())
 
 
-def free_run(pipe, run_pipe, out):
+def free_run(pipe, run_pipe, out, prefix="f32_"):
     """The F32-activation free run (the transformer already converted by
     _to_f32_activations). run_pipe() calls the pipeline as the reference
     run did, with a fresh generator of the same seed, and returns (video,
@@ -148,10 +164,10 @@ def free_run(pipe, run_pipe, out):
         pipe.prepare_latents, pipe.prepare_audio_latents = orig_pl, orig_pa
     assert state["v"].shape != state["a"].shape, "video and audio latents of one shape: the step split cannot tell them apart"
     for i, x in enumerate(xs["v"]):
-        out[f"f32_step{i}"] = x
+        out[f"{prefix}step{i}"] = x
     for i, x in enumerate(xs["a"]):
-        out[f"f32_audio_step{i}"] = x
-    out["f32_video"], out["f32_wav"] = video.contiguous(), wav.contiguous()
+        out[f"{prefix}audio_step{i}"] = x
+    out[f"{prefix}video"], out[f"{prefix}wav"] = video.contiguous(), wav.contiguous()
     return len(xs["v"])
 
 
@@ -190,6 +206,17 @@ def run(pipe, calls, hook, out_dir, pres, run_pipe=None):
         except Exception as e:  # the per-step tensors stay
             meta["free_run_error"] = repr(e)
             print("LTX_REF_DIAG free run:", repr(e), flush=True)
+    if run_pipe is not None and "free_run_steps" in meta and os.environ.get("LTX_DIAG_EXACT", "1") != "0":
+        global _ROUND_LINEAR_INPUTS
+        _ROUND_LINEAR_INPUTS = False
+        try:
+            meta["exact_free_run_steps"] = free_run(pipe, run_pipe, out, "x32_")
+            print(f"diag: exact-F32 free run, {meta['exact_free_run_steps']} steps", flush=True)
+        except Exception as e:
+            meta["exact_free_run_error"] = repr(e)
+            print("LTX_REF_DIAG exact free run:", repr(e), flush=True)
+        finally:
+            _ROUND_LINEAR_INPUTS = True
     if out:
         save_file(out, os.path.join(out_dir, "ref_diag.safetensors"))
     p = os.path.join(out_dir, "ref.json")
