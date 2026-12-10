@@ -28,7 +28,7 @@ type BPE struct {
 	byteEncoder   [256]rune
 	byteDecoder   map[rune]byte
 	preTokenRE    *regexp.Regexp
-	preTokenize   func(string) []string // overrides preTokenRE when set (GGUF / llama.cpp regex chains)
+	preTokenize   func(string) []string // gpt2PreTokenize, or a tokenizer's own chain (GGUF / llama.cpp, Split regexes); preTokenRE when nil
 	ignoreMerges  bool                  // llama.cpp ignore_merges: a pre-token that is itself a vocab entry skips BPE
 	specials      map[string]int32      // surface-form → id, atomic at encode time
 	specialsByLen []string              // specials sorted longest first for greedy match
@@ -62,11 +62,21 @@ type mergeKey struct {
 }
 
 // DefaultPreTokenPattern is an RE2-compatible approximation of GPT-2's
-// pre-tokenization regex. GPT-2 upstream uses a lookahead `\s+(?!\S)` which
-// Go's regexp engine doesn't support, so trailing-whitespace-vs-inner-
-// whitespace tokenize identically here — matters only for exact token-ID
-// parity on strings ending in whitespace.
+// pre-tokenization regex, its lookahead `\s+(?!\S)` written as `\s+`. NewBPE
+// splits with gpt2PreTokenize instead, which keeps the lookahead's effect:
+// the last space of a run before a word goes with the word ("  leading" is
+// " " + " leading" in transformers, not "  " + "leading").
 const DefaultPreTokenPattern = `'s|'t|'re|'ve|'m|'ll|'d| ?[\p{L}]+| ?[\p{N}]+| ?[^\s\p{L}\p{N}]+|\s+`
+
+// gpt2PreTokenize is GPT-2's full regex through newRegexChain: the default
+// for byte-level BPE with a bare ByteLevel pre-tokenizer (RoBERTa, GPT-2).
+var gpt2PreTokenize = func() func(string) []string {
+	f, err := newRegexChain([]string{reGPT2})
+	if err != nil {
+		panic(err)
+	}
+	return f
+}()
 
 // NewBPE constructs a BPE from a vocab and merge list. Merges are given in
 // the form "A B" (space-separated); their position in the slice is their
@@ -96,6 +106,7 @@ func NewBPE(vocab map[string]int32, merges []string) (*BPE, error) {
 		vocabReverse:  rev,
 		merges:        mergeMap,
 		preTokenRE:    re,
+		preTokenize:   gpt2PreTokenize,
 		byteDecoder:   make(map[rune]byte, 256),
 		specials:      map[string]int32{},
 		specialRStrip: map[string]bool{},

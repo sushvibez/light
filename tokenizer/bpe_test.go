@@ -1,6 +1,7 @@
 package tokenizer_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,6 +79,29 @@ func TestBPEEncodeSingleWord(t *testing.T) {
 	ids := bpe.Encode("hello")
 	if len(ids) != 1 || bpe.IDToToken(ids[0]) != "hello" {
 		t.Errorf("expected single 'hello' token; got ids=%v", ids)
+	}
+}
+
+// TestBPEGPT2SpaceRunBeforeWord: GPT-2's `\s+(?!\S)` leaves the last space
+// of a run to the word after it, so RoBERTa encodes "  x" as Ġ + Ġx (the
+// real roberta-base run: "  leading" is [1437 981], not [1437 1437 10140]).
+func TestBPEGPT2SpaceRunBeforeWord(t *testing.T) {
+	bpe, err := tokenizer.NewBPE(map[string]int32{"Ġ": 0, "Ġx": 1, "x": 2, "ĉ": 3}, []string{"Ġ x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		text string
+		want []int32
+	}{
+		{"  x", []int32{0, 1}},
+		{"x  ", []int32{2, 0, 0}},
+		{"x\tx", []int32{2, 3, 2}},
+		{"   x x", []int32{0, 0, 1, 1}},
+	} {
+		if got := bpe.Encode(c.text); !slices.Equal(got, c.want) {
+			t.Errorf("%q: %v, want %v", c.text, got, c.want)
+		}
 	}
 }
 
