@@ -568,6 +568,9 @@ type LoRA struct {
 	// merges F32 ones into one instead).
 	A16, B16 *tensor.Tensor
 	Next     *LoRA
+	// Mix, when set, makes the adapter's weight live: the branch is scaled
+	// by Scale · Mix.W (0 skips it). See LoRAMix and AttachLoRA.
+	Mix *LoRAMix
 }
 
 // NewLoRA builds the adapter from A (r, in) and B (out, r), any float
@@ -626,11 +629,15 @@ func (a *LoRA) addOne(x, y *tensor.Tensor) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
+	s := a.scale()
+	if s == 0 {
+		return y, nil
+	}
 	h, err := a.product(flat)
 	if err != nil {
 		return nil, err
 	}
-	if h, err = ops.Affine(h, a.Scale, 0); err != nil {
+	if h, err = ops.Affine(h, s, 0); err != nil {
 		return nil, err
 	}
 	if h, err = h.Reshape(y.Shape().Dims()...); err != nil {

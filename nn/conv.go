@@ -22,6 +22,8 @@ type Conv2d struct {
 	stride, padding [2]int
 	cin, cout       int
 	kH, kW          int
+	// LoRA, when set, adds conv adapters as side branches (see ConvLoRA).
+	LoRA *ConvLoRA
 }
 
 // NewConv2d constructs a Conv2d with Kaiming-uniform init (fan-in) and F32
@@ -95,7 +97,11 @@ func newConv2dImpl(cin, cout, kH, kW int, stride, padding [2]int, bias bool, wdt
 }
 
 func (c *Conv2d) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
-	return autograd.Conv2d(x, c.Weight, c.Bias, c.stride, c.padding)
+	y, err := autograd.Conv2d(x, c.Weight, c.Bias, c.stride, c.padding)
+	if err != nil || c.LoRA == nil {
+		return y, err
+	}
+	return c.AddLoRAOutput(x, y)
 }
 
 func (c *Conv2d) Parameters() []*tensor.Tensor {
