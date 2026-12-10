@@ -114,15 +114,15 @@ behind each row are in its commits.
 | FLUX.1 Fill (inpainting) | ✅ Verified | Matches diffusers on the real weights. |
 | FLUX.1-dev + XLabs IP-Adapter v2 | ✅ Verified | Matches diffusers on the real weights, true CFG included. |
 | FLUX.2 (dev, klein) | ✅ Verified | Text to image and multi-reference editing match diffusers. |
-| FLUX 3 Image Klein | Done | Matches the reference on tiny weights. |
+| FLUX 3 Image Klein | Done | Real weights: text encoder matches F32 to 3e-7; one teacher-forced step at 3.1x the first step's error (bar 3x), so not yet marked verified. |
 | Z-Image (Turbo) | ✅ Verified | Matches diffusers, with LoRAs. |
-| Qwen-Image 2.1 | Done | Matches the reference on tiny weights. |
+| Qwen-Image 2.1 | ✅ Verified | Real weights: text encoder matches F32 to 2e-6, each step within 1.9x the first step's error, final image 1.3% off the BF16 reference. |
 | HiDream-O1-Image (Dev) | ✅ Verified | Text to image and editing match the authors' code on the real Dev weights. |
 | Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. FP8: Done, lightx2v's and ComfyUI's scaled FP8 files load with -transformer and stay at 8 bits (tiny weights match diffusers). |
 | TwinFlow-Qwen-Image | ✅ Verified | 2-step images match TwinFlow's code on the real weights. |
-| Krea 2 (Turbo, Raw) | Done | Matches diffusers on tiny weights. |
-| MiniMax-H3-Image | Done | Matches the reference on tiny weights. |
-| Ming-Image-0.2-Design | Done | RGBA text to image, matches the reference on tiny weights. |
+| Krea 2 (Turbo, Raw) | ✅ Verified | Real weights: text encoder matches F32 to 1e-6, each step within 2.3x the first step's error. |
+| MiniMax-H3-Image | ✅ Verified | Real weights: each step within 2.1x the first step's error; 6-step drift gives a 13% different image of the same scene. |
+| Ming-Image-0.2-Design | Done | RGBA text to image. Real weights: each step within 2.9x the first step's error, but its prompt states are 11% off the reference, still unexplained. |
 | PixelGen (XL class to image, XXL text to image) | Done | Pixel-space JiT, no VAE (`light image BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 "golden retriever"`, or `.../PixelGen-XXL-16-512-t2i` with text); matches PixelGen's own code and samplers on tiny weights (CPU and WebGPU). Weights Apache 2.0. |
 | Jeveration | ✅ Verified | One-pass text to image matches the released pipeline. |
 | Image editing (img2img, inpainting, ControlNet, IP-Adapter) | ✅ Verified | SD 1.5 and SDXL with h94's IP-Adapter match diffusers; the other models on tiny weights. |
