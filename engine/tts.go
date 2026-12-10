@@ -24,11 +24,12 @@ const DefaultParlerDescription = "A calm female speaker with a clear voice speak
 // TTSRequest is one utterance.
 type TTSRequest struct {
 	Text        string
-	Voice       string  // Kokoro: a voice name (or an OpenAI voice name); Parler: a speaker name or an OpenAI voice name, mapped to a description
-	Description string  // Parler: the voice description (overrides Voice)
+	Voice       string  // Kokoro: a voice name (or an OpenAI voice name); Parler: a speaker name or an OpenAI voice name, mapped to a description; Breeze: speaker S0..S9
+	Description string  // Parler: the voice description (overrides Voice); Breeze: the voice instruction (voice design)
 	Speed       float64 // Kokoro only (0: 1)
-	Seed        uint64  // Parler sampling seed
-	Greedy      bool    // Parler: argmax decoding (repeats itself on long text; for checks)
+	Seed        uint64  // sampling seed (Parler, Veena, indic-speak, IndicF5, Breeze)
+	Greedy      bool    // argmax decoding (repeats itself on long text; for checks)
+	CFGScale    float64 // Breeze: classifier-free guidance of the instruction (0: 1, none; the model card suggests 4)
 	// indic-speak: a style label or phrase (an emotion such as ANGER);
 	// Description is used when Style is empty.
 	Style string
@@ -42,9 +43,10 @@ type TTSRequest struct {
 	Chunk func(i int, text string, audio []float32)
 }
 
-// TTS is a loaded text-to-speech model: Kokoro-82M (English, 24 kHz) or a
-// Parler-TTS checkpoint (Indic Parler-TTS: 21 languages, 44.1 kHz). Speak
-// calls are serialised.
+// TTS is a loaded text-to-speech model: Kokoro-82M (English, 24 kHz), a
+// Parler-TTS checkpoint (Indic Parler-TTS: 21 languages, 44.1 kHz), Veena,
+// IndicF5, indic-speak or Breeze TTS 2 (English and Chinese, 24 kHz).
+// Speak calls are serialised.
 type TTS struct {
 	Spec     Spec
 	Kind     string // "kokoro" or "parler"
@@ -67,12 +69,15 @@ type TTS struct {
 	f5RefText  string
 	IndicSpeak *models.IndicSpeak
 
+	Breeze *models.BreezeTTS
+
 	mu sync.Mutex
 }
 
 // LoadTTS loads spec.Repo (a Hub repo or a folder): a Parler-TTS
-// checkpoint when its config.json says model_type parler_tts, Kokoro
-// otherwise. spec.Device "" means the CPU (both models are small enough).
+// checkpoint when its config.json says model_type parler_tts, IndicF5,
+// indic-speak, Veena, Breeze TTS 2 (model_type breeze), Kokoro otherwise.
+// spec.Device "" means the CPU.
 func LoadTTS(spec Spec) (*TTS, error) {
 	t0 := time.Now()
 	if spec.Repo == "" {
@@ -158,6 +163,21 @@ func LoadTTS(spec Spec) (*TTS, error) {
 			return nil, err
 		}
 		t.Rate = codec.Cfg.SamplingRate
+	} else if models.IsBreezeTTSRepo(spec.Repo) {
+		// Breeze TTS 2: a T5Gemma 2 text encoder, Qwen3 backbone and depth
+		// decoder at 16 bits unless spec.DType is f32; the codec in F32.
+		t.Kind, t.Spec.Family = "breeze", "breeze"
+		wdt := dtype.BF16
+		if strings.EqualFold(spec.DType, "f32") {
+			wdt = dtype.F32
+		}
+		if err := loadWeights(false, 0, func() (err error) { t.Breeze, err = models.LoadBreezeTTS(spec.Repo, dev, wdt); return }); err != nil {
+			return nil, err
+		}
+		if t.Breeze.Tok == nil {
+			return nil, fmt.Errorf("tts: %s has no tokenizer.json", spec.Repo)
+		}
+		t.Rate = t.Breeze.SampleRate()
 	} else {
 		t.Kind, t.Spec.Family = "kokoro", "kokoro"
 		if err := loadWeights(false, 0, func() (err error) { t.Kokoro, err = models.LoadKokoroFromHF(spec.Repo, dev); return }); err != nil {
@@ -267,6 +287,21 @@ func IndicSpeakSpeaker(v string) string {
 // budget is about 30 s, and the voices speak about 12 characters a second.
 const IndicSpeakMaxRunes = 250
 
+// BreezeSpeaker maps a request's voice to a Breeze TTS 2 speaker token:
+// "S0".."S9" (or "[S3]") as given, anything else (an OpenAI voice name, "")
+// S0.
+func BreezeSpeaker(v string) string {
+	v = strings.ToUpper(strings.Trim(strings.TrimSpace(v), "[]"))
+	if len(v) == 2 && v[0] == 'S' && v[1] >= '0' && v[1] <= '9' {
+		return v
+	}
+	return "S0"
+}
+
+// BreezeMaxRunes bounds one Breeze TTS 2 chunk: a call writes at most 1500
+// frames (2 minutes), so only very long sentences are split.
+const BreezeMaxRunes = 400
+
 // ParlerMaxRunes bounds one Parler-TTS chunk: the model generates at most
 // ~30 s per call and drifts on long inputs, so long sentences are split
 // further.
@@ -358,6 +393,25 @@ func (t *TTS) Speak(r TTSRequest) ([]float32, error) {
 			r.Chunk(0, r.Text, a)
 		}
 		out = a
+	case "breeze":
+		o := models.DefaultBreezeTTSOptions()
+		o.Speaker, o.Instruction, o.CFGScale = BreezeSpeaker(r.Voice), strings.TrimSpace(r.Description), r.CFGScale
+		if r.Greedy {
+			o.Sample, o.DepthSample = models.SampleOpts{}, models.SampleOpts{}
+		} else {
+			rng := rand.New(rand.NewPCG(r.Seed, 0x627265657a65))
+			o.Sample.Rng, o.DepthSample.Rng = rng, rng
+		}
+		for i, s := range SplitSentences(r.Text, BreezeMaxRunes) {
+			a, err := t.Breeze.Speak(s, o)
+			if err != nil {
+				return nil, fmt.Errorf("tts: %q: %w", s, err)
+			}
+			if r.Chunk != nil {
+				r.Chunk(i, s, a)
+			}
+			out = append(out, a...)
+		}
 	default:
 		if r.Speed < 0 {
 			return nil, errors.New("tts: speed must be positive")
