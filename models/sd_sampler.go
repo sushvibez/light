@@ -121,11 +121,11 @@ type sdSampler interface {
 }
 
 // DDIMScheduler as an sdSampler (ε prediction, eta 0).
-func (s *DDIMScheduler) steps() int                  { return len(s.Timesteps) }
-func (s *DDIMScheduler) timestep(i int) float64      { return float64(s.Timesteps[i]) }
-func (s *DDIMScheduler) alphaCumprod(i int) float64  { return s.AlphasCumprod[s.Timesteps[i]] }
-func (s *DDIMScheduler) initSigma() float64          { return 1 }
-func (s *DDIMScheduler) needsNoise(int) bool         { return false }
+func (s *DDIMScheduler) steps() int                 { return len(s.Timesteps) }
+func (s *DDIMScheduler) timestep(i int) float64     { return float64(s.Timesteps[i]) }
+func (s *DDIMScheduler) alphaCumprod(i int) float64 { return s.AlphasCumprod[s.Timesteps[i]] }
+func (s *DDIMScheduler) initSigma() float64         { return 1 }
+func (s *DDIMScheduler) needsNoise(int) bool        { return false }
 func (s *DDIMScheduler) scaleInput(x *tensor.Tensor, i int) (*tensor.Tensor, error) {
 	return s.ScaleModelInput(x, i), nil
 }
@@ -222,11 +222,24 @@ func newSDSampler(c SDSamplerConfig, n int) (sdSampler, error) {
 	}
 	switch c.Class {
 	case SamplerDDIM, "":
-		if c.Spacing != "" && c.Spacing != "leading" || c.BetaSchedule != "" && c.BetaSchedule != "scaled_linear" ||
-			c.StepsOffset != 1 {
+		if c.Spacing != "" && c.Spacing != "leading" || c.BetaSchedule != "" && c.BetaSchedule != "scaled_linear" {
 			return nil, fmt.Errorf("sampler: DDIM with %s spacing, %s betas not supported", c.Spacing, c.BetaSchedule)
 		}
-		return NewDDIMScheduler(n), nil
+		s := NewDDIMScheduler(n) // steps_offset 1, set_alpha_to_one false
+		if c.SetAlphaToOne != nil && *c.SetAlphaToOne {
+			s.FinalAlphaCumprod = 1
+		}
+		if d := c.StepsOffset - 1; d != 0 {
+			// leading spacing: i * (T / n) + steps_offset; Step reads the
+			// previous ᾱ from the next grid entry, as diffusers does.
+			for i := range s.Timesteps {
+				s.Timesteps[i] += d
+				if s.Timesteps[i] < 0 || s.Timesteps[i] >= s.NumTrainTimesteps {
+					return nil, fmt.Errorf("sampler: DDIM steps_offset %d out of range for %d steps", c.StepsOffset, n)
+				}
+			}
+		}
+		return s, nil
 	case SamplerEuler, SamplerEulerA:
 		return newSDEuler(c, n)
 	case SamplerLCM:

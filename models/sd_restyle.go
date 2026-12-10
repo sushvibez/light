@@ -100,7 +100,9 @@ func (r *Restyler) SetControl(net *SDControlNet, scale float32) {
 }
 
 // SetPrompt changes the prompts (re-encoded on the next frame).
-func (r *Restyler) SetPrompt(prompt, negative string) { r.opts.Prompt, r.opts.Negative = prompt, negative }
+func (r *Restyler) SetPrompt(prompt, negative string) {
+	r.opts.Prompt, r.opts.Negative = prompt, negative
+}
 
 // SetStrength changes the denoising strength.
 func (r *Restyler) SetStrength(s float32) { r.opts.Strength = s }
