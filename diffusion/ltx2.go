@@ -502,6 +502,18 @@ type LTX2Options struct {
 	DecoderSteps int
 
 	keepTransformer bool // GenerateTwoStage's first pass: no Sequential release
+	// teach (tests only, nil otherwise) replaces the latents each step
+	// starts from and sees the velocities it takes: the real check's
+	// teacher pass (ltx2_23_real_test.go).
+	teach *ltx2Teach
+}
+
+// ltx2Teach is LTX2Options.teach: before overwrites the packed video and
+// audio latents step i starts from (in place); vel sees the guided video
+// and audio velocities of step i (host values, not to be kept).
+type ltx2Teach struct {
+	before func(i int, x, ax []float32) error
+	vel    func(i int, v, a []float32)
 }
 
 // LTX2Keyframe is an image the clip should pass through: VAE-encoded
@@ -1032,6 +1044,11 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	}
 	tr := p.Transformer
 	for i := range len(sig) - 1 {
+		if o.teach != nil && o.teach.before != nil {
+			if err := o.teach.before(i, x, ax); err != nil {
+				return nil, fmt.Errorf("ltx2 step %d (teacher): %w", i, err)
+			}
+		}
 		t := float32(sig[i] * 1000)
 		endProfile := stepProfile(i, p.Dev)
 		in := models.LTX2Inputs{Timesteps: []float32{t}, Sigma: []float32{t}, F: F, H: h, W: w, FPS: o.FPS / o.MotionSpeed,
@@ -1127,6 +1144,9 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			}
 		}
 		ag := ltx2Guide(ax, ac, au, as, ai, s0, o.AudioGuidance, o.AudioSTG, o.AudioModality, o.AudioRescale)
+		if o.teach != nil && o.teach.vel != nil {
+			o.teach.vel(i, vg, ag)
+		}
 		dt := s1 - s0
 		for j := range x {
 			x[j] = x[j] + float32(dt*vg[j])

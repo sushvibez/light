@@ -2,7 +2,10 @@ package diffusion
 
 import (
 	"fmt"
+	"math"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"light/device"
@@ -23,6 +26,11 @@ import (
 // audio latents the same as the video's; LIGHT_PORT_TOL_SCALE scales them.
 // With LIGHT_REAL_VRAM_GB the transformer (38 GB at BF16) streams every
 // block and Gemma 3 12B runs on the CPU.
+//
+// Then a teacher pass (ltx23Teacher; on the whole card, unless
+// LIGHT_REAL_TEACHER=0): every step again from the reference's latents
+// before it, which tells one step's error (a bug) from the free run's
+// growth (BF16 drift carried by the steps).
 //
 //	LIGHT_LTX2_23_REF=<out>/ltx2_23 [LIGHT_LTX2_23_PIPE=<folder or repo>] \
 //	  go test ./diffusion -run TestLTX23RealMatchesDiffusers -v -timeout 120m
@@ -51,6 +59,135 @@ func TestLTX23TwoStageRealMatchesDiffusers(t *testing.T) {
 //	LIGHT_LTX2_23_TUP_REF=<out>/ltx2_23_tup go test ./diffusion -run TestLTX23TemporalTwoStageRealMatchesDiffusers -v -timeout 120m
 func TestLTX23TemporalTwoStageRealMatchesDiffusers(t *testing.T) {
 	ltx23Real(t, newImageReal(t, "ltx2_23_tup", "LIGHT_LTX2_23_TUP_REF", "LIGHT_LTX2_23_PIPE"), "temporal")
+}
+
+// ltx23Teacher is the teacher pass after the free run: the same options,
+// every step started from the reference's video and audio latents before
+// it (pre<2k> and pre<2k+1>: the recorder sees the video scheduler's step,
+// then the audio one's, k numbered on through both stages), no decode.
+// Per step it reports Light's velocities against the reference's (v<2k>,
+// v<2k+1>: the velocity the scheduler stepped with, after the pipeline's
+// x0 round trip), the latents after the step against step<k> /
+// audio_step<k>, and the update error (|after - ref after| / |ref after -
+// before|). With no bug the velocity error stays near the first step's at
+// every step; the free run's errors instead grow with the step sizes (the
+// distilled schedule's are 0.00625 four times, then 0.066, 0.18, 0.30 and
+// 0.42). Fails a step whose video or audio velocity error is above
+// realTeacherFactor times the first step's (at least realTolTeacherFloor),
+// as the image checks' teacher pass does.
+func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Options) error, offset func() int) {
+	t.Helper()
+	type stepRec struct{ pv, pa, v, a, x, ax []float32 }
+	steps := map[int]*stepRec{}
+	o.SkipVideoDecode, o.DecodeAudio = true, false
+	o.teach = &ltx2Teach{
+		before: func(i int, x, ax []float32) error {
+			g := offset() + i
+			kv, ka := fmt.Sprintf("pre%d", 2*g), fmt.Sprintf("pre%d", 2*g+1)
+			pv, pa := r.refF32(kv), r.refF32(ka)
+			if pv == nil || pa == nil {
+				return fmt.Errorf("the reference has no %s / %s (written by ref_ltx2_23*_real.py since the teacher pass)", kv, ka)
+			}
+			if len(pv) != len(x) || len(pa) != len(ax) {
+				return fmt.Errorf("%s / %s hold %d / %d values, Light's latents %d / %d", kv, ka, len(pv), len(pa), len(x), len(ax))
+			}
+			copy(x, pv)
+			copy(ax, pa)
+			steps[g] = &stepRec{pv: pv, pa: pa}
+			return nil
+		},
+		vel: func(i int, v, a []float32) {
+			if s := steps[offset()+i]; s != nil {
+				s.v, s.a = slices.Clone(v), slices.Clone(a)
+			}
+		},
+	}
+	o.OnStep = func(i int, v, a *tensor.Tensor) {
+		s := steps[offset()+i]
+		if s == nil {
+			return
+		}
+		var err error
+		if s.x, err = hostF32(v); err == nil {
+			s.ax, err = hostF32(a)
+		}
+		if err != nil {
+			t.Errorf("teacher step %d: %v", offset()+i+1, err)
+		}
+	}
+	if err := run(o); err != nil {
+		t.Logf("teacher pass: %v", err)
+		return
+	}
+	update := func(got, want, pre []float32) float64 {
+		var d2, u2 float64
+		for j := range want {
+			d, u := float64(got[j])-float64(want[j]), float64(want[j])-float64(pre[j])
+			d2, u2 = d2+d*d, u2+u*u
+		}
+		return math.Sqrt(d2 / math.Max(u2, 1e-30))
+	}
+	n := len(steps)
+	velV, velA := make([]float64, n), make([]float64, n)
+	sum := map[string]any{}
+	r.teacher = sum
+	for g := range n {
+		s := steps[g]
+		if s == nil || s.v == nil || s.x == nil {
+			t.Errorf("teacher: step %d did not run", g+1)
+			return
+		}
+		res := map[string]float64{}
+		wv, wa := r.refF32(fmt.Sprintf("v%d", 2*g)), r.refF32(fmt.Sprintf("v%d", 2*g+1))
+		if len(wv) == len(s.v) && len(wa) == len(s.a) {
+			velV[g], _, _ = relRMS(s.v, wv)
+			velA[g], _, _ = relRMS(s.a, wa)
+			res["velocity_relative_rms"], res["audio_velocity_relative_rms"] = velV[g], velA[g]
+		} else {
+			velV[g], velA[g] = math.NaN(), math.NaN()
+		}
+		key, akey := fmt.Sprintf("step%d", g), fmt.Sprintf("audio_step%d", g)
+		r.compare(fmt.Sprintf("teacher: latents after step %d", g+1), s.x, nil, key, "teacher/"+key, 0, false)
+		r.compare(fmt.Sprintf("teacher: audio latents after step %d", g+1), s.ax, nil, akey, "teacher/"+akey, 0, false)
+		uv, ua := math.NaN(), math.NaN()
+		if w := r.refF32(key); len(w) == len(s.x) {
+			uv = update(s.x, w, s.pv)
+			res["update_relative_rms"] = uv
+		}
+		if w := r.refF32(akey); len(w) == len(s.ax) {
+			ua = update(s.ax, w, s.pa)
+			res["audio_update_relative_rms"] = ua
+		}
+		r.results[fmt.Sprintf("teacher/v%d", g)] = res
+		t.Logf("teacher: step %d velocity relative RMS video %.3g, audio %.3g; update relative RMS video %.3g, audio %.3g",
+			g+1, velV[g], velA[g], uv, ua)
+	}
+	for _, c := range []struct {
+		what string
+		errs []float64
+	}{{"video", velV}, {"audio", velA}} {
+		e1 := c.errs[0]
+		if math.IsNaN(e1) {
+			t.Logf("teacher: the reference has no %s velocities (v<i>): no bar", c.what)
+			continue
+		}
+		bar := math.Max(realTeacherFactor*e1, realTolTeacherFloor)
+		worst, at := 0.0, 0
+		for g, e := range c.errs {
+			if e > worst {
+				worst, at = e, g
+			}
+			if !(e <= bar) {
+				t.Errorf("teacher: step %d %s velocity error %.3g > %.3g (%g x step 1's %.3g, at least %g): more than BF16 drift",
+					g+1, c.what, e, bar, realTeacherFactor, e1, realTolTeacherFloor)
+			}
+		}
+		t.Logf("teacher: %s velocity error step 1 %.3g, worst step %d %.3g, bar %.3g", c.what, e1, at+1, worst, bar)
+		sum[c.what+"_step1"], sum[c.what+"_worst"], sum[c.what+"_worst_step"], sum[c.what+"_bar"] = e1, worst, at+1, bar
+	}
+	if !math.IsNaN(velV[0]) && !math.IsNaN(velA[0]) {
+		sum["velocity_video"], sum["velocity_audio"] = velV, velA
+	}
 }
 
 func ltx23Real(t *testing.T, r *imageReal, mode string) {
@@ -92,17 +229,19 @@ func ltx23Real(t *testing.T, r *imageReal, mode string) {
 				audio[offset+i] = h
 			}
 		}}
-	var res *LTX2Result
-	if mode == "one" {
-		res, err = p.Generate(o)
-	} else {
-		res, err = p.GenerateTwoStage(o, LTX2TwoStage{Temporal: mode == "temporal", Noise: r.Ref("noise2"),
+	run := func(o LTX2Options) (*LTX2Result, error) {
+		offset = 0
+		if mode == "one" {
+			return p.Generate(o)
+		}
+		return p.GenerateTwoStage(o, LTX2TwoStage{Temporal: mode == "temporal", Noise: r.Ref("noise2"),
 			AudioNoise: r.Ref("audio_noise2"), OnStage: func(s int) {
 				if s == 2 {
 					offset = stage1
 				}
 			}})
 	}
+	res, err := run(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +274,11 @@ func ltx23Real(t *testing.T, r *imageReal, mode string) {
 	}
 	if _, err := SaveLTX2(filepath.Join(r.dir, "light"+r.suffix+".mp4"), res, o.FPS); err != nil {
 		t.Log(err)
+	}
+	if r.lowMem || os.Getenv("LIGHT_REAL_TEACHER") == "0" {
+		t.Log("teacher pass: off (LIGHT_REAL_TEACHER=0 or LIGHT_REAL_VRAM_GB)")
+	} else {
+		ltx23Teacher(t, r, o, func(o LTX2Options) error { _, err := run(o); return err }, func() int { return offset })
 	}
 	first, err := res.Video.Narrow(2, 0, 1)
 	if err == nil {
