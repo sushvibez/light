@@ -46,13 +46,17 @@ func wkvWant(H, N, B, T int, static bool, r, k, v, w, u []float32) (y, s []float
 // batches and heads (the WebGPU kernel's index arithmetic), head sizes
 // below 64 (idle threads), per-token (v6) and static (v5) decays, and the
 // sequence fed in pieces with one-token steps updating the state in place
-// (the pieces match the whole).
+// (the pieces match the whole); a 300-token prompt for the long-sequence
+// recurrence; CUDA when built in.
 func TestWKV(t *testing.T) {
 	devs := []device.Device{device.CPU()}
 	if d, err := device.WebGPU(0); err == nil {
 		devs = append(devs, d)
 	}
-	for _, c := range []struct{ H, N, B, T int }{{3, 64, 2, 9}, {2, 16, 3, 6}, {1, 40, 1, 5}} {
+	if d, err := device.CUDA(0); err == nil {
+		devs = append(devs, d)
+	}
+	for _, c := range []struct{ H, N, B, T int }{{3, 64, 2, 9}, {2, 16, 3, 6}, {1, 40, 1, 5}, {2, 33, 1, 7}, {1, 64, 1, 300}} {
 		for _, static := range []bool{false, true} {
 			H, N, B, T := c.H, c.N, c.B, c.T
 			C := H * N

@@ -35,6 +35,9 @@ func TestMambaTinyMatchesTransformers(t *testing.T) {
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)
 	}
+	if g, err := device.CUDA(0); err == nil {
+		devs = append(devs, g)
+	}
 	V, T := ref.Vocab, len(ref.IDs)
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {

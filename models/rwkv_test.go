@@ -23,6 +23,9 @@ func TestRWKVTinyMatchesReference(t *testing.T) {
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)
 	}
+	if g, err := device.CUDA(0); err == nil {
+		devs = append(devs, g)
+	}
 	for _, c := range []struct {
 		name, dir, path string
 		version         int
