@@ -2,8 +2,8 @@
 # Real-weight checks of the larger ports verified so far only on tiny
 # weights, on one 96 GB CUDA card: Vidu S3 Editing Mini, the try-on ports
 # (IDM-VTON, Leffa, CatVTON, OOTDiffusion, StableVITON, CatV2TON), LTX-2.3
-# (one stage, and two stages with its spatial and temporal x2 upsamplers)
-# and TRELLIS.2.
+# (one stage, and two stages with its spatial and temporal x2 upsamplers),
+# LTX-2.5 and TRELLIS.2.
 #
 #   bash scripts/verify/run_real_port_checks.sh <weights cache dir> <out dir> [model ...]
 #
@@ -16,6 +16,8 @@
 #   ltx2_23       diffusers/LTX-2.3-Distilled-Diffusers                  95 GB
 #   ltx2_23_up    the same, two stages with the spatial x2 upsampler    +1 GB
 #   ltx2_23_tup   the same, two stages with the temporal x2 upsampler   +0.3 GB
+#   ltx25         Lightricks/LTX-2.5-Diffusers (gated; distilled DiT,    72 GB
+#                 duration head, diffusion decoder)
 #   trellis2      microsoft/TRELLIS.2-4B + DINOv3 ViT-L (gated)         18 GB
 #   ootd          levihsu/OOTDiffusion hd and dc                         17 GB
 #   stableviton   rlawjdghek/StableVITON (needs SV_* inputs)             12 GB
@@ -35,7 +37,7 @@
 # from the cache after its checks (the disk then needs only the largest).
 #
 # Environment:
-#   HF_TOKEN          for the gated repos (DINOv3 for TRELLIS.2)
+#   HF_TOKEN          for the gated repos (DINOv3 for TRELLIS.2, LTX-2.5)
 #   PY                the Python with torch + diffusers 0.42.1 + transformers
 #                     (python3); PY_<MODEL> overrides it per model, for the
 #                     references that need their own environment:
@@ -65,7 +67,7 @@
 set -u
 
 if [ $# -lt 2 ]; then
-	sed -n '2,64p' "$0"
+	sed -n '2,66p' "$0"
 	exit 2
 fi
 CACHE=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -88,7 +90,7 @@ ready() { # whether a model's inputs are there; prints why not
 	return 0
 }
 
-ALL=(vidu_s3 idm_vton leffa catvton ltx2_23 ltx2_23_up ltx2_23_tup trellis2 ootd stableviton catv2ton)
+ALL=(vidu_s3 idm_vton leffa catvton ltx2_23 ltx2_23_up ltx2_23_tup ltx25 trellis2 ootd stableviton catv2ton)
 MODELS=("$@")
 if [ ${#MODELS[@]} -eq 0 ]; then
 	for m in "${ALL[@]}"; do
@@ -107,6 +109,7 @@ declare -A TEST=(
 	[ltx2_23]=TestLTX23RealMatchesDiffusers
 	[ltx2_23_up]=TestLTX23TwoStageRealMatchesDiffusers
 	[ltx2_23_tup]=TestLTX23TemporalTwoStageRealMatchesDiffusers
+	[ltx25]=TestLTX25RealMatchesDiffusers
 	[trellis2]=TestTrellis2RealMatchesReference
 	[ootd]=TestOOTDRealMatchesReference
 	[stableviton]=TestStableVITONRealMatchesReference
@@ -114,7 +117,7 @@ declare -A TEST=(
 )
 declare -A REFVAR=(
 	[vidu_s3]=LIGHT_VIDU_S3_REF [idm_vton]=LIGHT_IDM_VTON_REF [leffa]=LIGHT_LEFFA_REF [catvton]=LIGHT_CATVTON_REF
-	[ltx2_23]=LIGHT_LTX2_23_REF [ltx2_23_up]=LIGHT_LTX2_23_UP_REF [ltx2_23_tup]=LIGHT_LTX2_23_TUP_REF
+	[ltx2_23]=LIGHT_LTX2_23_REF [ltx2_23_up]=LIGHT_LTX2_23_UP_REF [ltx2_23_tup]=LIGHT_LTX2_23_TUP_REF [ltx25]=LIGHT_LTX25_REF
 	[trellis2]=LIGHT_TRELLIS2_REF [ootd]=LIGHT_OOTD_REF [stableviton]=LIGHT_STABLEVITON_REF [catv2ton]=LIGHT_CATV2TON_REF
 )
 declare -A REPOS=(
@@ -127,6 +130,7 @@ declare -A REPOS=(
 	[ltx2_23]=""
 	[ltx2_23_up]=""
 	[ltx2_23_tup]=""
+	[ltx25]=Lightricks/LTX-2.5-Diffusers
 	[trellis2]="microsoft/TRELLIS.2-4B microsoft/TRELLIS-image-large facebook/dinov3-vitl16-pretrain-lvd1689m"
 	[ootd]="levihsu/OOTDiffusion openai/clip-vit-large-patch14"
 	[stableviton]=rlawjdghek/StableVITON
@@ -167,7 +171,7 @@ for m in "${MODELS[@]}"; do
 		STATUS[$m.ref]=kept
 	else
 		pyvar=PY_${m^^}
-		case $m in ltx2_23*) pyvar=PY_LTX2_23 ;; esac
+		case $m in ltx2_23* | ltx25) pyvar=PY_LTX2_23 ;; esac
 		py=${!pyvar:-$PY}
 		say "$m: reference ($py)"
 		t0=$(date +%s)
