@@ -486,20 +486,25 @@ func wvSine2D(h, w, D int) []float32 {
 // wvBoxFourier is BoxFourierEncoder's fixed part for one box: the sin / cos
 // features of x1, y1, 0.2·log(w) + 0.5 and 0.2·log(h) + 0.5 at frequencies
 // 2^k, computed in F32 on the host (the high frequencies need exact F32
-// phases, which GPU sin / cos do not give).
+// phases, which GPU sin / cos do not give; every step is rounded to F32 on
+// its own, as torch does). At 2^31 one ulp of log(w) moves the phase by
+// hundreds of radians: torch's F32 log (MKL on the CPU, CUDA's logf on a
+// GPU) is not correctly rounded on about 3.5% of box widths, so for those
+// boxes the release's own high-frequency width / height features depend on
+// the machine; Light uses the correctly rounded log.
 func wvBoxFourier(b [4]float32, F int) []float32 {
 	wd := max(b[2]-b[0], 1e-6)
 	ht := max(b[3]-b[1], 1e-6)
-	ew := float32(0.2)*float32(math.Log(float64(wd))) + 0.5
-	eh := float32(0.2)*float32(math.Log(float64(ht))) + 0.5
+	ew := float32(float32(0.2)*float32(math.Log(float64(wd)))) + 0.5
+	eh := float32(float32(0.2)*float32(math.Log(float64(ht)))) + 0.5
 	twoPi := float32(2 * math.Pi)
 	out := make([]float32, 0, 8*F)
 	for _, v := range []float32{b[0], b[1], ew, eh} {
-		base := twoPi * v
+		base := float32(twoPi * v)
 		sin, cos := make([]float32, F), make([]float32, F)
 		f := float32(1)
 		for k := range F {
-			p := base * f
+			p := float32(base * f)
 			sin[k], cos[k] = float32(math.Sin(float64(p))), float32(math.Cos(float64(p)))
 			f *= 2
 		}
