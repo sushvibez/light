@@ -19,8 +19,22 @@ type tvTinyRef struct {
 	Arch       string    `json:"arch"`
 	Heads      int       `json:"heads"`
 	InputShape []int     `json:"input_shape"`
-	Input      []float32 `json:"input"`
 	Logits     []float32 `json:"logits"`
+}
+
+// tvTinyInput is ref_torchvision.py's tiny_input: x[i] = float32(sin(0.7 i
+// + 0.3) * cos(0.013 i)), row-major.
+func tvTinyInput(shape []int) []float32 {
+	n := 1
+	for _, d := range shape {
+		n *= d
+	}
+	x := make([]float32, n)
+	for i := range x {
+		f := float64(i)
+		x[i] = float32(math.Sin(0.7*f+0.3) * math.Cos(0.013*f))
+	}
+	return x
 }
 
 func tvDevices() []device.Device {
@@ -71,7 +85,7 @@ func TestTorchvisionTinyMatchesTorchvision(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					x, err := tensor.New(ref.Input, ref.InputShape, dev)
+					x, err := tensor.New(tvTinyInput(ref.InputShape), ref.InputShape, dev)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -169,11 +183,11 @@ func TestTorchvisionRealMatchesTorchvision(t *testing.T) {
 	}
 	for _, rp := range refs {
 		var ref struct {
-			Arch, File  string
-			W, H        int
-			RGB         []int
-			Input       []float32
-			Logits      []float32
+			Arch, File string
+			W, H       int
+			RGB        []int
+			Input      []float32
+			Logits     []float32
 		}
 		raw, err := os.ReadFile(rp)
 		if err != nil {
