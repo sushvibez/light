@@ -280,11 +280,16 @@ func cmdBench(args []string) error {
 	tokens := fs.Int("tokens", 32, "tokens to generate (greedy)")
 	dtype := fs.String("dtype", "", "f32 or bf16 for safetensors weights (default: per device)")
 	spec := fs.String("spec", "", "compare speculative with plain decoding on six kinds of prompt: comma-separated settings of run -spec (auto,1,2,3)")
+	preset := fs.String("preset", "", "basalt: Basalt's community preset (its decode fixtures conv, struct and prose, then prefill at -depths) on one device")
+	fixtures := fs.String("fixtures", "", "-preset basalt: Basalt's data/bench folder (conv.ids, struct.ids, prose.ids, prefill.ids)")
+	drafters := fs.String("drafters", "off,auto", "-preset basalt: drafter settings to run the decode fixtures with (off, auto, 1 to 3)")
+	depths := fs.String("depths", "16k,64k", "-preset basalt: prefill depths in tokens (none: no prefill)")
+	jsonOut := fs.String("json", "", "-preset basalt: also write the figures to this JSON file")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return errors.New("usage: light bench [-devices cpu,webgpu,gpu] [-tokens n] [-spec auto,1,2,3] <model>")
+		return errors.New("usage: light bench [-devices cpu,webgpu,gpu] [-tokens n] [-spec auto,1,2,3] [-preset basalt -fixtures dir] <model>")
 	}
 	entries, err := catalog()
 	if err != nil {
@@ -297,6 +302,20 @@ func cmdBench(args []string) error {
 	list := availableDevices()
 	if *devs != "" {
 		list = strings.Split(*devs, ",")
+	}
+	if *preset != "" {
+		if *preset != "basalt" {
+			return fmt.Errorf("bench: unknown -preset %q (basalt)", *preset)
+		}
+		if len(list) != 1 {
+			return errors.New("bench -preset basalt runs on one device: give -devices gpu (or cpu, webgpu)")
+		}
+		d, err := parseDepths(*depths)
+		if err != nil {
+			return err
+		}
+		mf := modelFlags{dtype: *dtype, device: list[0]}
+		return benchBasalt(os.Stdout, e, mf, *fixtures, strings.Split(*drafters, ","), d, *jsonOut)
 	}
 	if *spec != "" {
 		return benchSpecDevices(e, list, strings.Split(*spec, ","), *tokens, modelFlags{dtype: *dtype})
