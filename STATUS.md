@@ -375,6 +375,7 @@ behind each row are in its commits.
 
 - [x] **CUDA**: default build; PTX modules built with NVRTC 13.0 (`scripts/nvrtc_ptx.py`, no nvcc or host compiler needed; loads on CUDA 13.0 drivers) or `scripts/build_ptx.sh` (compute_80), embedded and JIT-compiled by the driver; cuBLAS / cuBLASLt / cuDNN bindings; driver-context binding per thread (`cudart.ensureContext`) and module-load retry; caching allocator; weight-sized temporaries reuse one scratch buffer per device / dtype. `-tags nocuda` opts out; `CGO_ENABLED=0` picks the CPU-only build automatically
 - [x] CUDA graph decode: the engine captures a model's single-token step once (`models.DecodeGraph`; position, KV append slot and attention length read on the device via `ops.KVAppend` / `ops.DecodeAttention`) and replays it per token, one upload and one launch; Llama-family and Qwen3.5 opt in, others decode eagerly; `LIGHT_CUDA_GRAPHS=0` disables
+- [x] CUDA kernels for the ops that lacked them: Mamba-1's selective scan and RWKV v5 / v6 WKV (one launch per prompt, state carried between calls and updated in place for decode), `roi_align`, 3-D neighbourhood attention, PReLU, reflection pad, dilated convolutions through cuDNN, F16 conv2d / GroupNorm / softmax / nearest upsampling / pad for half-precision VAEs, strided input for unary kernels; parity tests `TestMambaScan`, `TestWKV`, `TestBackendGapsVision`, `TestBackendGapsCUDAHalf` (CUDA runs pending)
 - [x] **CPU**: AVX2/FMA SIMD (CPUID + XGETBV detection), multithreaded matmuls, quantized kernels (see above); BF16 rmsnorm / layernorm / rope / softmax via F32
 - [x] **WebGPU** in every build without cgo (`-tags nowebgpu` opts out): `internal/wgpudev` (WGSL shaders in `kernels/webgpu`) over `internal/gpu` / `internal/ffi` (vendored from gfx; run-time library loading via Windows syscall / purego); wgpu-native loaded from `$LIGHT_WGPU_LIB`, next to the executable, `~/.cache/light/wgpu/` (`scripts/fetch-wgpu.sh`) or the system path; cross-builds for Linux / macOS without cgo
 - [x] WebGPU LLM inference: `rope` / `rope_i` / `rope_scaled`, `int4_dequant` / `int4_gemv` (GPTQ / AWQ), GGUF `matmul_q` fused GEMV / `dequant` / quantized gather for Q4_0 / Q5_0 / Q8_0 / Q4_K / Q6_K; Llama-family checkpoints in F32, GPTQ / AWQ and GGUF match the CPU (Qwen2.5-0.5B, TinyLlama GPTQ act-order) on Intel integrated graphics over D3D12; `-device webgpu` in the engine and CLI
@@ -434,7 +435,7 @@ behind each row are in its commits.
 **Generated, not hand-edited:** run `go run ./scripts/opmatrix -md` and paste
 the table here after adding kernels.
 
-Current table (119 registered ops): the CPU and WebGPU columns come from
+Current table (125 registered ops): the CPU and WebGPU columns come from
 `CGO_ENABLED=0 go run ./scripts/opmatrix -md`; the CUDA column from the last
 CUDA build plus the CUDA registrations added since. Rows list the dtypes with
 a registered kernel per device.
@@ -445,17 +446,24 @@ decode inside their quantized matmuls). On CUDA, F32 `einsum` and `lpnorm`
 run on the device through other kernels, and FP8 weights use the fused
 dequantize + GEMM path instead of `matmul_w8`.
 
+**CUDA:** every op the CPU has runs on the device: the recurrent mixers
+(`mamba_scan`, `rwkv_wkv`), `roi_align`, `neighborhood_attn3d`, `prelu`,
+`reflection_pad2d` and dilated `conv2d` (cuDNN) no longer round-trip through
+the host or compose; F16 covers a half-precision diffusion VAE (`conv2d`,
+`groupnorm`, `softmax`, `upsample_nearest`, `pad`), and unary kernels take
+strided views (gathered on the device first).
+
 **WebGPU:** every op has a kernel. Activations are F32 (no F16 / BF16 / F64
 arithmetic; 16-bit and FP8 weights are widened inside the matmuls); compare
 and logical ops also take integer and U8 tensors.
 
 | Op | CPU | CUDA | WebGPU |
 |----|-----|------|--------|
-| `abs` | F16 BF16 F32 F64 U8 I8 I32 I64 | F32 F64 | F32 |
+| `abs` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 F32 F64 | F32 |
 | `adamw_update` | F32 | F32 | F32 |
 | `adaptive_avgpool2d` | — | — | F32 |
 | `add` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
-| `affine` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `affine` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `all` | U8 | U8 | U8 |
 | `any` | U8 | U8 | U8 |
 | `argmax` | F32 F64 I32 I64 | F32 | F32 I32 I64 |
@@ -466,22 +474,22 @@ and logical ops also take integer and U8 tensors.
 | `cast` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 F8E4M3 | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 F8E4M3 | F16 BF16 F32 U32 I32 I64 |
 | `causal_conv1d_depthwise` | F32 | F32 | F32 |
 | `ceil` | F16 BF16 F32 F64 | F32 F64 | F32 |
-| `clamp` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `clamp` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `concat` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | F32 F64 U32 I32 I64 U64 |
 | `conv1d` | F32 F64 | F32 | F32 |
-| `conv2d` | F32 F64 | BF16 F32 | F32 |
+| `conv2d` | F32 F64 | F16 BF16 F32 | F32 |
 | `conv3d` | F16 BF16 F32 F64 | F16 BF16 F32 | F32 |
 | `conv_transpose2d` | F32 F64 | BF16 F32 | F32 |
-| `cos` | F16 BF16 F32 F64 | F32 F64 | F32 |
+| `cos` | F16 BF16 F32 F64 | F16 F32 F64 | F32 |
 | `cumprod` | F32 F64 I32 I64 | F32 | F32 I32 I64 |
 | `cumsum` | F32 F64 I32 I64 | F32 | F32 I32 I64 |
 | `dequant` | — | — | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
 | `div` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
 | `dropout` | F32 F64 | F32 | F32 |
 | `einsum` | F32 F64 | — | F32 |
-| `elu` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `elu` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `eq` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
-| `erf` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `erf` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `exp` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `flash_attention` | F32 F64 | F32 | F32 |
 | `flip` | F32 F64 U8 I8 I32 I64 | F32 | F32 |
@@ -494,10 +502,10 @@ and logical ops also take integer and U8 tensors.
 | `geglu` | BF16 F32 | BF16 F32 | F32 |
 | `gelu` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
 | `gelu_erf` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `groupnorm` | F32 F64 | BF16 F32 | F32 |
+| `groupnorm` | F32 F64 | F16 BF16 F32 | F32 |
 | `gt` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
-| `hard_sigmoid` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
-| `hard_swish` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `hard_sigmoid` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
+| `hard_swish` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `im2col1d` | F32 | F32 | F32 |
 | `index_add` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
 | `index_select` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 F8E4M3 Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K | F16 BF16 F32 U8 U16 U32 I8 I16 U64 F8E4M3 Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K | F16 BF16 F32 F64 U32 I32 I64 U64 Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
@@ -507,7 +515,7 @@ and logical ops also take integer and U8 tensors.
 | `l2norm` | F32 F64 | F32 F64 | F32 |
 | `layernorm` | BF16 F32 F64 | BF16 F32 | F32 |
 | `le` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
-| `leaky_relu` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `leaky_relu` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `log` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `logical_and` | U8 | U8 | U8 |
 | `logical_not` | U8 | U8 | U8 |
@@ -517,6 +525,7 @@ and logical ops also take integer and U8 tensors.
 | `lt` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
 | `mamba2_conv` | F32 | F32 | F32 |
 | `mamba2_scan` | F32 | F32 | F32 |
+| `mamba_scan` | F32 | F32 | F32 |
 | `matmul` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 | F32 |
 | `matmul_batched` | F16 BF16 F32 F64 | F16 BF16 F32 | F32 |
 | `matmul_f8` | F16 BF16 F32 | F16 BF16 F32 | F32 |
@@ -531,34 +540,39 @@ and logical ops also take integer and U8 tensors.
 | `mean` | F32 F64 | F32 F64 | F32 |
 | `min` | F32 F64 I32 I64 | F32 F64 | F32 |
 | `minimum` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 I32 I64 | F32 |
-| `mish` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `mish` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `moe_gemm` | F16 BF16 F32 | F16 BF16 F32 | F32 |
 | `moe_gemm_q` | Q4_0 Q4_K Q5_0 Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
 | `mul` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
 | `ne` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
 | `neg` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
-| `pad` | F32 F64 U8 I8 I32 I64 | F32 | F32 |
+| `neighborhood_attn3d` | F32 | F32 | F32 |
+| `pad` | F32 F64 U8 I8 I32 I64 | F16 BF16 F32 | F32 |
 | `pow` | F16 BF16 F32 F64 U8 I8 I32 I64 | F32 F64 | F32 |
-| `powf` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `powf` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
+| `prelu` | F32 F64 | F32 | F32 |
 | `prod` | F32 F64 I32 I64 | F32 F64 | F32 |
-| `recip` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `recip` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
+| `reflection_pad2d` | F32 F64 | F32 | F32 |
 | `relu` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `rmsnorm` | BF16 F32 F64 | BF16 F32 | F32 |
+| `roi_align` | F32 | F32 | F32 |
 | `roll` | F32 F64 U8 I8 I32 I64 | F32 | F32 |
 | `rope` | BF16 F32 F64 | BF16 F32 | F32 |
 | `rope_i` | BF16 F32 F64 | BF16 F32 F64 | F32 |
 | `rope_scaled` | BF16 F32 F64 | BF16 F32 | F32 |
 | `round` | F16 BF16 F32 F64 | F32 F64 | F32 |
+| `rwkv_wkv` | F32 | F32 | F32 |
 | `scatter` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
 | `scatter_add` | F16 BF16 F32 F64 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
 | `sigmoid` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `sign` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 I32 I64 | F32 |
+| `sign` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 I32 I64 | F32 |
 | `silu` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
-| `sin` | F16 BF16 F32 F64 | F32 F64 | F32 |
-| `softmax` | BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `sin` | F16 BF16 F32 F64 | F16 F32 F64 | F32 |
+| `softmax` | BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `softplus` | F16 BF16 F32 F64 | F32 | F32 |
 | `sort` | F32 F64 I32 I64 | F32 F64 I32 I64 | F32 I32 I64 |
-| `sqr` | F16 BF16 F32 F64 | BF16 F32 F64 | F32 |
+| `sqr` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `sqrt` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `sub` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
 | `sum` | F16 BF16 F32 F64 I32 I64 | F32 F64 | F32 |
@@ -568,7 +582,7 @@ and logical ops also take integer and U8 tensors.
 | `tril` | F32 F64 | F32 | F32 |
 | `triu` | F32 F64 | F32 | F32 |
 | `upsample_bilinear2d` | F32 F64 | BF16 F32 | F32 |
-| `upsample_nearest` | F32 F64 | BF16 F32 | F32 |
+| `upsample_nearest` | F32 F64 | F16 BF16 F32 | F32 |
 | `where` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 U8 I32 I64 | F32 U32 I32 I64 |
 
 ---
