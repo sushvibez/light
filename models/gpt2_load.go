@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"light/device"
+	"light/dtype"
 	"light/hub"
-	"light/safetensors"
+	"light/ops"
 	"light/tensor"
 )
 
@@ -30,10 +32,18 @@ type gpt2HFConfig struct {
 	NLayer       int     `json:"n_layer"`
 	NHead        int     `json:"n_head"`
 	LayerNormEps float64 `json:"layer_norm_epsilon"`
+	NInner       *int    `json:"n_inner"`
+	Activation   string  `json:"activation_function"`
+	ScaleAttn    *bool   `json:"scale_attn_weights"`
+	ScaleInvIdx  bool    `json:"scale_attn_by_inverse_layer_idx"`
+	TieEmbed     *bool   `json:"tie_word_embeddings"`
+	// reorder_and_upcast_attn only changes the order and precision of the
+	// score matmul in 16-bit runs; Light computes the scores in F32.
 }
 
 // LoadGPT2FromHF downloads and loads a pretrained GPT-2 from HuggingFace
-// (e.g. `gpt2`, `gpt2-medium`). Returns a fully-initialised GPT2 ready for
+// (`gpt2`, `gpt2-medium`, `gpt2-large`, `gpt2-xl`, or a local folder with
+// config.json and the safetensors). Returns a fully-initialised GPT2 ready for
 // inference on `dev`. The model weights are fetched once and cached under
 // `~/.cache/huggingface/hub/`.
 //
@@ -50,18 +60,24 @@ func LoadGPT2FromHF(repo string, dev device.Device) (*GPT2, error) {
 	if err != nil {
 		return nil, err
 	}
-	stPath, err := hub.Download(repo, "main", "model.safetensors")
+	// Read on the host (memory-mapped, sharded or not) and copied into the
+	// device tensors; gpt2-xl is 6 GB in F32.
+	raw, err := loadSafetensorsAuto(repo)
 	if err != nil {
-		return nil, fmt.Errorf("LoadGPT2FromHF: download: %w", err)
+		return nil, fmt.Errorf("LoadGPT2FromHF: %w", err)
 	}
-	f, err := os.Open(stPath)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	tensors, _, err := safetensors.Load(f, dev)
-	if err != nil {
-		return nil, err
+	// GPT2LMHeadModel checkpoints written by save_pretrained carry a
+	// "transformer." prefix (the original OpenAI conversions do not), and
+	// may be F16 / BF16.
+	tensors := make(map[string]*tensor.Tensor, len(raw))
+	for k, t := range raw {
+		k = strings.TrimPrefix(k, "transformer.")
+		if t.DType() != dtype.F32 && t.DType().IsFloat() {
+			if t, err = ops.Cast(t, dtype.F32); err != nil {
+				return nil, fmt.Errorf("LoadGPT2FromHF: %s: %w", k, err)
+			}
+		}
+		tensors[k] = t
 	}
 
 	gpt, err := NewGPT2(cfg, dev)
@@ -92,11 +108,21 @@ func fetchGPT2Config(repo string) (GPT2Config, error) {
 	if hf.LayerNormEps == 0 {
 		hf.LayerNormEps = 1e-5
 	}
-	return GPT2Config{
+	cfg := GPT2Config{
 		VocabSize: hf.VocabSize, NPositions: hf.NPositions,
 		NEmbd: hf.NEmbd, NLayer: hf.NLayer, NHead: hf.NHead,
-		LayerNorm: hf.LayerNormEps, Causal: true, Tied: true,
-	}, nil
+		LayerNorm: hf.LayerNormEps, Causal: true, Tied: hf.TieEmbed == nil || *hf.TieEmbed,
+		Act:                    hf.Activation,
+		NoScaleAttn:            hf.ScaleAttn != nil && !*hf.ScaleAttn,
+		ScaleByInverseLayerIdx: hf.ScaleInvIdx,
+	}
+	if hf.NInner != nil {
+		cfg.NInner = *hf.NInner
+	}
+	if _, err := gpt2Act(cfg.Act); err != nil {
+		return GPT2Config{}, err
+	}
+	return cfg, nil
 }
 
 // mapHFToGPT2 walks the HF tensor map and copies values into `gpt`'s

@@ -1,0 +1,29 @@
+{
+ "prompt": "The capital of France is",
+ "ids": [
+  271,
+  290,
+  285,
+  221,
+  293,
+  272,
+  67,
+  69,
+  281
+ ],
+ "greedy": [
+  79,
+  262,
+  155,
+  79,
+  136,
+  62,
+  186,
+  103,
+  142,
+  99,
+  117,
+  167
+ ],
+ "greedy_text": "o o\ufffdo\ufffd^\ufffd\ufffd\u0465\ufffd\ufffd"
+}
