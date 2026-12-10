@@ -228,3 +228,17 @@ func TestReadLTX2Jobs(t *testing.T) {
 		t.Errorf("-batch with a prompt: %v", err)
 	}
 }
+
+// -frames 0 plans memory for the duration head's longest clip only when the
+// pipeline has one (LTX-2.5); LTX-2 and LTX-2.3 keep 121 frames.
+func TestLTX2HasDurationHead(t *testing.T) {
+	for dir, want := range map[string]bool{
+		"../diffusion/testdata/ltx25-tiny-pipe":  true,
+		"../diffusion/testdata/ltx2.3-tiny-pipe": false,
+		"../diffusion/testdata/ltx2-tiny-pipe":   false,
+	} {
+		if got := ltx2HasDurationHead(dir); got != want {
+			t.Errorf("%s: %v, want %v", dir, got, want)
+		}
+	}
+}
