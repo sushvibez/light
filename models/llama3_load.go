@@ -38,6 +38,27 @@ type llamaHFConfig struct {
 	NumHiddenLayers  int      `json:"num_hidden_layers"`
 	// is_causal false: a bidirectional text model (Nemotron 3.5 Embed).
 	IsCausal *bool `json:"is_causal"`
+	// SmolLM3: no_rope_layers[i] = 1 keeps RoPE on layer i, 0 makes it a
+	// NoPE layer; absent, every no_rope_layer_interval-th layer is NoPE.
+	NoRopeLayers        []int `json:"no_rope_layers"`
+	NoRopeLayerInterval int   `json:"no_rope_layer_interval"`
+}
+
+// noRopeLayers is SmolLM3's per-layer NoPE switch (true = no RoPE).
+func (hf *llamaHFConfig) noRopeLayers() []bool {
+	out := make([]bool, hf.NumHiddenLayers)
+	interval := hf.NoRopeLayerInterval
+	if interval <= 0 {
+		interval = 4
+	}
+	for i := range out {
+		if hf.NoRopeLayers != nil {
+			out[i] = i < len(hf.NoRopeLayers) && hf.NoRopeLayers[i] == 0
+		} else {
+			out[i] = (i+1)%interval == 0
+		}
+	}
+	return out
 }
 
 // hfRopeParams is one HF rope_scaling / rope_parameters block.
@@ -312,6 +333,9 @@ func fetchLlamaConfig(repo string) (LlamaConfig, error) {
 			return LlamaConfig{}, fmt.Errorf("fetchLlamaConfig: rope_parameters.sliding_attention: %w", err)
 		}
 	}
+	if hf.ModelType == "smollm3" {
+		cfg.NoRopeLayers = hf.noRopeLayers()
+	}
 	// mlp_layer_types: "dense" layers keep the SwiGLU MLP in an MoE model.
 	for i, t := range hf.MLPLayerTypes {
 		if t == "dense" {
@@ -426,8 +450,10 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 		return nil, fmt.Errorf("LoadCausalLMFromHF: parse config: %w", err)
 	}
 	switch hf.ModelType {
-	case "llama", "mistral":
+	case "llama", "mistral", "smollm3":
 		return loadLlama3(repo, dev, weightDT)
+	case "phi", "gemma", "starcoder2", "stablelm", "olmo2", "mpt":
+		return loadCandleFamily(repo, hf.ModelType, dev, weightDT)
 	case "qwen2", "qwen2_5", "qwen3", "qwen3_moe", "mellum", "sdar", "mimo", "qwen3_vl", "qwen2_5_vl", "Dream":
 		return loadQwen2(repo, dev, weightDT)
 	case "qwen3_vl_moe":
@@ -453,7 +479,7 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	case "apertus", "apertus1p5":
 		return LoadApertusFromHF(repo, dev, weightDT)
 	default:
-		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5, k2_horizon, apertus, apertus1p5)", hf.ModelType)
+		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5, k2_horizon, apertus, apertus1p5, smollm3, phi, gemma, starcoder2, stablelm, olmo2, mpt)", hf.ModelType)
 	}
 }
 
