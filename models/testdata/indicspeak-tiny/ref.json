@@ -1,0 +1,46 @@
+{
+ "TEXT_VOCAB": 256,
+ "CODEBOOK": 32,
+ "ids": {
+  "<|begin_of_text|>": 250,
+  "<|end_of_text|>": 251,
+  "<|eot_id|>": 252,
+  "<|reserved_0|>": 256,
+  "<|start_of_speech|>": 257,
+  "<|end_of_speech|>": 258,
+  "<|start_of_human|>": 259,
+  "<|end_of_human|>": 260,
+  "<|start_of_ai|>": 261,
+  "<|end_of_ai|>": 262,
+  "<|pad|>": 263,
+  "<|reserved_8|>": 264,
+  "<|reserved_9|>": 265,
+  "<|snac_0|>": 266,
+  "<|speaker>": 490,
+  "<speaker|>": 491,
+  "<|style>": 492,
+  "<style|>": 493,
+  "<|env>": 494,
+  "<env|>": 495
+ },
+ "prompts": [
+  [
+   "नमस्ते, आज हम पढ़ेंगे।",
+   "Amit",
+   ""
+  ],
+  [
+   "Hi there",
+   "Kavya",
+   "ANGER"
+  ],
+  [
+   "बस",
+   "",
+   ""
+  ]
+ ],
+ "repetition_penalty": 1.3,
+ "max_new_tokens": 40,
+ "encode": "(ord(c) * 7) % 200 + 20"
+}

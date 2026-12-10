@@ -757,11 +757,21 @@ func SNACSeededNoise(seed uint64) SNACNoise {
 // into T·HopLength samples. noise feeds the decoder's noise blocks (nil:
 // SNACSeededNoise(0)).
 func (m *SNAC) Decode(codes [][]int, noise SNACNoise) ([]float32, error) {
-	if len(codes) != len(m.vq) {
-		return nil, fmt.Errorf("snac: %d code levels, want %d", len(codes), len(m.vq))
-	}
 	if noise == nil {
 		noise = SNACSeededNoise(0)
+	}
+	x, err := m.FromCodes(codes)
+	if err != nil {
+		return nil, err
+	}
+	return m.DecodeLatent(x, noise)
+}
+
+// FromCodes is the quantizer's from_codes: the sum over levels of
+// out_proj(codebook[code]) repeated stride times, (1, latent_dim, T).
+func (m *SNAC) FromCodes(codes [][]int) (*tensor.Tensor, error) {
+	if len(codes) != len(m.vq) {
+		return nil, fmt.Errorf("snac: %d code levels, want %d", len(codes), len(m.vq))
 	}
 	C, D := m.Cfg.LatentDim, m.Cfg.CodebookDim
 	T := len(codes[0]) * m.vq[0].stride
@@ -786,11 +796,7 @@ func (m *SNAC) Decode(codes [][]int, noise SNACNoise) ([]float32, error) {
 			}
 		}
 	}
-	x, err := tensor.New(z, []int{1, C, T}, m.dev)
-	if err != nil {
-		return nil, err
-	}
-	return m.DecodeLatent(x, noise)
+	return tensor.New(z, []int{1, C, T}, m.dev)
 }
 
 // DecodeLatent runs the decoder on a quantized latent (1, latent_dim, T).
