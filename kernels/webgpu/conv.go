@@ -4,15 +4,18 @@ package webgpu
 
 import (
 	"fmt"
+	"os"
 
 	"light/device"
 	"light/dtype"
 	"light/internal/registry"
 	"light/internal/wgpudev"
+	"light/tensor"
 )
 
 func init() {
 	registry.Register(registry.Key{Op: "conv2d", Dev: device.KindWebGPU, DType: dtype.F32}, conv2dF32)
+	registry.Register(registry.Key{Op: "conv2d_fused", Dev: device.KindWebGPU, DType: dtype.F32}, conv2dFusedF32)
 	registry.Register(registry.Key{Op: "maxpool2d", Dev: device.KindWebGPU, DType: dtype.F32}, pool2dLauncher(0))
 	registry.Register(registry.Key{Op: "avgpool2d", Dev: device.KindWebGPU, DType: dtype.F32}, pool2dLauncher(1))
 	registry.Register(registry.Key{Op: "adaptive_avgpool2d", Dev: device.KindWebGPU, DType: dtype.F32}, adaptiveAvgPool2dF32)
@@ -25,6 +28,22 @@ func conv2dF32(ctx *registry.Context) error {
 	pad := ctx.Attrs["padding"].([2]int)
 	if in.DType() != dtype.F32 || w.DType() != dtype.F32 {
 		return fmt.Errorf("webgpu conv2d: F32 only (in=%v w=%v)", in.DType(), w.DType())
+	}
+	dil := [2]int{1, 1}
+	if v, ok := ctx.Attrs["dilation"].([2]int); ok {
+		dil = v
+	}
+	if !naiveConv {
+		var bias *tensor.Tensor
+		if len(ctx.Inputs) > 2 && ctx.Inputs[2] != nil {
+			bias = ctx.Inputs[2]
+		}
+		k := tileCfg{KH: w.Dim(2), KW: w.Dim(3), SH: stride[0], SW: stride[1], DH: dil[0], DW: dil[1]}
+		ok, err := runTiled(k, in, w, out, pad, out.Dim(2), out.Dim(3),
+			tileEpilogue{bias: bias, r: 1, oh: out.Dim(2), ow: out.Dim(3)})
+		if ok || err != nil {
+			return err
+		}
 	}
 	d, err := dev()
 	if err != nil {
@@ -55,10 +74,6 @@ func conv2dF32(ctx *registry.Context) error {
 		return err
 	}
 	defer p2.Release()
-	dil := [2]int{1, 1}
-	if v, ok := ctx.Attrs["dilation"].([2]int); ok {
-		dil = v
-	}
 	p3, err := d.Uniform(uint32(outD[3]), hasBias, uint32(dil[0]), uint32(dil[1]))
 	if err != nil {
 		return err
@@ -68,6 +83,56 @@ func conv2dF32(ctx *registry.Context) error {
 	return run1D(d, "conv2d", []wgpudev.Binding{
 		rd(raw(in)), rd(raw(w)), rd(biasBuf), rw(raw(out)), uni(p0), uni(p1), uni(p2), uni(p3),
 	}, n)
+}
+
+// naiveConv (LIGHT_CONV_NAIVE=1) keeps conv2d and conv_transpose2d on the
+// one-thread-per-output kernels: for A/B timing and debugging.
+var naiveConv = os.Getenv("LIGHT_CONV_NAIVE") != ""
+
+// conv2dFusedF32 is ops.Conv2dFused: a conv with its activation and pixel
+// shuffle in the tiled kernel's epilogue. Inputs: x, w, bias or nil, PReLU
+// slopes or nil; attrs as conv2d plus "act" (relu, prelu, leaky or ""),
+// "alpha" (float64) and "shuffle" (int). ErrUnsupported when the tiled
+// kernel does not take the shape.
+func conv2dFusedF32(ctx *registry.Context) error {
+	in, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
+	if in.DType() != dtype.F32 || w.DType() != dtype.F32 || naiveConv {
+		return registry.ErrUnsupported
+	}
+	stride := ctx.Attrs["stride"].([2]int)
+	pad := ctx.Attrs["padding"].([2]int)
+	dil := [2]int{1, 1}
+	if v, ok := ctx.Attrs["dilation"].([2]int); ok {
+		dil = v
+	}
+	ep := tileEpilogue{r: 1, bias: ctx.Inputs[2]}
+	if v, ok := ctx.Attrs["shuffle"].(int); ok && v > 1 {
+		ep.r = v
+	}
+	switch act, _ := ctx.Attrs["act"].(string); act {
+	case "":
+	case "relu":
+		ep.act = 1
+	case "prelu":
+		ep.act, ep.slope = 2, ctx.Inputs[3]
+	case "leaky":
+		a, _ := ctx.Attrs["alpha"].(float64)
+		ep.act, ep.alpha = 3, float32(a)
+	default:
+		return fmt.Errorf("webgpu conv2d_fused: unknown activation %q", act)
+	}
+	if len(ctx.Inputs) > 4 {
+		ep.resid = ctx.Inputs[4]
+	}
+	ep.up, _ = ctx.Attrs["upsample"].(int)
+	ep.rp, _ = ctx.Attrs["reflect_pad"].(int)
+	ep.oh, ep.ow = out.Dim(2), out.Dim(3)
+	k := tileCfg{KH: w.Dim(2), KW: w.Dim(3), SH: stride[0], SW: stride[1], DH: dil[0], DW: dil[1]}
+	ok, err := runTiled(k, in, w, out, pad, out.Dim(2)/ep.r, out.Dim(3)/ep.r, ep)
+	if !ok && err == nil {
+		return registry.ErrUnsupported
+	}
+	return err
 }
 
 func pool2dLauncher(mode uint32) registry.Kernel {

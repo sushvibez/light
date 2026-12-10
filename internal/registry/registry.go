@@ -75,6 +75,10 @@ func Lookup(k Key) (Kernel, error) {
 // ErrKernelNotFound is returned by Lookup when no kernel is registered.
 var ErrKernelNotFound = errorString("kernel not found")
 
+// ErrUnsupported is returned by a kernel that does not handle these
+// arguments (and did nothing), so the caller takes its general path.
+var ErrUnsupported = errorString("kernel does not support these arguments")
+
 // errorString is a lightweight error sentinel type.
 type errorString string
 

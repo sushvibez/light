@@ -32,6 +32,7 @@ func cmdStylize(args []string) error {
 	size := fs.Int("size", 0, "resize images so the shorter side is this (Pillow bicubic; 0: as they are; pytorch-AdaIN's test.py uses 512, bilinear)")
 	bench := fs.Int("bench", 0, "time N frames back to back on a synthetic frame (-bench-size) after warm-up, instead of stylizing an image")
 	benchSize := fs.String("bench-size", "1920x1080", "input frame size for -bench, WxH")
+	replay := fs.Bool("replay", false, "with -bench on webgpu: also record the forward once (realtime.Record) and time replayed frames (one submit, no per-op host work)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light stylize -model adain -style s.png [flags] <in.png> <out.png>\n       light stylize -model cin -weights styles.model -styles 2,5 -mix 0.3 <in.png> <out.png>\n       light stylize -model cin -weights styles.model -bench 50 -device webgpu\n\nStyle transfer. adain: Huang and Belongie's AdaIN (naoto0804/pytorch-AdaIN weights), any\nstyle image at run time, several blended by their feature statistics. cin: Johnson's fast\nstyle network with conditional instance norm (Dumoulin et al.), one network for N styles,\nswitched or blended by mixing each norm's gamma and beta. With -bench, times frames on\nthe device and prints ms per frame against a 16 ms frame budget.\n\nflags:")
 		fs.PrintDefaults()
@@ -163,7 +164,11 @@ func cmdStylize(args []string) error {
 		if err != nil {
 			return err
 		}
-		return benchFrames(fmt.Sprintf("stylize %s, %dx%d", *model, w, h), d, *bench, 16, func() (*tensor.Tensor, error) { return forward(x) })
+		desc := fmt.Sprintf("stylize %s, %dx%d", *model, w, h)
+		if err := benchFrames(desc, d, *bench, 16, func() (*tensor.Tensor, error) { return forward(x) }); err != nil || !*replay {
+			return err
+		}
+		return benchReplay(desc, d, *bench, 16, func() (*tensor.Tensor, error) { return forward(x) })
 	}
 	img, err := load(fs.Arg(0))
 	if err != nil {

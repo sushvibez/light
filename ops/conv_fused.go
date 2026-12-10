@@ -1,0 +1,174 @@
+package ops
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"light/internal/registry"
+	"light/tensor"
+)
+
+// ConvFusion is what Conv2dFused does around the convolution. Before it, on
+// the input: a nearest upsample by Upsample, then a reflection pad of
+// ReflectPad on every side (StyleNet's upsample-and-pad convs). After it,
+// in this order: the activation (on the conv's channels), a pixel shuffle,
+// then the residual.
+type ConvFusion struct {
+	Upsample   int // nearest upsample factor of the input; 0 or 1: none
+	ReflectPad int // reflection padding of the (upsampled) input, before the conv's zero padding
+
+	Act     string         // "", "relu", "prelu" or "leaky"
+	Slope   *tensor.Tensor // prelu: (C,) or (1,), like PReLU's weight
+	Alpha   float64        // leaky: the negative slope
+	Shuffle int            // PixelShuffle factor after the activation; 0 or 1: none
+	// Residual, when set, is added last, nearest-upsampled by Shuffle:
+	// (N, Cout/Shuffle², Hout, Wout) on the conv's own output grid (SRVGG's
+	// upsampled input).
+	Residual *tensor.Tensor
+}
+
+// Conv2dFused is Conv2d (stride, padding, dilation 1, one group) with the
+// fusion's input and output steps: one kernel on WebGPU when the tiled conv
+// takes the shape, else the separate ops (UpsampleNearest,
+// ReflectionPad2d, Conv2d, the activation, PixelShuffle, Add), with the
+// same result.
+func Conv2dFused(input, weight, bias *tensor.Tensor, stride, padding [2]int, f ConvFusion) (*tensor.Tensor, error) {
+	switch f.Act {
+	case "", "relu", "leaky":
+	case "prelu":
+		if f.Slope == nil {
+			return nil, fmt.Errorf("Conv2dFused: prelu without slopes")
+		}
+	default:
+		return nil, fmt.Errorf("Conv2dFused: unknown activation %q", f.Act)
+	}
+	if f.Upsample < 0 || f.ReflectPad < 0 || f.Shuffle < 0 {
+		return nil, fmt.Errorf("Conv2dFused: negative upsample, pad or shuffle")
+	}
+	r := max(f.Shuffle, 1)
+	if y, ok, err := conv2dFusedKernel(input, weight, bias, stride, padding, f, r); ok || err != nil {
+		return y, err
+	}
+	x := input
+	var err error
+	if f.Upsample > 1 {
+		if x, err = UpsampleNearest(x, [2]int{f.Upsample, f.Upsample}); err != nil {
+			return nil, err
+		}
+	}
+	if p := f.ReflectPad; p > 0 {
+		if x, err = ReflectionPad2d(x, p, p, p, p); err != nil {
+			return nil, err
+		}
+	}
+	y, err := Conv2d(x, weight, bias, stride, padding)
+	if err != nil {
+		return nil, err
+	}
+	switch f.Act {
+	case "relu":
+		y, err = Relu(y)
+	case "prelu":
+		y, err = PReLU(y, f.Slope)
+	case "leaky":
+		y, err = LeakyReLU(y, f.Alpha)
+	}
+	if err == nil && r > 1 {
+		y, err = PixelShuffle(y, r)
+	}
+	if err != nil || f.Residual == nil {
+		return y, err
+	}
+	res := f.Residual
+	if r > 1 {
+		if res, err = UpsampleNearest(res, [2]int{r, r}); err != nil {
+			return nil, err
+		}
+	}
+	return Add(y, res)
+}
+
+// conv2dFusedKernel runs the device's conv2d_fused kernel; ok=false when
+// the device has none or it declines the shape.
+func conv2dFusedKernel(input, weight, bias *tensor.Tensor, stride, padding [2]int, f ConvFusion, r int) (*tensor.Tensor, bool, error) {
+	k, err := registry.Lookup(registry.Key{Op: "conv2d_fused", Dev: input.Device().Kind(), DType: input.DType()})
+	if err != nil || input.Rank() != 4 || weight.Rank() != 4 || input.Dim(1) != weight.Dim(1) {
+		return nil, false, nil
+	}
+	if !input.Device().SameAs(weight.Device()) || input.DType() != weight.DType() {
+		return nil, false, nil
+	}
+	up, rp := max(f.Upsample, 1), f.ReflectPad
+	N, H, W := input.Dim(0), input.Dim(2)*up, input.Dim(3)*up
+	if rp >= H || rp >= W { // ReflectionPad2d's limit
+		return nil, false, nil
+	}
+	H, W = H+2*rp, W+2*rp
+	Cout, kH, kW := weight.Dim(0), weight.Dim(2), weight.Dim(3)
+	if stride[0] <= 0 || stride[1] <= 0 || Cout%(r*r) != 0 {
+		return nil, false, nil
+	}
+	Hout := (H+2*padding[0]-kH)/stride[0] + 1
+	Wout := (W+2*padding[1]-kW)/stride[1] + 1
+	if Hout <= 0 || Wout <= 0 {
+		return nil, false, nil
+	}
+	if bias != nil && (bias.Rank() != 1 || bias.Dim(0) != Cout || bias.DType() != input.DType()) {
+		return nil, false, nil
+	}
+	if f.Slope != nil && (f.Slope.Rank() != 1 || (f.Slope.Dim(0) != 1 && f.Slope.Dim(0) != Cout) ||
+		f.Slope.DType() != input.DType() || !f.Slope.Device().SameAs(input.Device())) {
+		return nil, false, nil
+	}
+	contig := func(t *tensor.Tensor) (*tensor.Tensor, error) {
+		if t == nil {
+			return nil, nil
+		}
+		return ensureContig(t)
+	}
+	src, err := contig(input)
+	if err != nil {
+		return nil, true, err
+	}
+	wC, err := contig(weight)
+	if err != nil {
+		return nil, true, err
+	}
+	bC, err := contig(bias)
+	if err != nil {
+		return nil, true, err
+	}
+	var sC *tensor.Tensor
+	if f.Act == "prelu" {
+		if sC, err = contig(f.Slope); err != nil {
+			return nil, true, err
+		}
+	}
+	var rC *tensor.Tensor
+	if res := f.Residual; res != nil {
+		if !slices.Equal(res.Shape().Dims(), []int{N, Cout / (r * r), Hout, Wout}) ||
+			res.DType() != input.DType() || !res.Device().SameAs(input.Device()) {
+			return nil, false, nil
+		}
+		if rC, err = contig(res); err != nil {
+			return nil, true, err
+		}
+	}
+	out, err := tensor.Empty(input.DType(), []int{N, Cout / (r * r), Hout * r, Wout * r}, input.Device())
+	if err != nil {
+		return nil, true, err
+	}
+	err = k(&registry.Context{
+		Inputs: []*tensor.Tensor{src, wC, bC, sC, rC},
+		Output: out,
+		Attrs: map[string]any{
+			"stride": stride, "padding": padding, "act": f.Act, "alpha": f.Alpha, "shuffle": r,
+			"upsample": up, "reflect_pad": rp,
+		},
+	})
+	if errors.Is(err, registry.ErrUnsupported) {
+		return nil, false, nil
+	}
+	return out, err == nil, err
+}

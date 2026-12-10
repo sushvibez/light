@@ -93,22 +93,7 @@ func cmdUpscale(args []string) error {
 		if !*replay {
 			return nil
 		}
-		if !device.IsWebGPU(d) {
-			return fmt.Errorf("-replay needs -device webgpu")
-		}
-		var y *tensor.Tensor
-		plan, err := realtime.Record(func() (err error) {
-			y, err = u.Forward(x)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		defer plan.Release()
-		st := plan.Stats()
-		fmt.Printf("recorded plan: %d dispatches, %d copies, %d clears (%d dropped), %d buffers (%.1f MB), %d parameter bytes\n",
-			st.Dispatches, st.Copies, st.Clears, st.ClearsDropped, st.Buffers, float64(st.BufferBytes)/(1<<20), st.ParamBytes)
-		return benchFrames(desc+", replayed", d, *bench, 2, func() (*tensor.Tensor, error) { return y, plan.Run() })
+		return benchReplay(desc, d, *bench, 2, func() (*tensor.Tensor, error) { return u.Forward(x) })
 	}
 	img, err := engine.LoadImage(fs.Arg(0))
 	if err != nil {
@@ -125,6 +110,27 @@ func cmdUpscale(args []string) error {
 	}
 	fmt.Println(fs.Arg(1))
 	return nil
+}
+
+// benchReplay records one forward (realtime.Record) and times replayed
+// frames: one submit, no per-op host work. WebGPU only.
+func benchReplay(desc string, d device.Device, n int, budgetMS float64, forward func() (*tensor.Tensor, error)) error {
+	if !device.IsWebGPU(d) {
+		return fmt.Errorf("-replay needs -device webgpu")
+	}
+	var y *tensor.Tensor
+	plan, err := realtime.Record(func() (err error) {
+		y, err = forward()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	defer plan.Release()
+	st := plan.Stats()
+	fmt.Printf("recorded plan: %d dispatches, %d copies, %d clears (%d dropped), %d buffers (%.1f MB), %d parameter bytes\n",
+		st.Dispatches, st.Copies, st.Clears, st.ClearsDropped, st.Buffers, float64(st.BufferBytes)/(1<<20), st.ParamBytes)
+	return benchFrames(desc+", replayed", d, n, budgetMS, func() (*tensor.Tensor, error) { return y, plan.Run() })
 }
 
 func parseSize(s string) (w, h int, err error) {

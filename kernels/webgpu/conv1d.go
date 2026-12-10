@@ -86,6 +86,15 @@ func convTranspose2dF32(ctx *registry.Context) error {
 	pad := ctx.Attrs["padding"].([2]int)
 	dil := ctx.Attrs["dilation"].([2]int)
 	groups := ctx.Attrs["groups"].(int)
+	if !naiveConv {
+		var b *tensor.Tensor
+		if hasBias == 1 {
+			b = bias
+		}
+		if ok, err := convTransposeTiled(in, w, b, out, stride, pad, dil, groups); ok || err != nil {
+			return err
+		}
+	}
 	d, err := dev()
 	if err != nil {
 		return err

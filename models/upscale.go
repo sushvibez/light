@@ -333,10 +333,31 @@ func (u *Upscaler) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	h := x
 	var err error
-	for _, s := range u.steps {
+	added := false
+	for i := 0; i < len(u.steps); i++ {
+		s := u.steps[i]
 		switch s.kind {
 		case "conv":
-			h, err = ops.Conv2d(h, s.w, s.b, [2]int{1, 1}, [2]int{s.pad, s.pad})
+			// The activation or pixel shuffle right after a conv goes into
+			// its epilogue (one kernel on WebGPU, the separate ops elsewhere).
+			var ep ops.ConvFusion
+			if i+1 < len(u.steps) {
+				switch nx := u.steps[i+1]; nx.kind {
+				case "prelu":
+					ep.Act, ep.Slope = "prelu", nx.w
+				case "relu":
+					ep.Act = "relu"
+				case "shuffle":
+					ep.Shuffle = nx.scale
+				}
+				if ep.Act != "" || ep.Shuffle != 0 {
+					i++
+				}
+			}
+			if u.Arch == "srvgg" && i == len(u.steps)-1 {
+				ep.Residual, added = x, true // SRVGG's nearest-upsampled input
+			}
+			h, err = ops.Conv2dFused(h, s.w, s.b, [2]int{1, 1}, [2]int{s.pad, s.pad}, ep)
 		case "prelu":
 			h, err = ops.PReLU(h, s.w)
 		case "tanh":
@@ -355,7 +376,7 @@ func (u *Upscaler) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 			return nil, fmt.Errorf("upscale %s: %s: %w", u.Name, s.kind, err)
 		}
 	}
-	if u.Arch == "srvgg" {
+	if u.Arch == "srvgg" && !added {
 		base, err := ops.UpsampleNearest(x, [2]int{u.Scale, u.Scale})
 		if err != nil {
 			return nil, err
