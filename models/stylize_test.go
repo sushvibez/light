@@ -1,6 +1,7 @@
 package models
 
 import (
+	"os"
 	"testing"
 
 	"light/device"
@@ -56,6 +57,43 @@ func TestStyleNetMatchesReference(t *testing.T) {
 				t.Fatalf("single-style checkpoint: %d styles", n.Styles)
 			}
 			run("single-style checkpoint", ref["style1"])
+		})
+	}
+}
+
+// TestStyleNetSavedModel loads a pytorch/examples fast_neural_style saved
+// model (candy.pth ...: a torch 0.4 legacy file whose tensors use
+// _rebuild_tensor, with deprecated InstanceNorm running stats beside the
+// affine weights) and compares its output with the examples' own
+// TransformerNet (scripts/verify/ref_fns_saved_model.py). Runs when
+// LIGHT_FNS_MODEL names the .pth and LIGHT_FNS_REF the script's output.
+func TestStyleNetSavedModel(t *testing.T) {
+	model, refPath := os.Getenv("LIGHT_FNS_MODEL"), os.Getenv("LIGHT_FNS_REF")
+	if model == "" || refPath == "" {
+		t.Skip("LIGHT_FNS_MODEL / LIGHT_FNS_REF not set")
+	}
+	ref, _, err := safetensors.LoadFiles([]string{refPath}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dev := range realtimeDevices() {
+		t.Run(dev.String(), func(t *testing.T) {
+			n, err := LoadStyleNet(model, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n.Styles != 1 {
+				t.Fatalf("%d styles, want 1", n.Styles)
+			}
+			x, err := ref["content"].To(dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			y, err := n.Forward(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relCompare(t, "saved model output", y, ref["output"], 1e-4)
 		})
 	}
 }

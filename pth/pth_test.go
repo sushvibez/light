@@ -119,6 +119,28 @@ func TestLegacyFormat(t *testing.T) {
 	checkStateDict(t, m)
 }
 
+// torch 0.3 / 0.4 legacy saves (pytorch/examples' fast_neural_style
+// saved_models): tensors rebuilt by _rebuild_tensor (four arguments) and an
+// OrderedDict with a _metadata attribute
+// (scripts/verify/gen_pth_torch04_fixture.py). These loaded as an empty
+// state dict before.
+func TestLegacyRebuildTensor(t *testing.T) {
+	m, err := Load("testdata/state_dict_torch04.pth", "", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 6 {
+		t.Fatalf("got %d tensors: %v", len(m), keys(m))
+	}
+	w := wantW()
+	expect(t, "conv1.conv2d.weight", m["conv1.conv2d.weight"], dtype.F32, []int{3, 4}, w)
+	expect(t, "conv1.conv2d.bias", m["conv1.conv2d.bias"], dtype.F32, []int{3}, []float32{1, -2, 3})
+	expect(t, "in1.weight", m["in1.weight"], dtype.F32, []int{4, 3}, []float32{0, 1, 2, 0.25, 1.25, 2.25, 0.5, 1.5, 2.5, 0.75, 1.75, 2.75})
+	expect(t, "in1.running_mean", m["in1.running_mean"], dtype.F32, []int{2, 2}, []float32{1.25, 1.5, 2.25, 2.5})
+	expect(t, "in1.running_var", m["in1.running_var"], dtype.F64, []int{2}, []float32{0.5, 4})
+	expect(t, "steps", m["steps"], dtype.I64, []int{2}, []float32{-5, 6})
+}
+
 func TestCheckpointKeyAndLazy(t *testing.T) {
 	// Without a key the non-tensor entries (epoch, lr) are skipped and the
 	// nested state dict is flattened with its prefix.
