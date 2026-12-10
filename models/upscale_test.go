@@ -85,7 +85,7 @@ func TestUpscalersMatchReference(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				relCompare(t, c.name, y, ref[c.out], 3e-5)
+				relCompare(t, c.name, y, ref[c.out], 1e-5)
 			}
 			if _, err := LoadUpscaler("espcn-x3", dir+"espcn_x2.pth", dev); err == nil {
 				t.Error("espcn-x3 with x2 weights should fail")
