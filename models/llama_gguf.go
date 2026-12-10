@@ -272,7 +272,10 @@ func llamaConfigFromGGUF(g *gguf.File, arch string) (LlamaConfig, error) {
 		if cfg.IntermediateSize == 0 {
 			cfg.IntermediateSize = cfg.MoEIntermediateSize
 		}
-		cfg.NormTopKProb = arch == "qwen3moe" // llama.cpp renormalises top-k for qwen3moe, not qwen2moe/mixtral
+		// llama.cpp renormalises the top-k weights for qwen3moe and for
+		// llama-arch MoE files (Mixtral converts to "llama", as transformers'
+		// MixtralTopKRouter does), not for qwen2moe.
+		cfg.NormTopKProb = arch == "qwen3moe" || arch == "llama"
 	} else if cfg.IntermediateSize == 0 {
 		return cfg, fmt.Errorf("LoadLlamaGGUF: metadata %s missing", key("feed_forward_length"))
 	}

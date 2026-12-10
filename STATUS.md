@@ -41,7 +41,7 @@ behind each row are in its commits.
 | Mistral 7B | ✅ Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
 | Granite 3.x, 4.0 (attention) | ✅ Verified | granite-4.0-micro matches transformers; Mamba layers not supported. |
 | Ministral 3 (text) | ✅ Verified | The 3B FP8 checkpoint matches transformers. |
-| Mixtral | Done | Sliding window works; the HF model type is not routed yet. |
+| Mixtral | Done | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter; a tiny model matches transformers on CPU and WebGPU. Not run on real weights. |
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. |
 | Phi-4 (14B) | Done | Same code as Phi-4-mini, not run on real weights. |

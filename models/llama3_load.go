@@ -232,6 +232,9 @@ func loadLlama3Opts(repo string, dev device.Device, weightDT dtype.DType, o Caus
 	}
 	cfg.WeightDType = weightDT
 	cfg.SkipInit = true
+	if cfg.NumExperts > 0 { // Mixtral: experts streamed under LIGHT_EXPERT_SLOTS, as for Qwen3-MoE
+		cfg.ExpertSlots = envExpertSlots()
+	}
 	q4, err := fetchInt4Config(repo)
 	if err != nil {
 		return nil, err
@@ -242,6 +245,9 @@ func loadLlama3Opts(repo string, dev device.Device, weightDT dtype.DType, o Caus
 	tensors, err := loadSafetensorsAuto(repo)
 	if err != nil {
 		return nil, fmt.Errorf("LoadLlama3FromHF: %w", err)
+	}
+	if cfg.NumExperts > 0 {
+		renameMixtralMoE(tensors) // Mixtral's Hub layout → the mlp.* names mapHFMoE reads
 	}
 	enc, err := planEncoder(&cfg, tensors, o) // text-encoder use: trimmed / streamed
 	if err != nil {
@@ -274,6 +280,7 @@ func loadLlama3Opts(repo string, dev device.Device, weightDT dtype.DType, o Caus
 		return nil, err
 	}
 	enc.finish(llama, tensors, prefix, fp8, dev)
+	linkExpertStreams(llama)
 	return llama, nil
 }
 
@@ -450,7 +457,7 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 		return nil, fmt.Errorf("LoadCausalLMFromHF: parse config: %w", err)
 	}
 	switch hf.ModelType {
-	case "llama", "mistral", "smollm3":
+	case "llama", "mistral", "smollm3", "mixtral":
 		return loadLlama3(repo, dev, weightDT)
 	case "phi", "gemma", "starcoder2", "stablelm", "olmo2", "mpt":
 		return loadCandleFamily(repo, hf.ModelType, dev, weightDT)
@@ -479,7 +486,7 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	case "apertus", "apertus1p5":
 		return LoadApertusFromHF(repo, dev, weightDT)
 	default:
-		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5, k2_horizon, apertus, apertus1p5, smollm3, phi, gemma, starcoder2, stablelm, olmo2, mpt)", hf.ModelType)
+		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, mixtral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5, k2_horizon, apertus, apertus1p5, smollm3, phi, gemma, starcoder2, stablelm, olmo2, mpt)", hf.ModelType)
 	}
 }
 

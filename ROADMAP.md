@@ -121,7 +121,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
 | GPT-2 large, xl | `scripts/colab/llm_greedy_check.py openai-community/gpt2-large <out>`, then TestLLMRealGreedy (3.2 GB; gpt2-xl 6.4 GB) |
 | Phi-4 14B | A 4-bit path |
-| Mixtral | Route the HF model type |
+| Mixtral | Small first: Isotonic/TinyMixtral-4x248M-MoE (2.8 GB) with `scripts/colab/llm_greedy_check.py`, then TestLLMRealGreedy; later Mixtral-8x7B-Instruct-v0.1 (93 GB BF16: LIGHT_EXPERT_SLOTS, or a Q4_K_M GGUF of 26 GB) |
 | Kimi-Audio | Real weights against Kimi-Audio's own code (7B decoder in BF16, the 19 GB detokenizer checkpoint of which only the DiT is read) |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
 | GLM-4-Voice | The released weights (9B LM in BF16, tokenizer, decoder) against GLM-4-Voice's own code; the GLM-4 tiktoken tokenizer against ChatGLM4Tokenizer; streamed decoding (chunks with the mel prompt, fades and the HiFT source cache) |
