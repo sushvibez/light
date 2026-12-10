@@ -23,10 +23,18 @@ the US or South Korea; the script refuses to run unless VIDU_LICENCE_OK=1.
     VIDU_LICENCE_OK=1 python -I scripts/verify/ref_vidu_s3_real.py <out_dir> [repo or folder]
 
 Run it in the Python environment of Vidu's requirements.txt (CPython 3.14,
-torch 2.11 cu130, triton, its flash-attn and sageattention wheels; pip
-install -e <checkout> for av, imageio-ffmpeg, soundfile ...), with
-transformers for T5Gemma. GensPI/Vidu-S3 and T5Gemma may be gated: accept
-their terms on the Hub and set HF_TOKEN.
+torch 2.11 cu130, its flash-attn and sageattention wheels, and through -e .
+transformers >= 4.57.1, < 5 for T5Gemma, safetensors, huggingface-hub < 1,
+av, imageio-ffmpeg, soundfile ...; nothing else is needed, diffusers
+included). From the checkout's root (VIDU_S3_CODE):
+
+    uv venv -p 3.14 <env>
+    uv pip install -p <env>/bin/python --extra-index-url https://download.pytorch.org/whl/cu130 \
+        --index-strategy unsafe-best-match -r requirements.txt
+    uv pip install -p <env>/bin/python hf_xet        # optional: faster Hub downloads
+
+GensPI/Vidu-S3 and T5Gemma may be gated: accept their terms on the Hub and
+set HF_TOKEN.
 
 Environment:
   VIDU_S3_CODE      a Vidu-S3 checkout (default: cloned at COMMIT into $LIGHT_SRC)
@@ -119,13 +127,35 @@ def sage(q, k, v, *, tensor_layout="NHD", is_causal=False, **_):
     return _sdpa(q, k, v)
 
 
-if ATTENTION == "sdpa":
+# transformers probes flash_attn with importlib.util.find_spec when its
+# attention integrations are imported (T5Gemma's modeling does), and
+# find_spec raises "ValueError: flash_attn.__spec__ is None" for a module in
+# sys.modules without a spec. So no stub goes into sys.modules up front:
+# transformers is imported first, against the env's real packages; the
+# engine then imports Vidu's own flash-attn and sageattention wheels, and the
+# names it bound from them are replaced afterwards (sdpa_patch). Only a
+# wheel that does not import (a card or driver it was not built for) is
+# stood in for by a stub module, which then carries a spec.
+def _stub(name, **attrs):
+    import importlib.machinery
     import types
-    fa = types.ModuleType("flash_attn")
-    fa.flash_attn_func = flash_attn_func
-    sa = types.ModuleType("sageattention")
-    sa.sageattn_qk_int8_pv_fp8_cuda = sa.sageattn_qk_int8_pv_fp8_cuda_sm90 = sage
-    sys.modules["flash_attn"], sys.modules["sageattention"] = fa, sa
+    m = types.ModuleType(name)
+    m.__spec__ = importlib.machinery.ModuleSpec(name, None)
+    m.__dict__.update(attrs)
+    return m
+
+
+if ATTENTION == "sdpa":
+    import importlib
+    import transformers.models.t5gemma.modeling_t5gemma  # noqa: E402,F401  (its flash_attn probe, before any stub)
+    for _name, _attrs in (("flash_attn", dict(flash_attn_func=flash_attn_func)),
+                          ("sageattention", dict(sageattn_qk_int8_pv_fp8_cuda=sage,
+                                                 sageattn_qk_int8_pv_fp8_cuda_sm90=sage))):
+        try:
+            importlib.import_module(_name)
+        except Exception as e:  # noqa: BLE001  (an ImportError, or a CUDA / ABI error from the extension)
+            print(f"{_name} does not import ({type(e).__name__}: {e}); a stub stands in for it", flush=True)
+            sys.modules[_name] = _stub(_name, **_attrs)
 
 sys.path.insert(0, code)
 from engine.apps.media import load_editing_reference  # noqa: E402
@@ -135,6 +165,26 @@ from engine.timeline import parse_prompt_timeline  # noqa: E402
 from engine.transformer import (ViduS3EditingBackboneRequest, ViduS3EditingRefinerRequest,  # noqa: E402
                                 build_vidu_s3_model)
 from engine.video_vae.wvae.wvae_processor import WVAEProcessor  # noqa: E402
+
+
+def sdpa_patch():
+    """Exact attention in Vidu's attention call sites: flash_attn_func in
+    dense.py, moe.py and attention.py, and the two Sage kernels
+    attention.sage_attention picks from by compute capability (every
+    module resolves these names at call time)."""
+    import engine.transformer.modules.attention as attention
+    import engine.transformer.modules.dense as dense
+    import engine.transformer.modules.moe as moe
+    for m in (attention, dense, moe):
+        assert hasattr(m, "flash_attn_func"), f"{m.__name__} has no flash_attn_func: not the code at {COMMIT}"
+        m.flash_attn_func = flash_attn_func
+    for n in ("sageattn_qk_int8_pv_fp8_cuda", "sageattn_qk_int8_pv_fp8_cuda_sm90"):
+        assert hasattr(attention, n), f"attention.py has no {n}: not the code at {COMMIT}"
+        setattr(attention, n, sage)
+
+
+if ATTENTION == "sdpa":
+    sdpa_patch()
 
 # One rank: the engine's VAE wants an initialised process group.
 s = socket.socket()
