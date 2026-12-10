@@ -47,7 +47,16 @@ func LoadSD15FromHFWithDType(repo string, wdt dtype.DType, dev device.Device) (*
 	if err != nil {
 		return nil, fmt.Errorf("vae: %w", err)
 	}
+	sc, err := sdSamplerConfigFromRepo(repo)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: %w", err)
+	}
+	// SD 2.x pads with "!" (SD 1.x with the end token).
+	pad := clipPadID(repo, "tokenizer", tok, tok.EOS())
 	return &StableDiffusion{
+		Sampler:       sc,
+		Pad:           pad,
+		PadSet:        pad != tok.EOS(),
 		TextEncoder:   te,
 		UNet:          unet,
 		VAE:           vae,

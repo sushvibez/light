@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"light/device"
+	"light/dtype"
 	"light/ops"
 	"light/tensor"
 	"light/tokenizer"
@@ -65,6 +66,11 @@ type StableDiffusionXL struct {
 	// ForceZeros is force_zeros_for_empty_prompt: an empty negative prompt
 	// is all-zero conditioning, not the encoded "".
 	ForceZeros bool
+	// Sampler is the pipeline's scheduler_config.json (see
+	// StableDiffusion.Sampler).
+	Sampler SDSamplerConfig
+	// loras are the live LoRAs attached (AttachLoRA).
+	loras []*SDLoRA
 }
 
 // DefaultSDXLGenerateOpts returns SDXL's canonical defaults: 1024², 30 DDIM
@@ -191,48 +197,18 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 		}
 	}
 	phase("encode prompt")
-	cond, err := s.Encode(opts.Prompt, opts.Width, opts.Height, dev)
+	conds, err := s.encodeConds(opts, unetDT, dev)
 	if err != nil {
 		return nil, err
-	}
-	var uncond *SDXLCondition
-	if opts.Negative == "" && s.ForceZeros {
-		uncond = &SDXLCondition{}
-		if uncond.Ctx, err = tensor.New(make([]float32, cond.Ctx.NumElements()), cond.Ctx.Shape().Dims(), dev); err != nil {
-			return nil, err
-		}
-		// Zero pooled text, the same time ids.
-		td := s.UNet.Cfg.AddTimeDim
-		if td == 0 {
-			td = sdxlAddTimeDim
-		}
-		pooledW := s.UNet.Cfg.AddEmbedDim - sdxlNumTimeIDs*td
-		zp, err := tensor.New(make([]float32, pooledW), []int{1, pooledW}, dev)
-		if err != nil {
-			return nil, err
-		}
-		if uncond.AddEmb, err = sdxlAddEmbedding(zp, opts.Height, opts.Width, 0, 0, opts.Height, opts.Width, s.UNet.Cfg.AddTimeDim, dev); err != nil {
-			return nil, err
-		}
-	} else if uncond, err = s.Encode(opts.Negative, opts.Width, opts.Height, dev); err != nil {
-		return nil, err
-	}
-	var conds [2]sdCond
-	for i, c := range []*SDXLCondition{uncond, cond} {
-		if conds[i].Ctx, err = castNil(c.Ctx, unetDT); err != nil {
-			return nil, err
-		}
-		if conds[i].AddEmb, err = castNil(c.AddEmb, unetDT); err != nil {
-			return nil, err
-		}
 	}
 	runtime.GC()
 
 	phase("init noise")
-	if s.Scheduler == nil || len(s.Scheduler.Timesteps) != opts.NumInference {
-		s.Scheduler = NewDDIMScheduler(opts.NumInference)
+	sched, vpred, err := sdPickSampler(opts, s.Sampler, &s.Scheduler)
+	if err != nil {
+		return nil, err
 	}
-	e, err := sdPrepare(opts, s.UNet, s.Encoder, s.Scheduler, scale, f, dev)
+	e, err := sdPrepare(opts, s.UNet, s.Encoder, sched, scale, f, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +220,8 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 
 	phase("diffuse")
 	loop := e.loop
-	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, s.Scheduler, conds[0], conds[1]
+	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, sched, conds[0], conds[1]
+	loop.vpred, loop.stepNoise = vpred, sdStepNoise(opts, e.latent.Shape().Dims(), dev)
 	loop.guidance, loop.first, loop.onStep, loop.separate = opts.GuidanceScale, e.first, opts.OnStep, opts.SeparateCFG
 	latent, err := loop.run(e.latent, dev)
 	if err != nil {
@@ -262,4 +239,47 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 		return nil, err
 	}
 	return sdImageFromDecoded(decoded)
+}
+
+// encodeConds is the (uncond, cond) conditioning of opts' prompts at the UNet's
+// dtype (opts.conds when the caller already has it).
+func (s *StableDiffusionXL) encodeConds(opts SDGenerateOpts, unetDT dtype.DType, dev device.Device) (conds [2]sdCond, err error) {
+	if opts.conds != nil {
+		return *opts.conds, nil
+	}
+	cond, err := s.Encode(opts.Prompt, opts.Width, opts.Height, dev)
+	if err != nil {
+		return conds, err
+	}
+	var uncond *SDXLCondition
+	if opts.Negative == "" && s.ForceZeros {
+		uncond = &SDXLCondition{}
+		if uncond.Ctx, err = tensor.New(make([]float32, cond.Ctx.NumElements()), cond.Ctx.Shape().Dims(), dev); err != nil {
+			return conds, err
+		}
+		// Zero pooled text, the same time ids.
+		td := s.UNet.Cfg.AddTimeDim
+		if td == 0 {
+			td = sdxlAddTimeDim
+		}
+		pooledW := s.UNet.Cfg.AddEmbedDim - sdxlNumTimeIDs*td
+		zp, err := tensor.New(make([]float32, pooledW), []int{1, pooledW}, dev)
+		if err != nil {
+			return conds, err
+		}
+		if uncond.AddEmb, err = sdxlAddEmbedding(zp, opts.Height, opts.Width, 0, 0, opts.Height, opts.Width, s.UNet.Cfg.AddTimeDim, dev); err != nil {
+			return conds, err
+		}
+	} else if uncond, err = s.Encode(opts.Negative, opts.Width, opts.Height, dev); err != nil {
+		return conds, err
+	}
+	for i, c := range []*SDXLCondition{uncond, cond} {
+		if conds[i].Ctx, err = castNil(c.Ctx, unetDT); err != nil {
+			return conds, err
+		}
+		if conds[i].AddEmb, err = castNil(c.AddEmb, unetDT); err != nil {
+			return conds, err
+		}
+	}
+	return conds, nil
 }

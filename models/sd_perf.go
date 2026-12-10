@@ -50,7 +50,7 @@ func (f *sdFused) get(ls ...*nn.Linear) (*nn.Linear, error) {
 	if f.lin != nil {
 		same := true
 		for i, l := range ls {
-			same = same && l.W == f.ws[i]
+			same = same && l.W == f.ws[i] && l.LoRA == nil // a LoRA attached since: unfused
 		}
 		if same {
 			return f.lin, nil
@@ -251,7 +251,11 @@ func sdFusedOn(x *tensor.Tensor) bool {
 // padding: the resnet convolutions); the bias goes into the next fused pass.
 func sdConvNoBias(c *nn.Conv2d, x *tensor.Tensor) (*tensor.Tensor, error) {
 	k := c.Weight.Dim(2)
-	return ops.Conv2d(x, c.Weight, nil, [2]int{1, 1}, [2]int{k / 2, k / 2})
+	y, err := ops.Conv2d(x, c.Weight, nil, [2]int{1, 1}, [2]int{k / 2, k / 2})
+	if err != nil || c.LoRA == nil {
+		return y, err
+	}
+	return c.AddLoRAOutput(x, y) // live LoRA side branches
 }
 
 // sdLinNoBias is x·Wᵀ for x (..., in), without l's bias.

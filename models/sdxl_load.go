@@ -42,7 +42,11 @@ func LoadSDXLFromHF(repo string, wdt dtype.DType, dev device.Device) (*StableDif
 	if err != nil {
 		return nil, fmt.Errorf("vae: %w", err)
 	}
-	return &StableDiffusionXL{
+	sc, err := sdSamplerConfigFromRepo(repo)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: %w", err)
+	}
+	return &StableDiffusionXL{Sampler: sc,
 		TextEncoder1: te1, TextEncoder2: te2, Tokenizer1: tok1, Tokenizer2: tok2,
 		Pad2: clipPadID(repo, "tokenizer_2", tok2, 0),
 		UNet: unet, VAE: vae, Encoder: enc, Scheduler: NewDDIMScheduler(30),
@@ -50,14 +54,18 @@ func LoadSDXLFromHF(repo string, wdt dtype.DType, dev device.Device) (*StableDif
 	}, nil
 }
 
-// clipPadID is the tokenizer's pad token id (special_tokens_map.json; def
-// when it cannot be read).
+// clipPadID is the tokenizer's pad token id (special_tokens_map.json, or
+// tokenizer_config.json as transformers v5 writes it alone; def when
+// neither says).
 func clipPadID(repo, subdir string, tok *tokenizer.CLIPTokenizer, def int32) int32 {
 	var m struct {
 		Pad json.RawMessage `json:"pad_token"`
 	}
 	if err := readRepoJSON(repo, subdir+"/special_tokens_map.json", &m); err != nil || m.Pad == nil {
-		return def
+		m.Pad = nil
+		if err := readRepoJSON(repo, subdir+"/tokenizer_config.json", &m); err != nil || m.Pad == nil {
+			return def
+		}
 	}
 	var s string
 	if json.Unmarshal(m.Pad, &s) != nil {
