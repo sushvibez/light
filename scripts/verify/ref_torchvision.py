@@ -138,6 +138,60 @@ def tiny_mnasnet():
     return m
 
 
+def scaled_conv(f):
+    """A BasicConv2d factory with every width divided by f (the 3 input
+    channels kept): the Inception modules' concatenations stay consistent."""
+    from torchvision.models.googlenet import BasicConv2d
+    sc = lambda c: c if c == 3 else c // f
+    return lambda i, o, **kw: BasicConv2d(sc(i), sc(o), **kw)
+
+
+def tiny_googlenet():
+    import importlib
+    g = importlib.import_module("torchvision.models.googlenet")
+    conv = scaled_conv(8)
+    m = g.GoogLeNet(num_classes=NUM_CLASSES, aux_logits=False, transform_input=True, init_weights=True,
+                    blocks=[conv, lambda *a: g.Inception(*a, conv_block=conv), g.InceptionAux])
+    m.fc = nn.Linear(1024 // 8, NUM_CLASSES)
+    return m
+
+
+def tiny_inception3():
+    import importlib
+    I = importlib.import_module("torchvision.models.inception")
+    conv = scaled_conv(16)
+    w = lambda cls: (lambda *a, **k: cls(*a, conv_block=conv, **k))
+    m = I.Inception3(num_classes=NUM_CLASSES, aux_logits=False, transform_input=True, init_weights=True,
+                     inception_blocks=[conv, w(I.InceptionA), w(I.InceptionB), w(I.InceptionC), w(I.InceptionD),
+                                       w(I.InceptionE), I.InceptionAux])
+    m.fc = nn.Linear(2048 // 16, NUM_CLASSES)
+    return m
+
+
+def tiny_squeezenet(version):
+    from torchvision.models.squeezenet import Fire
+    m = tvm.SqueezeNet(version, num_classes=NUM_CLASSES)
+    f, c = m.features, 3
+    for i, mod in enumerate(f):
+        if isinstance(mod, nn.Conv2d):
+            f[i] = nn.Conv2d(3, 16, mod.kernel_size, mod.stride)
+            c = 16
+        elif isinstance(mod, Fire):
+            sq, e = max(mod.squeeze.out_channels // 8, 2), mod.expand1x1.out_channels // 8
+            f[i] = Fire(c, sq, e, e)
+            c = 2 * e
+    m.classifier[1] = nn.Conv2d(c, NUM_CLASSES, 1)
+    with torch.no_grad():  # keep most outputs above the final ReLU
+        m.classifier[1].bias.fill_(0.3)
+    return m
+
+
+def tiny_regnet(se):
+    from torchvision.models.regnet import BlockParams
+    p = BlockParams.from_init_params(depth=5, w_0=8, w_a=8.0, w_m=2.0, group_width=8, se_ratio=0.25 if se else None)
+    return tvm.RegNet(p, num_classes=NUM_CLASSES)
+
+
 # name: (arch, builder, input shape)
 CASES = {
     "resnet18": ("resnet18", lambda: TinyResNet(resnet.BasicBlock, [1, 1, 1, 1], 8), (2, 3, 40, 48)),
@@ -156,6 +210,14 @@ CASES = {
     "efficientnet_b0": ("efficientnet_b0", tiny_effnet_b0, (1, 3, 64, 64)),
     "efficientnet_v2_s": ("efficientnet_v2_s", tiny_effnet_v2, (1, 3, 64, 64)),
     "mnasnet": ("mnasnet0_5", tiny_mnasnet, (1, 3, 64, 64)),
+    "regnet_x": ("regnet_x_400mf", lambda: tiny_regnet(False), (1, 3, 64, 64)),
+    "regnet_y": ("regnet_y_400mf", lambda: tiny_regnet(True), (2, 3, 48, 64)),
+    "shufflenet_v2": ("shufflenet_v2_x0_5", lambda: tvm.ShuffleNetV2([2, 3, 2], [8, 16, 32, 48, 64], num_classes=NUM_CLASSES),
+                      (1, 3, 64, 64)),
+    "squeezenet1_0": ("squeezenet1_0", lambda: tiny_squeezenet("1_0"), (1, 3, 67, 71)),
+    "squeezenet1_1": ("squeezenet1_1", lambda: tiny_squeezenet("1_1"), (1, 3, 64, 64)),
+    "googlenet": ("googlenet", tiny_googlenet, (1, 3, 70, 64)),
+    "inception_v3": ("inception_v3", tiny_inception3, (1, 3, 79, 83)),
 }
 
 # Checkpoints with DenseNet's older "norm.1" names, which torchvision's loader rewrites
@@ -177,9 +239,10 @@ def run(name):
         y = m(x)
         # Bring tiny logits to about unit scale (the tolerance is relative
         # to max(1, |logit|)) by scaling the last linear.
-        last = [mod for mod in m.modules() if isinstance(mod, nn.Linear)][-1]
+        lins = [mod for mod in m.modules() if isinstance(mod, nn.Linear)]
+        last = lins[-1] if lins else None
         s = 1 / max(float(y.abs().max()), 1e-6)
-        if s > 2:
+        if s > 2 and last is not None:
             last.weight.mul_(s)
             last.bias.mul_(s)
             y = m(x)
