@@ -1,0 +1,38 @@
+{
+  "architectures": [
+    "ParakeetForCTC"
+  ],
+  "ctc_loss_reduction": "mean",
+  "ctc_zero_infinity": true,
+  "dtype": "float32",
+  "encoder_config": {
+    "activation_dropout": 0.0,
+    "attention_bias": true,
+    "attention_dropout": 0.0,
+    "conv_kernel_size": 9,
+    "convolution_bias": true,
+    "dropout": 0.0,
+    "dropout_positions": 0.0,
+    "hidden_act": "silu",
+    "hidden_size": 32,
+    "initializer_range": 0.02,
+    "intermediate_size": 64,
+    "layerdrop": 0.0,
+    "max_position_embeddings": 5000,
+    "model_type": "parakeet_encoder",
+    "num_attention_heads": 4,
+    "num_hidden_layers": 2,
+    "num_key_value_heads": 4,
+    "num_mel_bins": 16,
+    "scale_input": true,
+    "subsampling_conv_channels": 8,
+    "subsampling_conv_kernel_size": 3,
+    "subsampling_conv_stride": 2,
+    "subsampling_factor": 8
+  },
+  "initializer_range": 0.02,
+  "model_type": "parakeet_ctc",
+  "pad_token_id": 40,
+  "transformers_version": "5.21.0",
+  "vocab_size": 41
+}
