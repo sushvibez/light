@@ -176,6 +176,32 @@ var templates = map[string]Template{
 			return b.String()
 		},
 	},
+	// RWKV World (v5 Eagle, v6 Finch): "Role: text" turns separated by a
+	// blank line, as ChatRWKV writes them; a blank line inside a turn would
+	// end it, so it becomes one newline. The reply ends at the next blank
+	// line, whose token Load adds to the stop ids.
+	"rwkv": {
+		Family: "rwkv",
+		Render: func(msgs []Message) string {
+			var b strings.Builder
+			for _, m := range msgs {
+				c := strings.TrimSpace(m.Content)
+				for strings.Contains(c, "\n\n") {
+					c = strings.ReplaceAll(c, "\n\n", "\n")
+				}
+				switch m.Role {
+				case "system":
+					b.WriteString("System: " + c + "\n\n")
+				case "user":
+					b.WriteString("User: " + c + "\n\n")
+				case "assistant":
+					b.WriteString("Assistant: " + c + "\n\n")
+				}
+			}
+			b.WriteString("Assistant:")
+			return b.String()
+		},
+	},
 }
 
 // TemplateFor picks the chat template by the special tokens present in the

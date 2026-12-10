@@ -55,6 +55,12 @@ type BPE struct {
 	byteNorm     *textNormalizer
 	normSpecials []string        // normalized added tokens, longest first
 	normalized   map[string]bool // the same as a set: not matched in the raw text
+
+	// Greedy longest match (the RWKV World TRIE_TOKENIZER, LoadRWKVWorld):
+	// raw token bytes -> id, and the longest entry's length. Set, it
+	// replaces pre-tokenization and merges.
+	longestVocab map[string]int32
+	longestLen   int
 }
 
 type mergeKey struct {
@@ -252,6 +258,9 @@ func (b *BPE) EncodePlain(text string) []int32 { return b.encodePlain(text) }
 func (b *BPE) encodePlain(text string) []int32 {
 	if text == "" {
 		return nil
+	}
+	if b.longestVocab != nil {
+		return b.encodeLongest(text)
 	}
 	if b.spm {
 		return b.encodeSPM(text)
