@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,7 +39,8 @@ import (
 // prompt modulation, per-modality connectors, the BWE vocoder) load the
 // same way.
 type LTX2 struct {
-	TextEncoder *models.Gemma3
+	// TextEncoder is Gemma 3 (LTX-2, LTX-2.3) or Gemma 4 Unified (LTX-2.5).
+	TextEncoder LTX2TextEncoder
 	Tok         tokenizer.Tokenizer
 	Connectors  *models.LTX2Connectors
 	Transformer *models.LTX2Transformer
@@ -62,6 +64,12 @@ type LTX2 struct {
 	repo     string
 	opts     LTX2LoadOptions
 	prompt   ltx2Prompt
+}
+
+// LTX2TextEncoder is what the pipeline needs of its text encoder: every
+// hidden state of a prompt (models.Gemma3, models.Gemma4).
+type LTX2TextEncoder interface {
+	HiddenStates(tokens *tensor.Tensor) ([]*tensor.Tensor, error)
 }
 
 type ltx2Prompt struct {
@@ -134,46 +142,88 @@ func ltx2Snapshot(repo string, skipTransformer, noAudio bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	fetch := func(name string) (string, error) {
+		var path string
+		var derr error
+		for attempt := range 4 {
+			if attempt > 0 {
+				time.Sleep(time.Duration(attempt) * 2 * time.Second)
+			}
+			if path, derr = hub.Download(repo, "main", name); derr == nil {
+				return path, nil
+			}
+		}
+		return "", fmt.Errorf("ltx2: %s/%s: %w", repo, name, derr)
+	}
+	wanted := func(dir, rest string, weights bool) bool {
+		switch {
+		case dir == "text_encoder" && strings.HasPrefix(rest, "diffusion_pytorch_model"):
+			return false
+		case dir == "transformer" && skipTransformer && weights:
+			return false
+		case noAudio && dir == "vocoder" && weights:
+			return false
+		case !strings.Contains(rest, ".") || strings.HasSuffix(rest, ".mp4"):
+			return false
+		}
+		return slices.Contains([]string{"text_encoder", "tokenizer", "transformer", "connectors", "vae", "audio_vae",
+			"vocoder", "scheduler", "duration_head", "diffusion_decoder"}, dir)
+	}
+	// A folder with a shard index loads only the shards it names
+	// (Lightricks/LTX-2.5-Diffusers keeps a second shard layout and a
+	// single-file copy beside them in transformer/ and connectors/).
+	shards := map[string]map[string]bool{}
+	for _, f := range files {
+		dir, rest, ok := strings.Cut(f.Name, "/")
+		if !ok || !strings.HasSuffix(rest, ".safetensors.index.json") || !wanted(dir, rest, true) {
+			continue
+		}
+		path, err := fetch(f.Name)
+		if err != nil {
+			return "", err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		var ix struct {
+			WeightMap map[string]string `json:"weight_map"`
+		}
+		if err := json.Unmarshal(raw, &ix); err != nil {
+			return "", fmt.Errorf("ltx2: %s: %w", f.Name, err)
+		}
+		if shards[dir] == nil {
+			shards[dir] = map[string]bool{}
+		}
+		for _, s := range ix.WeightMap {
+			shards[dir][s] = true
+		}
+	}
 	for _, f := range files {
 		dir, rest, ok := strings.Cut(f.Name, "/")
 		if !ok {
 			continue
 		}
 		weights := strings.HasSuffix(f.Name, ".safetensors") || strings.HasSuffix(f.Name, ".safetensors.index.json")
-		switch {
-		case dir == "latent_upsampler":
-			continue
-		case dir == "text_encoder" && strings.HasPrefix(rest, "diffusion_pytorch_model"):
-			continue
-		case dir == "transformer" && skipTransformer && weights:
-			continue
-		case noAudio && dir == "vocoder" && weights:
-			continue
-		case !strings.Contains(rest, ".") || strings.HasSuffix(f.Name, ".mp4"):
+		if !wanted(dir, rest, weights) || strings.HasSuffix(rest, ".safetensors.index.json") {
 			continue
 		}
-		if dir != "text_encoder" && dir != "tokenizer" && dir != "transformer" && dir != "connectors" && dir != "vae" &&
-			dir != "audio_vae" && dir != "vocoder" && dir != "scheduler" {
+		if s := shards[dir]; s != nil && strings.HasSuffix(rest, ".safetensors") && !s[rest] {
 			continue
 		}
-		var derr error
-		for attempt := range 4 {
-			if attempt > 0 {
-				time.Sleep(time.Duration(attempt) * 2 * time.Second)
-			}
-			if _, derr = hub.Download(repo, "main", f.Name); derr == nil {
-				break
-			}
-		}
-		if derr != nil {
-			return "", fmt.Errorf("ltx2: %s/%s: %w", repo, f.Name, derr)
+		if _, err := fetch(f.Name); err != nil {
+			return "", err
 		}
 	}
 	return filepath.Dir(idx), nil
 }
 
-// ltx2CheckIndex refuses a pipeline whose text encoder Light does not run
-// (LTX-2.5's Gemma 4), before its weights are fetched.
+// ltx2TextEncoders are the text encoders LoadLTX2 runs: Gemma 3 (LTX-2,
+// LTX-2.3) and Gemma 4 Unified (LTX-2.5).
+var ltx2TextEncoders = []string{"Gemma3ForConditionalGeneration", "Gemma4UnifiedForConditionalGeneration"}
+
+// ltx2CheckIndex refuses a pipeline whose text encoder Light does not run,
+// before its weights are fetched.
 func ltx2CheckIndex(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -186,8 +236,8 @@ func ltx2CheckIndex(path string) error {
 		return err
 	}
 	if len(idx.TE) == 2 {
-		if c, _ := idx.TE[1].(string); c != "" && c != "Gemma3ForConditionalGeneration" {
-			return fmt.Errorf("ltx2: text encoder %s is not supported (Gemma3ForConditionalGeneration: LTX-2, LTX-2.3)", c)
+		if c, _ := idx.TE[1].(string); c != "" && !slices.Contains(ltx2TextEncoders, c) {
+			return fmt.Errorf("ltx2: text encoder %s is not supported (%s)", c, strings.Join(ltx2TextEncoders, ", "))
 		}
 	}
 	return nil
@@ -281,9 +331,29 @@ func (p *LTX2) loadEncoder() error {
 		wdt = dtype.BF16
 		load = func(f func() error) error { return nn.WithWeightStorage16(dtype.BF16, f) }
 	}
-	var err error
-	if p.TextEncoder, err = models.LoadGemma3FromHF(filepath.Join(p.dir, "text_encoder"), p.encDev, wdt); err != nil {
+	te := filepath.Join(p.dir, "text_encoder")
+	var hf struct {
+		ModelType string `json:"model_type"`
+	}
+	raw, err := os.ReadFile(filepath.Join(te, "config.json"))
+	if err != nil {
 		return fmt.Errorf("ltx2 text_encoder: %w", err)
+	}
+	if err := json.Unmarshal(raw, &hf); err != nil {
+		return fmt.Errorf("ltx2 text_encoder: %w", err)
+	}
+	if strings.HasPrefix(hf.ModelType, "gemma4") { // LTX-2.5: Gemma 4 Unified
+		g, err := models.LoadGemma4FromHF(te, p.encDev, wdt)
+		if err != nil {
+			return fmt.Errorf("ltx2 text_encoder: %w", err)
+		}
+		p.TextEncoder = g
+	} else {
+		g, err := models.LoadGemma3FromHF(te, p.encDev, wdt)
+		if err != nil {
+			return fmt.Errorf("ltx2 text_encoder: %w", err)
+		}
+		p.TextEncoder = g
 	}
 	return load(func() (err error) {
 		if p.Connectors, err = models.LoadLTX2Connectors(filepath.Join(p.dir, "connectors"), p.encDev); err != nil {
