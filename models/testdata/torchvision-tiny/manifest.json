@@ -1,1 +1,1 @@
-["alexnet", "resnet18", "resnext50", "vgg11", "vgg16_bn"]
+["alexnet", "densenet121", "efficientnet_b0", "efficientnet_v2_s", "mnasnet", "mobilenet_v2", "mobilenet_v3_large", "mobilenet_v3_small", "resnet18", "resnext50", "vgg11", "vgg16_bn"]

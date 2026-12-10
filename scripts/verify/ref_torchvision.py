@@ -39,6 +39,14 @@ def f8(v):
     return float(np.format_float_positional(np.float32(v), unique=True, trim="-"))
 
 
+def tiny_input(shape):
+    """The test input, which the Go test rebuilds from the same formula:
+    x[i] = float32(sin(0.7 i + 0.3) * cos(0.013 i)) in row-major order."""
+    n = int(np.prod(shape))
+    i = np.arange(n, dtype=np.float64)
+    return torch.from_numpy((np.sin(0.7 * i + 0.3) * np.cos(0.013 * i)).astype(np.float32).reshape(shape))
+
+
 def randomise(m, seed):
     g = torch.Generator().manual_seed(seed + 1)
     with torch.no_grad():
@@ -98,6 +106,38 @@ def tiny_alexnet():
     return m
 
 
+def tiny_effnet_v2():
+    from functools import partial
+    from torchvision.models.efficientnet import FusedMBConvConfig as F, MBConvConfig as M
+    setting = [F(1, 3, 1, 8, 8, 1), F(4, 3, 2, 8, 16, 2), F(4, 3, 2, 16, 16, 1), M(4, 3, 2, 16, 24, 2), M(6, 3, 1, 24, 24, 1),
+               M(6, 3, 2, 24, 32, 1)]
+    return tvm.EfficientNet(setting, dropout=0.2, num_classes=NUM_CLASSES, last_channel=64,
+                            norm_layer=partial(nn.BatchNorm2d, eps=1e-3))
+
+
+def tiny_effnet_b0():
+    from torchvision.models.efficientnet import _efficientnet_conf
+    setting, last = _efficientnet_conf("efficientnet_b0", width_mult=0.1, depth_mult=0.5)
+    return tvm.EfficientNet(setting, dropout=0.2, num_classes=NUM_CLASSES, last_channel=last)
+
+
+def tiny_mobilenet_v2():
+    # width_mult < 1 keeps the 1280-wide last conv: narrow it too
+    m = tvm.MobileNetV2(num_classes=NUM_CLASSES, width_mult=0.1)
+    from torchvision.ops.misc import Conv2dNormActivation
+    m.features[-1] = Conv2dNormActivation(m.features[-1][0].in_channels, 48, kernel_size=1, activation_layer=nn.ReLU6)
+    m.classifier[1] = nn.Linear(48, NUM_CLASSES)
+    return m
+
+
+def tiny_mnasnet():
+    m = tvm.MNASNet(alpha=0.1, num_classes=NUM_CLASSES)
+    m.layers[14] = nn.Conv2d(m.layers[14].in_channels, 48, 1, bias=False)
+    m.layers[15] = nn.BatchNorm2d(48)
+    m.classifier[1] = nn.Linear(48, NUM_CLASSES)
+    return m
+
+
 # name: (arch, builder, input shape)
 CASES = {
     "resnet18": ("resnet18", lambda: TinyResNet(resnet.BasicBlock, [1, 1, 1, 1], 8), (2, 3, 40, 48)),
@@ -106,7 +146,20 @@ CASES = {
     "vgg11": ("vgg11", lambda: tiny_vgg([8, "M", 16, "M", 16, 16, "M", 24, "M", 24, 24, "M"], False), (1, 3, 64, 64)),
     "vgg16_bn": ("vgg16_bn", lambda: tiny_vgg([8, 8, "M", 16, "M", 16, 16, "M", 24, "M", 24, "M"], True), (1, 3, 64, 96)),
     "alexnet": ("alexnet", tiny_alexnet, (1, 3, 96, 96)),
+    "densenet121": ("densenet121", lambda: tvm.DenseNet(growth_rate=4, block_config=(2, 3, 2, 2), num_init_features=8,
+                                                        bn_size=2, num_classes=NUM_CLASSES), (1, 3, 64, 56)),
+    "mobilenet_v2": ("mobilenet_v2", tiny_mobilenet_v2, (1, 3, 64, 64)),
+    "mobilenet_v3_small": ("mobilenet_v3_small", lambda: tvm.mobilenet_v3_small(num_classes=NUM_CLASSES, width_mult=0.1),
+                           (1, 3, 64, 64)),
+    "mobilenet_v3_large": ("mobilenet_v3_large", lambda: tvm.mobilenet_v3_large(num_classes=NUM_CLASSES, width_mult=0.1),
+                           (1, 3, 64, 64)),
+    "efficientnet_b0": ("efficientnet_b0", tiny_effnet_b0, (1, 3, 64, 64)),
+    "efficientnet_v2_s": ("efficientnet_v2_s", tiny_effnet_v2, (1, 3, 64, 64)),
+    "mnasnet": ("mnasnet0_5", tiny_mnasnet, (1, 3, 64, 64)),
 }
+
+# Checkpoints with DenseNet's older "norm.1" names, which torchvision's loader rewrites
+OLD_DENSE_NAMES = {"densenet121"}
 
 LEGACY = {"alexnet"}
 HEADS = {}
@@ -119,17 +172,27 @@ def run(name):
     m = build()
     randomise(m, seed)
     m.eval()
-    g = torch.Generator().manual_seed(seed + 2)
-    x = torch.randn(shape, generator=g)
+    x = tiny_input(shape)
     with torch.no_grad():
         y = m(x)
+        # Bring tiny logits to about unit scale (the tolerance is relative
+        # to max(1, |logit|)) by scaling the last linear.
+        last = [mod for mod in m.modules() if isinstance(mod, nn.Linear)][-1]
+        s = 1 / max(float(y.abs().max()), 1e-6)
+        if s > 2:
+            last.weight.mul_(s)
+            last.bias.mul_(s)
+            y = m(x)
     if not isinstance(y, torch.Tensor):  # GoogLeNet / Inception outputs in eval are tensors; keep safe
         y = y[0]
     sd = {k: v for k, v in m.state_dict().items() if not k.endswith("num_batches_tracked")}
+    if name in OLD_DENSE_NAMES:
+        import re
+        sd = {re.sub(r"(denselayer\d+\.(?:norm|relu|conv))([12])\.", r"\1.\2.", k): v for k, v in sd.items()}
     path = os.path.join(OUT, name + ".pth")
     torch.save(sd, path, _use_new_zipfile_serialization=name not in LEGACY)
     ref = {"arch": arch, "heads": HEADS.get(name, 0), "input_shape": list(shape),
-           "input": [f8(v) for v in x.flatten()], "logits": [f8(v) for v in y.flatten()]}
+           "logits": [f8(v) for v in y.flatten()]}
     with open(os.path.join(OUT, name + ".json"), "w") as f:
         json.dump(ref, f)
     n = sum(v.numel() for v in sd.values())
