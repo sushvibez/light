@@ -32,7 +32,7 @@ func mirageFlags(fs *flag.FlagSet) *mirageFlagSet {
 		conf:          fs.Float64("conf", 0.3, "mirage: object detection threshold"),
 		textConf:      fs.Float64("text-conf", 0.3, "mirage: text-line detection threshold"),
 		maskThreshold: fs.Float64("mask-threshold", 0.5, "mirage: mask probability threshold"),
-		maxObjects:    fs.Int("max-objects", 64, "mirage: most objects"),
+		maxObjects:    fs.Int("max-objects", 64, "most objects: mirage, and Moondream detect / point"),
 		maxTextLines:  fs.Int("max-text-lines", 32, "mirage: most text lines"),
 	}
 }

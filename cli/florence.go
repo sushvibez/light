@@ -28,7 +28,6 @@ func cmdVision(args []string) error {
 	temp := fs.Float64("temp", 0.5, "Moondream caption / query sampling temperature (0: greedy)")
 	topP := fs.Float64("top-p", 0.3, "Moondream caption / query nucleus mass")
 	seed := fs.Uint64("seed", 0, "Moondream sampling seed (0: random)")
-	maxObj := fs.Int("max-objects", 50, "Moondream detect / point: most objects")
 	tokPath := fs.String("tokenizer", "", "Moondream tokenizer.json (default: moondream/starmie-v1 from the Hub)")
 	region := fs.String("region", "", "x0,y0,x1,y1 in pixels: the region for region-seg and the region-* tasks")
 	maxNew := fs.Int("max-tokens", 1024, "most tokens to generate")
@@ -52,7 +51,7 @@ func cmdVision(args []string) error {
 	}
 	if models.IsMoondreamRepo(*repo) {
 		return moondreamVision(moondreamRequest{repo: *repo, device: *dev, task: *task, text: *text, length: *length,
-			image: fs.Arg(0), temp: *temp, topP: *topP, seed: *seed, maxTokens: *maxNew, maxObjects: *maxObj, tokenizer: *tokPath})
+			image: fs.Arg(0), temp: *temp, topP: *topP, seed: *seed, maxTokens: *maxNew, maxObjects: *mf.maxObjects, tokenizer: *tokPath})
 	}
 	token, needsInput, err := models.Florence2TaskToken(*task)
 	if err != nil {
