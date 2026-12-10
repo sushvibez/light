@@ -30,7 +30,7 @@ behind each row are in its commits.
 | Model | Status | Notes |
 |-------|--------|-------|
 | GPT-2 (small, medium) | ✅ Verified | Greedy output matches PyTorch on CPU, CUDA and WebGPU. |
-| GPT-2 large, xl | Done | The engine loads model_type gpt2 (KV cache, n_inner, activation and attention-scale options); a tiny model matches transformers on CPU and WebGPU. Not run on real weights. |
+| GPT-2 large, xl | ✅ Verified | The engine loads model_type gpt2 (KV cache, n_inner, activation and attention-scale options); gpt2-large's greedy text matches transformers on CUDA (F32, 32 tokens); xl not run. |
 | Qwen2, Qwen2.5 | ✅ Verified | Matches transformers, including GGUF, GPTQ and AWQ weights. |
 | Qwen3 (dense) | ✅ Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
 | Qwen3-MoE | Done | Matches transformers on tiny weights, both expert layouts. |
@@ -41,19 +41,19 @@ behind each row are in its commits.
 | Mistral 7B | ✅ Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
 | Granite 3.x, 4.0 (attention) | ✅ Verified | granite-4.0-micro matches transformers; Mamba layers not supported. |
 | Ministral 3 (text) | ✅ Verified | The 3B FP8 checkpoint matches transformers. |
-| Mixtral | Done | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter; a tiny model matches transformers on CPU and WebGPU. Not run on real weights. |
+| Mixtral | Done | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter; a tiny model matches transformers on CPU and WebGPU. Real Isotonic/TinyMixtral-4x248M-MoE does not: the first greedy token already differs (CPU and CUDA alike; transformers 4.57 and 5.14 agree with each other). |
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. |
-| Phi-4 (14B) | Done | Same code as Phi-4-mini. 4-bit: GPTQ and AWQ (the fused qkv_proj / gate_up_proj split at load, kept in 4 bits) and phi3-architecture GGUFs (also Phi-4-mini's LongRoPE and partial rotary); tiny ones match transformers on CPU and WebGPU. Not run on real weights. |
-| Phi-1, Phi-1.5, Phi-2 | Done | Llama path with LayerNorm, parallel block and biases; matches transformers on tiny weights (CPU, WebGPU). |
-| Gemma (v1) | Done | GeGLU, √D embedding scale, (1 + w) norms; matches transformers on tiny weights. |
-| StarCoder2 | Done | LayerNorm, GELU MLP, biases, sliding window; matches transformers on tiny weights. |
-| StableLM 2 | Done | Partial rotary, LayerNorm, per-head qk norm, parallel residual; matches transformers on tiny weights. |
-| OLMo 2 | Done | Post-norm blocks, q / k norm over the whole projection; matches transformers on tiny weights. |
-| SmolLM3 | Done | NoPE layers; matches transformers on tiny weights. |
+| Phi-4 (14B) | Done | Same code as Phi-4-mini. 4-bit: GPTQ and AWQ (the fused qkv_proj / gate_up_proj split at load, kept in 4 bits) and phi3-architecture GGUFs (also Phi-4-mini's LongRoPE and partial rotary); tiny ones match transformers on CPU and WebGPU. Real Phi-3-mini-4k GPTQ (kaitchup) matches ref_int4.py's dequantized F32 model (greedy up to <|end|>, CPU and CUDA); Phi-4 itself not run. |
+| Phi-1, Phi-1.5, Phi-2 | ✅ Verified | Llama path with LayerNorm, parallel block and biases; phi-2's greedy text matches transformers on the CPU (F32). On CUDA it writes garbage from the first token. |
+| Gemma (v1) | ✅ Verified | GeGLU, √D embedding scale, (1 + w) norms; gemma-1.1-2b-it's greedy text matches transformers on CPU and CUDA. |
+| StarCoder2 | ✅ Verified | LayerNorm, GELU MLP, biases, sliding window; starcoder2-3b's greedy text matches transformers on CPU and CUDA. |
+| StableLM 2 | ✅ Verified | Partial rotary, LayerNorm, per-head qk norm, parallel residual; stablelm-2-1_6b's greedy text matches transformers on CUDA. |
+| OLMo 2 | ✅ Verified | Post-norm blocks, q / k norm over the whole projection; OLMo-2-0425-1B-Instruct's greedy text matches transformers on CUDA. |
+| SmolLM3 | ✅ Verified | NoPE layers; SmolLM3-3B's greedy text matches transformers on CUDA. |
 | MPT | Done | ALiBi, bias-free LayerNorm, clip_qkv; matches transformers on tiny weights. |
-| Mamba | Done | Selective scan on CPU and WebGPU; matches transformers on tiny weights. |
-| RWKV v5 (Eagle), v6 (Finch) | Done | WKV state op on CPU and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; matches a torch port of RWKV-LM on tiny weights. |
+| Mamba | ✅ Verified | Selective scan on CPU and WebGPU; mamba-130m's greedy text matches transformers on the CPU. No CUDA kernel (mamba_scan). |
+| RWKV v5 (Eagle), v6 (Finch) | Done | WKV state op on CPU and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; v6-Finch-1B6-HF's greedy text matches BlinkDL's own code (pip rwkv, fp32) on the CPU. No CUDA kernel (rwkv_wkv). |
 | Gemma 2 | ✅ Verified | 2B matches transformers. |
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
@@ -81,7 +81,7 @@ behind each row are in its commits.
 | LLaDA-8B, Dream-7B | ✅ Verified | Masked-diffusion decoding matches the reference code. |
 | MercyLM | Done | A 15M GPT-style model that chats in `examples/38_mercy_chat`. |
 | T5 encoders (T5, v1.1, Flan, UMT5) | ✅ Verified | t5-v1_1-small matches transformers; UMT5 checked on tiny weights. |
-| Marian (Helsinki-NLP/opus-mt-*) | Done | `light translate`: SentencePiece source / target with vocab.json, greedy and beam search as MarianMTModel.generate; matches transformers on tiny weights (CPU and WebGPU). |
+| Marian (Helsinki-NLP/opus-mt-*) | ✅ Verified | `light translate`: SentencePiece source / target with vocab.json, greedy and beam search as MarianMTModel.generate; opus-mt-en-hi's greedy and beam translations of 5 sentences equal transformers' on CPU and CUDA. |
 | BERT | ✅ Verified | bge-small-en-v1.5 embeddings match PyTorch. |
 | EmbeddingGemma 2 | ✅ Verified | Embeddings match transformers. |
 | RoBERTa (roberta-base, all-distilroberta-v1) | ✅ Verified | Positions from padding_idx+1; mean-pooled embeddings match transformers on real roberta-base and all-distilroberta-v1 (CPU, CUDA F32 and BF16). |
@@ -185,30 +185,30 @@ behind each row are in its commits.
 | ResNet 18 to 152 | ✅ Verified | torchvision weights match PyTorch. |
 | MobileNetV2 | ✅ Verified | Pretrained weights match the reference. |
 | ViT-B/16, L/16, H/14 | ✅ Verified | Pretrained weights match the reference. |
-| torchvision ResNet, ResNeXt, Wide ResNet | Done | Loads torchvision .pth files (`light classify -model resnet50 -weights <file>`); tiny weights match torchvision. |
+| torchvision ResNet, ResNeXt, Wide ResNet | ✅ Verified | Loads torchvision .pth files (`light classify -model resnet50 -weights <file>`); real resnet50 logits match torchvision (2e-7). |
 | torchvision VGG (with and without BN), AlexNet | Done | Tiny weights match torchvision; legacy (pre-1.6) .pth files load. |
 | torchvision DenseNet 121 to 201 | Done | Old "norm.1" key names too; tiny weights match torchvision. |
-| torchvision MobileNet v2 / v3, MNASNet | Done | Tiny weights match torchvision. |
-| torchvision EfficientNet B0 to B7, V2 S / M / L | Done | Tiny weights match torchvision. |
+| torchvision MobileNet v2 / v3, MNASNet | ✅ Verified | Real mobilenet_v3_large logits match torchvision (5e-7); others on tiny weights. |
+| torchvision EfficientNet B0 to B7, V2 S / M / L | ✅ Verified | Real efficientnet_b0 logits match torchvision (3e-7); others on tiny weights. |
 | torchvision RegNet X / Y, ShuffleNet v2, SqueezeNet | Done | Tiny weights match torchvision. |
 | torchvision GoogLeNet, Inception v3 | Done | Tiny weights match torchvision (transform_input included). |
-| torchvision ConvNeXt, ViT, Swin v1 / v2, MaxViT | Done | Tiny weights match torchvision; ViT SWAG sizes from the position embedding. |
+| torchvision ConvNeXt, ViT, Swin v1 / v2, MaxViT | ✅ Verified | Real convnext_tiny, vit_b_16, swin_t and maxvit_t logits match torchvision (1e-7 to 7e-7); ViT SWAG sizes from the position embedding. |
 | torchvision ImageNet presets | Done | Resize, crop and mean / std of each weights enum, tensor and PIL paths match torchvision transforms; ImageNet labels and top-k. |
-| torchvision FCN, DeepLab v3, LRASPP (ResNet-50 / 101, MobileNet v3 Large) | Done | `light segment -model deeplabv3_resnet50 -weights <file>`: class map, per-class mask PNGs and JSON (VOC labels); dilated backbones, aux heads ignored; tiny weights match torchvision on CPU and WebGPU. |
-| torchvision Faster R-CNN, Mask R-CNN (ResNet-50 FPN v1 / v2), RetinaNet (v1 / v2), FCOS | Done | `light detect -model maskrcnn_resnet50_fpn -weights <file>`: JSON with COCO names, mask PNGs; GeneralizedRCNNTransform and postprocess (pasted masks); old checkpoint key layouts; tiny weights match torchvision (exact detection sets, masks to 1e-4) on CPU and WebGPU. SSD, SSDlite, Keypoint R-CNN not ported. |
+| torchvision FCN, DeepLab v3, LRASPP (ResNet-50 / 101, MobileNet v3 Large) | Done | `light segment -model deeplabv3_resnet50 -weights <file>`: class map, per-class mask PNGs and JSON (VOC labels); dilated backbones, aux heads ignored; real deeplabv3_resnet50, fcn_resnet50 and lraspp_mobilenet_v3_large logits match torchvision (8e-5 to 2.4e-4), argmax on every pixel. |
+| torchvision Faster R-CNN, Mask R-CNN (ResNet-50 FPN v1 / v2), RetinaNet (v1 / v2), FCOS | Done | `light detect -model maskrcnn_resnet50_fpn -weights <file>`: JSON with COCO names, mask PNGs; GeneralizedRCNNTransform and postprocess (pasted masks); old checkpoint key layouts; real fasterrcnn_resnet50_fpn, maskrcnn_resnet50_fpn_v2, retinanet_resnet50_fpn_v2 and fcos_resnet50_fpn find every torchvision detection scoring 0.3 or more (boxes within 0.5 px). SSD, SSDlite, Keypoint R-CNN not ported. |
 | torchvision detection ops | Done | Dilated / grouped Conv2d, RoI Align (aligned, sampling), MultiScaleRoIAlign, NMS and batched NMS (torchvision's tie order), BoxCoder, anchors: CPU and WebGPU, match torchvision.ops. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
-| FSRCNN, ESPCN (x2, x3, x4) | Done | `light upscale -model fsrcnn-x2`: luma through the net, chroma bicubic, as yjn870's scripts; `-bench` times 1080p frames. Matches the reference code on tiny weights (CPU and WebGPU). |
-| Real-ESRGAN compact (realesr-animevideov3, realesr-general-x4v3) | Done | SRVGGNetCompact, PReLU or ReLU, `light upscale`; matches Real-ESRGAN's class on tiny weights (CPU and WebGPU). |
-| Fast style transfer with conditional instance norm | Done | One network, N styles switched or blended by mixing gamma / beta (`light stylize -model cin -styles a,b -mix 0.3`); kewellcjj and pytorch/examples checkpoints; matches the reference on tiny weights (CPU and WebGPU). |
-| AdaIN style transfer | Done | Any style image, several blended (`light stylize -model adain -style s.png`); pytorch-AdaIN's VGG and decoder match on tiny weights (CPU and WebGPU). |
+| FSRCNN, ESPCN (x2, x3, x4) | ✅ Verified | `light upscale -model fsrcnn-x2`: luma through the net, chroma bicubic, as yjn870's scripts; `-bench` times 1080p frames. Released fsrcnn_x2 / x3 / x4 and espcn_x3 match yjn870's test.py within one grey level (CPU and CUDA). 1080p on an RTX 4090: FSRCNN x2 34 ms, ESPCN x3 7.7 ms (budget 2 ms). |
+| Real-ESRGAN compact (realesr-animevideov3, realesr-general-x4v3) | ✅ Verified | SRVGGNetCompact, PReLU or ReLU, `light upscale`; both released files match Real-ESRGAN's class within one grey level (CPU and CUDA). RTX 4090: animevideov3 44 ms from 960x540, 175 ms from 1080p; general-x4v3 84 ms from 960x540. |
+| Fast style transfer with conditional instance norm | Done | One network, N styles switched or blended by mixing gamma / beta (`light stylize -model cin -styles a,b -mix 0.3`); kewellcjj's 19-style .model matches its TransformerNet within one grey level (one style and a blend; CPU and CUDA); 55 ms per 1080p frame on an RTX 4090. pytorch/examples' saved_models (candy.pth ...) fail to load: "missing conv1.conv2d.weight" although torch lists that key. |
+| AdaIN style transfer | ✅ Verified | Any style image, several blended (`light stylize -model adain -style s.png`); the released vgg_normalised.pth and decoder.pth match pytorch-AdaIN's style_transfer within one grey level (alpha 1 and 0.6, CPU and CUDA); 77 ms per 1080p frame on an RTX 4090. |
 | Florence-2 (base, large) | ✅ Verified | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; real base and large match transformers (logits 3e-6, boxes within 1 px), greedy decoding only. |
 
 ### 1.5 Time series
 
 | Model | Status | Notes |
 |-------|--------|-------|
-| TimesFM 2.5, 2.0 | Done | Point and quantile forecasts, horizons past one output patch, every 2.5 forecasting flag; match the official 2.5 code and transformers on tiny weights (CPU and WebGPU). `light forecast` reads CSV / JSON, `models.LoadTimesFM` + `Forecast` as a library. |
+| TimesFM 2.5, 2.0 | ✅ Verified | Point and quantile forecasts, horizons past one output patch, every 2.5 forecasting flag; timesfm-2.5-200m (official code) and timesfm-2.0-500m (transformers) match to 1e-6 relative on CPU and CUDA (128 steps, two series). `light forecast` reads CSV / JSON, `models.LoadTimesFM` + `Forecast` as a library. |
 
 ---
 

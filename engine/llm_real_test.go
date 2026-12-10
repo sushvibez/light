@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"light/models"
 )
 
 // TestLLMRealGreedy checks any causal LM against
@@ -50,7 +52,13 @@ func TestLLMRealGreedy(t *testing.T) {
 	if m.hasBOS && (len(ids) == 0 || int64(ids[0]) != m.bos) {
 		ids = append([]int32{int32(m.bos)}, ids...)
 	}
-	if !slices.Equal(ids, ref.IDs) {
+	// transformers' tokenizer adds BOS to plain text where its config says
+	// so; the engine leaves it to the chat template when the model has one
+	// (hasBOS is then false), so a missing leading BOS alone is not an error.
+	if bos, ok := models.BOSTokenID(ref.Repo); ok && !m.hasBOS && len(ref.IDs) == len(ids)+1 &&
+		int64(ref.IDs[0]) == bos && slices.Equal(ids, ref.IDs[1:]) {
+		t.Logf("prompt ids match after transformers' BOS %d (the engine adds it through the chat template)", bos)
+	} else if !slices.Equal(ids, ref.IDs) {
 		t.Errorf("prompt ids differ:\n got %v\nwant %v", ids, ref.IDs)
 	}
 	text, _, err := m.GenerateTokens(t.Context(), ref.IDs, GenOpts{Temperature: 0, MaxTokens: len(ref.Greedy)}, nil)
@@ -58,7 +66,18 @@ func TestLLMRealGreedy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%s (%s, %s): %q", ref.Repo, dev, dt, text)
-	if strings.TrimSpace(text) != strings.TrimSpace(ref.GreedyTx) {
-		t.Errorf("greedy text differs:\n got %q\nwant %q", text, ref.GreedyTx)
+	// The reference's tokens decoded by Light's tokenizer, up to the first
+	// token the engine stops at: generate() runs past a chat stop token
+	// (<|end|>) that is not in generation_config's eos_token_id, and its
+	// text drops special tokens (StarCoder2's <NAME>) that Light prints.
+	want := make([]int32, 0, len(ref.Greedy))
+	for _, id := range ref.Greedy {
+		if m.eos[id] {
+			break
+		}
+		want = append(want, int32(id))
+	}
+	if wantTx := m.Tok.Decode(want); strings.TrimSpace(text) != strings.TrimSpace(wantTx) {
+		t.Errorf("greedy text differs:\n got %q\nwant %q (reference text %q)", text, wantTx, ref.GreedyTx)
 	}
 }
