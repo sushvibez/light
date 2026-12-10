@@ -74,13 +74,17 @@ func TestLTX23TemporalTwoStageRealMatchesDiffusers(t *testing.T) {
 // distilled schedule's are 0.00625 four times, then 0.066, 0.18, 0.30 and
 // 0.42). Fails a step whose video or audio velocity error is above
 // realTeacherFactor times the first step's (at least realTolTeacherFloor),
-// as the image checks' teacher pass does.
+// as the image checks' teacher pass does. ltx23Diag (ltx2_23_diag_test.go)
+// then maps the error and, with the reference's LTX_REF_DIAG=1 pass, says
+// which side carries it and from which block.
 func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Options) error, offset func() int) {
 	t.Helper()
 	type stepRec struct{ pv, pa, v, a, x, ax []float32 }
 	steps := map[int]*stepRec{}
 	o.SkipVideoDecode, o.DecodeAudio = true, false
+	diag := newLTX23Diag(t, r)
 	o.teach = &ltx2Teach{
+		block: func(i, bi int, x, ax *tensor.Tensor) { diag.block(offset()+i, bi, x, ax) },
 		before: func(i int, x, ax []float32) error {
 			g := offset() + i
 			kv, ka := fmt.Sprintf("pre%d", 2*g), fmt.Sprintf("pre%d", 2*g+1)
@@ -162,6 +166,7 @@ func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Option
 		t.Logf("teacher: step %d velocity relative RMS video %.3g, audio %.3g; update relative RMS video %.3g, audio %.3g",
 			g+1, velV[g], velA[g], uv, ua)
 	}
+	diag.report(n, func(g int) ([]float32, []float32) { return steps[g].v, steps[g].a })
 	for _, c := range []struct {
 		what string
 		errs []float64
@@ -278,6 +283,21 @@ func ltx23Real(t *testing.T, r *imageReal, mode string) {
 	if r.lowMem || os.Getenv("LIGHT_REAL_TEACHER") == "0" {
 		t.Log("teacher pass: off (LIGHT_REAL_TEACHER=0 or LIGHT_REAL_VRAM_GB)")
 	} else {
+		// The teacher's text states: the reference's connector outputs
+		// (the transformer alone is under test), unless
+		// LIGHT_LTX2_TEACHER_TEXT=light; Generate reuses the cached prompt.
+		if os.Getenv("LIGHT_LTX2_TEACHER_TEXT") != "light" && mode == "one" && p.prompt.video != nil {
+			cv, err1 := r.refAs("conn_video", p.prompt.video)
+			ca, err2 := r.refAs("conn_audio", p.prompt.audio)
+			if err1 == nil && err2 == nil {
+				p.prompt.video, p.prompt.audio = cv, ca
+				t.Log("teacher pass: on the reference's connector states (LIGHT_LTX2_TEACHER_TEXT=light for Light's)")
+			} else {
+				t.Logf("teacher pass: Light's connector states (%v, %v)", err1, err2)
+			}
+		} else {
+			t.Log("teacher pass: on Light's connector states")
+		}
 		ltx23Teacher(t, r, o, func(o LTX2Options) error { _, err := run(o); return err }, func() int { return offset })
 	}
 	first, err := res.Video.Narrow(2, 0, 1)

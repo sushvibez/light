@@ -510,10 +510,13 @@ type LTX2Options struct {
 
 // ltx2Teach is LTX2Options.teach: before overwrites the packed video and
 // audio latents step i starts from (in place); vel sees the guided video
-// and audio velocities of step i (host values, not to be kept).
+// and audio velocities of step i (host values, not to be kept); block, when
+// set, sees step i's hidden states after transformer block bi
+// (LTX2Transformer.OnBlock; device tensors valid during the call).
 type ltx2Teach struct {
 	before func(i int, x, ax []float32) error
 	vel    func(i int, v, a []float32)
+	block  func(i, bi int, x, ax *tensor.Tensor)
 }
 
 // LTX2Keyframe is an image the clip should pass through: VAE-encoded
@@ -1084,7 +1087,12 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 				}
 				in.Timesteps, in.AudioTimesteps = ts, []float32{t}
 			}
+			if o.teach != nil && o.teach.block != nil {
+				step := i
+				tr.OnBlock = func(bi int, x, ax *tensor.Tensor) { o.teach.block(step, bi, x, ax) }
+			}
 			vo, ao, err := tr.Forward(in)
+			tr.OnBlock = nil
 			if err != nil {
 				return nil, nil, err
 			}

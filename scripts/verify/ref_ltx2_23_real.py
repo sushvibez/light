@@ -34,7 +34,10 @@ prompt's padded length, default 1024), LTX_OFFLOAD=1 (model CPU offload
 instead of the whole pipeline on the card: 64 GB at BF16),
 LTX_UPSAMPLER_REPO (default Lightricks/LTX-2.3), LTX_SPATIAL_FILE (default
 ltx-2.3-spatial-upscaler-x2-1.1.safetensors), LTX_TEMPORAL_FILE (default
-ltx-2.3-temporal-upscaler-x2-1.0.safetensors).
+ltx-2.3-temporal-upscaler-x2-1.0.safetensors), LTX_REF_DIAG=1 (mode one, not
+with LTX_OFFLOAD: ltx2_23_diag.py's second pass, ref_diag.safetensors: every
+step's transformer call again with F32 activations, and per-block hidden
+states of step LTX_DIAG_STEP, for the teacher pass's diagnosis).
 
 Writes <out_dir>/ref.safetensors and ref.json:
   noise, audio_noise    the first pass's draws, (1, 128, f, h, w) and
@@ -167,6 +170,10 @@ def main(out_dir, repo, mode):
     pl.randn_tensor = randn
     pipe.connectors.register_forward_hook(lambda m, i, o: conn.append((o[0].float().cpu(), o[1].float().cpu())))
 
+    diag = mode == "one" and os.environ.get("LTX_REF_DIAG") == "1" and os.environ.get("LTX_OFFLOAD") != "1"
+    if diag:
+        import ltx2_23_diag
+        calls, diag_hook = ltx2_23_diag.capture(pipe)
     rec = c.Steps(FlowMatchEulerDiscreteScheduler)  # the video step, then the audio scheduler's, every iteration
     common = dict(prompt=c.PROMPT, frame_rate=FPS, max_sequence_length=L, return_dict=False, **NO_GUIDANCE)
     out = {}
@@ -221,7 +228,10 @@ def main(out_dir, repo, mode):
                 sigmas=DISTILLED, stage2_sigmas=STAGE2 if mode != "one" else None,
                 upsampler=os.path.basename(up_dir) if up_dir else None, load_s=load_s, generate_s=gen_s)
     print("steps recorded", len(rec.xs), "video", tuple(out["video"].shape), "wav", tuple(out["wav"].shape))
+    pres = list(rec.pres)
     c.save(out_dir, out, meta, rec, t0)
+    if diag:
+        ltx2_23_diag.run(pipe, calls, diag_hook, out_dir, pres)
 
 
 if __name__ == "__main__":
