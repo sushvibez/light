@@ -71,12 +71,18 @@ func fetchGemma4Config(repo string) (Gemma4Config, error) {
 	if err := json.Unmarshal(raw, &hf); err != nil {
 		return Gemma4Config{}, fmt.Errorf("fetchGemma4Config: %w", err)
 	}
-	if hf.ModelType == "gemma4" && hf.TextConfig != nil {
-		hf = *hf.TextConfig // Gemma4ForConditionalGeneration: text-only load
+	if (hf.ModelType == "gemma4" || hf.ModelType == "gemma4_unified") && hf.TextConfig != nil {
+		// Gemma4ForConditionalGeneration: text-only load. Gemma 4 Unified
+		// (LTX-2.5's text encoder) is the same decoder without per-layer
+		// embeddings or MoE; its vision / audio embedders are skipped.
+		hf = *hf.TextConfig
+		hf.ModelType = "gemma4_text"
+	}
+	if hf.ModelType == "gemma4_unified_text" {
 		hf.ModelType = "gemma4_text"
 	}
 	if hf.ModelType != "gemma4_text" {
-		return Gemma4Config{}, fmt.Errorf("fetchGemma4Config: model_type %q not supported (gemma4, gemma4_text)", hf.ModelType)
+		return Gemma4Config{}, fmt.Errorf("fetchGemma4Config: model_type %q not supported (gemma4, gemma4_text, gemma4_unified)", hf.ModelType)
 	}
 	if hf.EnableMoEBlock {
 		return Gemma4Config{}, fmt.Errorf("fetchGemma4Config: MoE blocks (26B-A4B) not supported yet")

@@ -61,6 +61,52 @@ func (m *Gemma3) HiddenStates(tokens *tensor.Tensor) ([]*tensor.Tensor, error) {
 	return out, nil
 }
 
+// HiddenStates is Gemma3.HiddenStates for Gemma 4 (LTX-2.5's Gemma 4
+// Unified text encoder): the scaled embeddings, each layer's output (after
+// its layer scalar), the last replaced by the final norm's output —
+// NumLayers + 1 tensors (1, T, D). Text only; checkpoints with per-layer
+// embeddings (E2B / E4B) are refused.
+func (m *Gemma4) HiddenStates(tokens *tensor.Tensor) ([]*tensor.Tensor, error) {
+	if tokens.Rank() != 2 || tokens.DType() != dtype.I64 {
+		return nil, fmt.Errorf("Gemma4.HiddenStates: tokens must be (B, T) I64, got %v %v", tokens.Shape(), tokens.DType())
+	}
+	if m.PLEEmb != nil {
+		return nil, fmt.Errorf("Gemma4.HiddenStates: per-layer embeddings are not supported")
+	}
+	B, T := tokens.Dim(0), tokens.Dim(1)
+	if T > m.Cfg.MaxPosition {
+		return nil, fmt.Errorf("Gemma4.HiddenStates: %d tokens > MaxPosition %d", T, m.Cfg.MaxPosition)
+	}
+	dev := tokens.Device()
+	h, err := m.TokenEmb.Forward(tokens)
+	if err != nil {
+		return nil, err
+	}
+	if h, err = ops.Mul(h, m.embScale); err != nil {
+		return nil, err
+	}
+	pd := make([]int64, T)
+	for i := range pd {
+		pd[i] = int64(i)
+	}
+	pos, err := tensor.New(pd, []int{T}, dev)
+	if err != nil {
+		return nil, err
+	}
+	out := []*tensor.Tensor{h}
+	shared := map[int]*kvState{}
+	for i, blk := range m.Blocks {
+		if h, err = m.runBlock(blk, h, nil, B, T, pos, dev, nil, i, shared); err != nil {
+			return nil, fmt.Errorf("layer %d: %w", i, err)
+		}
+		out = append(out, h)
+	}
+	if out[len(out)-1], err = m.FinalNorm.Forward(h); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // LTX2TextStates is LTX-2's text feature: the n prompt tokens' hidden
 // states (each (1, n, D), as HiddenStates returns them) stacked along a
 // trailing layer axis and normalised per layer as per_layer_masked_mean_norm
