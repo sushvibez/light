@@ -3,7 +3,6 @@ package models
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -18,12 +17,11 @@ import (
 
 // Decoder families from Candle's model list that run on the Llama forward
 // with LlamaConfig switches (SmolLM3 goes through loadLlama3: it is Llama
-// plus NoPE layers):
+// plus NoPE layers; Gemma 1 runs on the Gemma skeleton, see gemma_load.go):
 //
 //   - phi (phi-1, phi-1.5, phi-2): LayerNorm, parallel attention + MLP on one
 //     norm, partial rotary, dense gelu_new MLP, biases on every projection and
 //     the LM head, optional qk_layernorm;
-//   - gemma (v1): GeGLU (tanh GELU), embeddings × √D, (1 + w) RMSNorm, tied head;
 //   - starcoder2: LayerNorm with bias, dense GELU-tanh MLP, use_bias on every
 //     projection, sliding window;
 //   - stablelm (StableLM 2): LayerNorm, partial rotary, qkv bias, optional
@@ -107,7 +105,7 @@ func denseAct(act, def string) (string, error) {
 	return "", fmt.Errorf("hidden_act %q not supported (gelu, gelu_new, gelu_pytorch_tanh)", act)
 }
 
-// fetchCandleFamilyConfig maps a phi / gemma / starcoder2 / stablelm /
+// fetchCandleFamilyConfig maps a phi / starcoder2 / stablelm /
 // olmo2 / mpt config.json onto LlamaConfig.
 func fetchCandleFamilyConfig(repo, modelType string) (LlamaConfig, error) {
 	path, err := hub.Download(repo, "main", "config.json")
@@ -147,16 +145,6 @@ func fetchCandleFamilyConfig(repo, modelType string) (LlamaConfig, error) {
 		cfg.QKLayerNorm = hf.QKLayerNorm
 		cfg.TieEmbed = tie(false)
 		cfg.LMHeadBias = !cfg.TieEmbed
-	case "gemma":
-		switch hf.HiddenAct {
-		case "", "gelu", "gelu_pytorch_tanh", "gelu_new", "gelu_tanh": // transformers maps the legacy "gelu" to tanh
-		default:
-			return LlamaConfig{}, fmt.Errorf("gemma: hidden_act %q not supported", hf.HiddenAct)
-		}
-		cfg.GELUTanhMLP = true
-		cfg.RmsEps = firstFloat(1e-6, hf.RmsNormEps)
-		cfg.EmbedMultiplier = math.Sqrt(float64(cfg.HiddenSize))
-		cfg.TieEmbed = tie(true)
 	case "starcoder2":
 		if cfg.DenseMLP, err = denseAct(hf.HiddenAct, "gelu_pytorch_tanh"); err != nil {
 			return LlamaConfig{}, fmt.Errorf("starcoder2: %w", err)
@@ -231,7 +219,7 @@ func mptConfig(hf *candleHFConfig) (LlamaConfig, error) {
 	return cfg, nil
 }
 
-// loadCandleFamily loads a phi / gemma / starcoder2 / stablelm / olmo2 /
+// loadCandleFamily loads a phi / starcoder2 / stablelm / olmo2 /
 // mpt checkpoint (an HF repo or a local directory) as a *Llama. weightDT is
 // dtype.F32 or dtype.BF16.
 func loadCandleFamily(repo, modelType string, dev device.Device, weightDT dtype.DType) (*Llama, error) {
@@ -241,10 +229,6 @@ func loadCandleFamily(repo, modelType string, dev device.Device, weightDT dtype.
 	}
 	cfg.WeightDType = weightDT
 	cfg.SkipInit = true
-	if modelType == "gemma" && weightDT == dtype.BF16 {
-		// transformers' normalizer is √D as a BF16 tensor
-		cfg.EmbedMultiplier = float64(bf16RoundF32(float32(cfg.EmbedMultiplier)))
-	}
 	hf, err := loadCheckpointTensors(repo)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", modelType, err)
@@ -270,7 +254,7 @@ func loadCandleFamily(repo, modelType string, dev device.Device, weightDT dtype.
 // canonicalCandleNames renames a family's tensors to the Llama layout
 // mapCandleFamily reads (model.layers.N.{self_attn,mlp}.*_proj,
 // input_layernorm, post_attention_layernorm, model.norm), splits MPT's fused
-// Wqkv and stores Gemma's RMSNorm gains as 1 + w (in F32).
+// Wqkv.
 func canonicalCandleNames(hf map[string]*tensor.Tensor, modelType string, cfg LlamaConfig) error {
 	var repl []string
 	switch modelType {
@@ -314,24 +298,6 @@ func canonicalCandleNames(hf map[string]*tensor.Tensor, modelType string, cfg Ll
 				}
 			}
 			delete(hf, p+"attn.Wqkv.weight")
-		}
-	}
-	if modelType == "gemma" {
-		for k, v := range hf {
-			if !strings.HasSuffix(k, "layernorm.weight") && k != "model.norm.weight" {
-				continue
-			}
-			w, err := ops.Cast(v, dtype.F32)
-			if err != nil {
-				return err
-			}
-			one, err := tensor.New([]float32{1}, []int{1}, w.Device())
-			if err != nil {
-				return err
-			}
-			if hf[k], err = ops.Add(w, one); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

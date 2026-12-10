@@ -477,7 +477,7 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	switch hf.ModelType {
 	case "llama", "mistral", "smollm3", "mixtral":
 		return loadLlama3(repo, dev, weightDT)
-	case "phi", "gemma", "starcoder2", "stablelm", "olmo2", "mpt":
+	case "phi", "starcoder2", "stablelm", "olmo2", "mpt":
 		return loadCandleFamily(repo, hf.ModelType, dev, weightDT)
 	case "qwen2", "qwen2_5", "qwen3", "qwen3_moe", "mellum", "sdar", "mimo", "qwen3_vl", "qwen2_5_vl", "Dream":
 		return loadQwen2(repo, dev, weightDT)
@@ -508,7 +508,7 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 	case "apertus", "apertus1p5":
 		return LoadApertusFromHF(repo, dev, weightDT)
 	default:
-		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, mixtral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5, k2_horizon, apertus, apertus1p5, smollm3, phi, gemma, starcoder2, stablelm, olmo2, mpt)", hf.ModelType)
+		return nil, fmt.Errorf("LoadCausalLMFromHF: model_type %q not supported (llama, mistral, mixtral, qwen2, qwen3, qwen3_moe, mellum, sdar, phi3, glm, glm4, nemotron, mimo, granite, granitemoehybrid, mistral3, ministral3, spark2_5, k2_horizon, apertus, apertus1p5, smollm3, phi, starcoder2, stablelm, olmo2, mpt; gemma loads with LoadGemma3FromHF)", hf.ModelType)
 	}
 }
 

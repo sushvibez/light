@@ -293,7 +293,7 @@ func loadGemma3Weights(m *Gemma3, hf map[string]*tensor.Tensor, prefix string, d
 }
 
 // paligemmaTextDefaults fills a PaliGemma text_config (often sparse) with
-// GemmaConfig's / Gemma2Config's defaults.
+// GemmaConfig's / Gemma2Config's defaults, without the final softcap.
 func paligemmaTextDefaults(t gemmaHFConfig) gemmaHFConfig {
 	if t.ModelType == "" {
 		t.ModelType = "gemma"
@@ -304,16 +304,16 @@ func paligemmaTextDefaults(t gemmaHFConfig) gemmaHFConfig {
 	if t.MaxPositionEmbed == 0 {
 		t.MaxPositionEmbed = 8192
 	}
+	// PaliGemmaForConditionalGeneration takes lm_head's logits as they are:
+	// Gemma 2's final_logit_softcapping is not applied (tanh is monotonic,
+	// so greedy replies are the same either way).
+	t.FinalLogitSoftcap = nil
 	if t.ModelType == "gemma2" {
 		if t.QueryPreAttnScalar == 0 {
 			t.QueryPreAttnScalar = 256
 		}
 		if t.SlidingWindow == 0 {
 			t.SlidingWindow = 4096
-		}
-		if t.FinalLogitSoftcap == nil {
-			v := 30.0
-			t.FinalLogitSoftcap = &v
 		}
 		if t.AttnLogitSoftcap == nil {
 			v := 50.0
