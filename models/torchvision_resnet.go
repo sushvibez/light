@@ -47,7 +47,8 @@ func buildTVResNet(l *tvLoader, arch string, _ TVOptions) (tvNet, error) {
 // keeps stride 1 and dilates its 3 x 3 convolutions instead (the first
 // block with the previous dilation, the rest with the new one).
 func (l *tvLoader) resnet(p string, dilate [3]bool) *tvResNet {
-	m := &tvResNet{Stem: l.conv(p+"conv1", p+"bn1", 2, 3, 1e-5)}
+	m := &tvResNet{Stem: l.conv(p+"conv1", p+"bn1", 2, 3, l.bnEps())}
+	eps := l.bnEps()
 	dilation := 1
 	for s := range 4 {
 		lp := fmt.Sprintf("%slayer%d.", p, s+1)
@@ -73,10 +74,10 @@ func (l *tvLoader) resnet(p string, dilate [3]bool) *tvResNet {
 			}
 			b := &tvResBlock{}
 			if l.has(bp + "conv3.weight") {
-				b.Convs = []*tvConv{l.conv(bp+"conv1", bp+"bn1", 1, 0, 1e-5), l.conv(bp+"conv2", bp+"bn2", st, d, 1e-5),
-					l.conv(bp+"conv3", bp+"bn3", 1, 0, 1e-5)}
+				b.Convs = []*tvConv{l.conv(bp+"conv1", bp+"bn1", 1, 0, eps), l.conv(bp+"conv2", bp+"bn2", st, d, eps),
+					l.conv(bp+"conv3", bp+"bn3", 1, 0, eps)}
 			} else {
-				b.Convs = []*tvConv{l.conv(bp+"conv1", bp+"bn1", st, d, 1e-5), l.conv(bp+"conv2", bp+"bn2", 1, d, 1e-5)}
+				b.Convs = []*tvConv{l.conv(bp+"conv1", bp+"bn1", st, d, eps), l.conv(bp+"conv2", bp+"bn2", 1, d, eps)}
 			}
 			if l.err != nil {
 				return m
@@ -87,7 +88,7 @@ func (l *tvLoader) resnet(p string, dilate [3]bool) *tvResNet {
 				}
 			}
 			if l.has(bp + "downsample.0.weight") {
-				b.Down = l.conv(bp+"downsample.0", bp+"downsample.1", st, 0, 1e-5)
+				b.Down = l.conv(bp+"downsample.0", bp+"downsample.1", st, 0, eps)
 			}
 			layer = append(layer, b)
 		}

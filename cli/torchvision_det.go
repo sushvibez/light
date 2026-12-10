@@ -30,6 +30,15 @@ type tvDetObject struct {
 	Score float32    `json:"score"`
 	Box   [4]float32 `json:"box"` // x1, y1, x2, y2 in image pixels
 	Mask  string     `json:"mask,omitempty"`
+	// Keypoint R-CNN: COCO's 17 person keypoints
+	Keypoints []tvKeypoint `json:"keypoints,omitempty"`
+}
+
+type tvKeypoint struct {
+	Name  string  `json:"name"`
+	X     float32 `json:"x"`
+	Y     float32 `json:"y"`
+	Score float32 `json:"score"` // heatmap logit, as torchvision's keypoints_scores
 }
 
 // cmdDetect is object detection with torchvision's detectors.
@@ -42,11 +51,11 @@ func cmdDetect(args []string) error {
 	out := fs.String("o", "", "output JSON (default: stdout)")
 	maskDir := fs.String("masks", "", "folder for Mask R-CNN's masks as PNGs (default: next to the JSON, or the image)")
 	thresh := fs.Float64("mask-threshold", 0.5, "mask probability above which a pixel is in the mask")
-	minSize := fs.Int("min-size", 0, "the transform's min_size (0: the model's, 800)")
+	minSize := fs.Int("min-size", 0, "the transform's min_size (0: the model's, 800; 320 for the 320 models; SSD ignores it)")
 	maxSize := fs.Int("max-size", 0, "the transform's max_size (0: the model's, 1333)")
 	list := fs.Bool("list", false, "list the architectures and their weights files, then exit")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light detect -model maskrcnn_resnet50_fpn -weights maskrcnn_resnet50_fpn_coco-bf2d0c1e.pth [flags] <image>\n\nObject detection with torchvision's COCO detectors (Faster R-CNN, Mask R-CNN, RetinaNet, FCOS;\nResNet-50 FPN, v1 and v2) from the state_dict download.pytorch.org serves. Writes JSON: each\ndetection's label, COCO name, score and box (x1, y1, x2, y2 in image pixels); Mask R-CNN's masks\ngo next to it as black-and-white PNGs.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light detect -model maskrcnn_resnet50_fpn -weights maskrcnn_resnet50_fpn_coco-bf2d0c1e.pth [flags] <image>\n\nObject detection with torchvision's COCO detectors (Faster R-CNN on ResNet-50 FPN v1 / v2 and\nMobileNet v3 FPN / 320 FPN, Mask R-CNN v1 / v2, Keypoint R-CNN, RetinaNet v1 / v2, FCOS, SSD300\nVGG16, SSDlite320 MobileNet v3) from the state_dict download.pytorch.org serves. Writes JSON:\neach detection's label, COCO name, score and box (x1, y1, x2, y2 in image pixels), and Keypoint\nR-CNN's 17 keypoints; Mask R-CNN's masks go next to it as black-and-white PNGs.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -98,6 +107,13 @@ func cmdDetect(args []string) error {
 			continue
 		}
 		o := tvDetObject{Label: det.Label, Name: det.Name, Score: det.Score, Box: det.Box}
+		for k, p := range det.Keypoints {
+			kp := tvKeypoint{X: p[0], Y: p[1], Score: det.KeypointScores[k]}
+			if k < len(m.Keypoints) {
+				kp.Name = m.Keypoints[k]
+			}
+			o.Keypoints = append(o.Keypoints, kp)
+		}
 		if det.Mask != nil {
 			g := image.NewGray(image.Rect(0, 0, b.Dx(), b.Dy()))
 			for y := det.Mask.Y0; y < det.Mask.Y0+det.Mask.H; y++ {

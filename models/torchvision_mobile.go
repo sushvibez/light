@@ -164,7 +164,7 @@ func buildTVMobileNetV2(l *tvLoader, arch string, _ TVOptions) (tvNet, error) {
 }
 
 func buildTVMobileNetV3(l *tvLoader, arch string, _ TVOptions) (tvNet, error) {
-	m := l.mobileNetV3Features("features.", arch, false)
+	m := l.mobileNetV3Features("features.", arch, false, 1e-3)
 	if l.err != nil {
 		return nil, l.err
 	}
@@ -172,25 +172,38 @@ func buildTVMobileNetV3(l *tvLoader, arch string, _ TVOptions) (tvNet, error) {
 	return m, nil
 }
 
-// mobileNetV3Features reads MobileNet v3's features under p: the stem at
-// p0, the bnecks at p1.., the last 1 x 1 conv. dilated is the
-// segmentation backbones' dilated=True: the last stage (from the C4 bneck
-// on) keeps stride 1 and dilates its depthwise convolutions by 2.
-func (l *tvLoader) mobileNetV3Features(p, arch string, dilated bool) *tvMBNet {
-	// (Hardswish, stride) per bneck of _mobilenet_v3_conf; dil marks the
-	// last stage.
-	type bn struct {
-		hs     bool
-		stride int
-		dil    bool
-	}
-	table := []bn{{false, 1, false}, {false, 2, false}, {false, 1, false}, {false, 2, false}, {false, 1, false},
-		{false, 1, false}, {true, 2, false}, {true, 1, false}, {true, 1, false}, {true, 1, false}, {true, 1, false},
-		{true, 1, false}, {true, 2, true}, {true, 1, true}, {true, 1, true}}
+// tvMBV3Bneck is one bneck of _mobilenet_v3_conf: Hardswish (else ReLU),
+// stride, and whether it is in the last stage (from the C4 bneck on).
+type tvMBV3Bneck struct {
+	HS     bool
+	Stride int
+	Dil    bool
+}
+
+func tvMBV3Table(arch string) []tvMBV3Bneck {
 	if arch == "mobilenet_v3_small" {
-		table = []bn{{false, 2, false}, {false, 2, false}, {false, 1, false}, {true, 2, false}, {true, 1, false},
+		return []tvMBV3Bneck{{false, 2, false}, {false, 2, false}, {false, 1, false}, {true, 2, false}, {true, 1, false},
 			{true, 1, false}, {true, 1, false}, {true, 1, false}, {true, 2, true}, {true, 1, true}, {true, 1, true}}
 	}
+	return []tvMBV3Bneck{{false, 1, false}, {false, 2, false}, {false, 1, false}, {false, 2, false}, {false, 1, false},
+		{false, 1, false}, {true, 2, false}, {true, 1, false}, {true, 1, false}, {true, 1, false}, {true, 1, false},
+		{true, 1, false}, {true, 2, true}, {true, 1, true}, {true, 1, true}}
+}
+
+func (b tvMBV3Bneck) act() tvAct {
+	if b.HS {
+		return ops.HardSwish
+	}
+	return ops.Relu
+}
+
+// mobileNetV3Features reads MobileNet v3's features under p: the stem at
+// p0, the bnecks at p1.., the last 1 x 1 conv, BatchNorm eps eps (1e-3;
+// 1e-5 for the detection backbones' FrozenBatchNorm2d). dilated is the
+// segmentation backbones' dilated=True: the last stage (from the C4 bneck
+// on) keeps stride 1 and dilates its depthwise convolutions by 2.
+func (l *tvLoader) mobileNetV3Features(p, arch string, dilated bool, eps float64) *tvMBNet {
+	table := tvMBV3Table(arch)
 	last := l.lastIndex(p)
 	if l.err != nil {
 		return nil
@@ -199,19 +212,14 @@ func (l *tvLoader) mobileNetV3Features(p, arch string, dilated bool) *tvMBNet {
 		l.fail("%s%d is the last layer, want %s%d (%s)", p, last, p, len(table)+1, arch)
 		return nil
 	}
-	const eps = 1e-3
 	m := &tvMBNet{Stem: l.convSame(p+"0.0", p+"0.1", 2, eps), StemAct: ops.HardSwish, HeadAct: ops.HardSwish,
 		Head: l.convSame(fmt.Sprintf("%s%d.0", p, last), fmt.Sprintf("%s%d.1", p, last), 1, eps)}
 	for i, b := range table {
-		act := tvAct(ops.Relu)
-		if b.hs {
-			act = ops.HardSwish
-		}
-		blk := l.mbBlock(fmt.Sprintf("%s%d.block.", p, i+1), b.stride, eps, act, ops.Relu, ops.HardSigmoid)
-		if dilated && b.dil && l.err == nil {
+		blk := l.mbBlock(fmt.Sprintf("%s%d.block.", p, i+1), b.Stride, eps, b.act(), ops.Relu, ops.HardSigmoid)
+		if dilated && b.Dil && l.err == nil {
 			// InvertedResidual: stride 1 when dilated, padding (k−1)/2·2;
 			// the residual still follows the configured stride.
-			blk.NoRes = b.stride != 1
+			blk.NoRes = b.Stride != 1
 			for _, ly := range blk.Layers {
 				if ly.Conv != nil && ly.Conv.W.Dim(2) > 1 {
 					ly.Conv.Stride, ly.Conv.Dil = [2]int{1, 1}, 2

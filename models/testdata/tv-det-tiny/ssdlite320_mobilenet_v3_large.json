@@ -1,0 +1,1 @@
+{"arch": "ssdlite320_mobilenet_v3_large", "kind": "detection", "sizes": [[70, 90], [60, 84]], "min_size": 64, "max_size": 128, "resized": [[320, 320], [320, 320]], "padded": [320, 320], "counts": [15, 15], "margins": {}}

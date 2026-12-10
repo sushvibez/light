@@ -1,0 +1,1 @@
+{"arch": "fasterrcnn_mobilenet_v3_large_fpn", "kind": "detection", "sizes": [[70, 90], [60, 84]], "min_size": 320, "max_size": 480, "resized": [[320, 411], [320, 448]], "padded": [320, 448], "counts": [21, 20], "margins": {}}

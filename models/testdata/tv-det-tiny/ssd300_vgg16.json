@@ -1,0 +1,1 @@
+{"arch": "ssd300_vgg16", "kind": "detection", "sizes": [[70, 90], [60, 84]], "min_size": 64, "max_size": 128, "resized": [[300, 300], [300, 300]], "padded": [300, 300], "counts": [200, 200], "margins": {}}
