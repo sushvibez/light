@@ -20,6 +20,13 @@ ref_diag.safetensors:
                           from the scheduler's F32 latents (pre<2g>, pre<2g+1>)
   blkf32_<i>_v, blkf32_<i>_a  the F32-activation pass's block outputs at
                           LTX_DIAG_STEP
+  f32_step<i>, f32_audio_step<i>, f32_video, f32_wav  the F32-activation
+                          free run: the pipeline run again (same seed, so
+                          the same draws), its transformer as above and fed
+                          the scheduler's F32 latents, all the steps, the
+                          VAE and vocoder as in the reference run; keyed as
+                          ref.safetensors' step<i> / audio_step<i> / video
+                          / wav (free_run)
 
 The velocities are the transformer outputs as F32 (the pipeline's x0 round
 trip without guidance changes them by F32 rounding only).
@@ -92,8 +99,65 @@ def _to_f32_activations(tr):
                 setattr(m, name, b.float())
 
 
-def run(pipe, calls, hook, out_dir, pres):
-    """pres: the recorder's scheduler samples, video then audio per step."""
+def free_run(pipe, run_pipe, out):
+    """The F32-activation free run (the transformer already converted by
+    _to_f32_activations). run_pipe() calls the pipeline as the reference
+    run did, with a fresh generator of the same seed, and returns (video,
+    wav) as ref.safetensors keeps them. The pipeline casts the latents to
+    the prompt's BF16 before each transformer call; a pre-hook hands the
+    transformer the scheduler's F32 latents instead (from prepare_latents /
+    prepare_audio_latents, then every step's output), as _call does."""
+    state, xs = {}, {"v": [], "a": []}
+    orig_pl, orig_pa = pipe.prepare_latents, pipe.prepare_audio_latents
+
+    def keep(kind, f):
+        def g(*a, **k):
+            x = f(*a, **k)
+            state[kind] = x
+            return x
+        return g
+
+    cls = type(pipe.scheduler)
+    orig_step = cls.step
+
+    def step(this, model_output, timestep, sample, *a, **k):
+        r = orig_step(this, model_output, timestep, sample, *a, **k)
+        x = r[0] if isinstance(r, (tuple, list)) else r.prev_sample
+        kind = "v" if sample.shape == state["v"].shape else "a"
+        state[kind] = x
+        xs[kind].append(x.detach().float().cpu().contiguous())
+        return r
+
+    def pre(module, args, kwargs):
+        kw = dict(kwargs)
+        assert kw["hidden_states"].shape == state["v"].shape and kw["audio_hidden_states"].shape == state["a"].shape
+        kw["hidden_states"], kw["audio_hidden_states"] = state["v"].float(), state["a"].float()
+        for k in ("encoder_hidden_states", "audio_encoder_hidden_states"):
+            kw[k] = kw[k].float()
+        return args, kw
+
+    pipe.prepare_latents, pipe.prepare_audio_latents = keep("v", orig_pl), keep("a", orig_pa)
+    cls.step = step
+    h = pipe.transformer.register_forward_pre_hook(pre, with_kwargs=True)
+    try:
+        with torch.no_grad():
+            video, wav = run_pipe()
+    finally:
+        h.remove()
+        cls.step = orig_step
+        pipe.prepare_latents, pipe.prepare_audio_latents = orig_pl, orig_pa
+    assert state["v"].shape != state["a"].shape, "video and audio latents of one shape: the step split cannot tell them apart"
+    for i, x in enumerate(xs["v"]):
+        out[f"f32_step{i}"] = x
+    for i, x in enumerate(xs["a"]):
+        out[f"f32_audio_step{i}"] = x
+    out["f32_video"], out["f32_wav"] = video.contiguous(), wav.contiguous()
+    return len(xs["v"])
+
+
+def run(pipe, calls, hook, out_dir, pres, run_pipe=None):
+    """pres: the recorder's scheduler samples, video then audio per step;
+    run_pipe: the reference run again (free_run), None to skip it."""
     hook.remove()
     tr = pipe.transformer
     n = len(tr.transformer_blocks)
@@ -119,6 +183,13 @@ def run(pipe, calls, hook, out_dir, pres):
     except Exception as e:  # the main reference stays
         meta["error"] = repr(e)
         print("LTX_REF_DIAG:", repr(e), flush=True)
+    if run_pipe is not None and "error" not in meta:
+        try:
+            meta["free_run_steps"] = free_run(pipe, run_pipe, out)
+            print(f"diag: F32-activation free run, {meta['free_run_steps']} steps", flush=True)
+        except Exception as e:  # the per-step tensors stay
+            meta["free_run_error"] = repr(e)
+            print("LTX_REF_DIAG free run:", repr(e), flush=True)
     if out:
         save_file(out, os.path.join(out_dir, "ref_diag.safetensors"))
     p = os.path.join(out_dir, "ref.json")

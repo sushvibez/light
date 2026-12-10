@@ -12,6 +12,14 @@ import (
 	"light/tensor"
 )
 
+// Teacher-pass bars against diffusers with F32 activations (relative RMS
+// of the velocity per step; LIGHT_PORT_TOL_SCALE scales them). The real
+// run measured Light at 0.3 to 1.9 % (video) and 0.14 to 0.34 % (audio).
+const (
+	ltx23TolTeacherF32Video = 3e-2
+	ltx23TolTeacherF32Audio = 1e-2
+)
+
 // TestLTX23RealMatchesDiffusers replays scripts/verify/ref_ltx2_23_real.py
 // (diffusers' LTX2Pipeline on diffusers/LTX-2.3-Distilled-Diffusers, BF16
 // on CUDA, the distilled 8-step recipe without guidance) with Light on
@@ -34,6 +42,16 @@ import (
 //
 //	LIGHT_LTX2_23_REF=<out>/ltx2_23 [LIGHT_LTX2_23_PIPE=<folder or repo>] \
 //	  go test ./diffusion -run TestLTX23RealMatchesDiffusers -v -timeout 120m
+//
+// With the reference's LTX_REF_DIAG=1 pass (ref_diag.safetensors) the
+// yardstick is diffusers with F32 activations, Light's own arithmetic:
+// the free run (latents after every step, the video, the waveform) is
+// held to the usual bars against its F32-activation free run (f32_*), and
+// the teacher pass's per-step velocities against its per-step calls
+// (vf32_<g>, avf32_<g>) at ltx23TolTeacherF32Video / Audio; the BF16
+// numbers are then logged only. The diagnosis showed why: per step the
+// BF16 reference is 1.5 to 14 % off its own F32-activation pass, Light
+// 0.3 to 1.9 % (video) and 0.14 to 0.34 % (audio).
 func TestLTX23RealMatchesDiffusers(t *testing.T) {
 	ltx23Real(t, newImageReal(t, "ltx2_23", "LIGHT_LTX2_23_REF", "LIGHT_LTX2_23_PIPE"), "one")
 }
@@ -166,7 +184,38 @@ func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Option
 		t.Logf("teacher: step %d velocity relative RMS video %.3g, audio %.3g; update relative RMS video %.3g, audio %.3g",
 			g+1, velV[g], velA[g], uv, ua)
 	}
-	diag.report(n, func(g int) ([]float32, []float32) { return steps[g].v, steps[g].a })
+	vel := func(g int) ([]float32, []float32) { return steps[g].v, steps[g].a }
+	diag.report(n, vel)
+	if f32V, f32A := ltx23TeacherF32(r, n, vel); f32V != nil {
+		// The F32-activation yardstick: diffusers' BF16 run is itself 1.5 to
+		// 14 % off it per step (Light 0.3 to 1.9 %), so the bars hold
+		// against it and the BF16 errors above are information.
+		for _, c := range []struct {
+			what     string
+			errs, bf []float64
+			bar      float64
+		}{{"video", f32V, velV, portTol(ltx23TolTeacherF32Video)}, {"audio", f32A, velA, portTol(ltx23TolTeacherF32Audio)}} {
+			worst, at := 0.0, 0
+			for g, e := range c.errs {
+				if e > worst {
+					worst, at = e, g
+				}
+				if !(e <= c.bar) {
+					t.Errorf("teacher: step %d %s velocity %.3g from diffusers with F32 activations > %.3g (the BF16 reference: %.3g)",
+						g+1, c.what, e, c.bar, c.bf[g])
+				}
+			}
+			t.Logf("teacher: %s velocity against diffusers with F32 activations: step 1 %.3g, worst step %d %.3g, bar %.3g (BF16 reference: information only)",
+				c.what, c.errs[0], at+1, worst, c.bar)
+			sum[c.what+"_f32_step1"], sum[c.what+"_f32_worst"], sum[c.what+"_f32_worst_step"], sum[c.what+"_f32_bar"] = c.errs[0], worst, at+1, c.bar
+			sum["velocity_"+c.what+"_f32"] = c.errs
+		}
+		sum["bars_against"] = "f32_activations"
+		if !math.IsNaN(velV[0]) && !math.IsNaN(velA[0]) {
+			sum["velocity_video"], sum["velocity_audio"] = velV, velA
+		}
+		return
+	}
 	for _, c := range []struct {
 		what string
 		errs []float64
@@ -257,25 +306,57 @@ func ltx23Real(t *testing.T, r *imageReal, mode string) {
 	} else {
 		t.Log("the connector states were released: not compared")
 	}
-	r.CompareStepsTol(portTol(realTolStep1), portTol(realTolLatents))
-	n := len(r.marks)
-	for i := range n {
-		a, ok := audio[i]
-		if !ok {
-			continue
+	// The free run: against the BF16 reference, or, when the reference ran
+	// it again with F32 activations (LTX_REF_DIAG=1), against that, the
+	// BF16 numbers then logged only.
+	f32 := mode == "one" && ltx23LoadDiag(t, r) > 0 && r.Ref("f32_step0") != nil
+	if f32 {
+		t.Log("free run: bars against diffusers' F32-activation free run (f32_*); the BF16 reference's numbers are information")
+	} else if mode == "one" {
+		t.Log("free run: bars against the BF16 reference (no f32_* free run: LTX_REF_DIAG=1 for ref_ltx2_23_real.py)")
+	}
+	bf16Tol := func(tol float64) float64 {
+		if f32 {
+			return 0
 		}
-		tol := 0.0
+		return portTol(tol)
+	}
+	n := len(r.marks)
+	stepTol := func(i int) float64 {
 		switch i {
 		case 0:
-			tol = realTolStep1
+			return realTolStep1
 		case n - 1:
-			tol = realTolLatents
+			return realTolLatents
 		}
-		r.CompareF32(fmt.Sprintf("audio latents after step %d", i+1), a, nil, fmt.Sprintf("audio_step%d", i), portTol(tol))
+		return 0
 	}
-	r.Compare("video", res.Video, "video", portTol(realTolImage))
+	trajectory := func(prefix, what string, bar func(float64) float64) {
+		for i := range n {
+			if v, ok := r.steps[i]; ok {
+				r.CompareF32(fmt.Sprintf("%slatents after step %d", what, i+1), v, nil, fmt.Sprintf("%sstep%d", prefix, i), bar(stepTol(i)))
+			}
+			if a, ok := audio[i]; ok {
+				r.CompareF32(fmt.Sprintf("%saudio latents after step %d", what, i+1), a, nil, fmt.Sprintf("%saudio_step%d", prefix, i), bar(stepTol(i)))
+			}
+		}
+	}
+	trajectory("", "", bf16Tol)
+	r.Compare("video", res.Video, "video", bf16Tol(realTolImage))
 	if res.Audio != nil {
 		r.Compare("waveform", res.Audio, "wav", 0)
+	}
+	if f32 {
+		trajectory("f32_", "F32-activation reference: ", portTol)
+		r.Compare("F32-activation reference: video", res.Video, "f32_video", portTol(realTolImage))
+		if res.Audio != nil {
+			r.Compare("F32-activation reference: waveform", res.Audio, "f32_wav", 0)
+		}
+		if a, b := r.refF32(fmt.Sprintf("step%d", n-1)), r.refF32(fmt.Sprintf("f32_step%d", n-1)); len(a) == len(b) && len(a) > 0 {
+			d, _, _ := relRMS(a, b)
+			t.Logf("free run: the BF16 reference's latents after step %d are %.3g from its F32-activation run", n, d)
+			r.results["reference_bf16_vs_f32_last_step"] = d
+		}
 	}
 	if _, err := SaveLTX2(filepath.Join(r.dir, "light"+r.suffix+".mp4"), res, o.FPS); err != nil {
 		t.Log(err)

@@ -125,6 +125,9 @@ type imageReal struct {
 	precision map[string]string // Light's: text_encoder, transformer
 	cond      map[string]any    // the conditioning comparisons, by reference key
 	teacher   map[string]any    // the teacher passes' summary
+
+	diagTried bool // ltx23LoadDiag ran: diagN tensors of ref_diag.safetensors merged into ref
+	diagN     int
 }
 
 // newImageReal skips unless refEnv names a reference folder and CUDA is

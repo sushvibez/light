@@ -29,7 +29,8 @@ import (
 // scripts/verify/ltx2_23_diag.py): every step against diffusers' own
 // transformer with F32 activations (vf32_<g>: Light's arithmetic), so the
 // BF16 reference's error and Light's are measured against the same
-// yardstick; and at step LTX_DIAG_STEP the hidden states after the listed
+// yardstick (ltx23Teacher then holds the per-step bars against it); and
+// at step LTX_DIAG_STEP the hidden states after the listed
 // blocks against the BF16 (blk<i>_v / _a) and F32-activation (blkf32_<i>_v
 // / _a) passes, which locates the block where Light parts from both.
 type ltx23Diag struct {
@@ -50,18 +51,10 @@ func newLTX23Diag(t *testing.T, r *imageReal) *ltx23Diag {
 			d.F, d.H, d.W = (fr-1)/8+1, r.meta.Height/32, r.meta.Width/32
 		}
 	}
-	f := filepath.Join(r.dir, "ref_diag.safetensors")
-	if !fileExists(f) {
+	n := ltx23LoadDiag(t, r)
+	if n == 0 {
 		t.Log("teacher diag: no ref_diag.safetensors (LTX_REF_DIAG=1 for ref_ltx2_23_real.py): no F32-activation yardstick, no block dumps")
 		return d
-	}
-	extra, _, err := safetensors.LoadFiles([]string{f}, device.CPU())
-	if err != nil {
-		t.Errorf("teacher diag: %v", err)
-		return d
-	}
-	for k, v := range extra {
-		r.ref[k] = v
 	}
 	meta, _ := r.raw["diag"].(map[string]any)
 	if s, ok := meta["step"].(float64); ok {
@@ -78,8 +71,48 @@ func newLTX23Diag(t *testing.T, r *imageReal) *ltx23Diag {
 	if e, ok := meta["error"].(string); ok {
 		t.Logf("teacher diag: the reference's diag pass failed: %s", e)
 	}
-	t.Logf("teacher diag: ref_diag.safetensors, %d tensors, block dumps at step %d: %v", len(extra), d.step+1, d.blocks)
+	t.Logf("teacher diag: ref_diag.safetensors, %d tensors, block dumps at step %d: %v", n, d.step+1, d.blocks)
 	return d
+}
+
+// ltx23LoadDiag merges the reference's ref_diag.safetensors (LTX_REF_DIAG=1)
+// into r.ref, once, and returns how many tensors it held (0 without it).
+func ltx23LoadDiag(t *testing.T, r *imageReal) int {
+	t.Helper()
+	if r.diagTried {
+		return r.diagN
+	}
+	r.diagTried = true
+	f := filepath.Join(r.dir, "ref_diag.safetensors")
+	if !fileExists(f) {
+		return 0
+	}
+	extra, _, err := safetensors.LoadFiles([]string{f}, device.CPU())
+	if err != nil {
+		t.Errorf("ref_diag.safetensors: %v", err)
+		return 0
+	}
+	for k, v := range extra {
+		r.ref[k] = v
+	}
+	r.diagN = len(extra)
+	return r.diagN
+}
+
+// ltx23TeacherF32 returns Light's teacher velocity errors against the
+// reference's F32-activation calls (vf32_<g>, avf32_<g>), nil unless the
+// reference has them for all n steps.
+func ltx23TeacherF32(r *imageReal, n int, vel func(g int) (v, a []float32)) (video, audio []float64) {
+	video, audio = make([]float64, n), make([]float64, n)
+	for g := range n {
+		f, fa := r.refF32(fmt.Sprintf("vf32_%d", g)), r.refF32(fmt.Sprintf("avf32_%d", g))
+		lv, la := vel(g)
+		if f == nil || fa == nil || len(f) != len(lv) || len(fa) != len(la) {
+			return nil, nil
+		}
+		video[g], audio[g] = diagRel(lv, f), diagRel(la, fa)
+	}
+	return video, audio
 }
 
 // block is ltx2Teach.block: keeps Light's hidden states after the dumped
