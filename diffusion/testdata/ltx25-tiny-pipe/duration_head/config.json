@@ -1,0 +1,10 @@
+{
+  "_class_name": "LTX2DurationHead",
+  "_diffusers_version": "0.42.1",
+  "audio_cross_attention_dim": 8,
+  "mlp_hidden_dim": 12,
+  "num_pooler_heads": 2,
+  "num_queries": 2,
+  "pooler_hidden_dim": 16,
+  "video_cross_attention_dim": 16
+}

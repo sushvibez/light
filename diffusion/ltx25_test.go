@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -137,6 +138,71 @@ func TestLTX25TextEncoderTinyMatchesTransformers(t *testing.T) {
 				} else {
 					t.Logf("%s: max diff %.3g", c.name, md)
 				}
+			}
+		})
+	}
+}
+
+// The tiny duration head (scripts/verify/ref_ltx25.py: two pooling
+// queries, two heads) against diffusers' LTX2DurationHead on the prompt's
+// connector outputs, the pipeline's auto-duration pick (Frames 0) on the
+// CPU and WebGPU, and predict_num_frames' snapping (Python rounding, the
+// grid, the bounds) on cases diffusers computed.
+func TestLTX25DurationHeadTinyMatchesDiffusers(t *testing.T) {
+	for _, c := range []struct {
+		s, fps float64
+		ratio  int
+		lo, hi float64
+		want   int
+	}{
+		{5.0, 24.0, 8, 1.0, 20.0, 113},
+		{0.3, 24.0, 8, 1.0, 20.0, 25},
+		{30, 24.0, 8, 1.0, 20.0, 473},
+		{1.01, 24.0, 8, 1.0, 1.02, 25},
+		{2.5, 25.0, 8, 1.0, 20.0, 57},
+		{0.5, 24.0, 4, 0.2, 2.0, 9},
+		{1.0, 24.0, 8, 1.0, 1.3, 25},
+		{7.77, 30.0, 8, 2.0, 10.0, 233},
+	} {
+		if got := models.LTX2DurationFrames(c.s, c.fps, c.ratio, c.lo, c.hi); got != c.want {
+			t.Errorf("LTX2DurationFrames(%v s, %v fps, %d, [%v, %v]) = %d, want %d", c.s, c.fps, c.ratio, c.lo, c.hi, got, c.want)
+		}
+	}
+	ref := loadLTX25Ref(t)
+	dir := ltx25Pipe(t)
+	for _, dev := range ltx2Devices(t) {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadLTX2(dir, dev, LTX2LoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.DurationHead == nil {
+				t.Fatal("no duration head loaded")
+			}
+			cv, ca, err := p.EncodeIDs(ref.IDs, ref.L)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := p.DurationHead.Seconds(cv, ca)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rel := math.Abs(s-ref.Seconds) / ref.Seconds; rel > 1e-4 {
+				t.Errorf("predicted %.7f s, diffusers %.7f s", s, ref.Seconds)
+			} else {
+				t.Logf("predicted %.7f s (diffusers %.7f s)", s, ref.Seconds)
+			}
+			if f := models.LTX2DurationFrames(s, ref.FPS, p.VAE.TemporalScale(), ref.MinSeconds, ref.MaxSeconds); f != ref.Frames {
+				t.Errorf("%d frames, want %d", f, ref.Frames)
+			}
+			res, err := p.Generate(LTX2Options{PromptIDs: ref.IDs, Width: ref.Width, Height: ref.Height, FPS: ref.FPS,
+				MinSeconds: ref.MinSeconds, MaxSeconds: ref.MaxSeconds, Steps: 1, MaxSequenceLength: ref.L,
+				Guidance: 1, SkipVideoDecode: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Frames != ref.Frames || res.Latents.Dim(2) != (ref.Frames-1)/4+1 {
+				t.Errorf("auto duration: %d frames, latents %v; want %d frames", res.Frames, res.Latents.Shape(), ref.Frames)
 			}
 		})
 	}
