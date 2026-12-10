@@ -56,6 +56,21 @@ func newWebGPU(dev device.Device, dt dtype.DType, nelems int, data []byte) (*Sto
 	}, nil
 }
 
+// NewWebGPUExternal wraps a device buffer Light does not own (an engine's,
+// from wgpudev.Device.WrapBuffer) as the storage of nelems elements of dt.
+// Nothing is copied and nothing is released: the owner keeps the buffer
+// alive while tensors use it.
+func NewWebGPUExternal(dev device.Device, dt dtype.DType, nelems int, buf *wgpudev.Buffer) (*Storage, error) {
+	if dev.Kind() != device.KindWebGPU {
+		return nil, fmt.Errorf("storage.NewWebGPUExternal: device %v is not WebGPU", dev)
+	}
+	bytes := dt.ByteSize(nelems)
+	if uint64(bytes) > buf.Size {
+		return nil, fmt.Errorf("storage.NewWebGPUExternal: %d elements of %v need %d bytes, the buffer has %d", nelems, dt, bytes, buf.Size)
+	}
+	return &Storage{device: dev, dtype: dt, nelems: nelems, bytes: bytes, gpuHandle: buf}, nil
+}
+
 // uploadPiece is the span writeWebGPU hands to one queue write while the
 // next span's pages are faulted in.
 const uploadPiece = 8 << 20
