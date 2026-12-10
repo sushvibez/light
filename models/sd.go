@@ -28,6 +28,16 @@ type StableDiffusion struct {
 	ScalingFactor float32
 	// LatentScale is pixels per latent (2^(VAE levels − 1); 0 means 8).
 	LatentScale int
+	// Sampler is the pipeline's scheduler_config.json: a few-step one
+	// (SD-Turbo's trailing Euler, LCM) replaces DDIM; its prediction_type
+	// (v_prediction for SD 2.x 768) applies to every sampler.
+	Sampler SDSamplerConfig
+	// Pad is the tokenizer's pad id when PadSet (SD 2.x pads with "!");
+	// otherwise prompts pad with the end token.
+	Pad    int32
+	PadSet bool
+	// loras are the live LoRAs attached (AttachLoRA).
+	loras []*SDLoRA
 }
 
 // SDGenerateOpts controls a single text-to-image run.
@@ -64,6 +74,16 @@ type SDGenerateOpts struct {
 	// Noise, when set, is the (1, 4, H/8, W/8) F32 initial noise instead of
 	// the seeded one (to match a reference run).
 	Noise *tensor.Tensor
+	// Sampler overrides the pipeline's sampler (nil: its few-step
+	// scheduler config, else DDIM); see SDSamplerConfig.With.
+	Sampler *SDSamplerConfig
+	// StepNoise, when set, is the per-step noise of an ancestral / LCM
+	// sampler in the order the steps draw it (to match a reference run);
+	// otherwise it is drawn from Seed.
+	StepNoise []*tensor.Tensor
+	// conds is the prompts' conditioning when the caller has it already
+	// (Restyler: encoded once for many frames).
+	conds *[2]sdCond
 	// SeparateCFG runs classifier-free guidance as two batch-1 UNet
 	// forwards (half the activation memory) instead of one batch-2 forward.
 	SeparateCFG bool
@@ -117,8 +137,9 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 	if opts.Width%f != 0 || opts.Height%f != 0 || opts.Width == 0 || opts.Height == 0 {
 		return nil, fmt.Errorf("SD.Generate: width/height must be multiples of %d (got %dx%d)", f, opts.Width, opts.Height)
 	}
-	if s.Scheduler == nil || len(s.Scheduler.Timesteps) != opts.NumInference {
-		s.Scheduler = NewDDIMScheduler(opts.NumInference)
+	sched, vpred, err := sdPickSampler(opts, s.Sampler, &s.Scheduler)
+	if err != nil {
+		return nil, err
 	}
 	unetDT := s.UNet.ConvIn.Weight.DType()
 	phase := func(name string) {
@@ -127,22 +148,19 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 		}
 	}
 
-	// 1. Tokenize cond + uncond.
+	// 1-2. Tokenize and encode cond + uncond through CLIP (F32), cast once
+	// to the UNet's dtype.
 	phase("tokenize")
-	condIDs := s.Tokenizer.Encode(opts.Prompt, s.TextEncoder.Cfg.MaxPosition)
-	uncondIDs := s.Tokenizer.Encode(opts.Negative, s.TextEncoder.Cfg.MaxPosition)
-
-	// 2. Encode through CLIP (F32), cast once to the UNet's dtype.
 	phase("encode prompt")
 	var conds [2]sdCond
-	for i, ids := range [][]int32{uncondIDs, condIDs} {
-		tok, err := tokensToI64Tensor(ids, dev)
+	for i, p := range []string{opts.Negative, opts.Prompt} {
+		if opts.conds != nil {
+			conds = *opts.conds
+			break
+		}
+		ctx, err := s.EncodePrompt(p, dev)
 		if err != nil {
 			return nil, err
-		}
-		ctx, err := s.TextEncoder.Forward(tok)
-		if err != nil {
-			return nil, fmt.Errorf("text-encode: %w", err)
 		}
 		if conds[i].Ctx, err = castNil(ctx, unetDT); err != nil {
 			return nil, err
@@ -154,7 +172,7 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 	if opts.InitImage != nil {
 		phase("encode image")
 	}
-	e, err := sdPrepare(opts, s.UNet, s.Encoder, s.Scheduler, scale, f, dev)
+	e, err := sdPrepare(opts, s.UNet, s.Encoder, sched, scale, f, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +185,8 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 	// 4. Diffusion loop.
 	phase("diffuse")
 	loop := e.loop
-	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, s.Scheduler, conds[0], conds[1]
+	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, sched, conds[0], conds[1]
+	loop.vpred, loop.stepNoise = vpred, sdStepNoise(opts, e.latent.Shape().Dims(), dev)
 	loop.guidance, loop.first, loop.onStep, loop.separate = opts.GuidanceScale, e.first, opts.OnStep, opts.SeparateCFG
 	latent, err := loop.run(e.latent, dev)
 	if err != nil {
@@ -185,6 +204,24 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 		return nil, fmt.Errorf("vae decode: %w", err)
 	}
 	return sdImageFromDecoded(decoded)
+}
+
+// EncodePrompt is the (1, 77, D) text encoder context of a prompt.
+func (s *StableDiffusion) EncodePrompt(prompt string, dev device.Device) (*tensor.Tensor, error) {
+	n := s.TextEncoder.Cfg.MaxPosition
+	ids := s.Tokenizer.Encode(prompt, n)
+	if s.PadSet {
+		ids = s.Tokenizer.EncodeWithPad(prompt, n, s.Pad)
+	}
+	tok, err := tokensToI64Tensor(ids, dev)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err := s.TextEncoder.Forward(tok)
+	if err != nil {
+		return nil, fmt.Errorf("text-encode: %w", err)
+	}
+	return ctx, nil
 }
 
 // sdImageFromDecoded clamps a VAE output (1, 3, H, W) in [-1, 1] to an

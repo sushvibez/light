@@ -43,7 +43,12 @@ type sdControlIn struct {
 // sdLoop is one denoising run.
 type sdLoop struct {
 	unet         *SDUNet
-	sched        *DDIMScheduler
+	sched        sdSampler
+	// vpred: the UNet predicts v (prediction_type v_prediction), converted
+	// to ε for the sampler.
+	vpred bool
+	// stepNoise is step i's fresh noise for ancestral / LCM samplers.
+	stepNoise func(i int) (*tensor.Tensor, error)
 	uncond, cond sdCond
 	guidance     float32
 	first        int
@@ -184,7 +189,7 @@ func (r *sdLoop) predict(xin, temb *tensor.Tensor, c sdCond) (*tensor.Tensor, er
 // run denoises latent from step first to the end and returns the result.
 func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, error) {
 	r.unetDT = r.unet.ConvIn.Weight.DType()
-	n := len(r.sched.Timesteps)
+	n := r.sched.steps()
 	batched := r.guidance > 1 && !r.separate && os.Getenv("LIGHT_SD_CFG") != "separate"
 	if batched {
 		var err error
@@ -195,12 +200,15 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 	for step := r.first; step < n; step++ {
 		start := time.Now()
 		traced := sdStepTrace(step, r.first, dev)
-		t := r.sched.Timesteps[step]
+		t := r.sched.timestep(step)
 		temb, err := TimestepEmbedding([]float32{float32(t)}, r.unet.Cfg.BlockOutChannels[0], 10000, dev)
 		if err != nil {
 			return nil, err
 		}
-		xin := r.sched.ScaleModelInput(latent, step)
+		xin, err := r.sched.scaleInput(latent, step)
+		if err != nil {
+			return nil, err
+		}
 		var eps *tensor.Tensor
 		if batched {
 			// One batch-2 forward (uncond, cond), as diffusers runs CFG.
@@ -238,15 +246,28 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 				return nil, err
 			}
 		}
-		if latent, err = r.sched.Step(step, latent, eps); err != nil {
+		if r.vpred {
+			if eps, err = sdVToEps(eps, xin, r.sched.alphaCumprod(step)); err != nil {
+				return nil, err
+			}
+		}
+		var z *tensor.Tensor
+		if r.sched.needsNoise(step) {
+			if r.stepNoise == nil {
+				return nil, fmt.Errorf("step %d: the sampler needs noise", step)
+			}
+			if z, err = r.stepNoise(step); err != nil {
+				return nil, err
+			}
+		}
+		if latent, err = r.sched.update(step, latent, eps, z); err != nil {
 			return nil, err
 		}
 		if r.blend {
 			// (1 − m) · known + m · latent, known noised to the next timestep.
 			known := r.imageLat
 			if step < n-1 {
-				ac := r.sched.AlphasCumprod[r.sched.Timesteps[step+1]]
-				if known, err = ddimAxBy(r.imageLat, r.noise, float32(math.Sqrt(ac)), float32(math.Sqrt(1-ac))); err != nil {
+				if known, err = r.sched.addNoise(r.imageLat, r.noise, step+1); err != nil {
 					return nil, err
 				}
 			}
@@ -257,7 +278,7 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 		runtime.GC()
 		traced()
 		if r.onStep != nil {
-			r.onStep(step, n, t, time.Since(start))
+			r.onStep(step, n, int(t), time.Since(start))
 		}
 	}
 	return latent, nil
@@ -411,7 +432,7 @@ type sdEdit struct {
 // sdPrepare builds the initial latents and the editing inputs for opts
 // (sizes already resolved): pure noise (text-to-image, or inpainting at
 // strength 1), or the init image's latents noised to the strength point.
-func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched *DDIMScheduler, scale float32, f int, dev device.Device) (*sdEdit, error) {
+func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched sdSampler, scale float32, f int, dev device.Device) (*sdEdit, error) {
 	W, H := opts.Width, opts.Height
 	h, w := H/f, W/f
 	C := unet.Cfg.OutChannels
@@ -449,6 +470,11 @@ func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched *DDIMSc
 		e.loop.controls = append(e.loop.controls, sdControlIn{net: c.Net, image: img, scale: s})
 	}
 	if opts.InitImage == nil {
+		if s := sched.initSigma(); s != 1 {
+			if e.latent, err = sdLinComb(dev, noise.Shape().Dims(), sdTerm{noise, s}); err != nil {
+				return nil, err
+			}
+		}
 		return e, nil
 	}
 	if enc == nil {
@@ -465,10 +491,10 @@ func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched *DDIMSc
 		if err != nil {
 			return err
 		}
-		// add_noise: sqrt(ᾱ_t) · x0 + sqrt(1 − ᾱ_t) · noise.
-		ac := sched.AlphasCumprod[sched.Timesteps[e.first]]
+		// add_noise at the first step's timestep (DDIM / LCM: sqrt(ᾱ_t) · x0
+		// + sqrt(1 − ᾱ_t) · noise; Euler: x0 + σ_t · noise).
 		e.loop.imageLat = x0
-		e.latent, err = ddimAxBy(x0, noise, float32(math.Sqrt(ac)), float32(math.Sqrt(1-ac)))
+		e.latent, err = sched.addNoise(x0, noise, e.first)
 		return err
 	}
 	if opts.Mask == nil {
@@ -488,6 +514,11 @@ func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched *DDIMSc
 		}
 		if opts.Strength >= 1 {
 			e.latent = latent
+		}
+	}
+	if s := sched.initSigma(); opts.Strength >= 1 && s != 1 {
+		if e.latent, err = sdLinComb(dev, noise.Shape().Dims(), sdTerm{noise, s}); err != nil {
+			return nil, err
 		}
 	}
 	if !inpaintUNet {
