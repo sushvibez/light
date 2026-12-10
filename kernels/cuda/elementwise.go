@@ -10,6 +10,7 @@ import (
 	"light/dtype"
 	"light/internal/cudart"
 	"light/internal/registry"
+	"light/tensor"
 )
 
 // kernelName maps an (op, dtype) pair to the PTX function name we compiled.
@@ -143,8 +144,9 @@ func makeUnaryLauncher(name string) registry.Kernel {
 		if !a.Shape().Equal(out.Shape()) {
 			return fmt.Errorf("cuda %s: shape mismatch %v vs %v", name, a.Shape(), out.Shape())
 		}
-		if !a.IsContiguous() || a.Offset() != 0 {
-			return fmt.Errorf("cuda %s: non-contiguous input not yet supported", name)
+		a, err := contigInput(a)
+		if err != nil {
+			return fmt.Errorf("cuda %s: %w", name, err)
 		}
 		if err := cudart.SetDevice(out.Device().Ordinal()); err != nil {
 			return err
@@ -215,8 +217,9 @@ func makeUnaryParamLauncher(name string, dt dtype.DType) registry.Kernel {
 		if !a.Shape().Equal(out.Shape()) {
 			return fmt.Errorf("cuda %s: shape mismatch %v vs %v", name, a.Shape(), out.Shape())
 		}
-		if !a.IsContiguous() || a.Offset() != 0 {
-			return fmt.Errorf("cuda %s: non-contiguous input not yet supported", name)
+		a, err := contigInput(a)
+		if err != nil {
+			return fmt.Errorf("cuda %s: %w", name, err)
 		}
 		p0, _ := ctx.Attrs["p0"].(float64)
 		p1, _ := ctx.Attrs["p1"].(float64)
@@ -246,4 +249,14 @@ func makeUnaryParamLauncher(name string, dt dtype.DType) registry.Kernel {
 		}
 		return nil
 	}
+}
+
+// contigInput is a unary kernel's input in the dense layout the kernels
+// index: a strided view or one at an offset (a Narrow, a Transpose) is
+// gathered into a contiguous copy on the device first.
+func contigInput(a *tensor.Tensor) (*tensor.Tensor, error) {
+	if a.IsContiguous() && a.Offset() == 0 {
+		return a, nil
+	}
+	return a.Contiguous()
 }
