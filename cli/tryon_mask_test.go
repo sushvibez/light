@@ -179,6 +179,7 @@ func TestTryOnMaskStyleFlags(t *testing.T) {
 		{[]string{"-model", "catvton", "-part", "top", "-grow", "3", p, g}, "-grow is for -mask-style simple"},
 		{[]string{"-model", "omnitry", "-class", "dress", "-mask-style", "simple", p, g}, "-mask-style is for -model klein"},
 		{[]string{"-model", "qwen-edit-tryon", "-mask-style", "simple", p, g}, "-mask-style is not for"},
+		{[]string{"-model", "catv2ton", "-mask-style", "simple", p, g}, "-mask-style is not for -model catv2ton"},
 	} {
 		if err := cmdTryOn(c.args); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v, want %q", c.args, err, c.want)
