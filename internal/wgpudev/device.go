@@ -165,6 +165,38 @@ func open() (*Device, error) {
 		instance.Release()
 		return nil, fmt.Errorf("wgpudev: request device: %w", err)
 	}
+	return newDevice(instance, adapter, device, lib)
+}
+
+// Adopt makes Light run on a WebGPU device created elsewhere in this
+// process (a renderer's), so the two share buffers and textures: WebGPU
+// resources belong to one device. lib is the path of the wgpu-native
+// library the engine loaded (the same file, so the process maps it once);
+// instance, adapter and device are its raw WGPUInstance, WGPUAdapter and
+// WGPUDevice handles. It must come before any other WebGPU use in Light.
+// Light never releases the adopted handles. Uncaptured device errors go to
+// the engine's callback, so Light reports a bad shader only as the
+// engine's error output.
+func Adopt(lib string, instance, adapter, device uintptr) error {
+	if instance == 0 || adapter == 0 || device == 0 {
+		return fmt.Errorf("wgpudev: Adopt needs the instance, adapter and device handles")
+	}
+	adopted := false
+	initOnce.Do(func() {
+		adopted = true
+		if err := gpu.Load(lib); err != nil {
+			initErr = fmt.Errorf("wgpudev: cannot load %s: %w", lib, err)
+			return
+		}
+		global, initErr = newDevice(gpu.WrapInstance(instance), gpu.WrapAdapter(adapter, instance), gpu.WrapDevice(device), lib)
+	})
+	if !adopted {
+		return fmt.Errorf("wgpudev: Adopt after the WebGPU device was opened; call it before any WebGPU use")
+	}
+	return initErr
+}
+
+func newDevice(instance *gpu.Instance, adapter *gpu.Adapter, device *gpu.Device, lib string) (*Device, error) {
 	name, backend := adapter.Info()
 	lim := device.Limits()
 	d := &Device{
