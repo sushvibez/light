@@ -164,6 +164,15 @@ behind each row are in its commits.
 | ResNet 18 to 152 | ✅ Verified | torchvision weights match PyTorch. |
 | MobileNetV2 | ✅ Verified | Pretrained weights match the reference. |
 | ViT-B/16, L/16, H/14 | ✅ Verified | Pretrained weights match the reference. |
+| torchvision ResNet, ResNeXt, Wide ResNet | Done | Loads torchvision .pth files (`light classify -model resnet50 -weights <file>`); tiny weights match torchvision. |
+| torchvision VGG (with and without BN), AlexNet | Done | Tiny weights match torchvision; legacy (pre-1.6) .pth files load. |
+| torchvision DenseNet 121 to 201 | Done | Old "norm.1" key names too; tiny weights match torchvision. |
+| torchvision MobileNet v2 / v3, MNASNet | Done | Tiny weights match torchvision. |
+| torchvision EfficientNet B0 to B7, V2 S / M / L | Done | Tiny weights match torchvision. |
+| torchvision RegNet X / Y, ShuffleNet v2, SqueezeNet | Done | Tiny weights match torchvision. |
+| torchvision GoogLeNet, Inception v3 | Done | Tiny weights match torchvision (transform_input included). |
+| torchvision ConvNeXt, ViT, Swin v1 / v2, MaxViT | Done | Tiny weights match torchvision; ViT SWAG sizes from the position embedding. |
+| torchvision ImageNet presets | Done | Resize, crop and mean / std of each weights enum, tensor and PIL paths match torchvision transforms; ImageNet labels and top-k. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
 | Florence-2 (base, large) | Done | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; matches transformers on tiny weights (CPU and WebGPU), greedy decoding only. |
 
