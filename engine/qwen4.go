@@ -14,6 +14,10 @@ import (
 // tiktoken.model their own code reads. Both have the same vocabulary.
 const Qwen4Tokenizer = "tokenizer-compat/tokenizer.json"
 
+// isRWKV reports the RWKV v5 / v6 model types, which use the RWKV World
+// vocabulary file instead of a tokenizer.json.
+func isRWKV(modelType string) bool { return modelType == "rwkv5" || modelType == "rwkv6" }
+
 func isQwen4(modelType string) bool {
 	return modelType == "qwen4_moe" || modelType == "qwen4_moe_text"
 }

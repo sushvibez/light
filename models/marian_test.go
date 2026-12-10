@@ -12,8 +12,8 @@ import (
 	"light/tokenizer"
 )
 
-// marianClose reports max |got - want| relative to max(1, max |want|).
-func marianClose(t *testing.T, x *tensor.Tensor, want []float32) float64 {
+// refRelDiff reports max |got - want| relative to max(1, max |want|).
+func refRelDiff(t *testing.T, x *tensor.Tensor, want []float32) float64 {
 	t.Helper()
 	x, err := x.To(device.CPU())
 	if err == nil {
@@ -98,7 +98,7 @@ func TestMarianTinyMatchesTransformers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d := marianClose(t, enc, ref.Encoder); d > tol {
+			if d := refRelDiff(t, enc, ref.Encoder); d > tol {
 				t.Errorf("encoder output differs by %.3g (relative)", d)
 			} else {
 				t.Logf("encoder: %.3g", d)
@@ -111,7 +111,7 @@ func TestMarianTinyMatchesTransformers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d := marianClose(t, logits, ref.Logits); d > tol {
+			if d := refRelDiff(t, logits, ref.Logits); d > tol {
 				t.Errorf("decoder logits differ by %.3g (relative)", d)
 			} else {
 				t.Logf("decoder logits: %.3g", d)
@@ -121,12 +121,12 @@ func TestMarianTinyMatchesTransformers(t *testing.T) {
 			if logits, err = m.Decode(cross, c, ref.DecIn[:3]); err != nil {
 				t.Fatal(err)
 			}
-			worst := marianClose(t, logits, ref.Logits[:3*V])
+			worst := refRelDiff(t, logits, ref.Logits[:3*V])
 			for i := 3; i < len(ref.DecIn); i++ {
 				if logits, err = m.Decode(cross, c, ref.DecIn[i:i+1]); err != nil {
 					t.Fatal(err)
 				}
-				worst = math.Max(worst, marianClose(t, logits, ref.Logits[i*V:(i+1)*V]))
+				worst = math.Max(worst, refRelDiff(t, logits, ref.Logits[i*V:(i+1)*V]))
 			}
 			if worst > tol {
 				t.Errorf("cached decoder logits differ by %.3g (relative)", worst)

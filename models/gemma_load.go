@@ -364,6 +364,8 @@ func LoadChatModelFromHF(repo string, dev device.Device, weightDT dtype.DType) (
 		return LoadNemotronHFromHF(repo, dev, weightDT)
 	case "mamba":
 		return LoadMambaFromHF(repo, dev, weightDT)
+	case "rwkv5", "rwkv6":
+		return LoadRWKV(repo, dev, weightDT)
 	case "lfm3":
 		return LoadLFM3FromHF(repo, dev, weightDT)
 	case "falcon", "RefinedWebModel", "RefinedWeb":

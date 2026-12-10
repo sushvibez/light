@@ -19,6 +19,7 @@ import (
 
 	"light/device"
 	"light/dtype"
+	"light/hub"
 	"light/models"
 	"light/tensor"
 	"light/tokenizer"
@@ -210,6 +211,16 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 	case tokPath == "" && spec.Repo == "":
 		return nil, errors.New("engine: spec needs Repo, TokenizerPath or GGUF for the tokenizer")
 	default:
+		if tokPath == "" && isRWKV(modelType) {
+			// The RWKV World vocabulary: greedy longest match, no tokenizer.json.
+			if tokPath, err = hub.Download(spec.Repo, "main", tokenizer.RWKVWorldVocab); err != nil {
+				return nil, fmt.Errorf("engine: tokenizer: %w", err)
+			}
+			if tok, err = tokenizer.LoadRWKVWorldFile(tokPath); err != nil {
+				return nil, fmt.Errorf("engine: tokenizer: %w", err)
+			}
+			break
+		}
 		if tokPath == "" {
 			tokPath, err = tokenizerFile(spec.Repo, modelType)
 			if err != nil {
@@ -280,6 +291,9 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 		qwen4Reserved(tok, lm.VocabSize())
 	} else if modelType == "paligemma" && spec.GGUF == "" {
 		m.Template = paligemmaTemplate(tok)
+	} else if isRWKV(modelType) {
+		m.Template = templates["rwkv"]
+		m.Template.Source = "builtin"
 	} else if ct := loadChatTemplate(spec, tok); ct != nil {
 		m.Template = withJinja(m.Template, ct)
 	}
@@ -329,6 +343,14 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 		// Built-in templates that write the BOS token themselves must not
 		// get a second.
 		m.hasBOS = false
+	}
+	if isRWKV(modelType) {
+		// ChatRWKV feeds the prompt as is (no leading 0) and ends a reply
+		// at the blank line before the next turn.
+		m.hasBOS = false
+		if ids := tok.Encode("\n\n"); len(ids) == 1 {
+			m.eos[int64(ids[0])] = true
+		}
 	}
 	if spec.GGUF == "" && spec.Repo != "" {
 		mt := modelType

@@ -7,6 +7,7 @@ import (
 
 	"light/hub"
 	"light/models"
+	"light/tokenizer"
 )
 
 // prefetchSpec downloads, under ctx, the Hub files a chat load of spec
@@ -38,6 +39,8 @@ func prefetchSpec(ctx context.Context, spec Spec) error {
 			}
 			if mt, err := models.HFModelType(spec.Repo); err == nil && isQwen4(mt) {
 				f = Qwen4Tokenizer
+			} else if err == nil && isRWKV(mt) {
+				f = tokenizer.RWKVWorldVocab
 			}
 		}
 		_, _ = hub.DownloadContext(ctx, spec.Repo, "main", f)
