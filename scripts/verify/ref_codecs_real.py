@@ -36,13 +36,26 @@ def write(d, ref, meta):
     json.dump(meta, open(os.path.join(d, "ref.json"), "w"), indent=1)
 
 
+_snac_mods = None
+
+
+def snac_modules():
+    # ref_snac.load_snac replaces sys.modules["snac"] with a bare package
+    # (no __file__), so find the installed snac and load it only once.
+    global _snac_mods
+    if _snac_mods is None:
+        import ref_snac
+        root = os.environ.get("SNAC_CODE")
+        if not root:
+            import snac as pkg
+            root = os.path.dirname(os.path.dirname(os.path.abspath(pkg.__file__)))
+        _snac_mods = ref_snac.load_snac(root)
+    return _snac_mods
+
+
 def snac(name, out):
     import ref_snac
-    root = os.environ.get("SNAC_CODE")
-    if not root:
-        import snac as pkg
-        root = os.path.dirname(os.path.dirname(os.path.abspath(pkg.__file__)))
-    mods = ref_snac.load_snac(root)
+    mods = snac_modules()
     m = mods["snac"].SNAC.from_pretrained(REPOS[name]).float().eval()
     sr = m.sampling_rate
     audio = chirp(sr, 2.0)[None, None]

@@ -40,6 +40,7 @@ func TestCodecRealMatchesReference(t *testing.T) {
 		dir := filepath.Join(root, name)
 		raw, err := os.ReadFile(filepath.Join(dir, "ref.json"))
 		if err != nil {
+			t.Logf("%s: no reference, not checked (%v)", name, err)
 			continue
 		}
 		found++
