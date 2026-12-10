@@ -499,10 +499,12 @@ func (m *BreezeTTS) FrameEmbed(frame []int64) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	if e, err = ops.Sum(e, ops.ReduceOptions{Axes: []int{1}, KeepDims: true}); err != nil {
+	// Summed in F32 (no BF16 sum kernel on CUDA; torch accumulates a BF16
+	// sum in F32 too), rounded to BF16 again where the backbone runs BF16.
+	if e, err = breezeCast(e, dtype.F32); err != nil {
 		return nil, err
 	}
-	return breezeCast(e, dtype.F32)
+	return ops.Sum(e, ops.ReduceOptions{Axes: []int{1}, KeepDims: true})
 }
 
 // breezeBranch is one prompt's backbone state (cond or uncond).
@@ -513,6 +515,11 @@ type breezeBranch struct {
 }
 
 func (m *BreezeTTS) backbone(b *breezeBranch, in *tensor.Tensor) error {
+	// At BF16 the decoder runs BF16 activations (its norms are BF16).
+	in, err := breezeCast(in, m.Backbone.TokenEmb.Weight.DType())
+	if err != nil {
+		return err
+	}
 	logits, err := m.Backbone.ForwardEmbeds(in, b.cache)
 	if err != nil {
 		return err
@@ -547,6 +554,9 @@ func (m *BreezeTTS) depthStep(d *depthBranch, x *tensor.Tensor, k int) ([]float3
 		return nil, err
 	}
 	if x, err = m.DepthIn.Forward(x); err != nil {
+		return nil, err
+	}
+	if x, err = breezeCast(x, m.Depth.TokenEmb.Weight.DType()); err != nil {
 		return nil, err
 	}
 	m.Depth.LMHead = m.DepthHeads[k]

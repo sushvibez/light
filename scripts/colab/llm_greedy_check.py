@@ -13,6 +13,13 @@ last prompt position, and 32 greedy tokens with their decoded text. Then:
 
 (LIGHT_LLM_DEVICE=cuda runs Light on the GPU; LIGHT_LLM_DTYPE=w16 keeps the
 weights in 16 bits under F32 compute.)
+
+Environment: TRUST_REMOTE_CODE=1 for repos that ship their model as remote
+code (Jais 3's K2HorizonForCausalLM; treat it as untrusted, run with -I);
+DEVICE=cpu keeps the reference off the GPU (a 7B model in F32 needs 28 GB);
+NO_CACHE=1 decodes greedily by running the whole sequence each step instead
+of generate() (remote code whose KV cache no longer works with current
+transformers: Jais 3's under transformers 5.24 repeats one token).
 """
 import json, os, sys
 
@@ -24,14 +31,24 @@ prompt = sys.argv[3] if len(sys.argv) > 3 else "The history of the printing pres
 N = 32
 os.makedirs(out, exist_ok=True)
 torch.backends.cuda.matmul.allow_tf32 = False
-dev = "cuda" if torch.cuda.is_available() else "cpu"
-tok = AutoTokenizer.from_pretrained(repo)
-model = AutoModelForCausalLM.from_pretrained(repo, dtype=torch.float32, attn_implementation="eager").to(dev).eval()
+dev = os.environ.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
+remote = os.environ.get("TRUST_REMOTE_CODE") == "1"
+tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=remote)
+model = AutoModelForCausalLM.from_pretrained(repo, dtype=torch.float32, attn_implementation="eager",
+                                             trust_remote_code=remote).to(dev).eval()
 ids = tok(prompt, return_tensors="pt").input_ids.to(dev)
 with torch.no_grad():
     last = model(ids).logits[0, -1].float()
-    gen = model.generate(ids, max_new_tokens=N, do_sample=False, num_beams=1,
-                         pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
+    if os.environ.get("NO_CACHE") == "1":
+        gen = ids
+        for _ in range(N):
+            nxt = model(gen, use_cache=False).logits[0, -1].argmax().view(1, 1)
+            gen = torch.cat([gen, nxt], 1)
+            if tok.eos_token_id is not None and int(nxt) == tok.eos_token_id:
+                break
+    else:
+        gen = model.generate(ids, max_new_tokens=N, do_sample=False, num_beams=1,
+                             pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
 new = gen[0, ids.shape[1]:].tolist()
 text = tok.decode(new, skip_special_tokens=True)
 ref = {"repo": repo, "prompt": prompt, "ids": ids[0].tolist(), "top5_ids": torch.topk(last, 5).indices.tolist(),

@@ -72,7 +72,7 @@ behind each row are in its commits.
 | Energraft-EBT-Qwen3-1.7B | ✅ Verified | Energy-refined tokens match the release's code. |
 | Nemotron | ✅ Verified | Nemotron-4-Mini 4B matches transformers. |
 | Nemotron-H | Done | The Mamba-2 hybrid matches transformers on tiny weights. |
-| Jais 3 (0.9B, 3.7B, 7B, 32B) | Done | Dense K2-Horizon (grouped RMSNorm, YaRN) matches the remote code on tiny weights; tokenizer and chat template match. MoVA and 375B MoE not ported. |
+| Jais 3 (0.9B, 3.7B, 7B, 32B) | ✅ Verified | Dense K2-Horizon (grouped RMSNorm, YaRN); real Jais-3-0.9B (F32) and -7B (16-bit weights) give the remote code's greedy text on CUDA for an English and an Arabic prompt (32 tokens); tokenizer and chat template match. 3.7B and 32B not run; MoVA and 375B MoE not ported. |
 | Apertus, Apertus 1.5 (text) | Done | xIELU MLP and Q/K norm match transformers on tiny weights; 1.5 loads text-only with its pruned head; tokenizer and chat template match. |
 | MiMo-7B | ✅ Verified | Matches transformers, with speculative decoding through its MTP head. |
 | MiniMax-Text-01 | Done | Matches transformers on tiny weights. |
@@ -101,7 +101,7 @@ behind each row are in its commits.
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
 | Moshi (speech to speech) | ✅ Verified | Matches the reference and runs in real time on an L4. |
 | Qwen3-Omni (audio, image, video in; text and speech out) | Done | Thinker, talker and code2wav match transformers on tiny weights. |
-| Qwen2.5-Omni (7B, 3B) | Done | Audio, image and video in; text and speech out. Matches transformers on tiny weights. |
+| Qwen2.5-Omni (7B, 3B) | ✅ Verified | Audio, image and video in; text and speech out. Real 3B in F32 on CUDA matches transformers for a speech clip and a photo (log-mel 1e-6, audio features 2e-6, image features 2e-5, last logits 5e-6 relative RMS; greedy tokens equal); video in and speech out checked on tiny weights only. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
 | SNAC 24 kHz (codec: encoder, multi-scale quantizer, decoder) | ✅ Verified | Codes and audio match snac on the real snac_24khz (CPU and WebGPU); the 32 and 44 kHz checkpoints (local attention) match too, on CPU and CUDA. |
@@ -110,7 +110,7 @@ behind each row are in its commits.
 | Veena (Hindi / English TTS: Llama-3.2-3B writing SNAC codes; `light tts -model maya-research/Veena`) | ✅ Verified | Token contract, generation and SNAC decoding match the model card's code on the real 3B (greedy replies equal except at BF16 near ties); the tokenizer matches transformers. |
 | IndicF5 (11 Indian languages, voice cloning: F5-TTS DiT with flow matching, Vocos; `light tts -model ai4bharat/IndicF5 -ref-audio clip.wav -ref-text ...`) | Done | Character tokens, reference mel, CFG velocities, every Euler state with sway sampling, the mel and audio match the official infer_batch_process on tiny weights with recorded noise (CPU and WebGPU); text tokens and chunking match on the real vocab. Silence-based clipping and pinyin for Chinese not ported. On the real weights the ODE states drift from the reference (CPU F32 vs CUDA F32: 4e-4 at step 4, 0.05 at step 32, audio within 2e-3), above the test's bar. |
 | indic-speak (22 Indian languages and English: Llama-3.2-3B writing SNAC codes, its own Vocos decoder; `light tts -model bodhan-ai/indic-speak -voice Kavya -style ...`) | Done | Prompt (speaker and style blocks), logits, greedy reply, ids_to_codes, SNAC's from_codes and the Vocos audio match the repo's inference.py and vocos/model.py on tiny weights (CPU and WebGPU); prompts match transformers with the real tokenizer. Real 3B at BF16: prompt logits 0.3-0.4% relative RMS, z_q and audio exact for the same codes, but one of three greedy replies parts at token 8 (margin 0.25), so the check fails. |
-| Breeze TTS 2 (English / Chinese TTS with voice design: T5Gemma 2 text encoder, Qwen3 backbone, depth decoder, Qwen3-TTS 12 Hz codec decoder; `light tts -model BreezeBlue/Breeze-TTS-2`) | Done | Text encoder, logits, greedy frames (with the repetition penalty, and with CFG on an instruction) and audio match the official breeze-tts code and qwen-tts' decoder on tiny weights (CPU and WebGPU). Voice cloning (the Mimi-based encoder) not ported. Weights: BreezeBlue Research and Non-Commercial License. |
+| Breeze TTS 2 (English / Chinese TTS with voice design: T5Gemma 2 text encoder, Qwen3 backbone, depth decoder, Qwen3-TTS 12 Hz codec decoder; `light tts -model BreezeBlue/Breeze-TTS-2`) | ✅ Verified | Real weights at BF16 on CUDA against the official breeze-tts code (English, Chinese, an instruction with CFG 4): first logits 0.5%, depth decoder logits 1% relative RMS, codec audio within 4e-6; BF16 greedy frames part from the reference's after the first frame; 14 frames/s on an L4 (real time is 12.5). Voice cloning (the Mimi-based encoder) not ported. Weights: BreezeBlue Research and Non-Commercial License. |
 | GLM-4-Voice (speech tokenizer, 9B LM, flow decoder + HiFT; `light glm4-voice`) | Done | Matches GLM-4-Voice's own code on tiny weights. Weights: glm-4-voice licence, academic use free, commercial use after registering with Zhipu AI; credit "Built with glm-4". |
 
 ### 1.3 Diffusion, video and 3D
