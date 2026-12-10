@@ -271,12 +271,20 @@ func cmdSegment(args []string) error {
 	fs.Var(&neg, "neg", "a background point x,y (repeatable)")
 	box := fs.String("box", "", "a box x1,y1,x2,y2 in image pixels")
 	single := fs.Bool("single", false, "one mask (multimask_output=False) instead of the best of three by predicted IoU")
+	weights := fs.String("weights", "", "torchvision semantic segmentation: the state_dict for -model "+strings.Join(models.TVSegArchs(), ", "))
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light segment -point x,y [-neg x,y] [-box x1,y1,x2,y2] [flags] <image>\n\nPromptable segmentation with SAM (transformers SamModel, e.g. facebook/sam-vit-base): writes the\nmask as a black-and-white PNG and an overlay on the image.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light segment -point x,y [-neg x,y] [-box x1,y1,x2,y2] [flags] <image>\n       light segment -model deeplabv3_resnet50 -weights deeplabv3_resnet50_coco-cd0a2569.pth [-o out.json] <image>\n\nPromptable segmentation with SAM (transformers SamModel, e.g. facebook/sam-vit-base): writes the\nmask as a black-and-white PNG and an overlay on the image.\n\nWith -weights, semantic segmentation with torchvision's FCN, DeepLab v3 or LRASPP (Pascal VOC\nclasses): a colour class map PNG, a mask PNG per class present and JSON with each class's share\nof the pixels.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if *weights != "" {
+		if fs.NArg() != 1 {
+			fs.Usage()
+			return fmt.Errorf("want an image")
+		}
+		return segmentTorchvision(*model, *weights, *dev, fs.Arg(0), *out)
 	}
 	if fs.NArg() != 1 || (len(pos)+len(neg) == 0 && *box == "") {
 		fs.Usage()

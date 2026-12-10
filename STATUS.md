@@ -186,6 +186,9 @@ behind each row are in its commits.
 | torchvision GoogLeNet, Inception v3 | Done | Tiny weights match torchvision (transform_input included). |
 | torchvision ConvNeXt, ViT, Swin v1 / v2, MaxViT | Done | Tiny weights match torchvision; ViT SWAG sizes from the position embedding. |
 | torchvision ImageNet presets | Done | Resize, crop and mean / std of each weights enum, tensor and PIL paths match torchvision transforms; ImageNet labels and top-k. |
+| torchvision FCN, DeepLab v3, LRASPP (ResNet-50 / 101, MobileNet v3 Large) | Done | `light segment -model deeplabv3_resnet50 -weights <file>`: class map, per-class mask PNGs and JSON (VOC labels); dilated backbones, aux heads ignored; tiny weights match torchvision on CPU and WebGPU. |
+| torchvision Faster R-CNN, Mask R-CNN (ResNet-50 FPN v1 / v2), RetinaNet (v1 / v2), FCOS | Done | `light detect -model maskrcnn_resnet50_fpn -weights <file>`: JSON with COCO names, mask PNGs; GeneralizedRCNNTransform and postprocess (pasted masks); old checkpoint key layouts; tiny weights match torchvision (exact detection sets, masks to 1e-4) on CPU and WebGPU. SSD, SSDlite, Keypoint R-CNN not ported. |
+| torchvision detection ops | Done | Dilated / grouped Conv2d, RoI Align (aligned, sampling), MultiScaleRoIAlign, NMS and batched NMS (torchvision's tie order), BoxCoder, anchors: CPU and WebGPU, match torchvision.ops. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
 | Florence-2 (base, large) | ✅ Verified | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; real base and large match transformers (logits 3e-6, boxes within 1 px), greedy decoding only. |
 

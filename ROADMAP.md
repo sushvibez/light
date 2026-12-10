@@ -57,15 +57,15 @@ comparison only.
 | 6 | TTS and voice: IndicF5, indic-speak (EnCodec, SNAC, Vocos, Veena and Qwen3-Omni are in) | Flow-matching and codec-token TTS for Indian languages | IndicF5: the F5-TTS DiT on mel frames (text and reference-audio conditioning, Euler flow with sway sampling) before the Vocos already ported; indic-speak: a Llama-3.2-3B token TTS with a Vocos head, its token contract is behind the gate | IndicF5 MIT but gated (auto-approval), GitHub code without a licence file; indic-speak gated, Indic Open Model License |
 | 9 | Mirage (Cactus-Compute/mirage, 54M, F32 safetensors) | Image understanding and extraction: scene, boxes, masks, OCR and forms as JSON | Its own architecture: conv stem, 16 HConvGLU blocks (65-tap conv), 12 attention layers with registers, a dense box / mask head, a CTC text reader, an 8-layer decoder (4 hyper-connection lanes, engram n-gram memory, Hadamard MLP); the tokenizer is only in mirage.cact. No official model code: Cactus runs it in a closed engine (libcactus); the only open code is an unofficial Rust port, swedishembedded/brain crates/mirage (Apache 2.0). Port from that crate, then check end to end against the vendor engine | Apache 2.0 |
 | 13 | Breeze TTS 2 (PixelGen and Ideogram 4 done) | Taiwanese Mandarin TTS | Breeze TTS 2 (MediaTek BreezeBlue): CSM-style backbone and depth decoder, T5Gemma2 text encoder, Qwen3-TTS-Tokenizer-12Hz decoder (not in Light) | Breeze TTS 2 weights non-commercial |
-| 14 | Torchvision catalogue (classifiers done) | Detection, segmentation, video and quantized models | See below | BSD |
+| 14 | Torchvision catalogue (classifiers, FCN / DeepLab v3 / LRASPP, Faster / Mask R-CNN, RetinaNet, FCOS done) | SSD, SSDlite, Keypoint R-CNN, MobileNet Faster R-CNN, video and quantized models | See below | BSD |
 | 15 | Candle modules not ported | rwkv v5 / v6 (transformers has only RWKV-4: needs its own reference), moondream, marian; mamba on CUDA (the scan kernel is CPU and WebGPU only) | Time-mix kernels. Moondream 2 has no transformers model (its Hub code needs trust_remote_code), so there is no reference to check against | Varies |
 
 **Torchvision catalogue (#14):**
 - Classifiers: done (`light classify -model`); quantized (INT8) variants not ported.
-- Detection: YOLOv8 and v11, YOLOX, Faster and Mask R-CNN, RetinaNet, SSD, FCOS, DETR, pretrained YOLOv5 weights.
-- Segmentation: FCN, DeepLab v3, LRASPP, SAM 2.
+- Detection (`light detect`; Faster / Mask R-CNN ResNet-50 FPN v1 / v2, RetinaNet v1 / v2, FCOS done): SSD300 VGG16 and SSDlite320 MobileNet v3 (DefaultBoxGenerator, L2Norm, extra blocks, fixed-size transform), Keypoint R-CNN (heatmaps_to_keypoints needs a bicubic resize), Faster R-CNN MobileNet v3 FPN (320 and full), YOLOv8 and v11, YOLOX, DETR, pretrained YOLOv5 weights.
+- Segmentation: SAM 2 (FCN, DeepLab v3, LRASPP done: `light segment -model`).
 - Video and flow: R3D-18, MC3-18, R(2+1)D-18, MViT, S3D, Swin3D, RAFT.
-- Needed first: NMS (batched), RoI Align and RoI Pool, anchor generation and box coding, dilated Conv2d (DeepLab v3, FCN; ops.Conv2d has no dilation), INT8 ops for the quantized models.
+- Ops still needed: RoI Pool (no torchvision model uses it), INT8 ops for the quantized models; NMS, RoI Align, anchors, box coding and dilated Conv2d are done.
 
 ### 1.4 Real-time (for a separate voxel engine)
 
@@ -90,6 +90,7 @@ Code done and tiny-verified; a real run against the reference is left.
 |-------|--------------|
 | PixelGen | PixelGen-XL-16-256 (2.7 GB) and PixelGen-XXL-16-512-t2i (4.5 GB plus Qwen3-1.7B, 3.4 GB) against PixelGen's own code; its conditioner casts the Qwen3 features to BF16 |
 | torchvision classifiers | Real .pth files (e.g. resnet50, efficientnet_b0, convnext_tiny, vit_b_16, swin_t, maxvit_t; CPU is fine) vs torchvision: `python -I scripts/verify/ref_torchvision_real.py <weights dir> <out dir>`, then `LIGHT_TV_WEIGHTS=<weights dir> LIGHT_TV_REF=<out dir> go test ./models -run TestTorchvisionReal -v` |
+| torchvision detection and segmentation | Real .pth files (e.g. maskrcnn_resnet50_fpn_v2, retinanet_resnet50_fpn_v2, fcos_resnet50_fpn, deeplabv3_resnet50, lraspp_mobilenet_v3_large; CPU is fine) vs torchvision: `python -I scripts/verify/ref_torchvision_det_real.py <weights dir> <out dir>`, then `LIGHT_TV_WEIGHTS=<weights dir> LIGHT_TV_DET_REF=<out dir> go test ./models -run TestTorchvisionDetReal -v` |
 | LTX-2 upsamplers, LTX-2.3 | Real runs: two-stage with ltx-2-spatial-upscaler-x2 and the temporal upscaler (converted to diffusers), diffusers/LTX-2.3-Distilled-Diffusers vs diffusers |
 | MeshFM | The released .pth (Google Drive) against MeshFM's own code (WebGPU passes on tiny weights) |
 | RMBG-2.0 | The gated weights (CC BY-NC 4.0) against Bria's birefnet.py: the matte for a few photos, CPU and GPU |
