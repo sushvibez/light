@@ -48,6 +48,9 @@ type LTX2 struct {
 	AudioVAE    *models.LTX2AudioVAE
 	Vocoder     *models.LTX2Vocoder
 	Upsampler   *models.LTX2LatentUpsampler // loaded by Upsample
+	// DurationHead (LTX-2.5's duration_head/, optional) picks the frame
+	// count from the prompt when LTX2Options.Frames is 0.
+	DurationHead *models.LTX2DurationHead
 	// TemporalUpsampler is the temporal latent upsampler (x2 frames),
 	// loaded by UpsampleTemporal.
 	TemporalUpsampler *models.LTX2LatentUpsampler
@@ -120,7 +123,10 @@ type LTX2LoadOptions struct {
 	// TemporalUpsampler is the temporal upsampler's folder ("": the
 	// pipeline's temporal_latent_upsampler/, fetched on first use).
 	TemporalUpsampler string
-	Notes             io.Writer
+	// DurationHead replaces <repo>/duration_head (a folder or the
+	// original ltx-2.5-duration-head-bf16.safetensors).
+	DurationHead string
+	Notes        io.Writer
 }
 
 // ltx2Snapshot fetches what LoadLTX2 reads from a Hub repo: the component
@@ -307,6 +313,17 @@ func LoadLTX2(repo string, dev device.Device, o LTX2LoadOptions) (*LTX2, error) 
 			return nil, fmt.Errorf("ltx2 vocoder: %w", err)
 		}
 	}
+	dh := o.DurationHead
+	if dh == "" {
+		if _, err := os.Stat(filepath.Join(dir, "duration_head", "config.json")); err == nil {
+			dh = filepath.Join(dir, "duration_head")
+		}
+	}
+	if dh != "" {
+		if p.DurationHead, err = models.LoadLTX2DurationHead(dh); err != nil {
+			return nil, fmt.Errorf("ltx2 duration_head: %w", err)
+		}
+	}
 	if p.Scheduler, err = LoadFlowMatchEuler(filepath.Join(dir, "scheduler")); err != nil {
 		return nil, fmt.Errorf("ltx2 scheduler: %w", err)
 	}
@@ -437,6 +454,9 @@ type LTX2Options struct {
 	// DecodeAudio also makes the waveform (audio VAE + vocoder);
 	// SkipVideoDecode leaves Video nil (latents only).
 	DecodeAudio, SkipVideoDecode bool
+	// MinSeconds / MaxSeconds bound the duration head's pick when Frames
+	// is 0 (default 1 and 20 s).
+	MinSeconds, MaxSeconds float64
 
 	keepTransformer bool // GenerateTwoStage's first pass: no Sequential release
 }
@@ -448,6 +468,8 @@ type LTX2Result struct {
 	AudioLatents *tensor.Tensor // denoised audio latents (1, C, L, M), de-normalised
 	Audio        *tensor.Tensor // (1, channels, samples) waveform in [-1, 1] on the CPU (DecodeAudio)
 	SampleRate   int
+	Frames       int     // the clip's frame count (the duration head's pick when Frames was 0)
+	Seconds      float64 // the duration head's prediction (0 when not used)
 	IDs          []int64
 	Sigmas       []float32
 }
@@ -678,11 +700,20 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	if o.Height == 0 {
 		o.Height = 512
 	}
-	if o.Frames == 0 {
+	// Frames 0 with a duration head (LTX-2.5): the head picks the length
+	// from the prompt once it is encoded.
+	auto := o.Frames == 0 && o.InitLatents == nil && p.DurationHead != nil
+	if o.Frames == 0 && !auto {
 		o.Frames = 121
 	}
 	if o.FPS == 0 {
 		o.FPS = 24
+	}
+	if o.MinSeconds == 0 {
+		o.MinSeconds = 1
+	}
+	if o.MaxSeconds == 0 {
+		o.MaxSeconds = 20
 	}
 	if o.MaxSequenceLength == 0 {
 		o.MaxSequenceLength = 1024
@@ -713,7 +744,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	if o.Width%ss != 0 || o.Height%ss != 0 {
 		return nil, fmt.Errorf("ltx2: width and height must be multiples of %d", ss)
 	}
-	if (o.Frames-1)%ts != 0 {
+	if !auto && (o.Frames-1)%ts != 0 {
 		return nil, fmt.Errorf("ltx2: frames must be 1 + %d·k", ts)
 	}
 	cfg := o.Guidance > 1 || o.AudioGuidance > 1
@@ -769,6 +800,16 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		pt.mark("encode", pr.video)
 	} else if p.Notes != nil {
 		fmt.Fprintln(p.Notes, "reusing prompt embeddings")
+	}
+	var seconds float64
+	if auto {
+		if seconds, err = p.DurationHead.Seconds(pr.video, pr.audio); err != nil {
+			return nil, err
+		}
+		o.Frames = models.LTX2DurationFrames(seconds, o.FPS, ts, o.MinSeconds, o.MaxSeconds)
+		if p.Notes != nil {
+			fmt.Fprintf(p.Notes, "duration head: %.2f s, %d frames at %g fps\n", seconds, o.Frames, o.FPS)
+		}
 	}
 	if p.opts.Sequential && p.TextEncoder != nil {
 		p.TextEncoder, p.Connectors = nil, nil
@@ -960,7 +1001,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		p.Transformer = nil
 		releaseMemory()
 	}
-	res := &LTX2Result{IDs: ids, Sigmas: sig}
+	res := &LTX2Result{IDs: ids, Sigmas: sig, Frames: o.Frames, Seconds: seconds}
 	// Unpack and de-normalise.
 	vt, err := tensor.New(x, []int{1, F, h, w, C}, p.Dev)
 	if err != nil {
