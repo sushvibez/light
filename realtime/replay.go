@@ -92,7 +92,8 @@ func Counters() (submits, dispatches uint64) {
 	if err != nil {
 		return 0, 0
 	}
-	return d.Counters()
+	submits, dispatches, _ = d.Counters()
+	return submits, dispatches
 }
 
 // Sync blocks until the GPU has finished all submitted work.
@@ -102,5 +103,5 @@ func Sync() error {
 		return err
 	}
 	d.Synchronize()
-	return nil
+	return d.Err() // gpu.ErrDeviceLost after a driver reset
 }

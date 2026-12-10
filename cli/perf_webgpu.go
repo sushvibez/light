@@ -20,11 +20,15 @@ func webgpuName() string {
 	return ""
 }
 
-// webgpuSync waits for every queued WebGPU command.
-func webgpuSync() {
-	if d, err := wgpudev.Get(); err == nil {
-		d.Synchronize()
+// webgpuSync waits for every queued WebGPU command; it fails once the
+// device is lost (a driver reset).
+func webgpuSync() error {
+	d, err := wgpudev.Get()
+	if err != nil {
+		return err
 	}
+	d.Synchronize()
+	return d.Err()
 }
 
 // webgpuCounters are the WebGPU device's submits, dispatches and clears so

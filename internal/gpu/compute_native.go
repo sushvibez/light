@@ -83,6 +83,9 @@ func (c *ComputePass) End() {
 // GPU is done — for tests and tools, not per-frame use. b needs
 // BufferCopySrc usage.
 func (d *Device) ReadBuffer(q *Queue, b *Buffer, size int) ([]byte, error) {
+	if deviceLost.Load() {
+		return nil, ErrDeviceLost
+	}
 	staging := d.CreateBuffer(BufferMapRead|BufferCopyDst, size)
 	defer staging.Release()
 
@@ -95,7 +98,10 @@ func (d *Device) ReadBuffer(q *Queue, b *Buffer, size int) ([]byte, error) {
 	mapResult.fired = false
 	issueBufferMapAsync(staging.h, mapModeRead, 0, uintptr(size),
 		bufferMapCallbackInfo{mode: callbackModeAllowSpontaneous, callback: mapCallback()})
-	wgpuDevicePoll(d.h, 1, nil)
+	d.Poll(true)
+	if deviceLost.Load() {
+		return nil, ErrDeviceLost
+	}
 	if !mapResult.fired || mapResult.status != 1 {
 		return nil, fmt.Errorf("gpu: buffer map failed (fired=%v status=%d)", mapResult.fired, mapResult.status)
 	}

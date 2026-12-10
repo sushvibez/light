@@ -242,7 +242,7 @@ func (d *Device) CreateBuffer(usage BufferUsage, size int) *Buffer {
 
 // WriteBuffer schedules a copy of data into b at offset.
 func (q *Queue) WriteBuffer(b *Buffer, offset int, data []byte) {
-	if len(data) == 0 {
+	if len(data) == 0 || deviceLost.Load() {
 		return
 	}
 	noteBufferUpload(len(data))
@@ -291,6 +291,9 @@ func (q *Queue) noteStaging(n int) {
 func (q *Queue) Flush() {
 	if q.pending != nil {
 		*q.pending = 0
+	}
+	if deviceLost.Load() { // a submit on a lost device aborts the process
+		return
 	}
 	wgpuQueueSubmit(q.h, 0, nil)
 }
@@ -374,6 +377,9 @@ var mapCallback = sync.OnceValue(func() uintptr {
 // RGBA8/BGRA8, 1 for R8, 8 half floats for RGBA16Float). It blocks until the GPU is done —
 // a tool for tests, screenshots and goldens, not for per-frame use.
 func (d *Device) ReadTexture(q *Queue, t *Texture, width, height int) ([]byte, error) {
+	if deviceLost.Load() {
+		return nil, ErrDeviceLost
+	}
 	const rowAlign = 256 // WebGPU requires 256-byte-aligned rows for copies
 	bpt := max(1, t.bpt)
 	row := width * bpt
@@ -398,7 +404,10 @@ func (d *Device) ReadTexture(q *Queue, t *Texture, width, height int) ([]byte, e
 	mapResult.fired = false
 	issueBufferMapAsync(staging.h, mapModeRead, 0, uintptr(size),
 		bufferMapCallbackInfo{mode: callbackModeAllowSpontaneous, callback: mapCallback()})
-	wgpuDevicePoll(d.h, 1, nil)                    // wait=true: blocks until queue is empty
+	d.Poll(true) // blocks until the queue is empty
+	if deviceLost.Load() {
+		return nil, ErrDeviceLost
+	}
 	if !mapResult.fired || mapResult.status != 1 { // 1 = MapAsyncStatus_Success
 		return nil, fmt.Errorf("gpu: buffer map failed (fired=%v status=%d)", mapResult.fired, mapResult.status)
 	}
@@ -421,7 +430,7 @@ func (d *Device) ReadTexture(q *Queue, t *Texture, width, height int) ([]byte, e
 // a lot; without it wgpu can only reclaim staging inside Submit, and a frame
 // with dozens of large WriteBuffers keeps allocating fresh host-visible
 // memory.
-func (d *Device) Tick() { wgpuDevicePoll(d.h, 0, nil) }
+func (d *Device) Tick() { d.Poll(false) }
 
 // WaitIdle blocks until every submitted command buffer has finished.
-func (d *Device) WaitIdle() { wgpuDevicePoll(d.h, 1, nil) }
+func (d *Device) WaitIdle() { d.Poll(true) }

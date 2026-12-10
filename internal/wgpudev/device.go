@@ -308,6 +308,17 @@ func (d *Device) Synchronize() {
 	d.Device.Poll(true)
 }
 
+// Err returns gpu.ErrDeviceLost once the device has been lost (a driver
+// reset, such as a dispatch over the Windows GPU timeout), nil otherwise.
+// Every later dispatch, write, copy and read fails with it; the process
+// keeps running instead of aborting inside wgpu-native.
+func (d *Device) Err() error {
+	if gpu.DeviceLost() {
+		return gpu.ErrDeviceLost
+	}
+	return nil
+}
+
 // Counters returns the command buffers submitted, compute dispatches and
 // buffer zero-fills recorded so far.
 func (d *Device) Counters() (submits, dispatches, clears uint64) {
@@ -435,6 +446,9 @@ func (d *Device) Run(name, code string, binds []Binding, wx, wy, wz uint32) erro
 	}
 	if wx > d.MaxWorkgroupsPerDim || wy > d.MaxWorkgroupsPerDim || wz > d.MaxWorkgroupsPerDim {
 		return fmt.Errorf("wgpudev: %s: dispatch (%d,%d,%d) exceeds max workgroups per dimension %d", name, wx, wy, wz, d.MaxWorkgroupsPerDim)
+	}
+	if err := d.Err(); err != nil {
+		return err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -571,6 +585,9 @@ func (d *Device) Write(buf *gpu.Buffer, off uint64, data []byte) error {
 		padded = make([]byte, (len(data)+3)&^3)
 		copy(padded, data)
 	}
+	if err := d.Err(); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.rec != nil {
@@ -630,6 +647,9 @@ func (d *Device) CopyMany(regions []CopyRegion) error {
 	if len(regions) == 0 {
 		return nil
 	}
+	if err := d.Err(); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.endPassLocked()
@@ -649,6 +669,9 @@ func (d *Device) CopyMany(regions []CopyRegion) error {
 func (d *Device) Clear(buf *gpu.Buffer, off, n uint64) error {
 	if n == 0 {
 		return nil
+	}
+	if err := d.Err(); err != nil {
+		return err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

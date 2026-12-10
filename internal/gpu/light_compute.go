@@ -83,6 +83,9 @@ func (d *Device) Poll(wait bool) {
 	if wait {
 		w = 1
 	}
+	if deviceLost.Load() {
+		return
+	}
 	wgpuDevicePoll(d.h, w, nil)
 }
 
@@ -90,6 +93,9 @@ func (d *Device) Poll(wait bool) {
 // blocking until the GPU is done (b needs BufferCopySrc; off and size are
 // 4-byte multiples).
 func (d *Device) ReadBufferAt(q *Queue, b *Buffer, off uint64, size int) ([]byte, error) {
+	if deviceLost.Load() {
+		return nil, ErrDeviceLost
+	}
 	staging := d.CreateBuffer(BufferMapRead|BufferCopyDst, size)
 	defer staging.Release()
 	enc := d.CreateCommandEncoder()
@@ -101,7 +107,10 @@ func (d *Device) ReadBufferAt(q *Queue, b *Buffer, off uint64, size int) ([]byte
 	mapResult.fired = false
 	issueBufferMapAsync(staging.h, mapModeRead, 0, uintptr(size),
 		bufferMapCallbackInfo{mode: callbackModeAllowSpontaneous, callback: mapCallback()})
-	wgpuDevicePoll(d.h, 1, nil)
+	d.Poll(true)
+	if deviceLost.Load() {
+		return nil, ErrDeviceLost
+	}
 	if !mapResult.fired || mapResult.status != 1 {
 		return nil, fmt.Errorf("gpu: buffer map failed (fired=%v status=%d)", mapResult.fired, mapResult.status)
 	}
@@ -177,6 +186,10 @@ func (d *Device) Replay(q *Queue, ops []ComputeOp, slot *[1]uintptr) {
 	slot[0] = cb
 	if q.pending != nil {
 		*q.pending = 0
+	}
+	if deviceLost.Load() { // a submit on a lost device aborts the process
+		wgpuCommandBufferRelease(cb)
+		return
 	}
 	wgpuQueueSubmit(q.h, 1, &slot[0])
 	wgpuCommandBufferRelease(cb)

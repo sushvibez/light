@@ -15,6 +15,7 @@ import (
 	"light/engine"
 	"light/internal/cudart"
 	"light/models"
+	"light/realtime"
 	"light/tensor"
 )
 
@@ -37,6 +38,7 @@ func cmdUpscale(args []string) error {
 	weights := fs.String("weights", "", "the model's state dict, .pth or .safetensors (default: its released file name in the current folder)")
 	bench := fs.Int("bench", 0, "time N frames back to back on a synthetic frame (-bench-size) after warm-up, instead of upscaling an image")
 	benchSize := fs.String("bench-size", "1920x1080", "input frame size for -bench, WxH")
+	replay := fs.Bool("replay", false, "with -bench on webgpu: also record the forward once (realtime.Record) and time replayed frames (one submit, no per-op host work)")
 	list := fs.Bool("list", false, "list the models and where their weights come from, then exit")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light upscale -model fsrcnn-x2 [flags] <in.png> <out.png>\n       light upscale -model fsrcnn-x2 -bench 100 -device webgpu\n\nPer-frame super-resolution: FSRCNN and ESPCN on the luma channel (the chroma resized\nbicubic, as yjn870's reference scripts do), or Real-ESRGAN's compact SRVGG networks on RGB.\nWith -bench, times frames on the device and prints ms per frame against a 1-2 ms\nupscale budget.\n\nflags:")
@@ -85,7 +87,28 @@ func cmdUpscale(args []string) error {
 			return err
 		}
 		desc := fmt.Sprintf("%s, %dx%d -> %dx%d", *model, w, h, w*u.Scale, h*u.Scale)
-		return benchFrames(desc, d, *bench, 2, func() (*tensor.Tensor, error) { return u.Forward(x) })
+		if err := benchFrames(desc, d, *bench, 2, func() (*tensor.Tensor, error) { return u.Forward(x) }); err != nil {
+			return err
+		}
+		if !*replay {
+			return nil
+		}
+		if !device.IsWebGPU(d) {
+			return fmt.Errorf("-replay needs -device webgpu")
+		}
+		var y *tensor.Tensor
+		plan, err := realtime.Record(func() (err error) {
+			y, err = u.Forward(x)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		defer plan.Release()
+		st := plan.Stats()
+		fmt.Printf("recorded plan: %d dispatches, %d copies, %d clears (%d dropped), %d buffers (%.1f MB), %d parameter bytes\n",
+			st.Dispatches, st.Copies, st.Clears, st.ClearsDropped, st.Buffers, float64(st.BufferBytes)/(1<<20), st.ParamBytes)
+		return benchFrames(desc+", replayed", d, *bench, 2, func() (*tensor.Tensor, error) { return y, plan.Run() })
 	}
 	img, err := engine.LoadImage(fs.Arg(0))
 	if err != nil {
@@ -137,7 +160,7 @@ func randomFrame(C, H, W int, scale float32, dev device.Device) (*tensor.Tensor,
 func syncDevice(d device.Device) error {
 	switch {
 	case device.IsWebGPU(d):
-		webgpuSync()
+		return webgpuSync()
 	case device.IsCUDA(d):
 		return cudart.DeviceSynchronize()
 	}
