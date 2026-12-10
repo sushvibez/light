@@ -214,6 +214,11 @@ def tiny_swin(v2):
                              num_classes=NUM_CLASSES, **kw)
 
 
+def tiny_maxvit():
+    return tvm.MaxVit(input_size=(64, 64), stem_channels=8, partition_size=2, block_channels=[8, 16, 16, 32],
+                      block_layers=[1, 1, 2, 1], head_dim=4, stochastic_depth_prob=0.0, num_classes=NUM_CLASSES)
+
+
 # name: (arch, builder, input shape)
 CASES = {
     "resnet18": ("resnet18", lambda: TinyResNet(resnet.BasicBlock, [1, 1, 1, 1], 8), (2, 3, 40, 48)),
@@ -244,6 +249,7 @@ CASES = {
     "vit": ("vit_b_16", tiny_vit, (2, 3, 32, 32)),
     "swin": ("swin_t", lambda: tiny_swin(False), (1, 3, 72, 64)),
     "swin_v2": ("swin_v2_t", lambda: tiny_swin(True), (1, 3, 72, 64)),
+    "maxvit": ("maxvit_t", tiny_maxvit, (2, 3, 64, 64)),
 }
 
 # Checkpoints with DenseNet's older "norm.1" names, which torchvision's loader rewrites
@@ -270,7 +276,8 @@ def run(name):
         s = 1 / max(float(y.abs().max()), 1e-6)
         if s > 2 and last is not None:
             last.weight.mul_(s)
-            last.bias.mul_(s)
+            if last.bias is not None:
+                last.bias.mul_(s)
             y = m(x)
     if not isinstance(y, torch.Tensor):  # GoogLeNet / Inception outputs in eval are tensors; keep safe
         y = y[0]
