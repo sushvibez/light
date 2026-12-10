@@ -88,6 +88,9 @@ func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[str
 	out := make(map[string]*tensor.Tensor, len(raw))
 	scales := map[string]float32{}
 	rename := func(k string) (string, bool) {
+		if strings.HasSuffix(k, "image_newline") { // LLaVA-NeXT's row separator: vision side
+			return "", false
+		}
 		for _, p := range []string{"language_model.model.", "model.language_model."} {
 			if strings.HasPrefix(k, p) {
 				return "model." + strings.TrimPrefix(k, p), true

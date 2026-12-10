@@ -135,6 +135,9 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 			return l.ForwardQwen3VL(x, img, deep, p, cache)
 		})
 	}
+	if l, ok := m.LM.(*models.Llama); ok && (m.modelType == "llava" || m.modelType == "llava_next") {
+		return m.multimodalLlava(l, msgs, ids, cache)
+	}
 	if l, ok := m.LM.(*models.Llama); ok {
 		return m.multimodalPixtral(l, msgs, ids, cache)
 	}
@@ -326,8 +329,15 @@ func (m *Model) multimodalPixtral(lm *models.Llama, msgs []Message, ids []int32,
 		return nil, nil, fmt.Errorf("engine: vision tower: %w", err)
 	}
 	settle() // the tower's activations go before the LM prefill
+	return m.scatterForward(lm, imgTok, feats, cache), out, nil
+}
+
+// scatterForward is the generation step of the wrappers that place image
+// rows in a plain Llama: the prefill embeds the prompt and scatters feats
+// over the imgTok positions, the decode steps are plain.
+func (m *Model) scatterForward(lm *models.Llama, imgTok int64, feats *tensor.Tensor, cache *models.KVCache) func([]int64) ([]float32, error) {
 	first := true
-	forward := func(tokens []int64) ([]float32, error) {
+	return func(tokens []int64) ([]float32, error) {
 		if !first {
 			return m.step(tokens, cache)
 		}
@@ -349,7 +359,70 @@ func (m *Model) multimodalPixtral(lm *models.Llama, msgs []Message, ids []int32,
 		}
 		return m.lastLogits(logits, len(tokens))
 	}
-	return forward, out, nil
+}
+
+// multimodalLlava is multimodal for LLaVA 1.5 / LLaVA-NeXT (CLIP tower)
+// and Pixtral 12B (a llava checkpoint with a Pixtral tower, which takes
+// multimodalPixtral's layout): each image token the template placed
+// becomes the processor's run (576 for LLaVA 1.5 at 336 px; LLaVA-NeXT's
+// count follows the image's size), the prefill scatters the features.
+func (m *Model) multimodalLlava(lm *models.Llama, msgs []Message, ids []int32, cache *models.KVCache) (func([]int64) ([]float32, error), []int64, error) {
+	if m.llava == nil {
+		var v *models.Llava
+		err := m.loadTower(func() (err error) { v, err = models.LoadLlavaFromHF(m.Spec.Repo, m.Dev); return })
+		if err != nil {
+			return nil, nil, fmt.Errorf("engine: vision tower: %w", err)
+		}
+		m.llava = v
+	}
+	if m.llava.Pixtral != nil {
+		m.pixtral = m.llava.Pixtral
+		return m.multimodalPixtral(lm, msgs, ids, cache)
+	}
+	imgTok := m.llava.Cfg.ImageTokenID
+	var ims []models.LlavaImage
+	for _, msg := range msgs {
+		for _, img := range msg.Images {
+			im, err := m.llava.Preprocess(img)
+			if err != nil {
+				return nil, nil, err
+			}
+			ims = append(ims, im)
+		}
+	}
+	var out []int64
+	g := 0
+	for _, id := range ids {
+		if int64(id) != imgTok {
+			out = append(out, int64(id))
+			continue
+		}
+		if g >= len(ims) {
+			return nil, nil, fmt.Errorf("engine: the prompt has more image placeholders than images (%d)", len(ims))
+		}
+		out = append(out, m.llava.ImageTokens(ims[g], imgTok, -1, -1)...)
+		g++
+	}
+	if g != len(ims) {
+		return nil, nil, fmt.Errorf("engine: %d images but the template placed %d", len(ims), g)
+	}
+	var parts []*tensor.Tensor
+	for _, im := range ims {
+		f, err := m.llava.Features(im)
+		if err != nil {
+			return nil, nil, fmt.Errorf("engine: vision tower: %w", err)
+		}
+		parts = append(parts, f)
+	}
+	feats := parts[0]
+	if len(parts) > 1 {
+		var err error
+		if feats, err = concatRows(parts); err != nil {
+			return nil, nil, err
+		}
+	}
+	settle()
+	return m.scatterForward(lm, imgTok, feats, cache), out, nil
 }
 
 // loadTower loads a vision tower with the LM's weight storage (16-bit
