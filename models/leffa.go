@@ -250,6 +250,9 @@ type LeffaOptions struct {
 	Init   *tensor.Tensor
 	Noises [][]float32
 	OnStep func(step, n int)
+	// OnLatents receives the latents after each step (on the device), for
+	// a comparison with a reference run.
+	OnLatents func(step int, x *tensor.Tensor)
 	// OnEps receives the first step's guided (and rescaled) noise
 	// prediction.
 	OnEps func(*tensor.Tensor)
@@ -520,6 +523,9 @@ func (l *Leffa) Generate(o LeffaOptions) (*LeffaResult, error) {
 		next := leffaDDPMStep(sched.AlphasCumprod, t, prev, tensor.MustSlice[float32](lc), eps, z)
 		if lat, err = tensor.New(next, shape, l.dev); err != nil {
 			return nil, err
+		}
+		if o.OnLatents != nil {
+			o.OnLatents(step, lat)
 		}
 		if o.OnStep != nil {
 			o.OnStep(step, o.Steps)

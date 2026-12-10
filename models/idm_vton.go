@@ -527,6 +527,9 @@ type IDMVTONOptions struct {
 	Init   *tensor.Tensor
 	Noises [][]float32
 	OnStep func(step, n int)
+	// OnLatents receives the latents after each step (on the device), for
+	// a comparison with a reference run.
+	OnLatents func(step int, x *tensor.Tensor)
 	// OnEps receives the first step's guided noise prediction, OnFeatures
 	// the first step's garment features (execution order, batch 1).
 	OnEps      func(*tensor.Tensor)
@@ -836,6 +839,9 @@ func (m *IDMVTON) Generate(o IDMVTONOptions) (*IDMVTONResult, error) {
 		}
 		if lat, err = sched.step(step, lat, eps, z); err != nil {
 			return nil, err
+		}
+		if o.OnLatents != nil {
+			o.OnLatents(step, lat)
 		}
 		if o.OnStep != nil {
 			o.OnStep(step, o.Steps)
