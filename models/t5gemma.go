@@ -20,6 +20,23 @@ import (
 // skeleton; read its output with T5GemmaEncode. The decoder's tensors are
 // not loaded.
 func LoadT5GemmaEncoder(dir string, dev device.Device, weightDT dtype.DType) (*Gemma3, error) {
+	return LoadT5GemmaEncoderOpts(dir, dev, weightDT, T5GemmaOptions{})
+}
+
+// T5GemmaOptions adjusts LoadT5GemmaEncoderOpts.
+type T5GemmaOptions struct {
+	// NoAttnSoftcap drops the attention logit softcap (50 in the config),
+	// as transformers 4.x does under attn_implementation="sdpa": its
+	// sdpa_attention_forward ignores the softcap argument without a
+	// warning (transformers 5 refuses sdpa for T5Gemma instead). Vidu S3
+	// loads T5Gemma that way (engine/text_encoder/t5gemma.py, transformers
+	// < 5), so its caption states are uncapped ones (a real run with the
+	// cap measured 10 % between Light's T5Gemma 9B states and Vidu's).
+	NoAttnSoftcap bool
+}
+
+// LoadT5GemmaEncoderOpts is LoadT5GemmaEncoder with options.
+func LoadT5GemmaEncoderOpts(dir string, dev device.Device, weightDT dtype.DType, opts T5GemmaOptions) (*Gemma3, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return nil, err
@@ -63,6 +80,9 @@ func LoadT5GemmaEncoder(dir string, dev device.Device, weightDT dtype.DType) (*G
 		return nil, err
 	}
 	cfg.Bidirectional = true
+	if opts.NoAttnSoftcap {
+		cfg.AttnLogitSoftcap = 0
+	}
 	cfg.WeightDType = weightDT
 	if cfg.MaxPosition == 0 {
 		cfg.MaxPosition = 8192

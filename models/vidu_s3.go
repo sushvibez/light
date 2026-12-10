@@ -165,7 +165,8 @@ func viduRoundEven(o *iop, x *tensor.Tensor) *tensor.Tensor {
 		if d, err = ops.Abs(d); err != nil {
 			return nil, err
 		}
-		half, err := tensor.Full(float32(0.5), []int{1}, x.Device())
+		// Same shape as d: CUDA's compare kernels do not broadcast.
+		half, err := tensor.Full(float32(0.5), d.Shape().Dims(), d.Device())
 		if err != nil {
 			return nil, err
 		}
