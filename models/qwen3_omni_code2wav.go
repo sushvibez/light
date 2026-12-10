@@ -81,7 +81,8 @@ type c2wConv struct {
 type c2wConvT struct {
 	w, b       *tensor.Tensor // (Cin, Cout, k), (Cout)
 	stride, k  int
-	trim       int // samples dropped on each side: k - stride
+	trim       int  // samples dropped on each side: k - stride
+	rightOnly  bool // drop the trim samples from the right end only (Qwen3-TTS)
 	cout       int
 	transposed bool
 }
@@ -429,7 +430,7 @@ func (c *c2wConv) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 }
 
 // forward is the causal transposed convolution: (L-1)·stride + k samples,
-// trimmed by k-stride on each side.
+// trimmed by k-stride on each side (on the right only with rightOnly).
 func (c *c2wConvT) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	y, err := ops.ConvTranspose1d(x, c.w, c.b, c.stride, 0, 0, 1, 1)
 	if err != nil {
@@ -438,11 +439,14 @@ func (c *c2wConvT) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	if c.trim == 0 {
 		return y, nil
 	}
-	n := y.Dim(2) - 2*c.trim
+	n, start := y.Dim(2)-2*c.trim, c.trim
+	if c.rightOnly {
+		n, start = y.Dim(2)-c.trim, 0
+	}
 	if n <= 0 {
 		return nil, fmt.Errorf("qwen3_omni code2wav: %d frames too short for the transposed convolution", x.Dim(2))
 	}
-	if y, err = y.Narrow(2, c.trim, n); err != nil {
+	if y, err = y.Narrow(2, start, n); err != nil {
 		return nil, err
 	}
 	return y.Contiguous()
@@ -488,14 +492,21 @@ func (n *c2wConvNeXt) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 // transformer runs the pre_transformer on x (1, T, D).
 func (m *Qwen3OmniCode2Wav) transformer(x *tensor.Tensor) (*tensor.Tensor, error) {
 	cfg := m.Cfg
-	T, D := x.Dim(1), cfg.HiddenSize
-	NH, KH := cfg.NumHeads, cfg.NumKVHeads
-	HD := D / NH
+	return c2wTransformer(x, m.Layers, m.Norm, cfg.NumHeads, cfg.NumKVHeads, cfg.HiddenSize/cfg.NumHeads, cfg.RopeTheta, cfg.SlidingWindow, m.dev)
+}
+
+// c2wTransformer is the codec decoders' pre-norm transformer (Qwen3-Omni
+// code2wav, the Qwen3-TTS 12 Hz tokenizer): causal attention over the last
+// window positions with RoPE (rotate_half, base theta), layer-scaled
+// residuals, SwiGLU MLPs and a final RMSNorm, on x (1, T, D). The heads
+// are HD wide (NH·HD need not be D).
+func c2wTransformer(x *tensor.Tensor, layers []*c2wLayer, norm *nn.RMSNorm, NH, KH, HD int, theta float64, window int, dev device.Device) (*tensor.Tensor, error) {
+	T := x.Dim(1)
 	// RoPE tables (T, HD), rotate_half layout.
 	nf := HD / 2
 	cs, sn := make([]float32, T*HD), make([]float32, T*HD)
 	for j := range nf {
-		inv := float32(1 / math.Pow(cfg.RopeTheta, float64(2*j)/float64(HD)))
+		inv := float32(1 / math.Pow(theta, float64(2*j)/float64(HD)))
 		for t := range T {
 			a := float32(t) * inv
 			c, s := float32(math.Cos(float64(a))), float32(math.Sin(float64(a)))
@@ -503,23 +514,23 @@ func (m *Qwen3OmniCode2Wav) transformer(x *tensor.Tensor) (*tensor.Tensor, error
 			sn[t*HD+j], sn[t*HD+nf+j] = s, s
 		}
 	}
-	cos, err := tensor.New(cs, []int{T, HD}, m.dev)
+	cos, err := tensor.New(cs, []int{T, HD}, dev)
 	if err != nil {
 		return nil, err
 	}
-	sin, err := tensor.New(sn, []int{T, HD}, m.dev)
+	sin, err := tensor.New(sn, []int{T, HD}, dev)
 	if err != nil {
 		return nil, err
 	}
-	w := cfg.SlidingWindow
+	w := window
 	if w <= 0 {
 		w = T
 	}
-	mask, err := nn.SlidingWindowMask(T, T, w, m.dev)
+	mask, err := nn.SlidingWindowMask(T, T, w, dev)
 	if err != nil {
 		return nil, err
 	}
-	for _, l := range m.Layers {
+	for _, l := range layers {
 		h, err := l.N1.Forward(x)
 		if err != nil {
 			return nil, err
@@ -606,7 +617,7 @@ func (m *Qwen3OmniCode2Wav) transformer(x *tensor.Tensor) (*tensor.Tensor, error
 			return nil, err
 		}
 	}
-	return m.Norm.Forward(x)
+	return norm.Forward(x)
 }
 
 // Decode turns codes (NumQuantizers rows of T frames) into samples in

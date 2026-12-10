@@ -2,7 +2,7 @@
 # Real-weight checks of the small ports verified so far only on tiny
 # weights, for one 16 GB card and about 30 GB of RAM: Florence-2 base and
 # large, RMBG-2.0, the text embedders, SNAC 32 / 44 kHz with EnCodec 48 kHz,
-# Veena 3B, IndicF5, indic-speak 3B and MotionBricks.
+# Veena 3B, IndicF5, indic-speak 3B, Breeze TTS 2 and MotionBricks.
 #
 #   bash scripts/verify/run_real_small_checks.sh <weights cache dir> <out dir> [model ...]
 #
@@ -16,9 +16,10 @@
 #   veena           maya-research/Veena (BF16)                  7.6 GB
 #   indicf5         ai4bharat/IndicF5 (gated: HF_TOKEN)         1.4 GB
 #   indicspeak      bodhan-ai/indic-speak (BF16, gated) + SNAC  7.1 GB
+#   breeze          BreezeBlue/Breeze-TTS-2 (BF16) + codec      7.7 GB
 #
 # For each model, in turn: the reference (scripts/verify/ref_<script>_real.py:
-# the official code, F32 on the CPU, Veena and indic-speak BF16 on the card) writes
+# the official code, F32 on the CPU, Veena, indic-speak and Breeze BF16 on the card) writes
 # <out>/<model>/ref.*; then its Go test replays it with Light (CUDA when
 # Light's CUDA build works, the CPU too where the test runs both). One
 # model failing does not stop the others. Logs go to <out>/logs/, a table
@@ -44,6 +45,11 @@
 #                transformers 4.57.1, huggingface_hub 0.36.2, safetensors
 #                0.8.0, numpy 2.5.4, timm 1.0.32, kornia 0.9.2, snac 1.2.1,
 #                sentence-transformers 5.7.0
+#   TF4573_PACKAGES a folder with transformers 4.57.3 for Breeze TTS 2 (its
+#                pin; 4.57.1 fails in check_model_inputs); default
+#                <out>/_src/tf4573-packages, filled once by pip install
+#                --target. The breeze-tts code (GitHub, pinned commit) and
+#                the qwen-tts 0.1.1 wheel are fetched into <out>/_src.
 #   TF5_PACKAGES a folder with transformers 5.12.1 and its dependencies for
 #                Nemotron-3.5-Embed (its text model is ministral3, which
 #                transformers 4.x lacks); default <out>/_src/tf5-packages,
@@ -60,7 +66,7 @@
 set -u
 
 if [ $# -lt 2 ]; then
-	sed -n '2,58p' "$0"
+	sed -n '2,65p' "$0"
 	exit 2
 fi
 CACHE=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -75,25 +81,25 @@ LOGS=$OUT/logs
 mkdir -p "$LOGS" "$LIGHT_SRC"
 
 MODELS=("$@")
-[ ${#MODELS[@]} -eq 0 ] && MODELS=(codecs florence2_base rmbg2 motionbricks florence2_large embed veena indicf5 indicspeak)
+[ ${#MODELS[@]} -eq 0 ] && MODELS=(codecs florence2_base rmbg2 motionbricks florence2_large embed veena indicf5 indicspeak breeze)
 
 say() { printf '\n=== %s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 # model -> reference script and its extra argument, Go package, test,
 # reference variable, the Hub repos it reads (for PRUNE)
 declare -A SCRIPT=([codecs]=codecs [florence2_base]=florence2 [florence2_large]=florence2 [rmbg2]=rmbg2
-	[motionbricks]=motionbricks [embed]=embeddings [veena]=veena [indicf5]=indicf5 [indicspeak]=indicspeak)
+	[motionbricks]=motionbricks [embed]=embeddings [veena]=veena [indicf5]=indicf5 [indicspeak]=indicspeak [breeze]=breeze_tts)
 declare -A ARG=([florence2_base]=florence-community/Florence-2-base [florence2_large]=florence-community/Florence-2-large)
 declare -A PKG=([codecs]=./models [florence2_base]=./cli [florence2_large]=./cli [rmbg2]=./models
-	[motionbricks]=./models [embed]=./engine [veena]=./models [indicf5]=./models [indicspeak]=./models)
+	[motionbricks]=./models [embed]=./engine [veena]=./models [indicf5]=./models [indicspeak]=./models [breeze]=./models)
 declare -A TEST=([codecs]=TestCodecRealMatchesReference [florence2_base]=TestFlorence2RealMatchesTransformers
 	[florence2_large]=TestFlorence2RealMatchesTransformers [rmbg2]=TestRMBG2RealMatchesReference
 	[motionbricks]=TestMotionBricksRealMatchesReference [embed]=TestEmbedRealMatchesTransformers
 	[veena]=TestVeenaRealMatchesReference [indicf5]=TestIndicF5RealMatchesReference
-	[indicspeak]=TestIndicSpeakRealMatchesReference)
+	[indicspeak]=TestIndicSpeakRealMatchesReference [breeze]=TestBreezeTTSRealMatchesReference)
 declare -A REFVAR=([codecs]=LIGHT_CODECS_REF [florence2_base]=LIGHT_FLORENCE2_REF [florence2_large]=LIGHT_FLORENCE2_REF
 	[rmbg2]=LIGHT_RMBG2_REF [motionbricks]=LIGHT_MOTIONBRICKS_REF [embed]=LIGHT_EMBED_REF [veena]=LIGHT_VEENA_REF
-	[indicf5]=LIGHT_INDICF5_REF [indicspeak]=LIGHT_INDICSPEAK_REF)
+	[indicf5]=LIGHT_INDICF5_REF [indicspeak]=LIGHT_INDICSPEAK_REF [breeze]=LIGHT_BREEZE_TTS_REF)
 declare -A REPOS=(
 	[codecs]="hubertsiuzdak/snac_32khz hubertsiuzdak/snac_44khz facebook/encodec_48khz"
 	[florence2_base]="florence-community/Florence-2-base microsoft/Florence-2-base"
@@ -104,6 +110,7 @@ declare -A REPOS=(
 	[veena]="maya-research/Veena hubertsiuzdak/snac_24khz"
 	[indicf5]=ai4bharat/IndicF5
 	[indicspeak]="bodhan-ai/indic-speak hubertsiuzdak/snac_24khz"
+	[breeze]=BreezeBlue/Breeze-TTS-2
 )
 
 # --- preflight ---------------------------------------------------------------
@@ -162,7 +169,16 @@ for m in "${MODELS[@]}"; do
 	else
 		say "$m: reference"
 		t0=$(date +%s)
-		env ${REF_DEVICE:+DEVICE=$REF_DEVICE} timeout "${REF_TIMEOUT:-2h}" $PY -I "scripts/verify/ref_${SCRIPT[$m]}_real.py" "$dir" ${ARG[$m]:-} 2>&1 |
+		extra=()
+		if [ "$m" = breeze ]; then
+			TF4573=${TF4573_PACKAGES:-$OUT/_src/tf4573-packages}
+			if [ ! -d "$TF4573/transformers" ]; then
+				say "transformers 4.57.3 for Breeze TTS 2"
+				$PY -m pip install -q --target "$TF4573" transformers==4.57.3 || echo "pip install failed"
+			fi
+			extra=(TRANSFORMERS_PACKAGES="$TF4573")
+		fi
+		env ${REF_DEVICE:+DEVICE=$REF_DEVICE} "${extra[@]}" timeout "${REF_TIMEOUT:-2h}" $PY -I "scripts/verify/ref_${SCRIPT[$m]}_real.py" "$dir" ${ARG[$m]:-} 2>&1 |
 			tee "$LOGS/$m-ref.log"
 		rc=${PIPESTATUS[0]}
 		SECS[$m.ref]=$(($(date +%s) - t0))

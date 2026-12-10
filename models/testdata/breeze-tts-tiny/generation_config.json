@@ -1,0 +1,12 @@
+{
+ "bos_token_id": 2,
+ "eos_token_id": [
+  1
+ ],
+ "pad_token_id": 0,
+ "do_sample": true,
+ "temperature": 0.9,
+ "depth_decoder_do_sample": true,
+ "depth_decoder_temperature": 0.9,
+ "max_new_tokens": 750
+}

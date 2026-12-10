@@ -1,0 +1,121 @@
+{
+ "architectures": [
+  "BreezeForConditionalGeneration"
+ ],
+ "model_type": "breeze",
+ "num_codebooks": 4,
+ "vocab_size": 35,
+ "audio_embed_size": 64,
+ "audio_token_id": 290,
+ "audio_eos_token_id": 291,
+ "codebook_eos_token_id": 0,
+ "codebook_pad_token_id": 34,
+ "bos_token_id": 2,
+ "eos_token_id": 1,
+ "pad_token_id": 0,
+ "hidden_size": 64,
+ "intermediate_size": 128,
+ "num_hidden_layers": 2,
+ "num_attention_heads": 4,
+ "num_key_value_heads": 2,
+ "head_dim": 16,
+ "max_position_embeddings": 256,
+ "rms_norm_eps": 1e-05,
+ "rope_theta": 500000,
+ "text_vocab_size": 300,
+ "tie_codebooks_embeddings": true,
+ "backbone_model_type": "qwen3",
+ "backbone_config": {
+  "architectures": [
+   "Qwen3ForCausalLM"
+  ],
+  "model_type": "qwen3",
+  "hidden_size": 64,
+  "intermediate_size": 128,
+  "num_hidden_layers": 2,
+  "num_attention_heads": 4,
+  "num_key_value_heads": 2,
+  "head_dim": 16,
+  "rms_norm_eps": 1e-06,
+  "rope_theta": 1000000,
+  "max_position_embeddings": 256,
+  "vocab_size": 100,
+  "tie_word_embeddings": true,
+  "attention_bias": false,
+  "rope_scaling": null,
+  "use_sliding_window": false,
+  "sliding_window": null,
+  "hidden_act": "silu"
+ },
+ "depth_decoder_config": {
+  "model_type": "breeze_depth_decoder_model",
+  "num_codebooks": 4,
+  "backbone_hidden_size": 64,
+  "audio_embed_size": 64,
+  "vocab_size": 35,
+  "hidden_size": 32,
+  "intermediate_size": 64,
+  "num_hidden_layers": 2,
+  "num_attention_heads": 4,
+  "num_key_value_heads": 2,
+  "head_dim": 8,
+  "max_position_embeddings": 5,
+  "rms_norm_eps": 1e-05,
+  "rope_theta": 500000,
+  "hidden_act": "silu",
+  "rope_scaling": {
+   "rope_type": "llama3",
+   "factor": 32.0,
+   "high_freq_factor": 0.0078125,
+   "low_freq_factor": 0.001953125,
+   "original_max_position_embeddings": 16
+  }
+ },
+ "codec_config": {
+  "model_type": "mimi",
+  "codebook_size": 32,
+  "sampling_rate": 24000
+ },
+ "text_encoder_config": {
+  "model_type": "t5gemma2_text",
+  "vocab_size": 300,
+  "hidden_size": 32,
+  "intermediate_size": 64,
+  "num_hidden_layers": 3,
+  "num_attention_heads": 2,
+  "num_key_value_heads": 1,
+  "head_dim": 16,
+  "query_pre_attn_scalar": 16,
+  "sliding_window": 6,
+  "layer_types": [
+   "sliding_attention",
+   "sliding_attention",
+   "full_attention"
+  ],
+  "rope_parameters": {
+   "full_attention": {
+    "rope_type": "linear",
+    "factor": 8.0,
+    "rope_theta": 1000000
+   },
+   "sliding_attention": {
+    "rope_type": "default",
+    "rope_theta": 10000
+   }
+  },
+  "rms_norm_eps": 1e-06,
+  "hidden_activation": "gelu_pytorch_tanh",
+  "eoi_token_index": 299,
+  "max_position_embeddings": 512,
+  "dropout_rate": 0.0,
+  "attention_dropout": 0.0,
+  "attn_logit_softcapping": null,
+  "final_logit_softcapping": null,
+  "preferred_attn_implementation": "eager",
+  "bos_token_id": 2,
+  "eos_token_id": 1,
+  "pad_token_id": 0
+ },
+ "text_encoder_proj_type": "linear",
+ "transformers_version": "4.57.3"
+}

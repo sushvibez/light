@@ -58,6 +58,10 @@ type Gemma3Config struct {
 	// sees every other, sliding layers those within the window either side
 	// (|i − j| ≤ SlidingWindow, transformers' bidirectional overlay).
 	Bidirectional bool
+	// BidiSplitWindow (T5Gemma 2's text encoder, Breeze TTS 2): a
+	// bidirectional sliding window W is split around the query, keys from
+	// i − ((W+1)/2 − 1) to i + W/2 (flash attention's window_size).
+	BidiSplitWindow bool
 
 	// lazyWeights: allocate no Linear or embedding weights (the GGUF loader
 	// installs its block-quantized tensors).
@@ -734,8 +738,12 @@ func (m *Gemma3) mask(T, prior, window int, dt dtype.DType, dev device.Device) (
 		p := prior + i
 		if m.Cfg.Bidirectional {
 			if window > 0 {
+				left, right := window, window
+				if m.Cfg.BidiSplitWindow {
+					left, right = (window+1)/2-1, window/2
+				}
 				for j := range total {
-					if j < p-window || j > p+window {
+					if j < p-left || j > p+right {
 						data[i*total+j] = negInf
 					}
 				}
