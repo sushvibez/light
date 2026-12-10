@@ -5,3 +5,6 @@
 # Golden fixtures are compared byte-for-byte; never convert their line endings.
 chattemplate/testdata/** -text
 internal/jinja/testdata/** -text
+
+# Chat templates of the tiny pipelines are rendered byte-for-byte too.
+diffusion/testdata/**/*.jinja -text
