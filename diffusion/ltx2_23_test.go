@@ -161,3 +161,91 @@ func TestLTX23PipelineTinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// The tiny LTX-2.3 pipeline through the distilled recipe the real check
+// (TestLTX23RealMatchesDiffusers) runs: all 8 LTX2DistilledSigmas unshifted
+// (four steps of 0.00625, then 0.0656, 0.184, 0.303 and 0.422), no
+// guidance, against diffusers given the same sigmas=
+// (scripts/verify/ref_ltx2_23_distilled.py): the schedule and timesteps,
+// the video and audio latents after every step and the final ones.
+func TestLTX23DistilledTinyMatchesDiffusers(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ltx2.3-tiny-distilled.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		IDs                   []int64
+		L, Frames, Height     int
+		Width                 int
+		FPS                   float64
+		AudioFrames           int         `json:"audio_frames"`
+		Sigmas                []float32   `json:"sigmas"`
+		Timesteps             []float32   `json:"timesteps"`
+		Noise                 []float32   `json:"noise"`
+		AudioNoise            []float32   `json:"audio_noise"`
+		Steps                 [][]float32 `json:"steps"`
+		AudioSteps            [][]float32 `json:"audio_steps"`
+		Latents               ltx2Arr     `json:"latents"`
+		AudioLatents          ltx2Arr     `json:"audio_latents"`
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	if len(ref.Sigmas) != len(LTX2DistilledSigmas)+1 || len(ref.Steps) != len(LTX2DistilledSigmas) {
+		t.Fatalf("reference sigmas %v, %d steps", ref.Sigmas, len(ref.Steps))
+	}
+	for i, s := range LTX2DistilledSigmas {
+		if ref.Sigmas[i] != s || ref.Timesteps[i] != s*1000 {
+			t.Errorf("step %d: sigma %v timestep %v, diffusers %v %v", i, s, s*1000, ref.Sigmas[i], ref.Timesteps[i])
+		}
+	}
+	maxDiff := func(g *tensor.Tensor, w []float32) float64 {
+		h, err := hostF32(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h) != len(w) {
+			t.Fatalf("%d values, want %d", len(h), len(w))
+		}
+		md := 0.0
+		for i := range h {
+			md = max(md, float64(abs32(h[i]-w[i])))
+		}
+		return md
+	}
+	for _, dev := range ltx2Devices(t) {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadLTX2("testdata/ltx2.3-tiny-pipe", dev, LTX2LoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			F, h, w := (ref.Frames-1)/4+1, ref.Height/8, ref.Width/8
+			lat, _ := tensor.New(ref.Noise, []int{1, 8, F, h, w}, dev)
+			alat, _ := tensor.New(ref.AudioNoise, []int{1, 4, ref.AudioFrames, 4}, dev)
+			worst := 0.0
+			res, err := p.Generate(LTX2Options{PromptIDs: ref.IDs, Width: ref.Width, Height: ref.Height,
+				Frames: ref.Frames, FPS: ref.FPS, Sigmas: LTX2DistilledSigmas, NoShift: true, Guidance: 1, Modality: 1,
+				MaxSequenceLength: ref.L, Latents: lat, AudioLatents: alat, SkipVideoDecode: true,
+				OnStep: func(i int, v, a *tensor.Tensor) {
+					dv, da := maxDiff(v, ref.Steps[i]), maxDiff(a, ref.AudioSteps[i])
+					t.Logf("step %d (sigma %g -> %g): video max diff %.3g, audio %.3g", i+1, ref.Sigmas[i], ref.Sigmas[i+1], dv, da)
+					worst = max(worst, dv, da)
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if worst > 1e-4 {
+				t.Errorf("per-step latents differ by up to %.3g", worst)
+			}
+			if !slices.Equal(res.Sigmas, ref.Sigmas) {
+				t.Errorf("sigmas %v, diffusers %v", res.Sigmas, ref.Sigmas)
+			}
+			if md := maxDiff(res.Latents, ref.Latents.Data); md > 1e-4 {
+				t.Errorf("final latents differ by %.3g", md)
+			}
+			if md := maxDiff(res.AudioLatents, ref.AudioLatents.Data); md > 1e-4 {
+				t.Errorf("final audio latents differ by %.3g", md)
+			}
+		})
+	}
+}
