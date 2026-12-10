@@ -55,7 +55,11 @@ func conv2dF32(ctx *registry.Context) error {
 		return err
 	}
 	defer p2.Release()
-	p3, err := d.Uniform(uint32(outD[3]), hasBias, 0, 0)
+	dil := [2]int{1, 1}
+	if v, ok := ctx.Attrs["dilation"].([2]int); ok {
+		dil = v
+	}
+	p3, err := d.Uniform(uint32(outD[3]), hasBias, uint32(dil[0]), uint32(dil[1]))
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 
+	"light/device"
 	"light/dtype"
 	"light/internal/registry"
 	"light/tensor"
@@ -119,6 +120,55 @@ func UpsampleNearest(input *tensor.Tensor, scale [2]int) (*tensor.Tensor, error)
 // Returns output of shape (N, Cout, Hout, Wout) where
 // `Hout = (H + 2*pH - kH) / sH + 1`.
 func Conv2d(input, weight, bias *tensor.Tensor, stride, padding [2]int) (*tensor.Tensor, error) {
+	return conv2dDil(input, weight, bias, stride, padding, [2]int{1, 1})
+}
+
+// Conv2dDilated is nn.Conv2d with dilation and groups: the kernel taps are
+// dilation apart, so Hout = (H + 2*pH - dH*(kH-1) - 1) / sH + 1. The CPU
+// and WebGPU kernels take the dilation directly; on other devices a
+// dilated convolution runs through the CPU (dilation 1 stays on the
+// device).
+func Conv2dDilated(input, weight, bias *tensor.Tensor, stride, padding, dilation [2]int, groups int) (*tensor.Tensor, error) {
+	if dilation[0] <= 0 || dilation[1] <= 0 {
+		return nil, fmt.Errorf("Conv2dDilated: dilation must be positive, got %v", dilation)
+	}
+	conv := func(x, w, b *tensor.Tensor) (*tensor.Tensor, error) {
+		return conv2dDil(x, w, b, stride, padding, dilation)
+	}
+	if k := input.Device().Kind(); dilation != [2]int{1, 1} && k != device.KindCPU && k != device.KindWebGPU {
+		conv = func(x, w, b *tensor.Tensor) (*tensor.Tensor, error) {
+			host := func(t *tensor.Tensor) (*tensor.Tensor, error) {
+				if t == nil {
+					return nil, nil
+				}
+				return t.To(device.CPU())
+			}
+			xc, err := host(x)
+			if err != nil {
+				return nil, err
+			}
+			wc, err := host(w)
+			if err != nil {
+				return nil, err
+			}
+			bc, err := host(b)
+			if err != nil {
+				return nil, err
+			}
+			y, err := conv2dDil(xc, wc, bc, stride, padding, dilation)
+			if err != nil {
+				return nil, err
+			}
+			return y.To(x.Device())
+		}
+	}
+	if groups == 1 {
+		return conv(input, weight, bias)
+	}
+	return conv2dGroups(input, weight, bias, groups, conv)
+}
+
+func conv2dDil(input, weight, bias *tensor.Tensor, stride, padding, dilation [2]int) (*tensor.Tensor, error) {
 	if input.Rank() != 4 {
 		return nil, fmt.Errorf("Conv2d: input must be (N, Cin, H, W); got rank %d", input.Rank())
 	}
@@ -152,8 +202,8 @@ func Conv2d(input, weight, bias *tensor.Tensor, stride, padding [2]int) (*tensor
 	if sH <= 0 || sW <= 0 {
 		return nil, fmt.Errorf("Conv2d: stride must be positive")
 	}
-	Hout := (H+2*pH-kH)/sH + 1
-	Wout := (W+2*pW-kW)/sW + 1
+	Hout := (H+2*pH-dilation[0]*(kH-1)-1)/sH + 1
+	Wout := (W+2*pW-dilation[1]*(kW-1)-1)/sW + 1
 	if Hout <= 0 || Wout <= 0 {
 		return nil, fmt.Errorf("Conv2d: output dims non-positive (H=%d W=%d)", Hout, Wout)
 	}
@@ -190,11 +240,21 @@ func Conv2d(input, weight, bias *tensor.Tensor, stride, padding [2]int) (*tensor
 	if err := k(&registry.Context{
 		Inputs: inputs,
 		Output: out,
-		Attrs:  map[string]any{"stride": stride, "padding": padding},
+		Attrs:  convAttrs(stride, padding, dilation),
 	}); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// convAttrs carries "dilation" only when it is not 1, so kernels that do
+// not know it (cuDNN's) never see a dilated request.
+func convAttrs(stride, padding, dilation [2]int) map[string]any {
+	a := map[string]any{"stride": stride, "padding": padding}
+	if dilation != [2]int{1, 1} {
+		a["dilation"] = dilation
+	}
+	return a
 }
 
 // MaxPool2d applies max-pooling over a 2-D window.
