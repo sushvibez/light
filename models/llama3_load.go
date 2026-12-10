@@ -356,7 +356,10 @@ func fetchLlamaConfig(repo string) (LlamaConfig, error) {
 // `microsoft/Phi-3.5-mini-instruct`). Phi-3 is the Llama architecture with
 // fused `qkv_proj` / `gate_up_proj` weights and LongRoPE scaling; the fused
 // weights are split on load so the model is a plain *Llama. weightDT is
-// dtype.F32 or dtype.BF16 (3.8B params: 15 GB vs 7.6 GB).
+// dtype.F32 or dtype.BF16 (3.8B params: 15 GB vs 7.6 GB). GPTQ / AWQ
+// checkpoints (Phi-4's 4-bit exports quantize the fused qkv_proj and
+// gate_up_proj as single modules) keep their linears in 4 bits; the fused
+// ones are split along the output rows (installInt4Phi3).
 func LoadPhi3FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Llama, error) {
 	cfg, err := fetchLlamaConfig(repo)
 	if err != nil {
@@ -364,6 +367,13 @@ func LoadPhi3FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Llam
 	}
 	cfg.WeightDType = weightDT
 	cfg.SkipInit = true
+	q4, err := fetchInt4Config(repo)
+	if err != nil {
+		return nil, err
+	}
+	if q4 != nil {
+		cfg.LazyLinear = true
+	}
 	tensors, err := loadSafetensorsAuto(repo)
 	if err != nil {
 		return nil, fmt.Errorf("LoadPhi3FromHF: %w", err)
@@ -374,6 +384,14 @@ func LoadPhi3FromHF(repo string, dev device.Device, weightDT dtype.DType) (*Llam
 	llama, err := NewLlama(cfg, dev)
 	if err != nil {
 		return nil, err
+	}
+	if q4 != nil {
+		if err := installInt4Phi3(llama, tensors, q4, dev); err != nil {
+			return nil, fmt.Errorf("LoadPhi3FromHF: %w", err)
+		}
+		if err := installInt4Llama(llama, tensors, q4, dev); err != nil {
+			return nil, fmt.Errorf("LoadPhi3FromHF: %w", err)
+		}
 	}
 	if err := mapHFToLlama(llama, tensors); err != nil {
 		return nil, err

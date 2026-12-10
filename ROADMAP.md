@@ -120,7 +120,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Qwen3-Omni 30B-A3B | Real weights (70 GB) vs transformers on a GPU; `light voice` wiring (`light run -audio / -image / -speak` only) |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
 | GPT-2 large, xl | `scripts/colab/llm_greedy_check.py openai-community/gpt2-large <out>`, then TestLLMRealGreedy (3.2 GB; gpt2-xl 6.4 GB) |
-| Phi-4 14B | A 4-bit path |
+| Phi-4 14B (4-bit) | Small first: kaitchup/Phi-3-mini-4k-instruct-gptq-4bit (2.3 GB, fused 4-bit phi3) against ref_int4.py, and unsloth/Phi-4-mini-instruct-GGUF Q4_K_M (2.5 GB) against llama.cpp; then microsoft/phi-4-gguf phi-4-Q4_0.gguf (8.4 GB) and stelterlab/phi-4-AWQ (9.1 GB) |
 | Mixtral | Small first: Isotonic/TinyMixtral-4x248M-MoE (2.8 GB) with `scripts/colab/llm_greedy_check.py`, then TestLLMRealGreedy; later Mixtral-8x7B-Instruct-v0.1 (93 GB BF16: LIGHT_EXPERT_SLOTS, or a Q4_K_M GGUF of 26 GB) |
 | Kimi-Audio | Real weights against Kimi-Audio's own code (7B decoder in BF16, the 19 GB detokenizer checkpoint of which only the DiT is read) |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
