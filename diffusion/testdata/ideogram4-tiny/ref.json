@@ -1,0 +1,21 @@
+{
+ "prompt": "a red cube on a blue table, studio light",
+ "max_sequence_length": 32,
+ "a": {
+  "height": 32,
+  "width": 24,
+  "steps": 4,
+  "guidance_schedule": [
+   5.0,
+   5.0,
+   4.0,
+   2.0
+  ]
+ },
+ "b": {
+  "height": 32,
+  "width": 32,
+  "steps": 3,
+  "guidance": 2.5
+ }
+}

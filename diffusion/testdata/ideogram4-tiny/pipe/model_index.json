@@ -1,0 +1,31 @@
+{
+  "_class_name": "Ideogram4Pipeline",
+  "scheduler": [
+    "diffusers",
+    "FlowMatchEulerDiscreteScheduler"
+  ],
+  "vae": [
+    "diffusers",
+    "AutoencoderKLFlux2"
+  ],
+  "text_encoder": [
+    "transformers",
+    "Qwen3VLModel"
+  ],
+  "tokenizer": [
+    "transformers",
+    "Qwen2Tokenizer"
+  ],
+  "transformer": [
+    "diffusers",
+    "Ideogram4Transformer2DModel"
+  ],
+  "unconditional_transformer": [
+    "diffusers",
+    "Ideogram4Transformer2DModel"
+  ],
+  "prompt_enhancer_head": [
+    null,
+    null
+  ]
+}

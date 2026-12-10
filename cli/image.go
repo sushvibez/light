@@ -34,16 +34,16 @@ func cmdImage(args []string) error {
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "image.png", "output PNG")
 	fs.StringVar(out, "out", "image.png", "output PNG (the same as -o)")
-	width := fs.Int("width", 0, "image width in pixels (default 1024, MiniMax-H3-Image and Ming-Image 2048, or the first reference image's)")
-	height := fs.Int("height", 0, "image height in pixels (default 1024, MiniMax-H3-Image and Ming-Image 2048, or the first reference image's)")
+	width := fs.Int("width", 0, "image width in pixels (default 1024, MiniMax-H3-Image, Ming-Image and Ideogram 4 2048, or the first reference image's)")
+	height := fs.Int("height", 0, "image height in pixels (default 1024, MiniMax-H3-Image, Ming-Image and Ideogram 4 2048, or the first reference image's)")
 	minArea := fs.Int("min-area", 0, "MiniMax-H3-Image: the fewest pixels generated (default 4194304, 2048x2048, which the model is made for); a smaller -width x -height is generated at this area and resized down")
 	steps := fs.Int("steps", 0, "denoising steps (default: the pipeline's)")
-	guidance := fs.Float64("guidance", 0, "classifier-free / distilled guidance (default: the pipeline's; Krea 2: below 0 turns it off; Ming-Image: off, above 1 turns it on)")
+	guidance := fs.Float64("guidance", 0, "classifier-free / distilled guidance (default: the pipeline's; Krea 2: below 0 turns it off; Ming-Image: off, above 1 turns it on; Ideogram 4: a constant g in g*cond + (1-g)*uncond in place of its 7, then 3 for the last three steps)")
 	seed := fs.Uint64("seed", 0, "noise seed, the same for every pipeline (0 too) and every image of a session; a session without -seed draws a new random seed for each image and prints it")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
 	encDev := fs.String("encoder-device", "", "text encoder device for FLUX.1 / FLUX.2 / Z-Image / Qwen-Image 2.1 / Krea 2 / Ming-Image (default: cpu with webgpu, which shares system memory; else -device)")
 	mixed := fs.Bool("mixed16", false, "FLUX.1 / FLUX.2 / FLUX 3: BF16 tensor-core compute for the transformer (CUDA; needs 16-bit storage, i.e. not -f32), as diffusers runs it; Z-Image, Qwen-Image 2.1, Krea 2 and Ming-Image do this whenever weights are 16-bit")
-	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2 / Krea 2 / MiniMax-H3-Image / Qwen-Image-Edit: keep the transformer blocks on the host and upload each per step (a 12B BF16 transformer on a 16 GB card). MiniMax-H3-Image does this by itself on CUDA for the blocks that do not fit; -stream makes it all of them")
+	stream := fs.Bool("stream", false, "FLUX.1 / FLUX.2 / Krea 2 / MiniMax-H3-Image / Qwen-Image-Edit / Ideogram 4: keep the transformer blocks on the host and upload each per step (a 12B BF16 transformer on a 16 GB card). MiniMax-H3-Image does this by itself on CUDA for the blocks that do not fit; -stream makes it all of them")
 	transformer := fs.String("transformer", "", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3-Image / Ming-Image / Qwen-Image-Edit: load the transformer from this folder (config.json + safetensors; org/repo/folder downloads it from the Hub; FLUX.1, Qwen-Image 2.1, Krea 2 and Qwen-Image-Edit also a single .safetensors file, as org/repo/file.safetensors downloaded from the Hub: for Qwen-Image-Edit-2511, lightx2v/Qwen-Image-Edit-2511-Lightning/qwen_image_edit_2511_fp8_e4m3fn_scaled.safetensors, or its _lightning_4steps_v1.0 file with the Lightning LoRA merged in, run with -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal; the pipeline repo gives the config) instead of the repo's, whose transformer weights are then not downloaded. An FP8 folder (scripts/verify/make_flux3_fp8_real.py, make_zimage_fp8_real.py, make_flux2_fp8_real.py, make_flux_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32")
 	textEncoder := fs.String("text-encoder", "", "FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3-Image / Ming-Image: load the text encoder from this folder (config.json + safetensors; org/repo/folder downloads it from the Hub) instead of the repo's, whose text encoder weights are then not downloaded. An FP8 folder (scripts/verify/make_flux2_encoder_fp8_real.py) stays at 8 bits, widened inside each matmul (half the memory of BF16), unless -f32. A .gguf file (light convert -component text-encoder -gguf q8_0|q4_0, or a llama.cpp GGUF of the same Qwen3 / Mistral weights, Q4_K etc. included) stays in its block format: Q8_0 about half of BF16, Q4_0 about a quarter; org/repo/file.gguf downloads it (FLUX.2 klein-4B's and Z-Image's encoder is Qwen/Qwen3-4B, so Qwen/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf fits; klein-9B's is Qwen/Qwen3-8B)")
 	keep := fs.Bool("keep-loaded", false, "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image / Krea 2 / Ming-Image: hold the text encoder and transformer together (default: load them in turn, halving peak memory; the interactive mode keeps them loaded unless -keep-loaded=false)")
@@ -78,7 +78,7 @@ func cmdImage(args []string) error {
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image / Qwen-Image-Edit: reference image for editing (repeatable; Qwen-Image-Edit: 1 to 3, \"picture 1\" ... in the prompt; FLUX.2 and Qwen-Image 2.1 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's (MiniMax-H3-Image: its shape, at about 2048x2048 pixels; Qwen-Image 2.1: the last one's shape, at about -output-resolution squared). A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), PixelGen (pixel space, no VAE, Apache 2.0: BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 takes an ImageNet class id or name as the prompt, 256 x 256; .../PixelGen-XXL-16-512-t2i takes text, 512 x 512), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; QwenImageEditPipeline, the first Qwen-Image-Edit: one -image; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB; lightx2v/Qwen-Image-Edit-2511-Lightning's 4-step LoRA, about 10 times faster: -lora lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), Ideogram4Pipeline (ideogram-ai/ideogram-4-fp8, gated; Ideogram non-commercial licence; text to image, 48 steps at 2048x2048 with two 9.3B transformers, so -stream on 16 GB cards), PixelGen (pixel space, no VAE, Apache 2.0: BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 takes an ImageNet class id or name as the prompt, 256 x 256; .../PixelGen-XXL-16-512-t2i takes text, 512 x 512), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; QwenImageEditPipeline, the first Qwen-Image-Edit: one -image; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB; lightx2v/Qwen-Image-Edit-2511-Lightning's 4-step LoRA, about 10 times faster: -lora lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -694,6 +694,38 @@ func cmdImage(args []string) error {
 			}
 			return diffusion.Image{Pixels: res.Image}, nil
 		}
+	case diffusion.Ideogram4Class:
+		switch {
+		case len(imgs) > 0 || strengthSet || *mask != "":
+			return fmt.Errorf("%s: Ideogram 4 is text-to-image only (no -image, -strength or -mask)", repo)
+		case len(controls)+len(controlNets) > 0:
+			return fmt.Errorf("%s: no -control or -controlnet", repo)
+		case *negative != "":
+			return fmt.Errorf("%s: no -negative: its guidance is against a second, unconditional transformer, not a prompt", repo)
+		case *hostCache:
+			return fmt.Errorf("%s: no -host-cache (-stream uploads the transformers' blocks per step)", repo)
+		}
+		fmt.Fprintln(os.Stderr, ideogram4License)
+		resident = "loading the text encoder, then both transformers, in turn for each image"
+		if !seq {
+			resident = "keeping the text encoder and both transformers loaded"
+		}
+		p, err := diffusion.LoadIdeogram4(repo, d, diffusion.Ideogram4LoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: seq,
+			KeepFP8: fp8, StreamBlocks: *stream})
+		if err != nil {
+			return err
+		}
+		if interactive {
+			p.Notes = msg // "reusing prompt embeddings"
+		}
+		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
+			res, err := p.Generate(diffusion.Ideogram4Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed})
+			if err != nil {
+				return diffusion.Image{}, err
+			}
+			return diffusion.Image{Pixels: res.Image}, nil
+		}
 	case "StableDiffusion3Pipeline":
 		if err := oneImage(); err != nil {
 			return err
@@ -1006,3 +1038,6 @@ func (r imageReq) img2img() diffusion.Img2Img {
 	}
 	return diffusion.Img2Img{Image: r.images[0], Strength: float32(r.strength)}
 }
+
+// ideogram4License is printed before an Ideogram 4 run.
+const ideogram4License = "Ideogram 4: Ideogram non-commercial model licence (the weights are for non-commercial use only)."

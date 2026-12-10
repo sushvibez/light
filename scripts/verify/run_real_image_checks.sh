@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Real-weight checks of five image models against their references, on one
+# Real-weight checks of six image models against their references, on one
 # CUDA card (96 GB for the references; MiniMax-H3-Image needs it):
-# Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, Ming-Image-0.2-Design and
-# MiniMax-H3-Image.
+# Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, Ming-Image-0.2-Design,
+# Ideogram 4 and MiniMax-H3-Image.
 #
 #   bash scripts/verify/run_real_image_checks.sh <weights cache dir> <out dir> [model ...]
 #
-# models: qwenimage21 flux3 krea2 ming_image minimax_h3_image (default: all
+# models: qwenimage21 flux3 krea2 ming_image ideogram4 minimax_h3_image (default: all
 # but minimax_h3_image, which runs only with H3_LICENCE_OK=1: the H3 licence
 # limits where its weights may be used).
 #
@@ -68,11 +68,11 @@
 # The weights cache is HF_HOME for both (diffusers and Light read
 # <cache>/hub): a reference downloads a model once and Light reads the same
 # files. Downloads: Qwen-Image 2.1 33 GB, Klein 20 GB, Krea-2-Turbo 36 GB,
-# Ming-Image 53 GB, MiniMax-H3-Image 135 GB. PRUNE=1 deletes a model's
+# Ming-Image 53 GB, Ideogram 4 (FP8) 27.5 GB, MiniMax-H3-Image 135 GB. PRUNE=1 deletes a model's
 # cache after its checks (the disk then needs only the largest).
 #
 # Environment:
-#   HF_TOKEN       for the gated repos (Klein and Krea 2: accept their licences
+#   HF_TOKEN       for the gated repos (Klein, Krea 2 and Ideogram 4: accept their licences
 #                  on the Hub with the token's account first)
 #   PY             the Python with torch + diffusers 0.42.1 + transformers (python3)
 #   DIFFUSERS_SRC  src of a diffusers checkout with MiniMax-H3-Image (cloned at
@@ -114,7 +114,7 @@ mkdir -p "$LOGS" "$OUT/_src"
 
 MODELS=("$@")
 if [ ${#MODELS[@]} -eq 0 ]; then
-	MODELS=(qwenimage21 flux3 krea2 ming_image)
+	MODELS=(qwenimage21 flux3 krea2 ming_image ideogram4)
 	[ "${H3_LICENCE_OK:-}" = 1 ] && MODELS+=(minimax_h3_image)
 fi
 
@@ -126,6 +126,7 @@ declare -A TEST=(
 	[flux3]=TestFlux3RealMatchesDiffusers
 	[krea2]=TestKrea2RealMatchesDiffusers
 	[ming_image]=TestMingImageRealMatchesReference
+	[ideogram4]=TestIdeogram4RealMatchesDiffusers
 	[minimax_h3_image]=TestMiniMaxH3ImageRealMatchesDiffusers
 )
 declare -A REFVAR=(
@@ -133,6 +134,7 @@ declare -A REFVAR=(
 	[flux3]=LIGHT_FLUX3_REF
 	[krea2]=LIGHT_KREA2_REF
 	[ming_image]=LIGHT_MING_REF
+	[ideogram4]=LIGHT_IDEOGRAM4_REF
 	[minimax_h3_image]=LIGHT_H3IMAGE_REF
 )
 declare -A REPO=(
@@ -140,6 +142,7 @@ declare -A REPO=(
 	[flux3]=black-forest-labs/flux-3-image-klein
 	[krea2]=krea/Krea-2-Turbo
 	[ming_image]=inclusionAI/Ming-Image-0.2-Design
+	[ideogram4]=ideogram-ai/ideogram-4-fp8
 	[minimax_h3_image]=MiniMaxAI/MiniMax-H3-Image
 )
 
@@ -148,7 +151,7 @@ say "preflight"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader || echo "no nvidia-smi"
 $PY -c 'import torch, diffusers, transformers; print("torch", torch.__version__, "cuda", torch.cuda.is_available(), "diffusers", diffusers.__version__, "transformers", transformers.__version__)' ||
 	echo "the Python environment is missing torch / diffusers / transformers"
-[ -n "${HF_TOKEN:-}" ] || echo "HF_TOKEN is not set: Klein and Krea 2 are gated and will not download"
+[ -n "${HF_TOKEN:-}" ] || echo "HF_TOKEN is not set: Klein, Krea 2 and Ideogram 4 are gated and will not download"
 GO_OK=1
 if [ -n "${NO_GO:-}" ]; then
 	GO_OK=0
