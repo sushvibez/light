@@ -5,6 +5,7 @@ package wgpudev
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"light/internal/gpu"
 )
@@ -94,13 +95,20 @@ func (r *recording) dispatch(name string, pe *pipelineEntry, binds []Binding, wx
 // fullWrite names the shaders that write every element of their
 // read_write storage binding (one invocation per output element, no read
 // of it), with their workgroup size.
-var fullWrite = map[string]uint32{}
+var (
+	fullWriteMu sync.RWMutex
+	fullWrite   = map[string]uint32{}
+)
 
 // MarkFullWrite declares that the named shaders (workgroup size wg, one
 // invocation per element) write every element of their read-write storage
 // binding without reading it, so a plan may drop the zero fill of a fresh
-// output buffer they overwrite. Call it from init.
+// output buffer they overwrite. Call it from init, or before the first
+// dispatch of a generated shader; wg may also be the output elements one
+// workgroup writes.
 func MarkFullWrite(wg uint32, names ...string) {
+	fullWriteMu.Lock()
+	defer fullWriteMu.Unlock()
 	for _, n := range names {
 		fullWrite[n] = wg
 	}
@@ -128,7 +136,9 @@ func overwritten(ops []recOp, i int) bool {
 			if b.buf != c.dst || b.param != nil || b.view != nil {
 				continue
 			}
+			fullWriteMu.RLock()
 			wg, ok := fullWrite[o.name]
+			fullWriteMu.RUnlock()
 			threads := uint64(o.wx) * uint64(o.wy) * uint64(o.wz) * uint64(wg)
 			if ok && b.kind == ReadWriteStorage && b.off == 0 && (b.size == 0 || b.size >= c.size) && threads >= words {
 				writes = true

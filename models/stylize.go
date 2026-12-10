@@ -238,17 +238,9 @@ func (n *StyleNet) SetStyle(s int) error {
 
 func (n *StyleNet) conv(name string, x *tensor.Tensor) (*tensor.Tensor, error) {
 	c := n.convs[name]
-	var err error
-	if c.upsample > 0 {
-		if x, err = ops.UpsampleNearest(x, [2]int{c.upsample, c.upsample}); err != nil {
-			return nil, err
-		}
-	}
-	p := c.w.Dim(2) / 2
-	if x, err = ops.ReflectionPad2d(x, p, p, p, p); err != nil {
-		return nil, err
-	}
-	return ops.Conv2d(x, c.w, c.b, [2]int{c.stride, c.stride}, [2]int{0, 0})
+	// Upsample, reflection pad and conv: one kernel on WebGPU.
+	return ops.Conv2dFused(x, c.w, c.b, [2]int{c.stride, c.stride}, [2]int{0, 0},
+		ops.ConvFusion{Upsample: c.upsample, ReflectPad: c.w.Dim(2) / 2})
 }
 
 func (n *StyleNet) norm(name string, x *tensor.Tensor, relu bool) (*tensor.Tensor, error) {

@@ -12,5 +12,5 @@ func init() {
 	wgpudev.MarkFullWrite(wgSize,
 		"conv2d", "unary", "binary", "binary_strided", "copy_strided",
 		"pool2d", "batchnorm", "upsample_nearest", "upsample_bilinear",
-		"adaptive_avgpool2d")
+		"adaptive_avgpool2d", "convt_phase_weights")
 }
