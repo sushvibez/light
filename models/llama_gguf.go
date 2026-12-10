@@ -127,10 +127,32 @@ func loadLlamaGGUFOpts(path string, dev device.Device, o CausalLMOptions, encode
 				return nil, err
 			}
 		}
+		// Phi-3 / Phi-4 files keep HF's fused projections: attn_qkv (Q, K, V
+		// rows) and an ffn_up of gate rows then up rows (no ffn_gate).
+		split := map[string]*tensor.Tensor{}
+		if _, ok := g.Tensors[p+"attn_qkv.weight"]; ok {
+			q, kv := cfg.NumHeads*cfg.HeadDim, cfg.NumKVHeads*cfg.HeadDim
+			parts, err := loadGGUFLinearRows(g, p+"attn_qkv.weight", []int{q, kv, kv}, dev)
+			if err != nil {
+				return nil, err
+			}
+			split["attn_q"], split["attn_k"], split["attn_v"] = parts[0], parts[1], parts[2]
+		}
+		if _, hasGate := g.Tensors[p+"ffn_gate.weight"]; !hasGate && blk.MoE == nil {
+			if up, ok := g.Tensors[p+"ffn_up.weight"]; ok && len(up.Dims) == 2 && up.Dims[1] == 2*cfg.IntermediateSize {
+				parts, err := loadGGUFLinearRows(g, p+"ffn_up.weight", []int{cfg.IntermediateSize, cfg.IntermediateSize}, dev)
+				if err != nil {
+					return nil, err
+				}
+				split["ffn_gate"], split["ffn_up"] = parts[0], parts[1]
+			}
+		}
 		for _, name := range names {
 			l := lin[name]
 			var w *tensor.Tensor
-			if permuteQK && (name == "attn_q" || name == "attn_k") {
+			if s, ok := split[name]; ok {
+				w = s
+			} else if permuteQK && (name == "attn_q" || name == "attn_k") {
 				heads := cfg.NumHeads
 				if name == "attn_k" {
 					heads = cfg.NumKVHeads
@@ -295,6 +317,16 @@ func llamaConfigFromGGUF(g *gguf.File, arch string) (LlamaConfig, error) {
 	} else {
 		cfg.HeadDim = cfg.HiddenSize / cfg.NumHeads
 	}
+	if arch == "phi3" {
+		// Phi-3's converter writes the rotated width (head_dim ×
+		// partial_rotary_factor: 96 of 128 for Phi-4-mini) as
+		// rope.dimension_count; the heads are hidden / heads wide.
+		hd := cfg.HiddenSize / cfg.NumHeads
+		if cfg.HeadDim > 0 && cfg.HeadDim < hd {
+			cfg.PartialRotary = float64(cfg.HeadDim) / float64(hd)
+		}
+		cfg.HeadDim = hd
+	}
 	if v, ok := g.Int64(key("attention.sliding_window")); ok && v > 0 {
 		cfg.SlidingWindow = int(v)
 	}
@@ -326,28 +358,109 @@ func llamaConfigFromGGUF(g *gguf.File, arch string) (LlamaConfig, error) {
 	cfg.SkipInit = true
 	cfg.LazyLinear = true
 	// Llama-3.x: the converter precomputes the llama3 frequency divisors.
-	if rf, ok := g.Tensors["rope_freqs.weight"]; ok {
-		raw, err := g.TensorBytes("rope_freqs.weight")
+	if _, ok := g.Tensors["rope_freqs.weight"]; ok {
+		f64, err := ggufF64s(g, "rope_freqs.weight")
 		if err != nil {
 			return cfg, err
-		}
-		t, err := tensor.FromBytes(raw, rf.DType, rf.Dims, device.CPU())
-		if err != nil {
-			return cfg, err
-		}
-		if t.DType() != dtype.F32 {
-			if t, err = ops.Cast(t, dtype.F32); err != nil {
-				return cfg, err
-			}
-		}
-		fac := tensor.MustSlice[float32](t)
-		f64 := make([]float64, len(fac))
-		for i, v := range fac {
-			f64[i] = float64(v)
 		}
 		cfg.RopeScaling = &RopeScaling{Type: "longrope", ShortFactor: f64, LongFactor: f64}
 	}
+	// Phi-3.5 / Phi-4-mini (LongRoPE): the converter stores the short and
+	// long divisors as tensors and the pre-extension context as
+	// rope.scaling.original_context_length; context_length is
+	// max_position_embeddings (which sets the attention factor).
+	if _, ok := g.Tensors["rope_factors_long.weight"]; ok {
+		long, err := ggufF64s(g, "rope_factors_long.weight")
+		if err != nil {
+			return cfg, err
+		}
+		short, err := ggufF64s(g, "rope_factors_short.weight")
+		if err != nil {
+			return cfg, err
+		}
+		orig, ok := g.Int64(key("rope.scaling.original_context_length"))
+		if !ok {
+			return cfg, fmt.Errorf("LoadLlamaGGUF: LongRoPE factors without %s", key("rope.scaling.original_context_length"))
+		}
+		cfg.RopeScaling = &RopeScaling{Type: "longrope", ShortFactor: short, LongFactor: long,
+			OriginalMaxPositions: int(orig), MaxPositions: cfg.MaxPosition}
+	}
 	return cfg, nil
+}
+
+// ggufF64s reads a small float vector (RoPE factor tables).
+func ggufF64s(g *gguf.File, name string) ([]float64, error) {
+	info, ok := g.Tensors[name]
+	if !ok {
+		return nil, fmt.Errorf("gguf: tensor %q not found", name)
+	}
+	raw, err := g.TensorBytes(name)
+	if err != nil {
+		return nil, err
+	}
+	t, err := tensor.FromBytes(raw, info.DType, info.Dims, device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	if t.DType() != dtype.F32 {
+		if t, err = ops.Cast(t, dtype.F32); err != nil {
+			return nil, err
+		}
+	}
+	fac := tensor.MustSlice[float32](t)
+	out := make([]float64, len(fac))
+	for i, v := range fac {
+		out[i] = float64(v)
+	}
+	return out, nil
+}
+
+// loadGGUFLinearRows reads a fused (out, in) weight and cuts it into
+// consecutive row blocks of the given sizes (Phi-3's attn_qkv: Q, K, V
+// rows; its ffn_up: gate rows, then up rows). A row is a whole number of
+// quantization blocks, so the cut works on the raw bytes; quantized parts
+// stay quantized, F16 / BF16 ones are cast to F32.
+func loadGGUFLinearRows(g *gguf.File, name string, rows []int, dev device.Device) ([]*tensor.Tensor, error) {
+	info, ok := g.Tensors[name]
+	if !ok {
+		return nil, fmt.Errorf("gguf: tensor %q not found", name)
+	}
+	if len(info.Dims) != 2 {
+		return nil, fmt.Errorf("%s: dims %v, want 2", name, info.Dims)
+	}
+	raw, err := g.TensorBytes(name)
+	if err != nil {
+		return nil, err
+	}
+	K, N := info.Dims[0], info.Dims[1]
+	total := 0
+	for _, r := range rows {
+		total += r
+	}
+	if total != N {
+		return nil, fmt.Errorf("%s: %d rows, parts sum to %d", name, N, total)
+	}
+	rowBytes := info.DType.ByteSize(K)
+	if rowBytes*N != len(raw) {
+		return nil, fmt.Errorf("%s: %d bytes, want %d rows × %d", name, len(raw), N, rowBytes)
+	}
+	out := make([]*tensor.Tensor, len(rows))
+	off := 0
+	for i, r := range rows {
+		part := append([]byte(nil), raw[off*rowBytes:(off+r)*rowBytes]...)
+		w, err := tensor.FromBytes(part, info.DType, []int{r, K}, dev)
+		if err != nil {
+			return nil, err
+		}
+		if !w.DType().IsQuantized() && w.DType() != dtype.F32 {
+			if w, err = ops.Cast(w, dtype.F32); err != nil {
+				return nil, err
+			}
+		}
+		out[i] = w
+		off += r
+	}
+	return out, nil
 }
 
 // loadGGUFLinearWeight reads a weight in (out, in) layout. Quantized

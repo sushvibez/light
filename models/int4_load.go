@@ -274,3 +274,91 @@ func installInt4Experts(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p strin
 	moe.GateUpQ4, moe.DownQ4 = gu, dn
 	return nil
 }
+
+// splitInt4Rows cuts a 4-bit weight into consecutive row blocks (output
+// features) of the given sizes. Rows are independent in quant.Int4 (codes,
+// scales and zeros are per row); an act-order Perm is shared by all parts.
+func splitInt4Rows(w quant.Int4, rows []int) ([]quant.Int4, error) {
+	total := 0
+	for _, r := range rows {
+		total += r
+	}
+	if total != w.N() {
+		return nil, fmt.Errorf("splitInt4Rows: %d rows, parts sum to %d", w.N(), total)
+	}
+	out := make([]quant.Int4, len(rows))
+	off := 0
+	for i, r := range rows {
+		part := quant.Int4{Group: w.Group, Perm: w.Perm}
+		for _, p := range []struct{ dst, src **tensor.Tensor }{{&part.Codes, &w.Codes}, {&part.Scales, &w.Scales}, {&part.Zeros, &w.Zeros}} {
+			v, err := (*p.src).Narrow(0, off, r)
+			if err != nil {
+				return nil, err
+			}
+			if *p.dst, err = v.Contiguous(); err != nil {
+				return nil, err
+			}
+		}
+		out[i] = part
+		off += r
+	}
+	return out, nil
+}
+
+// installInt4Phi3 installs Phi-3 / Phi-4's fused 4-bit projections
+// (self_attn.qkv_proj: Q, then K, then V rows; mlp.gate_up_proj: gate rows,
+// then up rows, as Phi3MLP chunks them) split into the Llama blocks' q / k / v
+// and gate / up linears. Unfused 4-bit modules are left to installInt4Llama.
+func installInt4Phi3(m *Llama, hf map[string]*tensor.Tensor, q *int4Config, dev device.Device) error {
+	cfg := m.Cfg
+	qRows, kvRows := cfg.NumHeads*cfg.HeadDim, cfg.NumKVHeads*cfg.HeadDim
+	for i, b := range m.Blocks {
+		p := "model.layers." + strconv.Itoa(i) + "."
+		for _, f := range []struct {
+			mod  string
+			rows []int
+			dst  []*nn.Linear
+		}{
+			{p + "self_attn.qkv_proj", []int{qRows, kvRows, kvRows}, []*nn.Linear{b.QProj, b.KProj, b.VProj}},
+			{p + "mlp.gate_up_proj", []int{cfg.IntermediateSize, cfg.IntermediateSize}, []*nn.Linear{b.GateProj, b.UpProj}},
+		} {
+			if _, ok := hf[f.mod+".qweight"]; !ok {
+				continue
+			}
+			w, err := takeInt4(hf, f.mod, q)
+			if err != nil {
+				return err
+			}
+			parts, err := splitInt4Rows(w, f.rows)
+			if err != nil {
+				return fmt.Errorf("%s: %w", f.mod, err)
+			}
+			for j, part := range parts {
+				if f.dst[j] == nil {
+					return fmt.Errorf("%s: the model has no layer for part %d", f.mod, j)
+				}
+				if part, err = int4To(part, dev); err != nil {
+					return err
+				}
+				if err := f.dst[j].SetInt4(part); err != nil {
+					return fmt.Errorf("%s part %d: %w", f.mod, j, err)
+				}
+			}
+			// Exporters that write a bias for every linear write zeros here
+			// (Phi-3 has none).
+			if bias, ok := hf[f.mod+".bias"]; ok {
+				b32, err := ops.Cast(bias, dtype.F32)
+				if err != nil {
+					return err
+				}
+				for _, v := range tensor.MustSlice[float32](b32) {
+					if v != 0 {
+						return fmt.Errorf("%s: non-zero bias on a layer without one", f.mod)
+					}
+				}
+				delete(hf, f.mod+".bias")
+			}
+		}
+	}
+	return nil
+}

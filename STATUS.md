@@ -44,7 +44,7 @@ behind each row are in its commits.
 | Mixtral | Done | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter; a tiny model matches transformers on CPU and WebGPU. Not run on real weights. |
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. |
-| Phi-4 (14B) | Done | Same code as Phi-4-mini, not run on real weights. |
+| Phi-4 (14B) | Done | Same code as Phi-4-mini. 4-bit: GPTQ and AWQ (the fused qkv_proj / gate_up_proj split at load, kept in 4 bits) and phi3-architecture GGUFs (also Phi-4-mini's LongRoPE and partial rotary); tiny ones match transformers on CPU and WebGPU. Not run on real weights. |
 | Phi-1, Phi-1.5, Phi-2 | Done | Llama path with LayerNorm, parallel block and biases; matches transformers on tiny weights (CPU, WebGPU). |
 | Gemma (v1) | Done | GeGLU, √D embedding scale, (1 + w) norms; matches transformers on tiny weights. |
 | StarCoder2 | Done | LayerNorm, GELU MLP, biases, sliding window; matches transformers on tiny weights. |
