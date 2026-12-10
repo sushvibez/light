@@ -125,9 +125,9 @@ func Conv2d(input, weight, bias *tensor.Tensor, stride, padding [2]int) (*tensor
 
 // Conv2dDilated is nn.Conv2d with dilation and groups: the kernel taps are
 // dilation apart, so Hout = (H + 2*pH - dH*(kH-1) - 1) / sH + 1. The CPU
-// and WebGPU kernels take the dilation directly; on other devices a
-// dilated convolution runs through the CPU (dilation 1 stays on the
-// device).
+// WebGPU and CUDA (cuDNN) kernels take the dilation directly; on other
+// devices a dilated convolution runs through the CPU (dilation 1 stays on
+// the device).
 func Conv2dDilated(input, weight, bias *tensor.Tensor, stride, padding, dilation [2]int, groups int) (*tensor.Tensor, error) {
 	if dilation[0] <= 0 || dilation[1] <= 0 {
 		return nil, fmt.Errorf("Conv2dDilated: dilation must be positive, got %v", dilation)
@@ -135,7 +135,7 @@ func Conv2dDilated(input, weight, bias *tensor.Tensor, stride, padding, dilation
 	conv := func(x, w, b *tensor.Tensor) (*tensor.Tensor, error) {
 		return conv2dDil(x, w, b, stride, padding, dilation)
 	}
-	if k := input.Device().Kind(); dilation != [2]int{1, 1} && k != device.KindCPU && k != device.KindWebGPU {
+	if k := input.Device().Kind(); dilation != [2]int{1, 1} && k != device.KindCPU && k != device.KindWebGPU && k != device.KindCUDA {
 		conv = func(x, w, b *tensor.Tensor) (*tensor.Tensor, error) {
 			host := func(t *tensor.Tensor) (*tensor.Tensor, error) {
 				if t == nil {
@@ -247,8 +247,8 @@ func conv2dDil(input, weight, bias *tensor.Tensor, stride, padding, dilation [2]
 	return out, nil
 }
 
-// convAttrs carries "dilation" only when it is not 1, so kernels that do
-// not know it (cuDNN's) never see a dilated request.
+// convAttrs carries "dilation" only when it is not 1 (the kernels read 1
+// when it is absent).
 func convAttrs(stride, padding, dilation [2]int) map[string]any {
 	a := map[string]any{"stride": stride, "padding": padding}
 	if dilation != [2]int{1, 1} {

@@ -130,6 +130,7 @@ type convKey struct {
 	sH, sW, pH, pW   int
 	dIn, kD, dOut    int
 	sD, pD           int
+	dilH, dilW       int // 2-D dilation; 0 means 1
 }
 
 // convPlan is what cuDNN needs besides the data: the four descriptors,
@@ -318,7 +319,7 @@ func (p *convPlan) set2d(k convKey, dataType C.cudnnDataType_t) error {
 	if rc := C.cudnnSetConvolution2dDescriptor(
 		p.convDesc,
 		C.int(pH), C.int(pW), C.int(sH), C.int(sW),
-		C.int(1), C.int(1), // dilation
+		C.int(max(k.dilH, 1)), C.int(max(k.dilW, 1)),
 		C.CUDNN_CROSS_CORRELATION,
 		C.CUDNN_DATA_FLOAT,
 	); rc != C.CUDNN_STATUS_SUCCESS {
@@ -386,6 +387,21 @@ func Conv2DForward(
 ) error {
 	return h.convForward(convKey{dt: dt, n: n, cin: cin, hIn: hIn, wIn: wIn, cout: cout, kH: kH, kW: kW,
 		hOut: hOut, wOut: wOut, sH: sH, sW: sW, pH: pH, pW: pW}, xPtr, wPtr, biasPtr, yPtr)
+}
+
+// Conv2DForwardDilated is Conv2DForward with kernel taps dilH / dilW apart
+// (atrous convolution: DeepLab's dilated ResNet stages and ASPP).
+func Conv2DForwardDilated(
+	h *DnnHandle,
+	dt DnnDType,
+	xPtr, wPtr, biasPtr, yPtr uintptr,
+	n, cin, hIn, wIn int,
+	cout, kH, kW int,
+	hOut, wOut int,
+	sH, sW, pH, pW, dilH, dilW int,
+) error {
+	return h.convForward(convKey{dt: dt, n: n, cin: cin, hIn: hIn, wIn: wIn, cout: cout, kH: kH, kW: kW,
+		hOut: hOut, wOut: wOut, sH: sH, sW: sW, pH: pH, pW: pW, dilH: dilH, dilW: dilW}, xPtr, wPtr, biasPtr, yPtr)
 }
 
 // Conv3DForward runs y = conv3d(x, w) + bias (bias optional) on packed
