@@ -357,7 +357,9 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 	// "gpt-4o-mini-tts" (the loaded one), or a Hub repo / folder to load
 	// (Kokoro-82M, Parler-TTS). For Parler-TTS, instructions is the voice
 	// description and voice maps to one (ParlerDescription); speed is
-	// Kokoro's only. Extra fields: "seed" (Parler sampling).
+	// Kokoro's and IndicF5's. For indic-speak, instructions is the style
+	// and voice the speaker; IndicF5 speaks in its model card's example
+	// voice. Extra fields: "seed" (sampling).
 	mux.HandleFunc("POST /v1/audio/speech", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Model          string   `json:"model"`
@@ -402,13 +404,13 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 				httpErr(w, 400, "Parler-TTS has no speed setting: describe the pace in instructions")
 				return
 			}
-			if tts.Kind == "veena" && *req.Speed != 1 {
-				httpErr(w, 400, "Veena has no speed setting")
+			if (tts.Kind == "veena" || tts.Kind == "indicspeak") && *req.Speed != 1 {
+				httpErr(w, 400, tts.Kind+" has no speed setting")
 				return
 			}
 			tr.Speed = *req.Speed
 		}
-		if tts.Kind == "parler" {
+		if tts.Kind == "parler" || tts.Kind == "indicspeak" {
 			tr.Description = req.Instructions
 		}
 		samples, err := tts.Speak(tr)

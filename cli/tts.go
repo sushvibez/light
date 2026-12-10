@@ -54,8 +54,11 @@ func cmdTTS(args []string) error {
 	seed := fs.Uint64("seed", 0, "Parler-TTS: sampling seed (the same seed and text give the same audio)")
 	greedy := fs.Bool("greedy", false, "Parler-TTS, Veena: argmax decoding instead of sampling (for checks; tends to repeat)")
 	model := fs.String("model", "", "same as -repo")
+	refAudio := fs.String("ref-audio", "", "IndicF5: a WAV of the voice to clone (up to 15 s used; default: the model card's Punjabi example clip)")
+	refText := fs.String("ref-text", "", "IndicF5: the transcript of -ref-audio (required with it)")
+	style := fs.String("style", "", "indic-speak: a style or emotion for the speaker (e.g. ANGER, HAPPY, or a short phrase)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nWith -repo ai4bharat/IndicF5 (11 Indian languages, 24 kHz; F5-TTS flow\nmatching) the voice is cloned from -ref-audio and its transcript -ref-text\n(default: the model card's Punjabi clip); -speed and -seed apply.\n\nWith -repo bodhan-ai/indic-speak (22 Indian languages and English; a\nLlama-3.2-3B decoder writing SNAC codes, decoded by its own Vocos) -voice\nis the speaker (default Kavya) and -style an optional style; -seed and\n-greedy apply.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -63,6 +66,42 @@ func cmdTTS(args []string) error {
 	}
 	if *model != "" {
 		*repo = *model
+	}
+	if models.IsIndicF5Repo(*repo) || models.IsIndicSpeakRepo(*repo) {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		f5 := models.IsIndicF5Repo(*repo)
+		name := map[bool]string{true: "IndicF5", false: "indic-speak"}[f5]
+		switch {
+		case *voices:
+			return fmt.Errorf("%s has no voice list", name)
+		case *phon:
+			return fmt.Errorf("-phonemes is Kokoro's: %s reads the text as written", name)
+		case *desc != "":
+			return fmt.Errorf("-description is Parler-TTS's")
+		case !f5 && set["speed"] && *speed != 1:
+			return fmt.Errorf("indic-speak has no -speed")
+		case !f5 && (*refAudio != "" || *refText != ""):
+			return fmt.Errorf("-ref-audio and -ref-text are IndicF5's")
+		case f5 && *style != "":
+			return fmt.Errorf("-style is indic-speak's: IndicF5 takes the style of -ref-audio")
+		case f5 && (*refAudio == "") != (*refText == ""):
+			return fmt.Errorf("-ref-audio and -ref-text go together")
+		}
+		v := ""
+		if set["voice"] {
+			v = *voice
+		}
+		var x ttsExtra
+		x.style, x.speed = *style, *speed
+		if *refAudio != "" {
+			a, rate, err := audio.ReadWAV(*refAudio)
+			if err != nil {
+				return err
+			}
+			x.refAudio, x.refRate, x.refText = a, rate, *refText
+		}
+		return cmdTTSParler(fs, *repo, *dev, *out, ttsReq{voice: v, seed: *seed}, *greedy, *verbose, x)
 	}
 	if models.IsVeenaRepo(*repo) {
 		set := map[string]bool{}
@@ -82,7 +121,7 @@ func cmdTTS(args []string) error {
 		if set["voice"] {
 			v = *voice
 		}
-		return cmdTTSParler(fs, *repo, *dev, *out, ttsReq{voice: v, seed: *seed}, *greedy, *verbose)
+		return cmdTTSParler(fs, *repo, *dev, *out, ttsReq{voice: v, seed: *seed}, *greedy, *verbose, ttsExtra{})
 	}
 	if models.IsParlerRepo(*repo) {
 		set := map[string]bool{}
@@ -99,7 +138,7 @@ func cmdTTS(args []string) error {
 		if set["voice"] {
 			v = *voice
 		}
-		return cmdTTSParler(fs, *repo, *dev, *out, ttsReq{voice: v, description: *desc, seed: *seed}, *greedy, *verbose)
+		return cmdTTSParler(fs, *repo, *dev, *out, ttsReq{voice: v, description: *desc, seed: *seed}, *greedy, *verbose, ttsExtra{})
 	}
 	if *voices {
 		names, err := models.KokoroVoices(*repo)
@@ -483,9 +522,19 @@ func (s *ttsSession) say(text string) {
 	}
 }
 
-// cmdTTSParler is light tts for a Parler-TTS or Veena checkpoint (text
-// from the arguments, stdin or the interactive session, as for Kokoro).
-func cmdTTSParler(fs *flag.FlagSet, repo, dev, out string, req ttsReq, greedy, verbose bool) error {
+// ttsExtra holds the IndicF5 and indic-speak settings of light tts.
+type ttsExtra struct {
+	style    string // indic-speak
+	speed    float64
+	refAudio []float32 // IndicF5
+	refRate  int
+	refText  string
+}
+
+// cmdTTSParler is light tts for a Parler-TTS, Veena, IndicF5 or
+// indic-speak checkpoint (text from the arguments, stdin or the
+// interactive session, as for Kokoro).
+func cmdTTSParler(fs *flag.FlagSet, repo, dev, out string, req ttsReq, greedy, verbose bool, x ttsExtra) error {
 	text, interactive, err := ttsText(fs)
 	if err != nil {
 		return err
@@ -497,7 +546,11 @@ func cmdTTSParler(fs *flag.FlagSet, repo, dev, out string, req ttsReq, greedy, v
 	}
 	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", t.Describe(), time.Since(t0).Seconds())
 	speak := func(r ttsReq) ([]float32, error) {
-		tr := engine.TTSRequest{Text: r.text, Voice: r.voice, Description: r.description, Seed: r.seed, Greedy: greedy}
+		tr := engine.TTSRequest{Text: r.text, Voice: r.voice, Description: r.description, Seed: r.seed, Greedy: greedy,
+			Style: x.style, RefAudio: x.refAudio, RefRate: x.refRate, RefText: x.refText}
+		if t.Kind == "indicf5" {
+			tr.Speed = x.speed
+		}
 		tr.Chunk = func(i int, s string, a []float32) {
 			if verbose {
 				fmt.Fprintf(os.Stderr, "[%d] %.2f s: %s\n", i+1, float64(len(a))/float64(t.Rate), s)
@@ -506,7 +559,7 @@ func cmdTTSParler(fs *flag.FlagSet, repo, dev, out string, req ttsReq, greedy, v
 		return t.Speak(tr)
 	}
 	if interactive {
-		s := &ttsSession{speak: speak, req: req, base: out, msg: os.Stderr, parler: t.Kind == "parler", veena: t.Kind == "veena", rate: t.Rate}
+		s := &ttsSession{speak: speak, req: req, base: out, msg: os.Stderr, parler: t.Kind == "parler", veena: t.Kind != "parler", rate: t.Rate}
 		return s.run(ttsStdin, ttsStdin == os.Stdin)
 	}
 	req.text = text
