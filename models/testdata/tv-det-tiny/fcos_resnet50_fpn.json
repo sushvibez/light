@@ -1,0 +1,1 @@
+{"arch": "fcos_resnet50_fpn", "kind": "detection", "sizes": [[70, 90], [60, 84]], "min_size": 64, "max_size": 128, "resized": [[64, 82], [64, 89]], "padded": [64, 96], "counts": [33, 30], "margins": {}}

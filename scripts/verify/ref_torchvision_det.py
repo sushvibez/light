@@ -171,11 +171,193 @@ def main():
     print(f"{total / 1e6:.2f} MB in {OUT}")
 
 
-DET = {}
+# --- detection ----------------------------------------------------------------
+
+from torchvision.ops import boxes as box_ops, misc as misc_ops
+from torchvision.ops.feature_pyramid_network import LastLevelMaxPool, LastLevelP6P7
+from torchvision.models.detection import faster_rcnn, mask_rcnn, retinanet, fcos as tv_fcos
+from torchvision.models.detection.backbone_utils import BackboneWithFPN
+
+DET_CLASSES = 3
+DET_SIZES = [(70, 90), (60, 84)]
+DET_MIN, DET_MAX = 64, 128
+
+
+def det_image(h, w, k):
+    """uint8 levels / 255 from a formula the Go test repeats:
+    round(127.5 + 120 sin(0.11 (c+1) x + 0.07 y + k) cos(0.05 y - 0.3 c + 0.013 x)) / 255."""
+    c = np.arange(3, dtype=np.float64)[:, None, None]
+    y = np.arange(h, dtype=np.float64)[None, :, None]
+    x = np.arange(w, dtype=np.float64)[None, None, :]
+    v = np.round(127.5 + 120 * np.sin(0.11 * (c + 1) * x + 0.07 * y + k) * np.cos(0.05 * y - 0.3 * c + 0.013 * x))
+    return torch.from_numpy((v / 255).astype(np.float32))
+
+
+def fpn_backbone(returned, extra, out_ch, v2):
+    norm = nn.BatchNorm2d if v2 else misc_ops.FrozenBatchNorm2d
+    body = TinyResNet(resnet.Bottleneck, [1, 1, 1, 1], 4, norm_layer=norm)
+    ret = {f"layer{k}": str(v) for v, k in enumerate(returned)}
+    chans = [4 * 4 * 2 ** (k - 1) for k in returned]
+    return BackboneWithFPN(body, ret, chans, out_ch, extra_blocks=extra, norm_layer=nn.BatchNorm2d if v2 else None)
+
+
+def rcnn(v2, mask):
+    from torchvision.models.detection.rpn import RPNHead
+    ch = 16
+    bb = fpn_backbone([1, 2, 3, 4], LastLevelMaxPool(), ch, v2)
+    kw = dict(min_size=DET_MIN, max_size=DET_MAX, rpn_head=RPNHead(ch, 3, conv_depth=2 if v2 else 1))
+    if v2:
+        kw["box_head"] = faster_rcnn.FastRCNNConvFCHead((ch, 7, 7), [ch] * 4, [32], norm_layer=nn.BatchNorm2d)
+    else:
+        kw["box_head"] = faster_rcnn.TwoMLPHead(ch * 49, 32)
+    kw["box_predictor"] = faster_rcnn.FastRCNNPredictor(32, DET_CLASSES)
+    if not mask:
+        return faster_rcnn.FasterRCNN(bb, None, **kw)
+    kw["mask_head"] = mask_rcnn.MaskRCNNHeads(ch, [ch] * 4, 1, norm_layer=nn.BatchNorm2d if v2 else None)
+    kw["mask_predictor"] = mask_rcnn.MaskRCNNPredictor(ch, ch, DET_CLASSES)
+    return mask_rcnn.MaskRCNN(bb, None, **kw)
+
+
+def retina(v2):
+    ch = 32
+    extra = LastLevelP6P7(4 * 4 * 8, ch) if v2 else LastLevelP6P7(ch, ch)
+    bb = fpn_backbone([2, 3, 4], extra, ch, v2)
+    head = retinanet.RetinaNetHead(ch, 9, DET_CLASSES, norm_layer=partial(nn.GroupNorm, 32) if v2 else None)
+    return retinanet.RetinaNet(bb, DET_CLASSES, head=head, min_size=DET_MIN, max_size=DET_MAX)
+
+
+def fcos_model():
+    ch = 32
+    bb = fpn_backbone([2, 3, 4], LastLevelP6P7(ch, ch), ch, False)
+    return tv_fcos.FCOS(bb, DET_CLASSES, min_size=DET_MIN, max_size=DET_MAX)
+
+
+DET = {
+    "fasterrcnn_resnet50_fpn": lambda: rcnn(False, False),
+    "fasterrcnn_resnet50_fpn_v2": lambda: rcnn(True, False),
+    "maskrcnn_resnet50_fpn": lambda: rcnn(False, True),
+    "maskrcnn_resnet50_fpn_v2": lambda: rcnn(True, True),
+    "retinanet_resnet50_fpn": lambda: retina(False),
+    "retinanet_resnet50_fpn_v2": lambda: retina(True),
+    "fcos_resnet50_fpn": fcos_model,
+}
+
+# The Go side reproduces torchvision's F32 arithmetic but not its summation
+# order, so its head outputs differ by about 1e-6 relative. A reference is
+# only kept when such differences cannot change the result: the model is
+# rerun with every head output (RPN objectness and deltas, box classifier
+# and regression, dense head logits) scaled by 1 + NOISE * N(0, 1) a few
+# times, and every rerun must give the same detections (labels, boxes,
+# scores to 1e-3). This covers top-k cuts, score thresholds and NMS
+# decisions on IoU or score near-ties. Mask boxes must also keep their
+# integer edges (paste_masks_in_image truncates) PASTE_EPS from an integer.
+NOISE, RERUNS, PASTE_EPS = 1e-5, 6, 1e-3
+
+
+def noisy(m, g):
+    def jitter(t):
+        return t * (1 + NOISE * torch.randn(t.shape, generator=g))
+
+    def hook(mod, args, out):
+        if isinstance(out, dict):
+            return {k: jitter(v) for k, v in out.items()}
+        if isinstance(out, tuple):
+            return tuple([jitter(x) for x in v] if isinstance(v, list) else jitter(v) for v in out)
+        return jitter(out)
+    mods = [m.rpn.head, m.roi_heads.box_predictor] if hasattr(m, "rpn") else [m.head]
+    return [x.register_forward_hook(hook) for x in mods]
+
+
+def same_dets(a, b):
+    for x, y in zip(a, b):
+        if len(x["scores"]) != len(y["scores"]):
+            return False
+        for i in range(len(x["scores"])):
+            d = (y["boxes"] - x["boxes"][i]).abs().max(1).values + 1e3 * (y["labels"] != x["labels"][i])
+            j = int(d.argmin())
+            if d[j] > 1e-2 or abs(float(y["scores"][j] - x["scores"][i])) > 1e-3:
+                return False
+    return True
+
+
+DET_SCALES = {  # (class logit weight scale, background / prior bias)
+    "fasterrcnn_resnet50_fpn": (4, 1.0), "fasterrcnn_resnet50_fpn_v2": (4, 1.0),
+    "maskrcnn_resnet50_fpn": (100, 7.0), "maskrcnn_resnet50_fpn_v2": (8, 3.0),
+    "retinanet_resnet50_fpn": (100, -8.0), "retinanet_resnet50_fpn_v2": (10, -6.0), "fcos_resnet50_fpn": (30, -6.0),
+}
 
 
 def run_det(name, seed):
-    raise NotImplementedError
+    torch.manual_seed(seed)
+    m = DET[name]()
+    randomise(m, seed)
+    with torch.no_grad():
+        # A spread of scores and a modest number of detections: the class
+        # logits' weight scale and the background bias (R-CNN) or prior
+        # bias (dense heads; their towers re-initialised at unit gain, as
+        # torchvision's std 0.01 leaves them near zero), picked per model
+        # with the noise check below.
+        cw, cb = DET_SCALES[name]
+        if hasattr(m, "roi_heads"):
+            m.roi_heads.box_predictor.cls_score.weight.mul_(cw)
+            m.roi_heads.box_predictor.cls_score.bias.copy_(torch.tensor([cb] + [0.0] * (DET_CLASSES - 1)))
+            m.roi_heads.box_predictor.bbox_pred.weight.mul_(4)
+            m.rpn.head.cls_logits.weight.mul_(30)
+            m.rpn.head.bbox_pred.weight.mul_(10)
+        else:
+            for mod in list(m.head.classification_head.conv.modules()) + list(m.head.regression_head.conv.modules()):
+                if isinstance(mod, nn.Conv2d):
+                    nn.init.kaiming_normal_(mod.weight)
+            m.head.classification_head.cls_logits.weight.mul_(cw)
+            m.head.classification_head.cls_logits.bias.fill_(cb)
+            m.head.regression_head.bbox_reg.weight.mul_(10)
+            if hasattr(m.head.regression_head, "bbox_ctrness"):
+                m.head.regression_head.bbox_ctrness.weight.mul_(5)
+    m.eval()
+    images = [det_image(h, w, k) for k, (h, w) in enumerate(DET_SIZES)]
+    with torch.no_grad():
+        il, _ = m.transform(images)
+        out = m(images)
+        g = torch.Generator().manual_seed(seed)
+        for _ in range(RERUNS):
+            hs = noisy(m, g)
+            alt = m(images)
+            for h in hs:
+                h.remove()
+            if not same_dets(out, alt):
+                raise SystemExit(f"{name}: detections change under {NOISE} relative noise; pick other biases / seed")
+    margins = []
+    refs, meta = {}, {"arch": name, "kind": "detection", "sizes": DET_SIZES, "min_size": DET_MIN, "max_size": DET_MAX,
+                      "resized": [list(s) for s in il.image_sizes], "padded": list(il.tensors.shape[-2:]), "counts": []}
+    for i, o in enumerate(out):
+        n = len(o["scores"])
+        meta["counts"].append(n)
+        refs[f"boxes{i}"] = o["boxes"].contiguous()
+        refs[f"scores{i}"] = o["scores"].contiguous()
+        refs[f"labels{i}"] = o["labels"].float().contiguous()
+        if "masks" in o:
+            refs[f"masks{i}"] = o["masks"][:, 0].contiguous()
+            # paste_masks_in_image's integer box edges
+            b = o["boxes"]
+            M = 28
+            sc = float(M + 2) / M
+            wh, hh = (b[:, 2] - b[:, 0]) * 0.5 * sc, (b[:, 3] - b[:, 1]) * 0.5 * sc
+            xc, yc = (b[:, 2] + b[:, 0]) * 0.5, (b[:, 3] + b[:, 1]) * 0.5
+            e = torch.stack([xc - wh, yc - hh, xc + wh, yc + hh], 1)
+            if e.numel():
+                margins.append(("paste edge", (e - e.round()).abs().min().item(), PASTE_EPS))
+    bad = [(w, v, eps) for w, v, eps in margins if v < eps]
+    worst = {}
+    for w, v, eps in margins:
+        worst[w] = min(worst.get(w, 1e9), v)
+    meta["margins"] = worst
+    print(name, "detections", meta["counts"], "margins", {k: f"{v:.2g}" for k, v in worst.items()})
+    if bad:
+        raise SystemExit(f"{name}: margins too small: {bad[:5]}")
+    sd = {k: v.contiguous() for k, v in m.state_dict().items() if not k.endswith("num_batches_tracked")}
+    save_file(sd, os.path.join(OUT, name + ".safetensors"))
+    save_file(refs, os.path.join(OUT, name + ".ref.safetensors"))
+    return meta
 
 
 if __name__ == "__main__":
