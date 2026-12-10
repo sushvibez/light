@@ -207,3 +207,56 @@ func TestLTX25DurationHeadTinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// The tiny LTX-2.5 pipeline (ref_ltx25.py) against diffusers' LTX2Pipeline
+// with recorded noise: the duration head picks the length (num_frames
+// None), motion_speed 0.5 conditions the DiT's positions on 48 fps while
+// the audio stays at 24, two steps with CFG, STG, modality guidance and
+// rescaling; the denoised latents on the CPU and WebGPU.
+func TestLTX25PipelineTinyMatchesDiffusers(t *testing.T) {
+	ref := loadLTX25Ref(t)
+	dir := ltx25Pipe(t)
+	for _, dev := range ltx2Devices(t) {
+		t.Run(dev.String(), func(t *testing.T) {
+			p, err := LoadLTX2(dir, dev, LTX2LoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			F, h, w := (ref.Frames-1)/4+1, ref.Height/8, ref.Width/8
+			lat, err := tensor.New(ref.Noise, []int{1, 8, F, h, w}, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alat, err := tensor.New(ref.AudioNoise, []int{1, 4, ref.AudioFrames, 4}, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := p.Generate(LTX2Options{PromptIDs: ref.IDs, NegativeIDs: ref.Neg, Width: ref.Width,
+				Height: ref.Height, FPS: ref.FPS, MotionSpeed: ref.MotionSpeed, MinSeconds: ref.MinSeconds,
+				MaxSeconds: ref.MaxSeconds, Steps: ref.Steps, MaxSequenceLength: ref.L,
+				Latents: lat, AudioLatents: alat, SkipVideoDecode: true,
+				Guidance: 3, AudioGuidance: 7, STG: 1, AudioSTG: 1, STGBlocks: []int{1},
+				Modality: 3, AudioModality: 3, Rescale: 0.7, AudioRescale: 0.7})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Frames != ref.Frames {
+				t.Fatalf("%d frames, want %d", res.Frames, ref.Frames)
+			}
+			for _, c := range []struct {
+				name string
+				got  *tensor.Tensor
+				want ltx2Arr
+			}{{"latents", res.Latents, ref.Latents}, {"audio latents", res.AudioLatents, ref.AudioLatents}} {
+				if c.got.Shape().NumElements() != len(c.want.Data) {
+					t.Fatalf("%s: %v, want %v", c.name, c.got.Shape(), c.want.Shape)
+				}
+				if md := ltx2MaxDiff(t, c.got, c.want.Data); md > 1e-4 {
+					t.Errorf("%s differ by %.3g", c.name, md)
+				} else {
+					t.Logf("%s: max diff %.3g", c.name, md)
+				}
+			}
+		})
+	}
+}

@@ -34,9 +34,47 @@ type ltx2Flags struct {
 	adain, toneMap                     *float64
 	fps, guidance, audioGuidance       *float64
 	modality, rescale                  *float64
+	motion, minSec, maxSec             *float64
+	decSteps                           *int
+	vaeDecoder                         *bool
+	keyframes                          ltx2KeyframeFlags
 	seed                               *uint64
 	distilled, keep, noAudio, separate *bool
 	batch                              *string
+}
+
+// ltx2KeyframeFlags collects -keyframe index:image[:strength] values.
+type ltx2KeyframeFlags []string
+
+func (k *ltx2KeyframeFlags) String() string     { return strings.Join(*k, " ") }
+func (k *ltx2KeyframeFlags) Set(v string) error { *k = append(*k, v); return nil }
+
+// parseLTX2Keyframe reads index:image[:strength] (the image path may hold
+// colons; a trailing number after the last one is the strength).
+func parseLTX2Keyframe(v string, crf int) (diffusion.LTX2Keyframe, error) {
+	var kf diffusion.LTX2Keyframe
+	i := strings.Index(v, ":")
+	if i < 0 {
+		return kf, fmt.Errorf("-keyframe %q: want index:image[:strength]", v)
+	}
+	idx, err := strconv.Atoi(v[:i])
+	if err != nil {
+		return kf, fmt.Errorf("-keyframe %q: latent frame index: %w", v, err)
+	}
+	path := v[i+1:]
+	if j := strings.LastIndex(path, ":"); j > 1 { // not a drive letter
+		if s, err := strconv.ParseFloat(path[j+1:], 32); err == nil {
+			if s <= 0 || s > 1 {
+				return kf, fmt.Errorf("-keyframe %q: strength in (0, 1]", v)
+			}
+			kf.Strength, path = float32(s), path[:j]
+		}
+	}
+	if kf.Image, err = engine.LoadImage(path); err != nil {
+		return kf, err
+	}
+	kf.Index, kf.CRF = idx, crf
+	return kf, nil
 }
 
 func newLTX2Flags() *ltx2Flags {
@@ -46,11 +84,17 @@ func newLTX2Flags() *ltx2Flags {
 	f.out = fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH: the soundtrack is muxed in; else an .avi), .avi or .gif; the soundtrack is also written as <name>.wav")
 	f.neg = fs.String("negative", "", "negative prompt (classifier-free guidance)")
 	f.img = fs.String("image", "", "first frame for image-to-video (resized to -width x -height)")
-	f.crf = fs.Int("image-crf", -1, "re-compress -image as one H.264 frame at this CRF first, as LTX-2 trained (ffmpeg; -1: 33 when ffmpeg is on PATH, else none; 0: none)")
+	fs.Var(&f.keyframes, "keyframe", "index:image[:strength], repeatable: the clip passes through the image at that latent frame (1.. ; -1: the last; frame (index-1)*8+1), strength 0-1 (default 1); the first frame is -image")
+	f.crf = fs.Int("image-crf", -1, "re-compress -image and -keyframe images as one H.264 frame at this CRF first, as LTX-2 trained (ffmpeg; -1: 18 for LTX-2.5, else 33, when ffmpeg is on PATH, else none; 0: none)")
 	f.width = fs.Int("width", 768, "width in pixels, a multiple of 32")
 	f.height = fs.Int("height", 512, "height in pixels, a multiple of 32")
-	f.frames = fs.Int("frames", 121, "frames, 1 + 8k (121: 5 s at 24 fps)")
-	f.fps = fs.Float64("fps", 24, "frame rate (also what the video positions are conditioned on)")
+	f.frames = fs.Int("frames", 0, "frames, 1 + 8k (0: LTX-2.5's duration head picks from the prompt; before 2.5, 121: 5 s at 24 fps)")
+	f.fps = fs.Float64("fps", 24, "frame rate (the video positions are conditioned on -fps / -motion-speed)")
+	f.motion = fs.Float64("motion-speed", 1, "motion speed against real time: the positions use -fps / this, the audio and playback stay at -fps (0.2: 5x slow motion, as the Slow-Motion LoRA)")
+	f.minSec = fs.Float64("min-seconds", 1, "with -frames 0: the duration head's shortest clip")
+	f.maxSec = fs.Float64("max-seconds", 20, "with -frames 0: the duration head's longest clip")
+	f.vaeDecoder = fs.Bool("vae-decoder", false, "LTX-2.5: decode with the VAE's convolutional decoder instead of the diffusion decoder (diffusion_decoder/, 0.8 GB)")
+	f.decSteps = fs.Int("decoder-steps", 0, "LTX-2.5's diffusion decoder steps (0: its config's, 1)")
 	f.steps = fs.Int("steps", 0, "denoising steps (default 40; the distilled schedule has 8)")
 	f.guidance = fs.Float64("guidance", 0, "classifier-free guidance scale (0: LTX-2's defaults: 3, audio 7, STG 1 at block 28 (LTX-2.3), modality 3, rescale 0.7; <= 1: none)")
 	f.audioGuidance = fs.Float64("audio-guidance", 0, "audio CFG scale (with -guidance; 0: the same)")
@@ -67,7 +111,7 @@ func newLTX2Flags() *ltx2Flags {
 	f.keep = fs.Bool("keep-loaded", false, "hold the text encoder and DiT together (default: in turn)")
 	f.noAudio = fs.Bool("no-audio", false, "skip the soundtrack (the audio latents are still denoised: the video depends on them)")
 	f.tok = fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/")
-	f.encDev = fs.String("encoder-device", "auto", "Gemma 3 12B text encoder + connectors device (27 GB at BF16): auto (the GPU when 40 GiB is free, the encoder and its working memory; else cpu, so a 32 GB card uses the CPU), cpu or gpu")
+	f.encDev = fs.String("encoder-device", "auto", "text encoder (Gemma 3 12B; LTX-2.5: Gemma 4 Unified) + connectors device (27 GB at BF16): auto (the GPU when 40 GiB is free, the encoder and its working memory; else cpu, so a 32 GB card uses the CPU), cpu or gpu")
 	f.separate = fs.Bool("separate-cfg", false, "conditional and unconditional passes in turn (default: one batch of two)")
 	f.upscale = fs.Bool("upscale", false, "two stages (LTX-2's recipe): generate at half -width x -height, 2x latent upsampler, then a 3-step refinement at full size (the distilled schedule's tail, no guidance)")
 	f.upsampler = fs.String("upsampler", "", "with -upscale: latent upsampler folder (default: the pipeline's latent_upsampler/, ~1 GB)")
@@ -78,7 +122,7 @@ func newLTX2Flags() *ltx2Flags {
 	f.batch = fs.String("batch", "", "make several clips with one model load: a JSON-lines file, one clip a line: prompt, o and optionally image, seed, frames, width, height, negative (left out: the flags' values); with -keep-loaded nothing reloads between clips")
 	f.maxSeq = fs.Int("max-sequence-length", 1024, "text sequence length (a multiple of the connectors' 128 registers)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n       light video -batch clips.jsonl [flags] <LTX-2 repo or folder>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline) and LTX-2.3 (diffusers/LTX-2.3-Distilled-Diffusers):\n768 x 512 x 121 at 24 fps by default; the DiT at BF16 (FP8 folders kept\nat 8 bits), blocks streamed when it does not fit; distilled checkpoints\n(rootonchair/LTX-2-19b-distilled, its transformer as -transformer, LTX-2.3\nDistilled) run the 8-step distilled schedule. LTX-2.5 (Gemma 4) is not\nsupported yet.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n       light video -batch clips.jsonl [flags] <LTX-2 repo or folder>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline) and LTX-2.3 (diffusers/LTX-2.3-Distilled-Diffusers):\n768 x 512 x 121 at 24 fps by default; the DiT at BF16 (FP8 folders kept\nat 8 bits), blocks streamed when it does not fit; distilled checkpoints\n(rootonchair/LTX-2-19b-distilled, its transformer as -transformer, LTX-2.3\nDistilled) run the 8-step distilled schedule. LTX-2.5 (Gemma 4 Unified\ntext encoder) picks the clip length from the prompt (-frames 0), decodes\nwith its diffusion decoder and takes -keyframe images and -motion-speed.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -148,7 +192,11 @@ func cmdVideoLTX2(args []string) error {
 	// The memory plan covers the largest clip.
 	pw, ph, pf := 0, 0, 0
 	for _, j := range jobs {
-		pw, ph, pf = max(pw, j.Width), max(ph, j.Height), max(pf, j.Frames)
+		fr := j.Frames
+		if fr == 0 { // the duration head's longest, or the default 121
+			fr = max(int(*f.maxSec**f.fps)/8*8+1, 121)
+		}
+		pw, ph, pf = max(pw, j.Width), max(ph, j.Height), max(pf, fr)
 	}
 	d, err := engine.PickDevice(*f.dev)
 	if err != nil {
@@ -172,7 +220,7 @@ func cmdVideoLTX2(args []string) error {
 	}
 	lo := diffusion.LTX2LoadOptions{TokenizerJSON: *f.tok, Storage16: true, Sequential: !*f.keep, Transformer: *f.tr,
 		KeepFP8: true, StreamSlots: *f.slots, NoAudio: *f.noAudio, Upsampler: *f.upsampler,
-		TemporalUpsampler: *f.tUpsampler, Notes: os.Stderr}
+		TemporalUpsampler: *f.tUpsampler, VAEDecoder: *f.vaeDecoder, Notes: os.Stderr}
 	switch *f.encDev {
 	case "auto":
 		if device.IsCUDA(d) {
@@ -197,7 +245,8 @@ func cmdVideoLTX2(args []string) error {
 	clip := func(j ltx2Job) error {
 		o := diffusion.LTX2Options{Prompt: j.Prompt, NegativePrompt: j.Negative, Width: j.Width, Height: j.Height,
 			Frames: j.Frames, FPS: *f.fps, Steps: *f.steps, Seed: j.Seed, SeparateCFG: *f.separate,
-			MaxSequenceLength: *f.maxSeq, DecodeAudio: !*f.noAudio, STGBlocks: stgBlocks}
+			MaxSequenceLength: *f.maxSeq, DecodeAudio: !*f.noAudio, STGBlocks: stgBlocks,
+			MotionSpeed: *f.motion, MinSeconds: *f.minSec, MaxSeconds: *f.maxSec, DecoderSteps: *f.decSteps}
 		if *f.guidance != 0 {
 			o.Guidance, o.AudioGuidance = float32(*f.guidance), float32(*f.audioGuidance)
 			o.Modality, o.Rescale = float32(*f.modality), float32(*f.rescale)
@@ -214,6 +263,9 @@ func cmdVideoLTX2(args []string) error {
 			// run as given whichever pipeline's scheduler is loaded.
 			o.NoShift = o.Sigmas != nil
 			fmt.Fprintln(os.Stderr, "distilled: 8-step schedule, no guidance")
+		}
+		if j.Frames == 0 && (*f.upscale || *f.tUpscale) {
+			j.Frames, o.Frames = 121, 121 // two stages take a fixed length
 		}
 		if *f.upscale {
 			if j.Width%64 != 0 || j.Height%64 != 0 {
@@ -255,19 +307,27 @@ func cmdVideoLTX2(args []string) error {
 			}
 			tStep = now
 		}
+		crf := *f.crf
+		if crf < 0 && (j.Image != "" || len(f.keyframes) > 0) {
+			crf = 0
+			if video.HaveFFmpeg() {
+				crf = p.DefaultImageCRF()
+			} else {
+				fmt.Fprintln(os.Stderr, "ffmpeg not found: the images are not H.264 re-compressed (-image-crf)")
+			}
+		}
 		if j.Image != "" {
 			if o.Image, err = engine.LoadImage(j.Image); err != nil {
 				return err
 			}
-			o.ImageCRF = *f.crf
-			if o.ImageCRF < 0 {
-				o.ImageCRF = 0
-				if video.HaveFFmpeg() {
-					o.ImageCRF = 33
-				} else {
-					fmt.Fprintln(os.Stderr, "ffmpeg not found: the image is not H.264 re-compressed (-image-crf)")
-				}
+			o.ImageCRF = crf
+		}
+		for _, v := range f.keyframes {
+			kf, err := parseLTX2Keyframe(v, crf)
+			if err != nil {
+				return err
 			}
+			o.Keyframes = append(o.Keyframes, kf)
 		}
 		var res *diffusion.LTX2Result
 		if *f.upscale || *f.tUpscale {
