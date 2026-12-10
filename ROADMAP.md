@@ -42,6 +42,7 @@ and one of a new kind tests how far Light reaches. In order.
 | # | Model | What it is | What it tests in Light | Licence |
 |---|-------|------------|------------------------|---------|
 | 0 | NVIDIA Parakeet TDT 0.6B v3, Canary-Qwen 2.5B | Open speech-to-text near the top of the Open ASR Leaderboard (English and 25 European languages); next speech ports | FastConformer encoder, TDT and CTC decoders, an LLM-decoder ASR | CC BY 4.0 |
+| 0 | AI4Bharat IndicConformer (22 Indian languages), IndicWhisper (Vistaar) | Open speech-to-text for Indian languages, to pair with IndicF5 / indic-speak TTS | Conformer with CTC and RNNT decoders per language, multilingual tokenizers; Whisper fine-tunes on the existing Whisper path | MIT (IndicConformer); check each IndicWhisper card |
 | 1 | GenComplete | Indoor scan completion: TRELLIS.2 with LoRAs and scan conditioning | LoRAs on TRELLIS.2 (TRELLIS.2 is in); waiting for its code and weights (README: "coming soon") | None yet |
 
 Looked at and not queued: HappyWan 4 (API only), Botika (closed service),
