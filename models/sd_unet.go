@@ -242,8 +242,11 @@ func newTransformer2DModel(channels, numHeads, ctxDim, depth int, wdt dtype.DTyp
 	if err != nil {
 		return nil, err
 	}
-	if depth < 1 {
-		depth = 1
+	// depth 0 (transformer_layers_per_block 0, e.g. the mid block of
+	// diffusers/controlnet-depth-sdxl-1.0-small) keeps norm, proj_in and
+	// proj_out with no transformer blocks between them, as diffusers does.
+	if depth < 0 {
+		return nil, fmt.Errorf("transformer2D: depth %d", depth)
 	}
 	blocks := make([]*basicTransformerBlock, depth)
 	for i := range blocks {
