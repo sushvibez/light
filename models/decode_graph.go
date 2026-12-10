@@ -78,27 +78,44 @@ func NewDecodeGraph(m CausalLM, cache *KVCache, dev device.Device, reserve int) 
 	if err := cudart.DeviceSynchronize(); err != nil {
 		return nil, err
 	}
+	created := uintptr(0)
 	if cudart.Stream() == 0 {
 		s, err := cudart.StreamCreate()
 		if err != nil {
 			return nil, err
 		}
 		cudart.SetStream(s)
+		created = s
 	}
 	g := &DecodeGraph{m: m, cache: cache, dev: dev, stream: cudart.Stream(), reserve: reserve}
-	var err error
-	if g.tok, err = tensor.Zeros(dtype.I64, []int{1, 1}, dev); err != nil {
-		return nil, err
-	}
-	if g.tokHost, err = cudart.MallocHost(8); err != nil {
-		return nil, err
-	}
-	if err := g.capture(); err != nil {
+	if err := g.init(); err != nil {
 		g.Close()
+		// Eager decoding after a failed capture runs as if none was tried:
+		// on the legacy stream it would have used.
+		if created != 0 {
+			_ = cudart.DeviceSynchronize()
+			cudart.SetStream(0)
+			_ = cudart.StreamDestroy(created)
+		}
 		return nil, err
 	}
 	return g, nil
 }
+
+func (g *DecodeGraph) init() error {
+	var err error
+	if g.tok, err = tensor.Zeros(dtype.I64, []int{1, 1}, g.dev); err != nil {
+		return err
+	}
+	if g.tokHost, err = cudart.MallocHost(8); err != nil {
+		return err
+	}
+	return g.capture()
+}
+
+// captureFault, set by tests only, fails a capture after the whole step
+// was recorded, as running out of memory in cudaGraphInstantiate does.
+var captureFault func() error
 
 // capture records one step. Nothing runs: the host-side cache state the
 // pass advanced is put back afterwards.
@@ -110,29 +127,58 @@ func (g *DecodeGraph) capture() error {
 	if _, err := c.position(g.dev); err != nil { // upload now, outside the capture
 		return err
 	}
-	lenBefore := c.Len
-	var logits *tensor.Tensor
-	c.capturing = true
-	exec, keep, nodes, cerr := captureGraph(g.stream, func() (err error) {
-		logits, err = g.forward()
-		return err
-	})
-	c.capturing = false
-	// The pass advanced Len (and queued, not ran, the device increment).
-	c.Len = lenBefore
-	for i, b := range c.kBuf {
-		if b != nil && c.K[i] != nil && c.K[i].Storage() == b.Storage() {
-			if err := c.setView(i, lenBefore); err != nil {
-				return err
+	var (
+		logits *tensor.Tensor
+		exec   uintptr
+		keep   []*storage.Storage
+		nodes  int
+	)
+	if err := c.recordStep(func() (cerr error) {
+		exec, keep, nodes, cerr = captureGraph(g.stream, func() (err error) {
+			if logits, err = g.forward(); err == nil && captureFault != nil {
+				err = captureFault()
+			}
+			return err
+		})
+		return cerr
+	}); err != nil {
+		if exec != 0 { // captured, but the views could not be put back
+			_ = cudart.GraphExecDestroy(exec)
+			for _, s := range keep {
+				s.Release()
 			}
 		}
-	}
-	if cerr != nil {
-		return cerr
+		return err
 	}
 	g.dropExec()
 	g.exec, g.logits, g.keep, g.nodes = exec, logits, keep, nodes
 	return nil
+}
+
+// recordStep runs record, a pass of the decode step that records the
+// step rather than running it (a graph capture), and puts back the host
+// side of the cache it advanced: Len and the key / value views. If the
+// recording failed, the device position is marked stale as well, so the
+// next eager step uploads Len afresh whatever the pass queued or ran:
+// eager decoding then starts from the state it would have had if no
+// capture had been tried.
+func (c *KVCache) recordStep(record func() error) error {
+	lenBefore := c.Len
+	c.capturing = true
+	err := record()
+	c.capturing = false
+	c.Len = lenBefore // the pass advanced it (and queued, not ran, the device increment)
+	for i, b := range c.kBuf {
+		if b != nil && c.K[i] != nil && c.K[i].Storage() == b.Storage() {
+			if verr := c.setView(i, lenBefore); verr != nil && err == nil {
+				err = verr
+			}
+		}
+	}
+	if err != nil {
+		c.posSynced = false
+	}
+	return err
 }
 
 // captureGraph records the work forward queues on stream, without running

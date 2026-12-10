@@ -13,6 +13,8 @@ func StreamDestroy(uintptr) error                                { return errNoC
 func StreamSynchronize(uintptr) error                            { return errNoCUDA }
 func StreamBeginCapture(uintptr) error                           { return errNoCUDA }
 func StreamEndCapture(uintptr) (uintptr, error)                  { return 0, errNoCUDA }
+func Capturing() bool                                            { return false }
+func OnCaptureEnd(func())                                        {}
 func GraphInstantiate(uintptr) (uintptr, error)                  { return 0, errNoCUDA }
 func GraphNodeCount(uintptr) (int, error)                        { return 0, errNoCUDA }
 func GraphLaunch(uintptr, uintptr) error                         { return errNoCUDA }

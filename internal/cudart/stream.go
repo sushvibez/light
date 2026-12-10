@@ -8,6 +8,7 @@ package cudart
 import "C"
 
 import (
+	"sync"
 	"sync/atomic"
 	"unsafe"
 )
@@ -63,6 +64,7 @@ func StreamBeginCapture(s uintptr) error {
 	if rc := C.cudaStreamBeginCapture(C.cudaStream_t(unsafe.Pointer(s)), C.cudaStreamCaptureModeRelaxed); rc != C.cudaSuccess {
 		return runtimeError(rc, "cudaStreamBeginCapture")
 	}
+	capturing.Store(true)
 	return nil
 }
 
@@ -74,9 +76,47 @@ func StreamEndCapture(s uintptr) (uintptr, error) {
 	rc := C.cudaStreamEndCapture(C.cudaStream_t(unsafe.Pointer(s)), &g)
 	if rc != C.cudaSuccess {
 		C.cudaGetLastError() // clear the sticky capture error
+	}
+	capturing.Store(false)
+	runCaptureEndHooks()
+	if rc != C.cudaSuccess {
 		return 0, runtimeError(rc, "cudaStreamEndCapture")
 	}
 	return uintptr(unsafe.Pointer(g)), nil
+}
+
+// capturing is set between StreamBeginCapture and StreamEndCapture.
+var capturing atomic.Bool
+
+// Capturing reports whether a stream capture is in progress: work queued
+// on the current stream now is recorded into the graph, not run.
+func Capturing() bool { return capturing.Load() }
+
+var captureEnd struct {
+	mu    sync.Mutex
+	hooks []func()
+}
+
+// OnCaptureEnd registers fn to run at the end of every capture, whether it
+// produced a graph or failed, once the stream is out of capture mode.
+// A process-lifetime cache filled during a capture (its upload recorded,
+// not run) writes its contents for real there; otherwise a failed capture
+// would leave the cache pointing at memory nothing ever wrote, and eager
+// work after it would read that (or, after a good capture, any eager use
+// before the graph's first launch would).
+func OnCaptureEnd(fn func()) {
+	captureEnd.mu.Lock()
+	captureEnd.hooks = append(captureEnd.hooks, fn)
+	captureEnd.mu.Unlock()
+}
+
+func runCaptureEndHooks() {
+	captureEnd.mu.Lock()
+	hooks := captureEnd.hooks
+	captureEnd.mu.Unlock()
+	for _, fn := range hooks {
+		fn()
+	}
 }
 
 // GraphInstantiate builds an executable from a captured graph.
