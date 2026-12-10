@@ -355,11 +355,14 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 	// mono at the model's rate, in X-Light-Sample-Rate), "speed"} → audio.
 	// model is the loaded TTS model, "tts-1" / "tts-1-hd" /
 	// "gpt-4o-mini-tts" (the loaded one), or a Hub repo / folder to load
-	// (Kokoro-82M, Parler-TTS). For Parler-TTS, instructions is the voice
-	// description and voice maps to one (ParlerDescription); speed is
-	// Kokoro's and IndicF5's. For indic-speak, instructions is the style
-	// and voice the speaker; IndicF5 speaks in its model card's example
-	// voice. Extra fields: "seed" (sampling).
+	// (Kokoro-82M, Parler-TTS, Veena, IndicF5, indic-speak, Breeze TTS 2).
+	// For Parler-TTS, instructions is the voice description and voice maps
+	// to one (ParlerDescription); speed is Kokoro's and IndicF5's. For
+	// indic-speak, instructions is the style and voice the speaker; IndicF5
+	// speaks in its model card's example voice. For Breeze TTS 2
+	// instructions is the voice instruction and voice a speaker S0..S9.
+	// Extra fields: "seed" (sampling), "cfg_scale" (Breeze: guidance of
+	// the instruction, 0 or 1 none, the card suggests 4).
 	mux.HandleFunc("POST /v1/audio/speech", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Model          string   `json:"model"`
@@ -369,6 +372,7 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 			ResponseFormat string   `json:"response_format"`
 			Speed          *float64 `json:"speed"`
 			Seed           uint64   `json:"seed"`
+			CFGScale       *float64 `json:"cfg_scale"`
 		}
 		if !decodeJSON(w, r, lim.JSONBytes, &req) {
 			return
@@ -404,13 +408,24 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 				httpErr(w, 400, "Parler-TTS has no speed setting: describe the pace in instructions")
 				return
 			}
-			if (tts.Kind == "veena" || tts.Kind == "indicspeak") && *req.Speed != 1 {
+			if (tts.Kind == "veena" || tts.Kind == "indicspeak" || tts.Kind == "breeze") && *req.Speed != 1 {
 				httpErr(w, 400, tts.Kind+" has no speed setting")
 				return
 			}
 			tr.Speed = *req.Speed
 		}
-		if tts.Kind == "parler" || tts.Kind == "indicspeak" {
+		if req.CFGScale != nil && tts.Kind != "breeze" {
+			httpErr(w, 400, "cfg_scale is Breeze TTS 2's only")
+			return
+		}
+		if req.CFGScale != nil {
+			if *req.CFGScale < 0 || *req.CFGScale > 20 {
+				httpErr(w, 400, "cfg_scale must be in [0, 20]")
+				return
+			}
+			tr.CFGScale = *req.CFGScale
+		}
+		if tts.Kind == "parler" || tts.Kind == "indicspeak" || tts.Kind == "breeze" {
 			tr.Description = req.Instructions
 		}
 		samples, err := tts.Speak(tr)
