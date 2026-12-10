@@ -134,6 +134,8 @@ behind each row are in its commits.
 | Ideogram 4 | Done | Matches diffusers on tiny weights; ComfyUI's scaled FP8 files load too. Non-commercial licence. |
 | Jeveration | ✅ Verified | One-pass text to image matches the released pipeline. |
 | Image editing (img2img, inpainting, ControlNet, IP-Adapter) | ✅ Verified | SD 1.5 and SDXL with h94's IP-Adapter match diffusers; the other models on tiny weights. |
+| SD-Turbo, SDXL-Turbo, LCM-LoRA (1 to 4 steps) | Done | Euler and Euler ancestral with trailing timesteps and the LCM scheduler, read from the repo's scheduler config or chosen with a sampler option; SD 2.x layout (GELU OpenCLIP text encoder, "!" padding, linear projections, v-prediction). Text to image, img2img and LCM with LoRAs match diffusers on tiny weights (CPU and WebGPU). SD-Turbo / SDXL-Turbo weights are non-commercial. |
+| Live LoRAs and `light restyle` (game-frame restyle) | Done | SD / SDXL LoRAs (kohya incl. SGM names and conv adapters, PEFT, diffusers) kept as side branches with a per-LoRA weight that changes between frames at no cost, or merged; two LoRAs at five mixes match diffusers' set_adapters on tiny weights (CPU and WebGPU). `models.Restyler` keeps the model loaded, encodes the prompt once, takes a frame, a depth map and LoRA weights per call; ControlNet img2img with a cross-fade matches diffusers. `-bench N` times 512 x 512 frames. |
 | Wan 2.1, 2.2 TI2V-5B, A14B | ✅ Verified | Text and image to video match diffusers. |
 | Wan 2.2 A14B Lightning (4 steps) | Done | Sampling matches on tiny weights; real weights pending. |
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
@@ -645,7 +647,7 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder), marian (encoder-decoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali |
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
 | Multimodal | llava (1.5, NeXT), paligemma (1, 2), pixtral | clip (SD text tower) | siglip, blip, moondream, qwen3_vl, paddleocr_vl, voxtral |
-| Diffusion | flux | stable_diffusion (1.5 only) | SD 2.1 / XL, mmdit (SD3), wuerstchen, z_image |
+| Diffusion | flux, stable_diffusion (1.5, XL) | SD 2.x (tiny weights only) | mmdit (SD3), wuerstchen, z_image |
 | Audio | whisper, mimi, moshi, parler_tts, dac (decoder), encodec, snac (+ qwen3_asr) | kokoro (+ misaki G2P) | metavoice, csm |
 
 Light-only: Qwen3.5, LFM3, Spark-X, Muse Glimmer, Mellum, Nemotron, MiMo (+ MTP), MiniMax-Text-01, SDAR, Qwen3-ASR, EmbeddingGemma 2, Ministral 3.
