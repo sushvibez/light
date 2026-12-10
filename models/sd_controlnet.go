@@ -69,12 +69,18 @@ func loadSDControlNetDir(repo, subdir string, wdt dtype.DType, dev device.Device
 		return nil, fmt.Errorf("controlnet: %w", err)
 	}
 	c := &SDControlNet{Cfg: cfg, base: base}
+	// The control-image embedding and the zero convolutions take the
+	// encoder copy's dtype, which is what DType reports and what callers
+	// cast the inputs to: NewSDUNet builds F16 requests at F32 (F16 is the
+	// dtype zero value there), so wdt itself would leave these convs at F16
+	// behind an F32 encoder ("light restyle -depth": Conv2d F32 vs F16).
+	cdt := c.DType()
 	var lerr error
 	conv := func(name string, in, out, k, stride, pad int) *nn.Conv2d {
 		if lerr != nil {
 			return nil
 		}
-		m, err := nn.NewConv2dUninit(in, out, k, k, [2]int{stride, stride}, [2]int{pad, pad}, true, wdt, dev)
+		m, err := nn.NewConv2dUninit(in, out, k, k, [2]int{stride, stride}, [2]int{pad, pad}, true, cdt, dev)
 		if err != nil {
 			lerr = err
 			return nil
