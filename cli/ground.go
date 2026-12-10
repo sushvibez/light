@@ -25,7 +25,7 @@ func cmdGround(args []string) error {
 	fs := flag.NewFlagSet("ground", flag.ContinueOnError)
 	var mf modelFlags
 	mf.register(fs)
-	task := fs.String("task", "detection", "task: "+strings.Join(models.WeVisOneTasks, ", "))
+	task := fs.String("task", "detection", "task: "+strings.Join(models.WeVisOneTasks, ", ")+" (LocateAnything: "+strings.Join(models.LocateAnythingTasks, ", ")+")")
 	query := fs.String("query", "", "what to find: labels for detection / point (comma or newline separated), a phrase for referring / segmentation / matting, the text for ocr_grounding, the object for counting")
 	prompt := fs.String("prompt", "", "a raw prompt instead of the task template")
 	refBoxes := fs.String("ref-boxes", "", "visual_prompt reference boxes in pixels: x1,y1,x2,y2[;x1,y1,x2,y2 ...]")
@@ -35,8 +35,14 @@ func cmdGround(args []string) error {
 	noMasks := fs.Bool("no-masks", false, "skip the pixel decoder even when the reply has <OBJ> tokens")
 	maskPNG := fs.String("mask-png", "", "write the mattes as grayscale PNGs: this file holds their union (per pixel maximum), <name>-<i>.png each one")
 	out := fs.String("o", "", "write the JSON here instead of stdout")
+	var lo locateOpts // LocateAnything only
+	fs.StringVar(&lo.mode, "mode", "hybrid", "LocateAnything decoding: hybrid (parallel box decoding with next-token fallback), fast (parallel only) or slow (next-token only)")
+	fs.Float64Var(&lo.topP, "top-p", 0.9, "LocateAnything: nucleus cut before the box thresholds (the release's 0.9)")
+	fs.Float64Var(&lo.rep, "repetition-penalty", 1.1, "LocateAnything: repetition penalty (the release's 1.1)")
+	fs.Uint64Var(&lo.seed, "seed", 0, "LocateAnything: sampling seed (with -temp)")
+	fs.IntVar(&lo.limit, "token-limit", models.LocateAnythingTokenLimit, "LocateAnything: largest image in 14 px patches before downscaling (the release's in_token_limit)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light ground [flags] <model> <image>\n\nWeVisOne-VL (tencent/WeVisOne-VL-2B / -4B, a Qwen3-VL with coordinate tokens and a pixel decoder):\nopen-vocabulary detection, referring, pointing, counting and OCR as boxes / points, and for\n-task segmentation or matting one alpha matte per instance. Prints JSON: the reply, the\nparsed boxes / points in pixels and each matte's box and area.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light ground [flags] <model> <image>\n\nWeVisOne-VL (tencent/WeVisOne-VL-2B / -4B, a Qwen3-VL with coordinate tokens and a pixel decoder):\nopen-vocabulary detection, referring, pointing, counting and OCR as boxes / points, and for\n-task segmentation or matting one alpha matte per instance. Prints JSON: the reply, the\nparsed boxes / points in pixels and each matte's box and area.\n\nLocateAnything (nvidia/LocateAnything-3B, NVIDIA License: non-commercial research and evaluation\nonly): detection, referring, pointing, scene text and GUI elements with Parallel Box Decoding\n(-mode, -top-p, -repetition-penalty, -seed, -token-limit).\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -45,6 +51,20 @@ func cmdGround(args []string) error {
 	if fs.NArg() != 2 {
 		fs.Usage()
 		return fmt.Errorf("want a model and an image")
+	}
+	if isLocateAnything(fs.Arg(0)) {
+		var bad []string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "dtype", "ref-boxes", "decoder", "no-masks", "mask-png":
+				bad = append(bad, "-"+f.Name)
+			}
+		})
+		if len(bad) > 0 {
+			return fmt.Errorf("%s: not for LocateAnything", strings.Join(bad, ", "))
+		}
+		lo.device, lo.task, lo.query, lo.prompt, lo.maxTok, lo.temp, lo.out = mf.device, *task, *query, *prompt, *maxTok, *temp, *out
+		return groundLocate(fs.Arg(0), fs.Arg(1), lo)
 	}
 	img, err := engine.LoadImage(fs.Arg(1))
 	if err != nil {
