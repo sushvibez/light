@@ -29,6 +29,14 @@ type TTSRequest struct {
 	Speed       float64 // Kokoro only (0: 1)
 	Seed        uint64  // Parler sampling seed
 	Greedy      bool    // Parler: argmax decoding (repeats itself on long text; for checks)
+	// indic-speak: a style label or phrase (an emotion such as ANGER);
+	// Description is used when Style is empty.
+	Style string
+	// IndicF5: the voice to clone, mono samples at RefRate and their
+	// transcript (nil: the model card's Punjabi example clip).
+	RefAudio []float32
+	RefRate  int
+	RefText  string
 	// Chunk, when set, receives each sentence's audio as soon as it is
 	// ready (i counts from 0 over the request).
 	Chunk func(i int, text string, audio []float32)
@@ -52,6 +60,12 @@ type TTS struct {
 	ParlerTok *models.ParlerTokenizers
 
 	Veena *models.Veena
+
+	IndicF5    *models.IndicF5
+	f5Ref      []float32 // the card's reference clip, loaded on first use
+	f5RefRate  int
+	f5RefText  string
+	IndicSpeak *models.IndicSpeak
 
 	mu sync.Mutex
 }
@@ -85,6 +99,39 @@ func LoadTTS(spec Spec) (*TTS, error) {
 			return nil, err
 		}
 		t.Rate = t.Parler.SampleRate()
+	} else if models.IsIndicF5Repo(spec.Repo) {
+		// IndicF5: F5-TTS's DiT (F32, 1.4 GB) with its Vocos.
+		t.Kind, t.Spec.Family = "indicf5", "indicf5"
+		if err := loadWeights(false, 0, func() (err error) { t.IndicF5, err = models.LoadIndicF5(spec.Repo, dev); return }); err != nil {
+			return nil, err
+		}
+		t.Rate = t.IndicF5.Vocos.Cfg.SampleRate
+	} else if models.IsIndicSpeakRepo(spec.Repo) {
+		// indic-speak: a Llama-3.2-3B decoder writing SNAC codes, decoded
+		// by SNAC's quantizer and its own Vocos; 16-bit matmul weights as
+		// for Veena.
+		t.Kind, t.Spec.Family = "indicspeak", "indicspeak"
+		store16, w16 := w16StorageDType(spec.Repo)
+		if strings.EqualFold(spec.DType, "f32") {
+			w16 = false
+		}
+		var lm *models.Llama
+		if err := loadWeights(w16, store16, func() (err error) { lm, err = models.LoadCausalLMFromHF(spec.Repo, dev, dtype.F32); return }); err != nil {
+			return nil, err
+		}
+		if w16 {
+			if _, err := models.StoreWeights16(lm, store16); err != nil {
+				return nil, err
+			}
+		}
+		var codec *models.SNAC
+		if err := loadWeights(false, 0, func() (err error) { codec, err = models.LoadSNAC(models.SNACRepo, dev); return }); err != nil {
+			return nil, err
+		}
+		if err := loadWeights(false, 0, func() (err error) { t.IndicSpeak, err = models.NewIndicSpeak(spec.Repo, lm, codec, dev); return }); err != nil {
+			return nil, err
+		}
+		t.Rate = codec.Cfg.SamplingRate
 	} else if models.IsVeenaRepo(spec.Repo) {
 		// Veena: a Llama-3.2-3B decoder writing SNAC codes. Its matmul
 		// weights stay at the checkpoint's 16 bits unless spec.DType is
@@ -199,6 +246,27 @@ func VeenaSpeaker(v string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(v, "<spk_"), ">")
 }
 
+// IndicSpeakSpeaker maps a request's voice to an indic-speak speaker
+// (voices.md): "" is Kavya, an OpenAI voice name Kavya (female) or Amit
+// (male), any other name as given.
+func IndicSpeakSpeaker(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "Kavya"
+	}
+	if o, ok := openAIVoices[strings.ToLower(v)]; ok {
+		if o.female {
+			return "Kavya"
+		}
+		return "Amit"
+	}
+	return v
+}
+
+// IndicSpeakMaxRunes bounds one indic-speak chunk: the 2520-token reply
+// budget is about 30 s, and the voices speak about 12 characters a second.
+const IndicSpeakMaxRunes = 250
+
 // ParlerMaxRunes bounds one Parler-TTS chunk: the model generates at most
 // ~30 s per call and drifts on long inputs, so long sentences are split
 // further.
@@ -244,6 +312,52 @@ func (t *TTS) Speak(r TTSRequest) ([]float32, error) {
 			}
 			out = append(out, a...)
 		}
+	case "indicspeak":
+		speaker := IndicSpeakSpeaker(r.Voice)
+		style := r.Style
+		if style == "" {
+			style = r.Description
+		}
+		o := models.VeenaOptions{Sample: models.SampleOpts{Temperature: 0.6, TopP: 0.9, TopK: 50}}
+		if r.Greedy {
+			o.Sample = models.SampleOpts{}
+		} else {
+			o.Sample.Rng = rand.New(rand.NewPCG(r.Seed, 0x696e646963))
+		}
+		for i, s := range SplitSentences(r.Text, IndicSpeakMaxRunes) {
+			a, err := t.IndicSpeak.Speak(s, speaker, style, o)
+			if err != nil {
+				return nil, fmt.Errorf("tts: %q: %w", s, err)
+			}
+			if r.Chunk != nil {
+				r.Chunk(i, s, a)
+			}
+			out = append(out, a...)
+		}
+	case "indicf5":
+		ref, rate, text := r.RefAudio, r.RefRate, r.RefText
+		if ref == nil {
+			if t.f5Ref == nil {
+				var err error
+				if t.f5Ref, t.f5RefRate, t.f5RefText, err = models.LoadIndicF5Prompt(t.Spec.Repo); err != nil {
+					return nil, fmt.Errorf("tts: IndicF5's example reference clip: %w", err)
+				}
+			}
+			ref, rate, text = t.f5Ref, t.f5RefRate, t.f5RefText
+		}
+		o := models.DefaultIndicF5Options()
+		o.Seed = r.Seed
+		if r.Speed > 0 {
+			o.Speed = r.Speed
+		}
+		a, err := t.IndicF5.Speak(ref, rate, text, r.Text, o)
+		if err != nil {
+			return nil, err
+		}
+		if r.Chunk != nil {
+			r.Chunk(0, r.Text, a)
+		}
+		out = a
 	default:
 		if r.Speed < 0 {
 			return nil, errors.New("tts: speed must be positive")

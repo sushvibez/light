@@ -2,7 +2,7 @@
 # Real-weight checks of the small ports verified so far only on tiny
 # weights, for one 16 GB card and about 30 GB of RAM: Florence-2 base and
 # large, RMBG-2.0, the text embedders, SNAC 32 / 44 kHz with EnCodec 48 kHz,
-# Veena 3B and MotionBricks.
+# Veena 3B, IndicF5, indic-speak 3B and MotionBricks.
 #
 #   bash scripts/verify/run_real_small_checks.sh <weights cache dir> <out dir> [model ...]
 #
@@ -14,9 +14,11 @@
 #   florence2_large florence-community + microsoft -large       3.1 GB
 #   embed           six text embedders                          6.3 GB
 #   veena           maya-research/Veena (BF16)                  7.6 GB
+#   indicf5         ai4bharat/IndicF5 (gated: HF_TOKEN)         1.4 GB
+#   indicspeak      bodhan-ai/indic-speak (BF16, gated) + SNAC  7.1 GB
 #
 # For each model, in turn: the reference (scripts/verify/ref_<script>_real.py:
-# the official code, F32 on the CPU, Veena BF16 on the card) writes
+# the official code, F32 on the CPU, Veena and indic-speak BF16 on the card) writes
 # <out>/<model>/ref.*; then its Go test replays it with Light (CUDA when
 # Light's CUDA build works, the CPU too where the test runs both). One
 # model failing does not stop the others. Logs go to <out>/logs/, a table
@@ -31,10 +33,13 @@
 #                granted access on the model's page (a 403 "not in the
 #                authorized list" means the token was sent but not granted;
 #                the preflight checks it)
+#                ai4bharat/IndicF5 and bodhan-ai/indic-speak are gated too
 #   PY           Python with torch, torchvision, transformers >= 4.56,
 #                huggingface_hub, safetensors, numpy, pillow, plus timm and
 #                kornia (RMBG-2.0's remote code) and snac (pip install snac);
-#                sentence-transformers is optional (a cross-check) (python3).
+#                sentence-transformers is optional (a cross-check); IndicF5 also
+#                needs x_transformers, torchdiffeq, jieba, pypinyin and vocos
+#                (pip install them, or SITE=<folder> with them unpacked) (python3).
 #                Run with: torch 2.8.0+cu128, torchvision 0.23.0,
 #                transformers 4.57.1, huggingface_hub 0.36.2, safetensors
 #                0.8.0, numpy 2.5.4, timm 1.0.32, kornia 0.9.2, snac 1.2.1,
@@ -55,7 +60,7 @@
 set -u
 
 if [ $# -lt 2 ]; then
-	sed -n '2,43p' "$0"
+	sed -n '2,58p' "$0"
 	exit 2
 fi
 CACHE=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -70,23 +75,25 @@ LOGS=$OUT/logs
 mkdir -p "$LOGS" "$LIGHT_SRC"
 
 MODELS=("$@")
-[ ${#MODELS[@]} -eq 0 ] && MODELS=(codecs florence2_base rmbg2 motionbricks florence2_large embed veena)
+[ ${#MODELS[@]} -eq 0 ] && MODELS=(codecs florence2_base rmbg2 motionbricks florence2_large embed veena indicf5 indicspeak)
 
 say() { printf '\n=== %s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 # model -> reference script and its extra argument, Go package, test,
 # reference variable, the Hub repos it reads (for PRUNE)
 declare -A SCRIPT=([codecs]=codecs [florence2_base]=florence2 [florence2_large]=florence2 [rmbg2]=rmbg2
-	[motionbricks]=motionbricks [embed]=embeddings [veena]=veena)
+	[motionbricks]=motionbricks [embed]=embeddings [veena]=veena [indicf5]=indicf5 [indicspeak]=indicspeak)
 declare -A ARG=([florence2_base]=florence-community/Florence-2-base [florence2_large]=florence-community/Florence-2-large)
 declare -A PKG=([codecs]=./models [florence2_base]=./cli [florence2_large]=./cli [rmbg2]=./models
-	[motionbricks]=./models [embed]=./engine [veena]=./models)
+	[motionbricks]=./models [embed]=./engine [veena]=./models [indicf5]=./models [indicspeak]=./models)
 declare -A TEST=([codecs]=TestCodecRealMatchesReference [florence2_base]=TestFlorence2RealMatchesTransformers
 	[florence2_large]=TestFlorence2RealMatchesTransformers [rmbg2]=TestRMBG2RealMatchesReference
 	[motionbricks]=TestMotionBricksRealMatchesReference [embed]=TestEmbedRealMatchesTransformers
-	[veena]=TestVeenaRealMatchesReference)
+	[veena]=TestVeenaRealMatchesReference [indicf5]=TestIndicF5RealMatchesReference
+	[indicspeak]=TestIndicSpeakRealMatchesReference)
 declare -A REFVAR=([codecs]=LIGHT_CODECS_REF [florence2_base]=LIGHT_FLORENCE2_REF [florence2_large]=LIGHT_FLORENCE2_REF
-	[rmbg2]=LIGHT_RMBG2_REF [motionbricks]=LIGHT_MOTIONBRICKS_REF [embed]=LIGHT_EMBED_REF [veena]=LIGHT_VEENA_REF)
+	[rmbg2]=LIGHT_RMBG2_REF [motionbricks]=LIGHT_MOTIONBRICKS_REF [embed]=LIGHT_EMBED_REF [veena]=LIGHT_VEENA_REF
+	[indicf5]=LIGHT_INDICF5_REF [indicspeak]=LIGHT_INDICSPEAK_REF)
 declare -A REPOS=(
 	[codecs]="hubertsiuzdak/snac_32khz hubertsiuzdak/snac_44khz facebook/encodec_48khz"
 	[florence2_base]="florence-community/Florence-2-base microsoft/Florence-2-base"
@@ -95,6 +102,8 @@ declare -A REPOS=(
 	[motionbricks]=nvidia/MotionBricks
 	[embed]="Qwen/Qwen3-Embedding-0.6B answerdotai/ModernBERT-base nomic-ai/modernbert-embed-base FacebookAI/roberta-base sentence-transformers/all-distilroberta-v1 nvidia/Nemotron-3.5-Embed-1B-BF16"
 	[veena]="maya-research/Veena hubertsiuzdak/snac_24khz"
+	[indicf5]=ai4bharat/IndicF5
+	[indicspeak]="bodhan-ai/indic-speak hubertsiuzdak/snac_24khz"
 )
 
 # --- preflight ---------------------------------------------------------------
@@ -104,7 +113,7 @@ free -g 2>/dev/null | head -2
 $PY - <<'PY' || echo "the Python environment is incomplete"
 import importlib
 for m in ("torch", "torchvision", "transformers", "huggingface_hub", "safetensors", "numpy", "PIL", "timm", "kornia", "snac",
-          "sentence_transformers"):
+          "sentence_transformers", "x_transformers", "torchdiffeq", "jieba", "pypinyin", "vocos"):
     try:
         v = getattr(importlib.import_module(m), "__version__", "")
         print(f"{m} {v}")
@@ -113,7 +122,7 @@ for m in ("torch", "torchvision", "transformers", "huggingface_hub", "safetensor
 import torch
 print("cuda", torch.cuda.is_available())
 PY
-[ -n "${HF_TOKEN:-}" ] || echo "HF_TOKEN is not set: RMBG-2.0 is gated and will not download"
+[ -n "${HF_TOKEN:-}" ] || echo "HF_TOKEN is not set: RMBG-2.0, IndicF5 and indic-speak are gated and will not download"
 if [[ " ${MODELS[*]} " == *" rmbg2 "* ]]; then
 	$PY - <<'PY'
 # huggingface_hub reads HF_TOKEN itself; 401: no token, 403: not granted.
