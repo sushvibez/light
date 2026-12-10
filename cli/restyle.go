@@ -30,6 +30,9 @@ func (l *loraFlags) Set(v string) error { *l = append(*l, v); return nil }
 // LCM-LoRA) with style LoRAs as live side branches and an optional depth
 // ControlNet (ROADMAP 1.4 item 5).
 func cmdRestyle(args []string) error {
+	if isStreamDiffusionV2(args) {
+		return cmdRestyleVideo(args)
+	}
 	fs := flag.NewFlagSet("restyle", flag.ContinueOnError)
 	model := fs.String("model", "stabilityai/sdxl-turbo", "pipeline repo or folder (stabilityai/sdxl-turbo, stabilityai/sd-turbo: non-commercial licences; any SD 1.x / 2.x / SDXL pipeline with an LCM-LoRA)")
 	var loras loraFlags

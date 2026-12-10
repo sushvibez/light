@@ -453,6 +453,15 @@ func (m *WanTransformer) crossAttn(a *wanAttention, x, ctx *tensor.Tensor) (*ten
 }
 
 func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
+	return m.blockWith(b, x, tproj,
+		func(n *tensor.Tensor) (*tensor.Tensor, error) { return m.selfAttn(&b.Attn1, n, cos, sin) },
+		func(n *tensor.Tensor) (*tensor.Tensor, error) { return m.crossAttn(&b.Attn2, n, ctx) })
+}
+
+// blockWith is one DiT block with its self- and cross-attention given as
+// functions of their normalised inputs (the causal streaming model swaps in
+// KV-cached ones: wan_causal.go).
+func (m *WanTransformer) blockWith(b *wanDiTBlock, x, tproj *tensor.Tensor, self, cross func(*tensor.Tensor) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
 	c, err := wanChunks(b.Table, tproj, 6) // shift, scale, gate (attn); shift, scale, gate (MLP)
 	if err != nil {
 		return nil, err
@@ -462,7 +471,7 @@ func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.T
 	if err != nil {
 		return nil, err
 	}
-	a, err := m.selfAttn(&b.Attn1, n, cos, sin)
+	a, err := self(n)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +484,7 @@ func (m *WanTransformer) block(b *wanDiTBlock, x, ctx, tproj, cos, sin *tensor.T
 			return nil, err
 		}
 	}
-	if a, err = m.crossAttn(&b.Attn2, n, ctx); err != nil {
+	if a, err = cross(n); err != nil {
 		return nil, err
 	}
 	if x, err = ops.Add(x, a); err != nil {
