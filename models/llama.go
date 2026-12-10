@@ -125,8 +125,6 @@ type LlamaConfig struct {
 	// DenseMLP != "": the non-gated down(act(up(x))) with act "gelu_tanh"
 	// (gelu_new / gelu_pytorch_tanh) or "gelu" (erf); GateProj is nil.
 	DenseMLP string
-	// GELUTanhMLP: the gated MLP with tanh-approximate GELU (Gemma GeGLU).
-	GELUTanhMLP bool
 	// Biases beyond QKVBias: o_proj (OBias), the MLP projections (MLPBias),
 	// the untied LM head (LMHeadBias, phi).
 	OBias, MLPBias, LMHeadBias bool
@@ -1637,7 +1635,7 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 	}
 	var mlpIn *tensor.Tensor
 	var err error
-	if !m.Cfg.GELUTanhMLP && fusedRow(h, blk.GateProj, blk.UpProj) {
+	if fusedRow(h, blk.GateProj, blk.UpProj) {
 		// Decode: gate and up projections, the activation and the
 		// product in one launch.
 		if mlpIn, err = ops.GatedLinear(h, blk.GateProj.W, blk.UpProj.W, m.Cfg.GELUMLP); err != nil {
@@ -1648,9 +1646,7 @@ func (m *Llama) feedForward(blk *llamaBlock, h *tensor.Tensor) (*tensor.Tensor, 
 		if err != nil {
 			return nil, err
 		}
-		if m.Cfg.GELUTanhMLP {
-			gate, err = ops.Gelu(gate)
-		} else if m.Cfg.GELUMLP {
+		if m.Cfg.GELUMLP {
 			gate, err = ops.GeluErf(gate)
 		} else {
 			gate, err = autograd.SiLU(gate)

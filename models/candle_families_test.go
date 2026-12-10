@@ -18,14 +18,12 @@ import (
 // of every position of one 14-token forward and 8 greedy tokens from
 // generate. On the CPU and on WebGPU (when present) the Go model must match
 // the full forward, a 5-token prefill plus single-token decode steps through
-// the KV cache, and the greedy tokens.
+// the KV cache, and the greedy tokens. Gemma 1 runs on the Gemma skeleton
+// (Gemma3 with Gemma1 set, as PaliGemma 1's decoder), the others on Llama.
 func TestCandleFamiliesTinyMatchTransformers(t *testing.T) {
 	checks := map[string]func(c LlamaConfig) bool{
 		"phi": func(c LlamaConfig) bool {
 			return c.LayerNorm && c.ParallelBlock && c.DenseMLP == "gelu_tanh" && c.PartialRotary == 0.5 && c.OBias && c.MLPBias && c.LMHeadBias
-		},
-		"gemma": func(c LlamaConfig) bool {
-			return c.GELUTanhMLP && c.EmbedMultiplier == 8 && c.TieEmbed && c.NumKVHeads == 1 && c.HeadDim == 24
 		},
 		"starcoder2": func(c LlamaConfig) bool {
 			return c.LayerNorm && c.DenseMLP == "gelu_tanh" && c.QKVBias && c.OBias && c.MLPBias && c.SlidingWindow == 4 && c.TieEmbed
@@ -63,12 +61,20 @@ func TestCandleFamiliesTinyMatchTransformers(t *testing.T) {
 		V, T := ref.Vocab, len(ref.IDs)
 		for _, dev := range devs {
 			t.Run(fam+"/"+dev.String(), func(t *testing.T) {
-				m, err := LoadCausalLMFromHF(dir, dev, dtype.F32)
+				m, err := LoadChatModelFromHF(dir, dev, dtype.F32)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !checks[fam](m.Cfg) {
-					t.Fatalf("config %+v", m.Cfg)
+				if fam == "gemma" {
+					g, ok := m.(*Gemma3)
+					if !ok {
+						t.Fatalf("gemma loads as %T, want *Gemma3", m)
+					}
+					if c := g.Cfg; !c.Gemma1 || !c.NoQKNorm || c.SlidingWindow != 0 || c.NumKVHeads != 1 || c.HeadDim != 24 {
+						t.Fatalf("config %+v", c)
+					}
+				} else if l, ok := m.(*Llama); !ok || !checks[fam](l.Cfg) {
+					t.Fatalf("%T, config %+v", m, m)
 				}
 				diff := func(x *tensor.Tensor, from int) float64 {
 					t.Helper()
@@ -137,16 +143,16 @@ func TestCandleFamiliesTinyBF16(t *testing.T) {
 	for _, fam := range []string{"phi", "gemma", "starcoder2", "stablelm", "olmo2", "mpt"} {
 		t.Run(fam, func(t *testing.T) {
 			dir := "testdata/" + fam + "-tiny"
-			m, err := LoadCausalLMFromHF(dir, cpu, dtype.F32)
+			m, err := LoadChatModelFromHF(dir, cpu, dtype.F32)
 			if err != nil {
 				t.Fatal(err)
 			}
-			mb, err := LoadCausalLMFromHF(dir, cpu, dtype.BF16)
+			mb, err := LoadChatModelFromHF(dir, cpu, dtype.BF16)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if mb.FinalLN != nil && mb.FinalLN.Gamma.DType() != dtype.BF16 {
-				t.Fatalf("BF16 model has a %v LayerNorm", mb.FinalLN.Gamma.DType())
+			if l, ok := mb.(*Llama); ok && l.FinalLN != nil && l.FinalLN.Gamma.DType() != dtype.BF16 {
+				t.Fatalf("BF16 model has a %v LayerNorm", l.FinalLN.Gamma.DType())
 			}
 			full := lastLogits(t, m, ids, NewKVCache(m.NumLayers()), cpu)
 			half := lastLogits(t, mb, ids, NewKVCache(mb.NumLayers()), cpu)

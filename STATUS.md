@@ -57,7 +57,7 @@ behind each row are in its commits.
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
 | LLaVA 1.5, LLaVA-NeXT (1.6) | Done | CLIP tower at feature layer -2, GELU projector, anyres tiles with image_newline, Llama / Mistral / Vicuna decoder; pixel_values exact, logits match transformers on tiny weights. |
-| PaliGemma 1, 2 | Done | SigLIP tower, linear projector, prefix-LM Gemma 1 / Gemma 2 (image and prompt attend both ways); matches transformers on tiny weights. Gemma 1 blocks come with it. |
+| PaliGemma 1, 2 | Done | SigLIP tower, linear projector, prefix-LM Gemma 1 / Gemma 2 (image and prompt attend both ways); matches transformers on tiny weights (transformers applies no final logit softcap here). Text-only Gemma 1 runs on the same Gemma blocks. |
 | Pixtral 12B | Done | Pixtral tower (2D RoPE, any size), [IMG_BREAK] / [IMG_END] layout, LLaVA projector, Mistral decoder; matches transformers on tiny weights. |
 | Muse Glimmer 30B (text) | ✅ Verified | The 30B GGUF Q4 checkpoint matches the reference. |
 | Mellum 2.1 12B-A2.5B | ✅ Verified | Matches transformers. |
