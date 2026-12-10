@@ -144,6 +144,9 @@ type ltx2Attn struct {
 	NormQ, NormK *nn.RMSNorm
 	Gate         *nn.Linear // to_gate_logits (gated attention, LTX-2.3): per-head 2·sigmoid gates
 	heads        int
+	// f32 keeps the self-attention at F32 where 16-bit linears would take
+	// the BF16 flash kernel (LTX2TransformerLoadOptions.F32Attention).
+	f32 bool
 }
 
 // ltx2Block is LTX2VideoTransformerBlock.
@@ -214,6 +217,13 @@ type LTX2TransformerLoadOptions struct {
 	// from the (memory-mapped) checkpoint per forward pass, Slots at a time.
 	Stream          bool
 	Resident, Slots int
+	// F32Attention runs the self-attention at F32 (SDPA) instead of the
+	// BF16 flash kernel that 16-bit linears on CUDA otherwise take.
+	// ExactLinears also keeps the linears' F32 inputs unrounded (the 16-bit
+	// weights widened in the matmul: Linear.Mixed16 off) and implies
+	// F32Attention. Both are for parity checks against diffusers run with
+	// F32 activations; they are slower.
+	F32Attention, ExactLinears bool
 }
 
 // ltx2Stream streams blocks from the host checkpoint.
@@ -314,6 +324,14 @@ func (b *ltx2Builder) block(c LTX2Config) *ltx2Block {
 	return blk
 }
 
+// setF32Attention marks every attention of the block F32 (see
+// LTX2TransformerLoadOptions.F32Attention).
+func (b *ltx2Block) setF32Attention(on bool) {
+	for _, a := range []*ltx2Attn{&b.Attn1, &b.AudioAttn1, &b.Attn2, &b.AudioAttn2, &b.A2V, &b.V2A} {
+		a.f32 = on
+	}
+}
+
 // loadLTX2Block fills block i's weights.
 func loadLTX2Block(b *ltx2Block, i int, lin func(*nn.Linear, string), vec func(*tensor.Tensor, string), norm func(*nn.RMSNorm, string)) {
 	p := fmt.Sprintf("transformer_blocks.%d.", i)
@@ -388,6 +406,10 @@ func LoadLTX2TransformerOpts(dir string, dev device.Device, o LTX2TransformerLoa
 		nres = max(0, min(o.Resident, cfg.NumLayers))
 	}
 	wdt, mixed := nn.WeightStorage(cfg.inner())
+	if o.ExactLinears {
+		mixed = false
+	}
+	f32 := o.F32Attention || o.ExactLinears
 	ld := &ltx2Loader{hf: hf, dev: dev, wdt: wdt, mixed: mixed, keep8: o.KeepFP8, keep: o.Stream}
 	b := newLTX2Builder(cfg.NormEps, dev)
 	for i := range nres {
@@ -399,6 +421,7 @@ func LoadLTX2TransformerOpts(dir string, dev device.Device, o LTX2TransformerLoa
 		if ld.err != nil {
 			return nil, fmt.Errorf("ltx2 block %d: %w", i, ld.err)
 		}
+		blk.setF32Attention(f32)
 		m.Blocks = append(m.Blocks, blk)
 	}
 	ld.linear(m.ProjIn, "proj_in")
@@ -448,6 +471,7 @@ func LoadLTX2TransformerOpts(dir string, dev device.Device, o LTX2TransformerLoa
 			if l.err != nil {
 				return nil, fmt.Errorf("ltx2 block %d: %w", i, l.err)
 			}
+			blk.setF32Attention(f32)
 			return blk, nil
 		})
 		if err != nil {
@@ -1020,7 +1044,7 @@ func (a *ltx2Attn) attend(x, ctx *tensor.Tensor, qRope, kRope [2]*tensor.Tensor,
 	if v, err = v.Reshape(B, ctx.Dim(1), H, Dh); err != nil {
 		return nil, err
 	}
-	return ltx2SDPA(q, k, v, a.Q.Mixed16)
+	return ltx2SDPA(q, k, v, a.Q.Mixed16 && !a.f32)
 }
 
 // ---------------------------------------------------------------- blocks

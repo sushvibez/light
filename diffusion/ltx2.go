@@ -112,6 +112,10 @@ type LTX2LoadOptions struct {
 	// scripts/verify/make_ltx2_fp8_real.py).
 	Transformer string
 	KeepFP8     bool // keep an FP8 transformer at 8 bits
+	// F32Attention / ExactLinears: the transformer's attention at F32, and
+	// with ExactLinears its linears' inputs unrounded too
+	// (models.LTX2TransformerLoadOptions; parity checks, slower).
+	F32Attention, ExactLinears bool
 	// StreamBlocks keeps ResidentBlocks DiT blocks loaded and streams the
 	// rest per forward pass, StreamSlots at a time.
 	StreamBlocks   bool
@@ -414,7 +418,8 @@ func (p *LTX2) loadTransformer() error {
 		load = func(f func() error) error { return nn.WithWeightStorage16Mixed(dtype.BF16, f) }
 	}
 	o := models.LTX2TransformerLoadOptions{KeepFP8: p.opts.KeepFP8, Stream: p.opts.StreamBlocks,
-		Resident: p.opts.ResidentBlocks, Slots: p.opts.StreamSlots}
+		Resident: p.opts.ResidentBlocks, Slots: p.opts.StreamSlots,
+		F32Attention: p.opts.F32Attention, ExactLinears: p.opts.ExactLinears}
 	return load(func() (err error) {
 		if p.Transformer, err = models.LoadLTX2TransformerOpts(p.transformerDir(), p.Dev, o); err != nil {
 			return fmt.Errorf("ltx2 transformer: %w", err)

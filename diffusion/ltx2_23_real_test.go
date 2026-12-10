@@ -44,14 +44,16 @@ const (
 //	  go test ./diffusion -run TestLTX23RealMatchesDiffusers -v -timeout 120m
 //
 // With the reference's LTX_REF_DIAG=1 pass (ref_diag.safetensors) the
-// yardstick is diffusers with F32 activations, Light's own arithmetic:
-// the free run (latents after every step, the video, the waveform) is
-// held to the usual bars against its F32-activation free run (f32_*), and
-// the teacher pass's per-step velocities against its per-step calls
-// (vf32_<g>, avf32_<g>) at ltx23TolTeacherF32Video / Audio; the BF16
-// numbers are then logged only. The diagnosis showed why: per step the
-// BF16 reference is 1.5 to 14 % off its own F32-activation pass, Light
-// 0.3 to 1.9 % (video) and 0.14 to 0.34 % (audio).
+// yardstick is diffusers with F32 activations: the teacher pass's
+// per-step velocities against its per-step calls (vf32_<g>, avf32_<g>) at
+// ltx23TolTeacherF32Video / Audio, and the free run (ltx23FreeRun)
+// against its F32-activation free runs, with Light in the same arithmetic
+// (ltx23ActEnv): LIGHT_LTX2_F32_ACT=1 against f32_*, =exact against
+// x32_*, at the usual bars, on the reference's connector states. Light's
+// default arithmetic (BF16 flash attention) holds only step 1 there. The
+// BF16 numbers are then logged only: per step the BF16 reference is 1.5
+// to 14 % off its own F32-activation pass, Light 0.3 to 4 % (video) and
+// 0.15 to 0.6 % (audio).
 func TestLTX23RealMatchesDiffusers(t *testing.T) {
 	ltx23Real(t, newImageReal(t, "ltx2_23", "LIGHT_LTX2_23_REF", "LIGHT_LTX2_23_PIPE"), "one")
 }
@@ -244,11 +246,185 @@ func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Option
 	}
 }
 
+// ltx23ActEnv reads the free run's arithmetic and text states (mode "one"
+// only; the two-stage checks always run the defaults):
+//
+//	LIGHT_LTX2_F32_ACT=""     Light's default: 16-bit linears on BF16-rounded
+//	                          inputs (F32 accumulate), self-attention in the BF16
+//	                          flash kernel, everything else F32
+//	LIGHT_LTX2_F32_ACT=1      the attention at F32 too: diffusers' F32-activation
+//	                          pass (LTX_REF_DIAG=1, f32_*) operation for operation
+//	LIGHT_LTX2_F32_ACT=exact  also the linears' inputs unrounded (the BF16
+//	                          weights widened in the matmul): the reference's
+//	                          exact free run (x32_*)
+//	LIGHT_LTX2_FREE_TEXT=ref|light  the free run's connector states: the
+//	                          reference's or Light's (default: the reference's
+//	                          with LIGHT_LTX2_F32_ACT set, else Light's)
+//
+// A non-default choice tags the outputs (light<suffix>.json and so on).
+func ltx23ActEnv(t *testing.T, r *imageReal, mode string) (act string, freeRef bool) {
+	switch v := os.Getenv("LIGHT_LTX2_F32_ACT"); v {
+	case "", "0":
+	case "1", "f32":
+		act = "f32"
+	case "exact":
+		act = "exact"
+	default:
+		t.Fatalf("LIGHT_LTX2_F32_ACT=%q: want 1 or exact", v)
+	}
+	switch v := os.Getenv("LIGHT_LTX2_FREE_TEXT"); v {
+	case "":
+		freeRef = act != ""
+	case "ref":
+		freeRef = true
+	case "light":
+	default:
+		t.Fatalf("LIGHT_LTX2_FREE_TEXT=%q: want ref or light", v)
+	}
+	if mode != "one" {
+		return "", false
+	}
+	if act != "" {
+		r.suffix += "-" + act
+	}
+	if freeRef != (act != "") {
+		if freeRef {
+			r.suffix += "-reftext"
+		} else {
+			r.suffix += "-lighttext"
+		}
+	}
+	t.Logf("arithmetic: %s; free run text states: %s", map[string]string{"": "default (BF16 flash attention, BF16-rounded linear inputs)",
+		"f32":   "F32 attention, BF16-rounded linear inputs (LIGHT_LTX2_F32_ACT=1)",
+		"exact": "F32 attention, unrounded linear inputs (LIGHT_LTX2_F32_ACT=exact)"}[act],
+		map[bool]string{true: "the reference's", false: "Light's"}[freeRef])
+	return act, freeRef
+}
+
+// ltx23FreeRun compares the free run (the latents after every step, the
+// video, the waveform) with the reference's runs. Without the reference's
+// LTX_REF_DIAG=1 pass the bars hold against its BF16 run. With it, the
+// yardstick is the reference's run in Light's arithmetic: f32_* for
+// LIGHT_LTX2_F32_ACT=1, x32_* for exact (f32_* when the reference has no
+// exact run), held to the usual bars (step 1 realTolStep1, the last step
+// and the video realTolLatents / realTolImage); every other run is logged
+// with the same numbers as information bars. Light's default arithmetic
+// (BF16 flash attention) has no free-run yardstick of its own, so then
+// only step 1 against f32_* is held. Per step it then logs one line per
+// run, and the references' own distances (BF16 vs F32, F32 vs exact), so a
+// step where Light leaves a trajectory the references keep shows.
+func ltx23FreeRun(t *testing.T, r *imageReal, mode, act string, res *LTX2Result, audio map[int][]float32) {
+	n := len(r.marks)
+	stepTol := func(i int) float64 {
+		switch i {
+		case 0:
+			return realTolStep1
+		case n - 1:
+			return realTolLatents
+		}
+		return 0
+	}
+	diag := mode == "one" && ltx23LoadDiag(t, r) > 0 && r.Ref("f32_step0") != nil
+	hasX32 := diag && r.Ref("x32_step0") != nil
+	type run struct{ prefix, name string }
+	runs := []run{{"", "BF16 reference"}}
+	if diag {
+		runs = append(runs, run{"f32_", "F32-activation reference"})
+	}
+	if hasX32 {
+		runs = append(runs, run{"x32_", "exact-F32 reference"})
+	}
+	yard := ""
+	switch {
+	case !diag:
+		if mode == "one" {
+			t.Log("free run: bars against the BF16 reference (no f32_* free run: LTX_REF_DIAG=1 for ref_ltx2_23_real.py)")
+		}
+	case act == "exact" && hasX32:
+		yard = "x32_"
+	case act == "exact":
+		yard = "f32_"
+		t.Log("free run: the reference has no exact-F32 free run (x32_*): bars against f32_*, which rounds the linears' inputs")
+	case act == "f32":
+		yard = "f32_"
+	default:
+		yard = "f32_"
+		t.Log("free run: Light's default arithmetic (BF16 flash attention): only step 1 is held to f32_*, the rest is information (LIGHT_LTX2_F32_ACT=1 or exact for the bars)")
+	}
+	if diag {
+		t.Logf("free run: bars against %s*; the other references' numbers are information", yard)
+	}
+	for _, rn := range runs {
+		enforce := (!diag && rn.prefix == "") || (diag && rn.prefix == yard)
+		holdAll := enforce && (act != "" || !diag)
+		what := ""
+		if rn.prefix != "" {
+			what = rn.name + ": "
+		}
+		vs, as := make([]float64, n), make([]float64, n)
+		for i := range n {
+			vs[i], as[i] = math.NaN(), math.NaN()
+			bar := portTol(stepTol(i))
+			hold := enforce && (holdAll || i == 0)
+			if v, ok := r.steps[i]; ok {
+				if e, ok := r.compare(fmt.Sprintf("%slatents after step %d", what, i+1), v, nil, fmt.Sprintf("%sstep%d", rn.prefix, i),
+					fmt.Sprintf("%sstep%d", rn.prefix, i), bar, hold); ok {
+					vs[i] = e
+				}
+			}
+			if a, ok := audio[i]; ok {
+				if e, ok := r.compare(fmt.Sprintf("%saudio latents after step %d", what, i+1), a, nil, fmt.Sprintf("%saudio_step%d", rn.prefix, i),
+					fmt.Sprintf("%saudio_step%d", rn.prefix, i), bar, hold); ok {
+					as[i] = e
+				}
+			}
+		}
+		if g, err := hostF32(res.Video); err == nil {
+			r.compare(what+"video", g, res.Video.Shape().Dims(), rn.prefix+"video", rn.prefix+"video", portTol(realTolImage), holdAll)
+		} else {
+			t.Fatal(err)
+		}
+		if res.Audio != nil {
+			r.Compare(what+"waveform", res.Audio, rn.prefix+"wav", 0)
+		}
+		if diag {
+			t.Logf("free run vs %s by step: video %.3g, audio %.3g", rn.name, vs, as)
+			r.results["free_run_by_step/"+rn.name] = map[string]any{"video": vs, "audio": as}
+		}
+	}
+	if !diag {
+		return
+	}
+	// The references' own distances per step: how far their arithmetic
+	// alone moves the trajectory.
+	for _, pair := range [][2]run{{runs[0], runs[1]}, {runs[1], runs[len(runs)-1]}} {
+		if pair[0] == pair[1] {
+			continue
+		}
+		vs, as := make([]float64, n), make([]float64, n)
+		for i := range n {
+			vs[i], as[i] = math.NaN(), math.NaN()
+			if a, b := r.refF32(fmt.Sprintf("%sstep%d", pair[0].prefix, i)), r.refF32(fmt.Sprintf("%sstep%d", pair[1].prefix, i)); len(a) == len(b) && len(a) > 0 {
+				vs[i], _, _ = relRMS(a, b)
+			}
+			if a, b := r.refF32(fmt.Sprintf("%saudio_step%d", pair[0].prefix, i)), r.refF32(fmt.Sprintf("%saudio_step%d", pair[1].prefix, i)); len(a) == len(b) && len(a) > 0 {
+				as[i], _, _ = relRMS(a, b)
+			}
+		}
+		t.Logf("free run: the %s vs the %s by step (reference only): video %.3g, audio %.3g", pair[0].name, pair[1].name, vs, as)
+		r.results["reference_by_step/"+pair[0].name+" vs "+pair[1].name] = map[string]any{"video": vs, "audio": as}
+		if pair[0].prefix == "" {
+			r.results["reference_bf16_vs_f32_last_step"] = vs[n-1]
+		}
+	}
+}
+
 func ltx23Real(t *testing.T, r *imageReal, mode string) {
 	if got := r.RawString("mode"); got != mode {
 		t.Fatalf("%s is a %q reference, not %q", r.dir, got, mode)
 	}
-	lo := LTX2LoadOptions{Storage16: true, Sequential: true}
+	act, freeRef := ltx23ActEnv(t, r, mode)
+	lo := LTX2LoadOptions{Storage16: true, Sequential: true, F32Attention: act != "", ExactLinears: act == "exact"}
 	if r.lowMem {
 		lo.StreamBlocks, lo.EncoderDevice = true, device.CPU()
 	}
@@ -295,69 +471,44 @@ func ltx23Real(t *testing.T, r *imageReal, mode string) {
 				}
 			}})
 	}
+	if freeRef {
+		// The free run on the reference's connector states, as the teacher
+		// pass: Light's own are compared first, then replaced in the prompt
+		// cache Generate reuses.
+		if p.TextEncoder == nil {
+			if err := p.loadEncoder(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		v, a, err := p.EncodeIDs(ids, L)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Compare("connector video states", v, "conn_video", portTol(realTolEmbeds))
+		r.Compare("connector audio states", a, "conn_audio", portTol(realTolEmbeds))
+		cv, err1 := r.refAs("conn_video", v)
+		ca, err2 := r.refAs("conn_audio", a)
+		if err1 != nil || err2 != nil {
+			t.Fatalf("free run on the reference's text states: %v, %v", err1, err2)
+		}
+		p.prompt = ltx2Prompt{video: cv, audio: ca, ids: ids, posKey: fmt.Sprint(ids, "|", L),
+			key: fmt.Sprint(ids, "|", []int64(nil), "|", L), encodes: 1}
+		t.Log("free run: on the reference's connector states (LIGHT_LTX2_FREE_TEXT=light for Light's)")
+	}
 	res, err := run(o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.Generated()
-	if p.prompt.video != nil {
+	switch {
+	case freeRef:
+	case p.prompt.video != nil:
 		r.Compare("connector video states", p.prompt.video, "conn_video", portTol(realTolEmbeds))
 		r.Compare("connector audio states", p.prompt.audio, "conn_audio", portTol(realTolEmbeds))
-	} else {
+	default:
 		t.Log("the connector states were released: not compared")
 	}
-	// The free run: against the BF16 reference, or, when the reference ran
-	// it again with F32 activations (LTX_REF_DIAG=1), against that, the
-	// BF16 numbers then logged only.
-	f32 := mode == "one" && ltx23LoadDiag(t, r) > 0 && r.Ref("f32_step0") != nil
-	if f32 {
-		t.Log("free run: bars against diffusers' F32-activation free run (f32_*); the BF16 reference's numbers are information")
-	} else if mode == "one" {
-		t.Log("free run: bars against the BF16 reference (no f32_* free run: LTX_REF_DIAG=1 for ref_ltx2_23_real.py)")
-	}
-	bf16Tol := func(tol float64) float64 {
-		if f32 {
-			return 0
-		}
-		return portTol(tol)
-	}
-	n := len(r.marks)
-	stepTol := func(i int) float64 {
-		switch i {
-		case 0:
-			return realTolStep1
-		case n - 1:
-			return realTolLatents
-		}
-		return 0
-	}
-	trajectory := func(prefix, what string, bar func(float64) float64) {
-		for i := range n {
-			if v, ok := r.steps[i]; ok {
-				r.CompareF32(fmt.Sprintf("%slatents after step %d", what, i+1), v, nil, fmt.Sprintf("%sstep%d", prefix, i), bar(stepTol(i)))
-			}
-			if a, ok := audio[i]; ok {
-				r.CompareF32(fmt.Sprintf("%saudio latents after step %d", what, i+1), a, nil, fmt.Sprintf("%saudio_step%d", prefix, i), bar(stepTol(i)))
-			}
-		}
-	}
-	trajectory("", "", bf16Tol)
-	r.Compare("video", res.Video, "video", bf16Tol(realTolImage))
-	if res.Audio != nil {
-		r.Compare("waveform", res.Audio, "wav", 0)
-	}
-	if f32 {
-		trajectory("f32_", "F32-activation reference: ", portTol)
-		r.Compare("F32-activation reference: video", res.Video, "f32_video", portTol(realTolImage))
-		if res.Audio != nil {
-			r.Compare("F32-activation reference: waveform", res.Audio, "f32_wav", 0)
-		}
-		if a, b := r.refF32(fmt.Sprintf("step%d", n-1)), r.refF32(fmt.Sprintf("f32_step%d", n-1)); len(a) == len(b) && len(a) > 0 {
-			d, _, _ := relRMS(a, b)
-			t.Logf("free run: the BF16 reference's latents after step %d are %.3g from its F32-activation run", n, d)
-			r.results["reference_bf16_vs_f32_last_step"] = d
-		}
-	}
+	ltx23FreeRun(t, r, mode, act, res, audio)
 	if _, err := SaveLTX2(filepath.Join(r.dir, "light"+r.suffix+".mp4"), res, o.FPS); err != nil {
 		t.Log(err)
 	}
