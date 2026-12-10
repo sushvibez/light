@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"light/dtype"
 	"light/nn"
 	"light/ops"
+	"light/pth"
 	"light/safetensors"
 	"light/storage"
 	"light/tensor"
@@ -330,6 +332,46 @@ func wanFromOriginal(hf map[string]*tensor.Tensor) map[string]*tensor.Tensor {
 	return out
 }
 
+// loadWanPT reads a PyTorch checkpoint of a Wan DiT in the Wan repo's
+// naming, as CausVid / Self-Forcing / StreamDiffusionV2 save them (model.pt):
+// the state dict under "generator", "generator_ema" or "state_dict" (the
+// first present, as StreamDiffusionV2's load_generator_state_dict picks it)
+// or at the top level, with an optional "model." prefix.
+func loadWanPT(path string) (map[string]*tensor.Tensor, error) {
+	pf, err := pth.Open(path, "")
+	if err != nil {
+		return nil, err
+	}
+	defer pf.Close()
+	names := pf.Names()
+	prefix := ""
+	for _, p := range []string{"generator.", "generator_ema.", "state_dict."} {
+		if slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, p) }) {
+			prefix = p
+			break
+		}
+	}
+	out := map[string]*tensor.Tensor{}
+	for _, n := range names {
+		if !strings.HasPrefix(n, prefix) {
+			continue
+		}
+		t, err := pf.Get(n, device.CPU())
+		if err != nil {
+			return nil, err
+		}
+		k := strings.TrimPrefix(n, prefix)
+		if !strings.HasPrefix(k, "model.diffusion_model.") {
+			k = strings.TrimPrefix(k, "model.")
+		}
+		out[k] = t
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("wan: no tensors in %s", path)
+	}
+	return out, nil
+}
+
 // wanCheckpoint is the tensors of a transformer folder or single
 // safetensors file, under diffusers' names, and its config (single files:
 // from configDir).
@@ -342,7 +384,11 @@ func wanCheckpoint(path, configDir string) (map[string]*tensor.Tensor, WanConfig
 			return nil, WanConfig{}, fmt.Errorf("wan: %s is a single checkpoint file: its config.json folder is needed", path)
 		}
 		cdir = configDir
-		hf, _, err = safetensors.LoadFiles([]string{path}, device.CPU())
+		if l := strings.ToLower(path); strings.HasSuffix(l, ".pt") || strings.HasSuffix(l, ".pth") {
+			hf, err = loadWanPT(path)
+		} else {
+			hf, _, err = safetensors.LoadFiles([]string{path}, device.CPU())
+		}
 	} else {
 		hf, err = loadCheckpointTensors(path)
 	}

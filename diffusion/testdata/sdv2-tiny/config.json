@@ -1,0 +1,20 @@
+{
+ "_class_name": "WanTransformer3DModel",
+ "patch_size": [
+  1,
+  2,
+  2
+ ],
+ "num_attention_heads": 2,
+ "attention_head_dim": 12,
+ "in_channels": 4,
+ "out_channels": 4,
+ "text_dim": 20,
+ "freq_dim": 16,
+ "ffn_dim": 48,
+ "num_layers": 2,
+ "cross_attn_norm": true,
+ "qk_norm": "rms_norm_across_heads",
+ "eps": 1e-06,
+ "rope_max_seq_len": 1024
+}
