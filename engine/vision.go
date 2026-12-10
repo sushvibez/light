@@ -141,6 +141,9 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	if l, ok := m.LM.(*models.Llama); ok {
 		return m.multimodalPixtral(l, msgs, ids, cache)
 	}
+	if g, ok := m.LM.(*models.Gemma3); ok && m.modelType == "paligemma" {
+		return m.multimodalPaliGemma(g, msgs, ids, cache)
+	}
 	if g, ok := m.LM.(*models.Gemma4); ok {
 		return m.multimodalGemma4(g, msgs, ids, cache)
 	}
