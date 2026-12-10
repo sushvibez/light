@@ -23,6 +23,14 @@ func Conv2dGrouped(input, weight, bias *tensor.Tensor, stride, padding [2]int, g
 	if groups == 1 {
 		return Conv2d(input, weight, bias, stride, padding)
 	}
+	return conv2dGroups(input, weight, bias, groups, func(x, w, b *tensor.Tensor) (*tensor.Tensor, error) {
+		return Conv2d(x, w, b, stride, padding)
+	})
+}
+
+// conv2dGroups splits input, weight and bias into groups, runs conv on
+// each and concatenates the results along the channels.
+func conv2dGroups(input, weight, bias *tensor.Tensor, groups int, conv func(x, w, b *tensor.Tensor) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
 	if groups <= 0 {
 		return nil, fmt.Errorf("Conv2dGrouped: groups must be positive (got %d)", groups)
 	}
@@ -71,7 +79,7 @@ func Conv2dGrouped(input, weight, bias *tensor.Tensor, stride, padding [2]int, g
 				return nil, err
 			}
 		}
-		out, err := Conv2d(xGc, wGc, bGc, stride, padding)
+		out, err := conv(xGc, wGc, bGc)
 		if err != nil {
 			return nil, err
 		}

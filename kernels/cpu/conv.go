@@ -34,6 +34,7 @@ func conv2dF32(ctx *registry.Context) error {
 	stride := ctx.Attrs["stride"].([2]int)
 	pad := ctx.Attrs["padding"].([2]int)
 	sH, sW, pH, pW := stride[0], stride[1], pad[0], pad[1]
+	dH, dW := convDilation(ctx)
 	N, Cin, H, W := in.Dim(0), in.Dim(1), in.Dim(2), in.Dim(3)
 	Cout, kH, kW := w.Dim(0), w.Dim(2), w.Dim(3)
 	Hout, Wout := out.Dim(2), out.Dim(3)
@@ -63,9 +64,9 @@ func conv2dF32(ctx *registry.Context) error {
 						for ci := range Cin {
 							plane := src[ci*H*W:]
 							for ky := range kH {
-								ih := oh*sH - pH + ky
+								ih := oh*sH - pH + ky*dH
 								for kx := range kW {
-									iw := ow*sW - pW + kx
+									iw := ow*sW - pW + kx*dW
 									if ih < 0 || ih >= H || iw < 0 || iw >= W {
 										row[i] = 0
 									} else {
@@ -95,6 +96,14 @@ func conv2dF32(ctx *registry.Context) error {
 	return nil
 }
 
+// convDilation is the optional "dilation" attribute (ops.Conv2dDilated).
+func convDilation(ctx *registry.Context) (int, int) {
+	if d, ok := ctx.Attrs["dilation"].([2]int); ok {
+		return d[0], d[1]
+	}
+	return 1, 1
+}
+
 // conv2dKernel implements naive 2-D convolution:
 //
 //	input:  (N, Cin, H, W)
@@ -120,6 +129,7 @@ func conv2dKernel[T dtype.Numeric](ctx *registry.Context) error {
 	pad := ctx.Attrs["padding"].([2]int)
 	sH, sW := stride[0], stride[1]
 	pH, pW := pad[0], pad[1]
+	dH, dW := convDilation(ctx)
 
 	inDims := in.Shape().Dims()
 	N := inDims[0]
@@ -157,8 +167,8 @@ func conv2dKernel[T dtype.Numeric](ctx *registry.Context) error {
 					for ci := range Cin {
 						for ky := range kH {
 							for kx := range kW {
-								ih := h*sH - pH + ky
-								iw := x*sW - pW + kx
+								ih := h*sH - pH + ky*dH
+								iw := x*sW - pW + kx*dW
 								if ih < 0 || ih >= H || iw < 0 || iw >= W {
 									continue
 								}

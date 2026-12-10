@@ -2,7 +2,7 @@
 // params0: [N, Cin, Cout, H]
 // params1: [W, kH, kW, sH]
 // params2: [sW, pH, pW, Hout]
-// params3: [Wout, hasBias, 0, 0]
+// params3: [Wout, hasBias, dH, dW] (dilation; 0 reads as 1)
 
 @group(0) @binding(0) var<storage, read>       input: array<f32>;
 @group(0) @binding(1) var<storage, read>       weight: array<f32>;
@@ -32,6 +32,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let Hout = params2.w;
     let Wout = params3.x;
     let hasBias = params3.y;
+    let dH = max(params3.z, 1u);
+    let dW = max(params3.w, 1u);
 
     let total = N * Cout * Hout * Wout;
     if (idx >= total) { return; }
@@ -46,10 +48,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var sum: f32 = 0.0;
     for (var ic: u32 = 0u; ic < Cin; ic = ic + 1u) {
         for (var kh: u32 = 0u; kh < kH; kh = kh + 1u) {
-            let ih = i32(oh * sH + kh) - i32(pH);
+            let ih = i32(oh * sH + kh * dH) - i32(pH);
             if (ih < 0 || ih >= i32(H)) { continue; }
             for (var kw: u32 = 0u; kw < kW; kw = kw + 1u) {
-                let iw = i32(ow * sW + kw) - i32(pW);
+                let iw = i32(ow * sW + kw * dW) - i32(pW);
                 if (iw < 0 || iw >= i32(W)) { continue; }
                 let inIdx = ((n * Cin + ic) * H + u32(ih)) * W + u32(iw);
                 let wIdx = ((oc * Cin + ic) * kH + kh) * kW + kw;
