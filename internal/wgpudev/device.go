@@ -54,6 +54,9 @@ type Device struct {
 	ring    *gpu.Buffer
 	stage   []byte
 	Submits uint64 // command buffers submitted (for tests and profiling)
+	// Dispatches and Clears count compute dispatches and buffer zero-fills
+	// recorded (for profiling, e.g. light upscale -bench).
+	Dispatches, Clears uint64
 	// staged counts bytes written by Write since the queue last drained.
 	staged uint64
 }
@@ -271,6 +274,14 @@ func (d *Device) Synchronize() {
 	d.Device.Poll(true)
 }
 
+// Counters returns the command buffers submitted, compute dispatches and
+// buffer zero-fills recorded so far.
+func (d *Device) Counters() (submits, dispatches, clears uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Submits, d.Dispatches, d.Clears
+}
+
 // Submit sends the open batch to the GPU without waiting for it.
 func (d *Device) Submit() {
 	d.mu.Lock()
@@ -427,6 +438,7 @@ func (d *Device) Run(name, code string, binds []Binding, wx, wy, wz uint32) erro
 	d.pass.SetPipeline(pe.pipeline)
 	d.pass.SetBindGroup(0, bg)
 	d.pass.Dispatch(int(wx), int(wy), int(wz))
+	d.Dispatches++
 	if d.batchN++; d.batchN >= maxBatch {
 		d.submitLocked()
 	}
@@ -593,5 +605,6 @@ func (d *Device) Clear(buf *gpu.Buffer, off, n uint64) error {
 	defer d.mu.Unlock()
 	d.endPassLocked()
 	d.encoderLocked().ClearBuffer(buf, off, n)
+	d.Clears++
 	return nil
 }
