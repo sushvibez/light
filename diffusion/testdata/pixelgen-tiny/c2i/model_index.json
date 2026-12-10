@@ -1,0 +1,14 @@
+{
+ "_class_name": [
+  "pipeline",
+  "PixelGenC2IPipeline"
+ ],
+ "scheduler": [
+  "scheduling_pixelgen",
+  "PixelGenScheduler"
+ ],
+ "transformer": [
+  "transformer_jit",
+  "JiTTransformer2DModel"
+ ]
+}

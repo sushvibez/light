@@ -1,0 +1,15 @@
+{
+ "_class_name": "JiTTransformer2DT2IModel",
+ "sample_size": 32,
+ "patch_size": 8,
+ "in_channels": 3,
+ "hidden_size": 64,
+ "num_layers": 3,
+ "num_text_layers": 2,
+ "num_attention_heads": 4,
+ "mlp_ratio": 4.0,
+ "text_embed_dim": 48,
+ "text_max_length": 12,
+ "bottleneck_dim": 16,
+ "model_type": null
+}

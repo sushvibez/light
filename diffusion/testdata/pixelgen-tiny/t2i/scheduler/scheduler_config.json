@@ -1,0 +1,9 @@
+{
+ "_class_name": "PixelGenScheduler",
+ "solver": "adam_lm",
+ "timeshift": 3.0,
+ "t_eps": 0.05,
+ "adam_lm_order": 2,
+ "last_step": null,
+ "num_train_timesteps": 1000
+}

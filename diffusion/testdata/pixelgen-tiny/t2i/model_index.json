@@ -1,0 +1,22 @@
+{
+ "_class_name": [
+  "pipeline",
+  "PixelGenT2IPipeline"
+ ],
+ "scheduler": [
+  "scheduling_pixelgen",
+  "PixelGenScheduler"
+ ],
+ "transformer": [
+  "transformer_jit",
+  "JiTTransformer2DT2IModel"
+ ],
+ "text_encoder": [
+  "transformers",
+  "Qwen3Model"
+ ],
+ "tokenizer": [
+  "transformers",
+  "Qwen2Tokenizer"
+ ]
+}

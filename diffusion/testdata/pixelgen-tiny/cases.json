@@ -1,0 +1,37 @@
+{
+ "c2i": {
+  "steps": 3,
+  "guidance": 2.25,
+  "interval": [
+   0.1,
+   0.9
+  ],
+  "label": 7,
+  "solver": "heun",
+  "timeshift": 2.0
+ },
+ "c2i-b": {
+  "steps": 3,
+  "guidance": 2.25,
+  "interval": [
+   0.1,
+   0.9
+  ],
+  "label": 7,
+  "solver": "euler",
+  "timeshift": 2.0
+ },
+ "t2i": {
+  "steps": 4,
+  "guidance": 4.0,
+  "interval": [
+   0.0,
+   1.0
+  ],
+  "solver": "adam_lm",
+  "order": 2,
+  "timeshift": 3.0,
+  "pad": 1,
+  "valid": 5
+ }
+}

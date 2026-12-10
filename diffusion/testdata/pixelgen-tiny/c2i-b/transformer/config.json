@@ -1,0 +1,17 @@
+{
+ "_class_name": "JiTTransformer2DModel",
+ "sample_size": 32,
+ "patch_size": 8,
+ "in_channels": 3,
+ "hidden_size": 64,
+ "num_layers": 4,
+ "num_attention_heads": 4,
+ "mlp_ratio": 4.0,
+ "num_classes": 10,
+ "bottleneck_dim": 16,
+ "use_bottleneck": true,
+ "in_context_len": 4,
+ "in_context_start": 2,
+ "norm_eps": 1e-06,
+ "model_type": null
+}
