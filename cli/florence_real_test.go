@@ -125,7 +125,7 @@ func TestFlorence2RealMatchesTransformers(t *testing.T) {
 				md, sd = math.Max(md, d), sd+d
 			}
 			t.Logf("pixel values: max diff %.3g, mean %.3g", md, sd/float64(len(pv)))
-			if md > 2.0/255/0.225+1e-4 || sd/float64(len(pv)) > 1e-4 {
+			if md > 2.0/255/0.224+1e-4 || sd/float64(len(pv)) > 1e-4 {
 				t.Errorf("pixel values differ: max %.3g, mean %.3g", md, sd/float64(len(pv)))
 			}
 			// The model's numbers are checked on the reference's pixel
