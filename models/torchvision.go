@@ -596,11 +596,12 @@ func (c *tvConv) forward(o *iop, x *tensor.Tensor) *tensor.Tensor {
 	if c.taps != nil && x.Dim(1) == c.W.Dim(0) {
 		return c.depthwise(o, x)
 	}
-	if c.Dil != 1 {
-		o.err = fmt.Errorf("torchvision: dilated convolution of %v is only supported depthwise", c.W.Shape())
-		return nil
-	}
 	g := x.Dim(1) / c.W.Dim(1)
+	if c.Dil > 1 && c.W.Dim(2)*c.W.Dim(3) > 1 {
+		return o.do(func() (*tensor.Tensor, error) {
+			return ops.Conv2dDilated(x, c.W, c.B, c.Stride, c.Pad, [2]int{c.Dil, c.Dil}, g)
+		})
+	}
 	return o.do(func() (*tensor.Tensor, error) { return ops.Conv2dGrouped(x, c.W, c.B, c.Stride, c.Pad, g) })
 }
 

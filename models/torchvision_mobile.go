@@ -164,36 +164,87 @@ func buildTVMobileNetV2(l *tvLoader, arch string, _ TVOptions) (tvNet, error) {
 }
 
 func buildTVMobileNetV3(l *tvLoader, arch string, _ TVOptions) (tvNet, error) {
-	// (Hardswish, stride) per bneck of _mobilenet_v3_conf.
-	type bn struct {
-		hs     bool
-		stride int
-	}
-	table := []bn{{false, 1}, {false, 2}, {false, 1}, {false, 2}, {false, 1}, {false, 1}, {true, 2}, {true, 1}, {true, 1},
-		{true, 1}, {true, 1}, {true, 1}, {true, 2}, {true, 1}, {true, 1}}
-	if arch == "mobilenet_v3_small" {
-		table = []bn{{false, 2}, {false, 2}, {false, 1}, {true, 2}, {true, 1}, {true, 1}, {true, 1}, {true, 1}, {true, 2},
-			{true, 1}, {true, 1}}
-	}
-	last := l.lastIndex("features.")
+	m := l.mobileNetV3Features("features.", arch, false)
 	if l.err != nil {
 		return nil, l.err
 	}
+	m.FC, m.FC2 = l.linear("classifier.0"), l.linear("classifier.3")
+	return m, nil
+}
+
+// mobileNetV3Features reads MobileNet v3's features under p: the stem at
+// p0, the bnecks at p1.., the last 1 x 1 conv. dilated is the
+// segmentation backbones' dilated=True: the last stage (from the C4 bneck
+// on) keeps stride 1 and dilates its depthwise convolutions by 2.
+func (l *tvLoader) mobileNetV3Features(p, arch string, dilated bool) *tvMBNet {
+	// (Hardswish, stride) per bneck of _mobilenet_v3_conf; dil marks the
+	// last stage.
+	type bn struct {
+		hs     bool
+		stride int
+		dil    bool
+	}
+	table := []bn{{false, 1, false}, {false, 2, false}, {false, 1, false}, {false, 2, false}, {false, 1, false},
+		{false, 1, false}, {true, 2, false}, {true, 1, false}, {true, 1, false}, {true, 1, false}, {true, 1, false},
+		{true, 1, false}, {true, 2, true}, {true, 1, true}, {true, 1, true}}
+	if arch == "mobilenet_v3_small" {
+		table = []bn{{false, 2, false}, {false, 2, false}, {false, 1, false}, {true, 2, false}, {true, 1, false},
+			{true, 1, false}, {true, 1, false}, {true, 1, false}, {true, 2, true}, {true, 1, true}, {true, 1, true}}
+	}
+	last := l.lastIndex(p)
+	if l.err != nil {
+		return nil
+	}
 	if last != len(table)+1 {
-		return nil, fmt.Errorf("features.%d is the last layer, want features.%d (%s)", last, len(table)+1, arch)
+		l.fail("%s%d is the last layer, want %s%d (%s)", p, last, p, len(table)+1, arch)
+		return nil
 	}
 	const eps = 1e-3
-	m := &tvMBNet{Stem: l.convSame("features.0.0", "features.0.1", 2, eps), StemAct: ops.HardSwish, HeadAct: ops.HardSwish,
-		Head: l.convSame(fmt.Sprintf("features.%d.0", last), fmt.Sprintf("features.%d.1", last), 1, eps),
-		FC:   l.linear("classifier.0"), FC2: l.linear("classifier.3")}
+	m := &tvMBNet{Stem: l.convSame(p+"0.0", p+"0.1", 2, eps), StemAct: ops.HardSwish, HeadAct: ops.HardSwish,
+		Head: l.convSame(fmt.Sprintf("%s%d.0", p, last), fmt.Sprintf("%s%d.1", p, last), 1, eps)}
 	for i, b := range table {
 		act := tvAct(ops.Relu)
 		if b.hs {
 			act = ops.HardSwish
 		}
-		m.Blocks = append(m.Blocks, l.mbBlock(fmt.Sprintf("features.%d.block.", i+1), b.stride, eps, act, ops.Relu, ops.HardSigmoid))
+		blk := l.mbBlock(fmt.Sprintf("%s%d.block.", p, i+1), b.stride, eps, act, ops.Relu, ops.HardSigmoid)
+		if dilated && b.dil && l.err == nil {
+			// InvertedResidual: stride 1 when dilated, padding (k−1)/2·2;
+			// the residual still follows the configured stride.
+			blk.NoRes = b.stride != 1
+			for _, ly := range blk.Layers {
+				if ly.Conv != nil && ly.Conv.W.Dim(2) > 1 {
+					ly.Conv.Stride, ly.Conv.Dil = [2]int{1, 1}, 2
+					ly.Conv.Pad = [2]int{(ly.Conv.W.Dim(2) - 1) / 2 * 2, (ly.Conv.W.Dim(3) - 1) / 2 * 2}
+				}
+			}
+		}
+		m.Blocks = append(m.Blocks, blk)
 	}
-	return m, nil
+	return m
+}
+
+// taps runs the features (stem, blocks, head; no classifier) and returns
+// the outputs after the feature indices idx (0: the stem, i: bneck i,
+// len(Blocks)+1: the head), in idx order.
+func (m *tvMBNet) taps(o *iop, x *tensor.Tensor, idx ...int) []*tensor.Tensor {
+	out := make([]*tensor.Tensor, len(idx))
+	put := func(i int, t *tensor.Tensor) {
+		for k, j := range idx {
+			if j == i {
+				out[k] = t
+			}
+		}
+	}
+	x = o.un(m.StemAct, m.Stem.forward(o, x))
+	put(0, x)
+	for i, b := range m.Blocks {
+		x = b.forward(o, x)
+		put(i+1, x)
+	}
+	x = o.un(m.HeadAct, m.Head.forward(o, x))
+	put(len(m.Blocks)+1, x)
+	return out
 }
 
 func buildTVEfficientNet(l *tvLoader, arch string, _ TVOptions) (tvNet, error) {
