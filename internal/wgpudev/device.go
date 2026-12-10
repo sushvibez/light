@@ -55,8 +55,10 @@ type Device struct {
 	stage   []byte
 	Submits uint64 // command buffers submitted (for tests and profiling)
 	// Dispatches and Clears count compute dispatches and buffer zero-fills
-	// recorded (for profiling, e.g. light upscale -bench).
+	// issued, eager and replayed (for profiling, e.g. light upscale -bench).
 	Dispatches, Clears uint64
+	// rec is the open recording (BeginRecord), nil otherwise.
+	rec *recording
 	// staged counts bytes written by Write since the queue last drained.
 	staged uint64
 }
@@ -342,13 +344,15 @@ const (
 
 // Binding is one bind-group slot for Run. Offset/Size are in bytes; a zero
 // Size binds the whole buffer from Offset. Param, when set, binds a
-// per-dispatch parameter slot instead of Buf.
+// per-dispatch parameter slot instead of Buf; View, when set, binds a
+// texture view (texture_2d or texture_storage_2d) instead.
 type Binding struct {
 	Kind   BindKind
 	Buf    *gpu.Buffer
 	Offset uint64
 	Size   uint64
 	Param  *Param
+	View   *gpu.TextureView
 }
 
 // Param is a per-dispatch parameter block (uniform words or a metadata
@@ -428,7 +432,10 @@ func (d *Device) Run(name, code string, binds []Binding, wx, wy, wz uint32) erro
 			entries[i] = gpu.BufferBinding{Binding: i, Buffer: d.ring, Offset: b.Param.off, Size: uint64(len(b.Param.data))}
 			continue
 		}
-		entries[i] = gpu.BufferBinding{Binding: i, Buffer: b.Buf, Offset: b.Offset, Size: b.Size}
+		entries[i] = gpu.BufferBinding{Binding: i, Buffer: b.Buf, Offset: b.Offset, Size: b.Size, View: b.View}
+	}
+	if d.rec != nil {
+		d.rec.dispatch(name, pe, binds, wx, wy, wz)
 	}
 	bg := d.Device.CreateBufferBindGroup(pe.layout, entries)
 	d.bgs = append(d.bgs, bg) // released after the batch is submitted
@@ -534,6 +541,9 @@ func (d *Device) Write(buf *gpu.Buffer, off uint64, data []byte) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.rec != nil {
+		d.rec.write(buf)
+	}
 	d.submitLocked() // recorded work comes before this write on the queue
 	d.Queue.WriteBuffer(buf, int(off), padded)
 	if d.staged += uint64(len(padded)); uploadWindow > 0 && d.staged >= uploadWindow {
@@ -553,6 +563,10 @@ func (d *Device) Read(buf *gpu.Buffer, off uint64, n int) ([]byte, error) {
 	size := (n + 3) &^ 3
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.rec != nil && d.rec.err == nil {
+		// The host would branch on data the replay never reads back.
+		d.rec.err = fmt.Errorf("wgpudev: a read back to the host during a recording (the recorded function must stay on the GPU)")
+	}
 	d.flushLocked()
 	out, err := d.Device.ReadBufferAt(d.Queue, buf, off, size)
 	if err != nil {
@@ -591,6 +605,9 @@ func (d *Device) CopyMany(regions []CopyRegion) error {
 	for _, r := range regions {
 		if r.Size > 0 {
 			enc.CopyBufferToBuffer(r.Src, r.SrcOff, r.Dst, r.DstOff, r.Size)
+			if d.rec != nil {
+				d.rec.ops = append(d.rec.ops, recOp{src: r.Src, srcOff: r.SrcOff, dst: r.Dst, dstOff: r.DstOff, size: r.Size})
+			}
 		}
 	}
 	return nil
@@ -603,8 +620,16 @@ func (d *Device) Clear(buf *gpu.Buffer, off, n uint64) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.rec != nil {
+		d.rec.ops = append(d.rec.ops, recOp{dst: buf, dstOff: off, size: n})
+	}
+	d.clearLocked(buf, off, n)
+	return nil
+}
+
+// clearLocked records a zero fill into the open batch. Caller holds d.mu.
+func (d *Device) clearLocked(buf *gpu.Buffer, off, n uint64) {
 	d.endPassLocked()
 	d.encoderLocked().ClearBuffer(buf, off, n)
 	d.Clears++
-	return nil
 }
