@@ -123,6 +123,7 @@ behind each row are in its commits.
 | Krea 2 (Turbo, Raw) | Done | Matches diffusers on tiny weights. |
 | MiniMax-H3-Image | Done | Matches the reference on tiny weights. |
 | Ming-Image-0.2-Design | Done | RGBA text to image, matches the reference on tiny weights. |
+| PixelGen (XL class to image, XXL text to image) | Done | Pixel-space JiT, no VAE (`light image BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 "golden retriever"`, or `.../PixelGen-XXL-16-512-t2i` with text); matches PixelGen's own code and samplers on tiny weights (CPU and WebGPU). Weights Apache 2.0. |
 | Jeveration | ✅ Verified | One-pass text to image matches the released pipeline. |
 | Image editing (img2img, inpainting, ControlNet, IP-Adapter) | ✅ Verified | SD 1.5 and SDXL with h94's IP-Adapter match diffusers; the other models on tiny weights. |
 | Wan 2.1, 2.2 TI2V-5B, A14B | ✅ Verified | Text and image to video match diffusers. |
