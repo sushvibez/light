@@ -82,10 +82,10 @@ behind each row are in its commits.
 | T5 encoders (T5, v1.1, Flan, UMT5) | ✅ Verified | t5-v1_1-small matches transformers; UMT5 checked on tiny weights. |
 | BERT | ✅ Verified | bge-small-en-v1.5 embeddings match PyTorch. |
 | EmbeddingGemma 2 | ✅ Verified | Embeddings match transformers. |
-| RoBERTa (roberta-base, all-distilroberta-v1) | Done | Positions from padding_idx+1; mean-pooled embeddings match transformers on tiny weights. |
-| ModernBERT (base, large, modernbert-embed-base) | Done | Global and sliding-window layers, RoPE, GeGLU; matches transformers on tiny weights. |
-| Qwen3-Embedding-0.6B | Done | Qwen3 decoder with last-token pooling; matches transformers on tiny weights. |
-| Nemotron 3.5 Embed (1B, 8B; text) | Done | Bidirectional Ministral 3 text model, mean pooling; matches transformers on tiny weights. |
+| RoBERTa (roberta-base, all-distilroberta-v1) | ✅ Verified | Positions from padding_idx+1; mean-pooled embeddings match transformers on real roberta-base and all-distilroberta-v1 (CPU, CUDA F32 and BF16). |
+| ModernBERT (base, large, modernbert-embed-base) | ✅ Verified | Global and sliding-window layers, RoPE, GeGLU; matches transformers on real ModernBERT-base and modernbert-embed-base. |
+| Qwen3-Embedding-0.6B | ✅ Verified | Qwen3 decoder with last-token pooling; matches transformers on real weights (CPU, CUDA F32 and BF16). |
+| Nemotron 3.5 Embed (1B, 8B; text) | ✅ Verified | Bidirectional Ministral 3 text model, mean pooling; the 1B matches transformers 5 on real weights. |
 
 ### 1.2 Speech and audio
 
@@ -100,10 +100,10 @@ behind each row are in its commits.
 | Qwen2.5-Omni (7B, 3B) | Done | Audio, image and video in; text and speech out. Matches transformers on tiny weights. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
-| SNAC 24 kHz (codec: encoder, multi-scale quantizer, decoder) | ✅ Verified | Codes and audio match snac on the real snac_24khz (CPU and WebGPU); the 32 / 44 kHz layout (local attention) matches on tiny weights. |
-| EnCodec 24 kHz (codec) | ✅ Verified | Codes and audio match transformers on the real encodec_24khz at 6 kbps (CPU and WebGPU); the 48 kHz layout (stereo, normalized chunks) matches on tiny weights. |
+| SNAC 24 kHz (codec: encoder, multi-scale quantizer, decoder) | ✅ Verified | Codes and audio match snac on the real snac_24khz (CPU and WebGPU); the 32 and 44 kHz checkpoints (local attention) match too, on CPU and CUDA. |
+| EnCodec 24 kHz (codec) | ✅ Verified | Codes and audio match transformers on the real encodec_24khz at 6 kbps (CPU and WebGPU); the 48 kHz stereo checkpoint matches too, on CPU and CUDA. |
 | Vocos mel 24 kHz (vocoder and its log mel features) | ✅ Verified | Mel and audio match Vocos on the real vocos-mel-24khz (CPU and WebGPU). Not wired into a CLI yet (it is IndicF5's and indic-speak's vocoder). |
-| Veena (Hindi / English TTS: Llama-3.2-3B writing SNAC codes; `light tts -model maya-research/Veena`) | Done | Token contract, generation and SNAC decoding match the model card's code on tiny weights (CPU and WebGPU); the tokenizer matches transformers. |
+| Veena (Hindi / English TTS: Llama-3.2-3B writing SNAC codes; `light tts -model maya-research/Veena`) | ✅ Verified | Token contract, generation and SNAC decoding match the model card's code on the real 3B (greedy replies equal except at BF16 near ties); the tokenizer matches transformers. |
 | GLM-4-Voice (speech tokenizer, 9B LM, flow decoder + HiFT; `light glm4-voice`) | Done | Matches GLM-4-Voice's own code on tiny weights. Weights: glm-4-voice licence, academic use free, commercial use after registering with Zhipu AI; credit "Built with glm-4". |
 
 ### 1.3 Diffusion, video and 3D
@@ -157,7 +157,7 @@ behind each row are in its commits.
 | LoopMap (structure from motion) | Done | `light loopmap` turns photos of one scene into cameras and a point cloud; tested against LoopMap's code on tiny weights. |
 | NeDO (learned cloth solver) | ✅ Verified | `light nedo` drops and drapes cloth with its learned solver; matches NeDO's code with its released checkpoint. |
 | MeshFM (per-point 3D shape features) | Done | `light meshfm` matches MeshFM's own code on tiny weights; its repo has no licence yet. |
-| MotionBricks (motion in-betweening, SOMA human and Unitree G1) | Done | `light motion` fills gaps in a SOMA BVH or G1 robot CSV; its test compares the networks with MotionBricks' own code on tiny weights (CPU and WebGPU); no GLB out yet. |
+| MotionBricks (motion in-betweening, SOMA human and Unitree G1) | ✅ Verified | `light motion` fills gaps in a SOMA BVH or G1 robot CSV; matches MotionBricks' own code on the real checkpoints (CPU and CUDA); no GLB out yet. |
 
 ### 1.4 Vision
 
@@ -187,7 +187,7 @@ behind each row are in its commits.
 | torchvision ConvNeXt, ViT, Swin v1 / v2, MaxViT | Done | Tiny weights match torchvision; ViT SWAG sizes from the position embedding. |
 | torchvision ImageNet presets | Done | Resize, crop and mean / std of each weights enum, tensor and PIL paths match torchvision transforms; ImageNet labels and top-k. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
-| Florence-2 (base, large) | Done | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; matches transformers on tiny weights (CPU and WebGPU), greedy decoding only. |
+| Florence-2 (base, large) | ✅ Verified | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; real base and large match transformers (logits 3e-6, boxes within 1 px), greedy decoding only. |
 
 ### 1.5 Time series
 
