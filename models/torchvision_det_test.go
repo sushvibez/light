@@ -100,8 +100,12 @@ func TestTorchvisionDetectionTinyMatchesTorchvision(t *testing.T) {
 								}
 							}
 							if best < 0 || bd > 1e-4 {
-								t.Errorf("image %d: torchvision's detection %d (label %v, box %v, score %v) not found (closest %.3g)",
-									i, j, labels[j], wb, scores[j], bd)
+								var cb []float32
+								if best >= 0 {
+									cb = got[best].Box[:]
+								}
+								t.Errorf("image %d: torchvision's detection %d (label %v, box %v, score %v) not found (closest %.3g: %v)",
+									i, j, labels[j], wb, scores[j], bd, cb)
 								continue
 							}
 							used[best] = true

@@ -23,7 +23,7 @@ margins it relies on.
 
 Torchvision 0.29, CPU, F32. Nothing is downloaded.
 """
-import json, os, sys
+import copy, json, os, sys
 from collections import OrderedDict
 from functools import partial
 
@@ -252,6 +252,9 @@ DET = {
 # decisions on IoU or score near-ties. Mask boxes must also keep their
 # integer edges (paste_masks_in_image truncates) PASTE_EPS from an integer.
 NOISE, RERUNS, PASTE_EPS = 1e-5, 6, 1e-3
+# The F32 boxes must also stay within F64_EPS (relative to max(1, |x|)) of
+# the same model run in F64, five times under the Go test's 1e-4.
+F64_EPS = 2e-5
 
 
 def noisy(m, g):
@@ -269,15 +272,20 @@ def noisy(m, g):
 
 
 def same_dets(a, b):
+    """Whether b has a's detections (labels, boxes to 1e-2, scores to
+    1e-3), and the largest box change, relative to max(1, |coordinate|)."""
+    worst = 0.0
     for x, y in zip(a, b):
         if len(x["scores"]) != len(y["scores"]):
-            return False
+            return False, worst
         for i in range(len(x["scores"])):
             d = (y["boxes"] - x["boxes"][i]).abs().max(1).values + 1e3 * (y["labels"] != x["labels"][i])
             j = int(d.argmin())
             if d[j] > 1e-2 or abs(float(y["scores"][j] - x["scores"][i])) > 1e-3:
-                return False
-    return True
+                return False, worst
+            rel = ((y["boxes"][j] - x["boxes"][i]).abs() / x["boxes"][i].abs().clamp(min=1)).max()
+            worst = max(worst, float(rel))
+    return True, worst
 
 
 DET_SCALES = {  # (class logit weight scale, background / prior bias)
@@ -285,6 +293,11 @@ DET_SCALES = {  # (class logit weight scale, background / prior bias)
     "maskrcnn_resnet50_fpn": (100, 7.0), "maskrcnn_resnet50_fpn_v2": (8, 3.0),
     "retinanet_resnet50_fpn": (100, -8.0), "retinanet_resnet50_fpn_v2": (10, -6.0), "fcos_resnet50_fpn": (30, -6.0),
 }
+
+
+# Dense heads' box regression weight scale (default 10). RetinaNet v2 at 10
+# gave boxes that moved 7e-5 relative between F32 and F64.
+DET_REG_SCALE = {"retinanet_resnet50_fpn_v2": 3}
 
 
 def run_det(name, seed):
@@ -310,7 +323,7 @@ def run_det(name, seed):
                     nn.init.kaiming_normal_(mod.weight)
             m.head.classification_head.cls_logits.weight.mul_(cw)
             m.head.classification_head.cls_logits.bias.fill_(cb)
-            m.head.regression_head.bbox_reg.weight.mul_(10)
+            m.head.regression_head.bbox_reg.weight.mul_(DET_REG_SCALE.get(name, 10))
             if hasattr(m.head.regression_head, "bbox_ctrness"):
                 m.head.regression_head.bbox_ctrness.weight.mul_(5)
     m.eval()
@@ -319,13 +332,23 @@ def run_det(name, seed):
         il, _ = m.transform(images)
         out = m(images)
         g = torch.Generator().manual_seed(seed)
+        box_sens = 0.0
         for _ in range(RERUNS):
             hs = noisy(m, g)
             alt = m(images)
             for h in hs:
                 h.remove()
-            if not same_dets(out, alt):
+            ok, sens = same_dets(out, alt)
+            if not ok:
                 raise SystemExit(f"{name}: detections change under {NOISE} relative noise; pick other biases / seed")
+            box_sens = max(box_sens, sens)
+        # F32 rounding alone: the same model in F64. A box whose coordinates
+        # come out of a cancellation (or a clip) can move by more than the
+        # Go test's 1e-4 between any two F32 summation orders.
+        out64 = copy.deepcopy(m).double()([x.double() for x in images])
+        ok, f64_box = same_dets(out, [{k: v.float() if v.is_floating_point() else v for k, v in o.items()} for o in out64])
+        if not ok or f64_box > F64_EPS:
+            raise SystemExit(f"{name}: F32 and F64 detections differ (boxes by {f64_box:.2g}); pick other biases / seed")
     margins = []
     refs, meta = {}, {"arch": name, "kind": "detection", "sizes": DET_SIZES, "min_size": DET_MIN, "max_size": DET_MAX,
                       "resized": [list(s) for s in il.image_sizes], "padded": list(il.tensors.shape[-2:]), "counts": []}
@@ -351,7 +374,7 @@ def run_det(name, seed):
     for w, v, eps in margins:
         worst[w] = min(worst.get(w, 1e9), v)
     meta["margins"] = worst
-    print(name, "detections", meta["counts"], "margins", {k: f"{v:.2g}" for k, v in worst.items()})
+    print(name, "detections", meta["counts"], "margins", {k: f"{v:.2g}" for k, v in worst.items()}, f"box change under noise {box_sens:.2g}, F32 vs F64 {f64_box:.2g}")
     if bad:
         raise SystemExit(f"{name}: margins too small: {bad[:5]}")
     sd = {k: v.contiguous() for k, v in m.state_dict().items() if not k.endswith("num_batches_tracked")}
