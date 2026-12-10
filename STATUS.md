@@ -56,6 +56,9 @@ behind each row are in its commits.
 | Gemma 2 | ✅ Verified | 2B matches transformers. |
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
+| LLaVA 1.5, LLaVA-NeXT (1.6) | Done | CLIP tower at feature layer -2, GELU projector, anyres tiles with image_newline, Llama / Mistral / Vicuna decoder; pixel_values exact, logits match transformers on tiny weights. |
+| PaliGemma 1, 2 | Done | SigLIP tower, linear projector, prefix-LM Gemma 1 / Gemma 2 (image and prompt attend both ways); matches transformers on tiny weights. Gemma 1 blocks come with it. |
+| Pixtral 12B | Done | Pixtral tower (2D RoPE, any size), [IMG_BREAK] / [IMG_END] layout, LLaVA projector, Mistral decoder; matches transformers on tiny weights. |
 | Muse Glimmer 30B (text) | ✅ Verified | The 30B GGUF Q4 checkpoint matches the reference. |
 | Mellum 2.1 12B-A2.5B | ✅ Verified | Matches transformers. |
 | DeepSeek-V2, V3 | ✅ Verified | V2-Lite-Chat matches transformers; V3 routing checked on tiny weights. |
@@ -625,7 +628,7 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | GGUF | llama / qwen2 / qwen3 / mistral / qwen3moe, qwen35, muse-glimmer, moshi | — | the other Candle quantized modules |
 | Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali, marian |
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
-| Multimodal | — | clip (SD text tower) | siglip, blip, llava, moondream, paligemma, pixtral, qwen3_vl, paddleocr_vl, voxtral |
+| Multimodal | llava (1.5, NeXT), paligemma (1, 2), pixtral | clip (SD text tower) | siglip, blip, moondream, qwen3_vl, paddleocr_vl, voxtral |
 | Diffusion | flux | stable_diffusion (1.5 only) | SD 2.1 / XL, mmdit (SD3), wuerstchen, z_image |
 | Audio | whisper, mimi, moshi, parler_tts, dac (decoder), encodec, snac (+ qwen3_asr) | kokoro (+ misaki G2P) | metavoice, csm |
 
