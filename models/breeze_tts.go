@@ -288,6 +288,20 @@ func LoadBreezeTTS(repo string, dev device.Device, weightDT dtype.DType) (*Breez
 	if err := loadGemma3Weights(m.Text, tw, "model.", dev); err != nil {
 		return nil, fmt.Errorf("breeze text encoder: %w", err)
 	}
+	// The official model builds its text encoder in BF16
+	// (AutoModel.from_config(..., dtype=torch.bfloat16)), so the embedding
+	// scale buffer sqrt(hidden) is BF16-rounded even when the model runs in
+	// F32 afterwards (25.25 for the real 640, not 25.298).
+	es, err := tensor.New([]float32{bf16RoundF32(float32(math.Sqrt(float64(m.Text.TokenEmb.Weight.Dim(1)))))}, []int{1}, dev)
+	if err != nil {
+		return nil, err
+	}
+	if dt := m.Text.embScale.DType(); dt != dtype.F32 {
+		if es, err = ops.Cast(es, dt); err != nil {
+			return nil, err
+		}
+	}
+	m.Text.embScale = es
 	if m.TextProj, err = linear("text_encoder_proj"); err != nil {
 		return nil, err
 	}
