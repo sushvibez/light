@@ -200,6 +200,15 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 	if hf.ModelType == "qwen3_vl_moe_text" {
 		hf.NormTopKProb = true // Qwen3VLMoeTextTopKRouter always renormalises the top-k
 	}
+	if hf.ModelType == "mixtral" {
+		// MixtralTopKRouter: softmax over every expert in F32, top-k, the k
+		// weights renormalised (the config has no norm_topk_prob); the
+		// experts are intermediate_size wide.
+		hf.NormTopKProb = true
+		if hf.MoEIntermediateSize == 0 {
+			hf.MoEIntermediateSize = hf.IntermediateSize
+		}
+	}
 	headDim := hf.HeadDim
 	if headDim == 0 {
 		headDim = hf.HiddenSize / hf.NumAttentionHeads
