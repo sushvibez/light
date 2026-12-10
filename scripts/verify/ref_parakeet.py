@@ -242,8 +242,8 @@ for bias in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]:
         gen = rnnt.generate(input_features=mel, attention_mask=mask, decoder_start_token_id=V - 1,
                             pad_token_id=V - 1, eos_token_id=None)
     seq = [int(x) for x in gen.sequences[0, 1:] if int(x) != V - 1]
-    if 6 <= len(seq) <= 40 and len(set(seq)) >= 4:
-        break
+    if 6 <= len(seq) <= 40 and len(set(seq)) >= 4 or bias == 3.0:
+        break  # the last try keeps its bias, so the saved head matches the ids
     with torch.no_grad():
         rnnt.joint.head.bias[V - 1] -= bias
 print("rnnt ids", seq)
@@ -346,8 +346,8 @@ for l in LANGS:
         with torch.no_grad():
             heads[l].bias[LV] += bias
         ids_, text_ = rnnt_decode(l)
-        if 4 <= len(ids_) <= 40 and len(set(ids_)) >= 3:
-            break
+        if 4 <= len(ids_) <= 40 and len(set(ids_)) >= 3 or bias == 3.0:
+            break  # the last try keeps its bias, so the saved head matches the ids
         with torch.no_grad():
             heads[l].bias[LV] -= bias
     ref["rnnt_" + l], ref["rnnt_text_" + l] = ids_, text_
