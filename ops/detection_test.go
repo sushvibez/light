@@ -146,7 +146,9 @@ func TestConv2dDilatedMatchesTorch(t *testing.T) {
 				if !slices.Equal(y.Shape().Dims(), c.YShape) {
 					t.Fatalf("shape %v, want %v", y.Shape(), c.YShape)
 				}
-				if d := relDiff(t, hostF32(t, y), c.Y); d > 1e-5 {
+				d := relDiff(t, hostF32(t, y), c.Y)
+				t.Logf("max rel diff %.3g", d)
+				if d > 1e-5 {
 					t.Errorf("differs by %.3g", d)
 				}
 			})
@@ -172,7 +174,9 @@ func TestRoIAlignMatchesTorchvision(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if d := relDiff(t, hostF32(t, y), c.Y); d > 1e-5 {
+				d := relDiff(t, hostF32(t, y), c.Y)
+				t.Logf("max rel diff %.3g", d)
+				if d > 1e-5 {
 					t.Errorf("differs by %.3g", d)
 				}
 			})
@@ -214,7 +218,9 @@ func TestMultiScaleRoIAlignMatchesTorchvision(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d := relDiff(t, hostF32(t, y), m.Y); d > 1e-5 {
+			d := relDiff(t, hostF32(t, y), m.Y)
+			t.Logf("max rel diff %.3g", d)
+			if d > 1e-5 {
 				t.Errorf("differs by %.3g", d)
 			}
 		})
@@ -239,7 +245,9 @@ func TestBoxCoderAnchorsMatchTorchvision(t *testing.T) {
 	r := loadDetectionRef(t)
 	for i, c := range r.Decode {
 		bc := ops.NewBoxCoder(c.Weights[0], c.Weights[1], c.Weights[2], c.Weights[3])
-		if d := relDiff(t, bc.Decode(c.Rel, c.Ref), c.Y); d > 1e-6 {
+		d := relDiff(t, bc.Decode(c.Rel, c.Ref), c.Y)
+		t.Logf("decode %d: max rel diff %.3g", i, d)
+		if d > 1e-6 {
 			t.Errorf("decode %d differs by %.3g", i, d)
 		}
 	}
@@ -274,7 +282,9 @@ func TestUpsampleBilinearMatchesTorch(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if d := relDiff(t, hostF32(t, y), c.Y); d > 1e-5 {
+				d := relDiff(t, hostF32(t, y), c.Y)
+				t.Logf("max rel diff %.3g", d)
+				if d > 1e-5 {
 					t.Errorf("differs by %.3g", d)
 				}
 			})
