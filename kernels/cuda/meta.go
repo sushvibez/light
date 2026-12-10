@@ -140,6 +140,49 @@ func metaCached(ord int, meta []int32) (uintptr, bool) {
 	}
 	c.used++
 	c.total++
-	c.slots[strings.Clone(key)] = c.devSlab + off
+	key = strings.Clone(key)
+	c.slots[key] = c.devSlab + off
+	if cudart.Capturing() {
+		// The copy above was recorded into the graph, not run: the slot
+		// holds nothing until a replay, or until the capture's end copies
+		// it for real (writeCapturedMeta).
+		metaCaptured = append(metaCaptured, capturedMeta{ord, key, c.devSlab + off, c.hostSlab + off, n})
+	}
 	return c.devSlab + off, true
+}
+
+// capturedMeta is a persistent meta slot first filled during a stream
+// capture.
+type capturedMeta struct {
+	ord       int
+	key       string
+	dev, host uintptr
+	n         int
+}
+
+// metaCaptured are the slots filled since the current capture began
+// (guarded by metaMu).
+var metaCaptured []capturedMeta
+
+func init() { cudart.OnCaptureEnd(writeCapturedMeta) }
+
+// writeCapturedMeta runs when a capture ends: the slots it filled are
+// copied for real (from their pinned host copies, which never change), so
+// eager work that hits them afterwards reads their dims and strides. A
+// failed capture once left them unwritten: every strided copy and
+// broadcast of the decode step then ran with zeroed dims after the engine
+// fell back to eager decoding (Jais 3 7B on a 24 GB L4: "imposes imposes
+// ..." from the second token). A slot that cannot be copied is dropped
+// from the cache, so its next use uploads afresh.
+func writeCapturedMeta() {
+	metaMu.Lock()
+	defer metaMu.Unlock()
+	for _, m := range metaCaptured {
+		if err := cudart.MemcpyHtoDAsync(m.dev, m.host, uintptr(m.n)); err != nil {
+			if c := metaCaches[m.ord]; c != nil {
+				delete(c.slots, m.key)
+			}
+		}
+	}
+	metaCaptured = nil
 }
