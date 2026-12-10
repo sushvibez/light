@@ -137,6 +137,18 @@ func (o *iop) reshape(a *tensor.Tensor, dims ...int) *tensor.Tensor {
 func (o *iop) narrow(a *tensor.Tensor, dim, start, n int) *tensor.Tensor {
 	return o.do(func() (*tensor.Tensor, error) { return a.Narrow(dim, start, n) })
 }
+
+// narrowC is narrow copied to a contiguous tensor (CUDA's elementwise and
+// norm kernels take contiguous inputs only).
+func (o *iop) narrowC(a *tensor.Tensor, dim, start, n int) *tensor.Tensor {
+	return o.do(func() (*tensor.Tensor, error) {
+		v, err := a.Narrow(dim, start, n)
+		if err != nil {
+			return nil, err
+		}
+		return v.Contiguous()
+	})
+}
 func (o *iop) perm(a *tensor.Tensor, p ...int) *tensor.Tensor {
 	return o.do(func() (*tensor.Tensor, error) { return a.Permute(p...) })
 }

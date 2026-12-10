@@ -154,7 +154,8 @@ steps = list(range(0, NFE + 1, 4))
 if steps[-1] != NFE:
     steps.append(NFE)
 ref = {"ref_audio": audio[0].contiguous(), "text_ids": text_ids.to(torch.int64),
-       "noise": rec["noise"][0].float().cpu().contiguous(),
+       # y0 is drawn per item as (frames, mels): no batch dimension to drop
+       "noise": (rec["noise"][0] if rec["noise"].dim() == 3 else rec["noise"]).float().cpu().contiguous(),
        "states": rec["traj"][steps, 0].float().cpu().contiguous(),
        "out": rec["out"][0].float().cpu().contiguous(), "mel": torch.from_numpy(spec).contiguous(),
        "wave": torch.from_numpy(wav).float().contiguous()}
