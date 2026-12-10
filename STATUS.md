@@ -141,13 +141,13 @@ behind each row are in its commits.
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
 | LTX-2 two-stage (spatial and temporal latent upsamplers) | Done | Half size or half frame rate, the x2 upsampler, then a short refinement (`-upscale`, `-temporal-upscale`); matches diffusers on tiny weights. |
-| LTX-2.3 | Done | Gated attention, prompt modulation, STG, the 48 kHz vocoder; matches diffusers on tiny weights. |
+| LTX-2.3 | Done | Gated attention, prompt modulation, STG, the 48 kHz vocoder; matches diffusers on tiny weights, the distilled 8-step recipe too. Real weights: step 1 matches (1e-4), the run drifts from step 5 (0.27 at step 8); the real check now has a teacher pass to tell a per-step error from drift. |
 | LTX-2.5 | Done | Gemma 4 Unified text encoder, the duration head (clip length from the prompt), the NATTEN diffusion decoder, keyframes and motion speed (`-keyframe`, `-motion-speed`); matches diffusers on tiny weights, CPU and WebGPU. |
 | MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
 | MiniMax-H3 AnyFlow 2.0 (4 steps) | ✅ Verified | NVIDIA's 4-step adapters match AnyFlow's own pipeline on the real weights (text to video); Ref2VA runs too. |
 | Steppe-H3-Video (latent upscaler) | ✅ Verified | Doubles H3's resolution and / or frame rate before decoding; matches Steppe's own code on the real weights. |
 | Kandinsky 6.0 (video with sound, distilled) | Done | Text and image to video with sound match diffusers on tiny weights. |
-| Vidu S3 Editing Mini, Avatar Mini (video editing, talking avatar) | Done | Edits a video from a text prompt and up to two reference images; Avatar Mini makes a portrait speak a voice track (DAC + wav2vec2 audio, audio muxed in). Both checked against Vidu's own code on tiny weights. |
+| Vidu S3 Editing Mini, Avatar Mini (video editing, talking avatar) | Done | Edits a video from a text prompt and up to two reference images; Avatar Mini makes a portrait speak a voice track (DAC + wav2vec2 audio, audio muxed in). Both checked against Vidu's own code on tiny weights; the real-weight reference imports in Vidu's own env now (its flash_attn stub broke transformers), not yet run. |
 | Video files | Done | AVI and GIF in pure Go, MP4 through ffmpeg. |
 | Virtual try-on (klein 4B, OmniTry, CatVTON, Leffa, OOTDiffusion, FitDiT) | Done | `light tryon` with a clothes parser; all six match their code on tiny weights. CatVTON tops use its own mask maker's recipe on the parser's labels (`-mask-style catvton`, matched to a re-implementation on a drawn label map; `simple` is the old mask). Leffa also takes a DensePose map you supply; FitDiT needs a DWPose image of the person (`-pose`). CatVTON and Leffa also match their official code on real weights (image 1.2e-2 and 3.4e-3 relative RMS at 768x1024, faster per step than the official code). |
 | StableVITON try-on | Done | `light tryon -model stableviton -densepose <map>` (CC BY-NC-SA 4.0); matches its code on tiny weights. |
