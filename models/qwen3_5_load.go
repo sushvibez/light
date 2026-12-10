@@ -153,7 +153,11 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 	if err != nil {
 		return Qwen35Config{}, err
 	}
-	if len(top.QuantizationConfig) > 0 && mlxQ == nil {
+	modelopt, err := parseModelOpt(top.QuantizationConfig)
+	if err != nil {
+		return Qwen35Config{}, fmt.Errorf("qwen3.5: %w", err)
+	}
+	if len(top.QuantizationConfig) > 0 && mlxQ == nil && !modelopt {
 		var q struct {
 			QuantMethod     string `json:"quant_method"`
 			WeightBlockSize []int  `json:"weight_block_size"`
@@ -184,7 +188,7 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 		LinearKHeads: hf.LinearNumKeyHeads, LinearVHeads: hf.LinearNumValueHeads,
 		LinearKDim: hf.LinearKeyHeadDim, LinearVDim: hf.LinearValueHeadDim, ConvKernel: conv,
 		RmsEps: eps, MaxPosition: hf.MaxPositionEmbedding, TieEmbed: tie,
-		fp8Block: fp8Block, MRoPESection: mropeSection, ImageTokenID: top.ImageTokenID,
+		fp8Block: fp8Block, nvfp4: modelopt, MRoPESection: mropeSection, ImageTokenID: top.ImageTokenID,
 		MTPLayers: hf.MTPNumHiddenLayers, mtpOwnEmbedding: hf.MTPUseDedicatedEmbeddings,
 	}, nil
 }
@@ -383,6 +387,25 @@ func (r *qwen35Reader) setLinear(l *nn.Linear, mod string) error {
 		return installMLXLinear(l, r.hf, mod, r.cfg.mlx, nn.WeightStorageDType(r.act, l.InFeatures()), r.dev)
 	}
 	name := mod + ".weight"
+	if r.cfg.nvfp4 && nvfp4Module(r.hf, mod) {
+		// A dense NVFP4 linear: widened once (the 4-bit kernels are the
+		// routed experts').
+		part, err := takeNVFP4(r.hf, mod)
+		if err != nil {
+			return err
+		}
+		w, err := widenNVFP4(part, nn.WeightStorageDType(r.act, l.InFeatures()))
+		if err == nil {
+			w, err = w.To(r.dev)
+		}
+		if err == nil {
+			err = l.SetWeight(w)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		return nil
+	}
 	if sName := name + "_scale_inv"; r.cfg.fp8Block[0] > 0 && r.hf[sName] != nil {
 		if r.hf[name] == nil || r.hf[name].DType() != dtype.F8E4M3 {
 			return fmt.Errorf("LoadQwen35FromHF: %s has a block scale but is not F8E4M3", name)
@@ -574,6 +597,9 @@ func loadQwen35Experts(moe *nn.SparseMoE, hf map[string]*tensor.Tensor, p string
 		for _, n := range []string{"gate_proj", "up_proj", "down_proj"} {
 			delete(hf, p+"switch_mlp."+n+".weight")
 		}
+	}
+	if nvfp4Module(hf, p+"experts.0.gate_proj") {
+		return loadQwen35ExpertsNVFP4(moe, hf, p, dev)
 	}
 	if _, ok := hf[p+"experts.0.gate_proj.weight_scale_inv"]; ok && fp8Block[0] > 0 {
 		return loadQwen35ExpertsF8(moe, hf, p, fp8Block, dev)

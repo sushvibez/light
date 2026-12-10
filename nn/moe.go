@@ -50,6 +50,11 @@ type SparseMoE struct {
 	// ops.MatMulF8W's: BF16 tensor-core GEMMs for F32 activations on CUDA.
 	GateUpF8, DownF8 []ops.F8Weight
 	Mixed16          bool
+	// GateUpFP4 / DownFP4 hold NVFP4 experts (Model Optimizer checkpoints)
+	// instead of GateUp / Down: (E, 2I, H) gate rows over up rows and (E,
+	// H, I), kept 4-bit on every device (ops.MoENVFP4). The routing stays
+	// on the device, so they take decode graphs.
+	GateUpFP4, DownFP4 *ops.NVFP4Weight
 	// Stream, when set, holds the experts instead of GateUp / Down: only
 	// its slots are resident (see ExpertStream).
 	Stream *ExpertStream
@@ -159,6 +164,13 @@ func (m *SparseMoE) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 			act = ops.SiLU
 		}
 		y, err := ops.MoEInt4(flat, m.GateUpQ4, m.DownQ4, route, m.TopK, act)
+		if err != nil {
+			return nil, err
+		}
+		return y.Reshape(dims...)
+	}
+	if m.GateUpFP4 != nil {
+		y, err := ops.MoENVFP4(flat, *m.GateUpFP4, *m.DownFP4, route, m.TopK, m.act())
 		if err != nil {
 			return nil, err
 		}

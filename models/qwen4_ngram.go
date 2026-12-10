@@ -201,12 +201,17 @@ func (g *qwen4Ngram) load(hf map[string]*tensor.Tensor, p string, parts int) err
 	if g.shards[0].DType() == dtype.F8E4M3 {
 		name := p + "ngram_embedding.weight_scale"
 		t := hf[name]
-		if t == nil || t.DType() != dtype.BF16 || t.NumElements() != 1 {
-			return fmt.Errorf("LoadQwen35FromHF: %s: want one BF16 scale for the FP8 table", name)
+		if t == nil || t.DType() != dtype.BF16 && t.DType() != dtype.F32 || t.NumElements() != 1 {
+			return fmt.Errorf("LoadQwen35FromHF: %s: want one BF16 or F32 scale for the FP8 table", name)
 		}
 		delete(hf, name)
-		b := t.Storage().CPUBytes()[t.Offset()*2:]
-		g.scale = math.Float32frombits(uint32(binary.LittleEndian.Uint16(b)) << 16)
+		delete(hf, p+"ngram_embedding.input_scale") // a Model Optimizer FP8 table's, unused by a lookup
+		b := t.Storage().CPUBytes()[t.Offset()*t.DType().Size():]
+		if t.DType() == dtype.F32 {
+			g.scale = math.Float32frombits(binary.LittleEndian.Uint32(b))
+		} else {
+			g.scale = math.Float32frombits(uint32(binary.LittleEndian.Uint16(b)) << 16)
+		}
 	}
 	return nil
 }
