@@ -191,10 +191,17 @@ func cmdVideoLTX2(args []string) error {
 	repo := f.fs.Arg(0)
 	// The memory plan covers the largest clip.
 	pw, ph, pf := 0, 0, 0
+	auto := -1 // frames 0: the duration head's longest (LTX-2.5), else 121
 	for _, j := range jobs {
 		fr := j.Frames
-		if fr == 0 { // the duration head's longest, or the default 121
-			fr = max(int(*f.maxSec**f.fps)/8*8+1, 121)
+		if fr == 0 {
+			if auto < 0 {
+				auto = 121
+				if ltx2HasDurationHead(repo) {
+					auto = max(int(*f.maxSec**f.fps)/8*8+1, 121)
+				}
+			}
+			fr = auto
 		}
 		pw, ph, pf = max(pw, j.Width), max(ph, j.Height), max(pf, fr)
 	}
@@ -387,6 +394,34 @@ const (
 )
 
 // planLTX2Stream sets lo's block streaming from -stream: off, a resident
+// ltx2HasDurationHead reports whether a pipeline folder or Hub repo ships
+// LTX-2.5's duration head (duration_head/, named in model_index.json), so
+// -frames 0 picks the length from the prompt rather than taking 121.
+func ltx2HasDurationHead(repo string) bool {
+	idx := filepath.Join(repo, "model_index.json")
+	if st, err := os.Stat(repo); err == nil && st.IsDir() {
+		if _, err := os.Stat(filepath.Join(repo, "duration_head", "config.json")); err == nil {
+			return true
+		}
+	} else {
+		p, err := hub.Download(repo, "main", "model_index.json")
+		if err != nil {
+			return false
+		}
+		idx = p
+	}
+	raw, err := os.ReadFile(idx)
+	if err != nil {
+		return false
+	}
+	var m map[string]json.RawMessage
+	var v []any
+	if json.Unmarshal(raw, &m) != nil || json.Unmarshal(m["duration_head"], &v) != nil {
+		return false
+	}
+	return len(v) == 2 && v[0] != nil
+}
+
 // block count, or auto (CUDA: the blocks that fit next to one forward's
 // activations stay resident, the rest stream).
 func planLTX2Stream(repo string, d device.Device, lo *diffusion.LTX2LoadOptions, mode string, w, h, frames int, separate, distilled bool) error {
