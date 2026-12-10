@@ -36,8 +36,10 @@ LTX_UPSAMPLER_REPO (default Lightricks/LTX-2.3), LTX_SPATIAL_FILE (default
 ltx-2.3-spatial-upscaler-x2-1.1.safetensors), LTX_TEMPORAL_FILE (default
 ltx-2.3-temporal-upscaler-x2-1.0.safetensors), LTX_REF_DIAG=1 (mode one, not
 with LTX_OFFLOAD: ltx2_23_diag.py's second pass, ref_diag.safetensors: every
-step's transformer call again with F32 activations, and per-block hidden
-states of step LTX_DIAG_STEP, for the teacher pass's diagnosis).
+step's transformer call again with F32 activations, per-block hidden
+states of step LTX_DIAG_STEP, for the teacher pass's diagnosis, and the
+whole run again with F32 activations from the same draws: the free run's
+yardstick).
 
 Writes <out_dir>/ref.safetensors and ref.json:
   noise, audio_noise    the first pass's draws, (1, 128, f, h, w) and
@@ -231,7 +233,11 @@ def main(out_dir, repo, mode):
     pres = list(rec.pres)
     c.save(out_dir, out, meta, rec, t0)
     if diag:
-        ltx2_23_diag.run(pipe, calls, diag_hook, out_dir, pres)
+        def run_again():  # the "one" run, its draws again from the same seed
+            v, w = pipe(height=H, width=W, num_frames=NF, num_inference_steps=len(DISTILLED), sigmas=DISTILLED,
+                        generator=torch.Generator().manual_seed(c.SEED), output_type="pt", **common)
+            return v.float().permute(0, 2, 1, 3, 4).contiguous().cpu(), w.float().cpu()
+        ltx2_23_diag.run(pipe, calls, diag_hook, out_dir, pres, run_again)
 
 
 if __name__ == "__main__":
