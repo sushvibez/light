@@ -26,7 +26,7 @@ Analysis open-weights arena where listed (Qwen-Image 911, FLUX.1 dev 808).
 
 Held: HunyuanImage 3.0 (80B, licence excludes EU / UK / KR); GANs, Meissonic,
 Switti (below SDXL). Already in Light and at the top of the arena, waiting
-for real-weight runs (§2): Ming-Image-0.2-Design, MiniMax-H3-Image, Qwen-Image 2.1.
+for real-weight runs (§2): Ming-Image-0.2-Design.
 
 Sampling tricks, not models: FreeLong++ (training-free, plugs into Wan and
 LTX-Video; longer clips with better consistency by fusing a long window's
@@ -110,7 +110,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
 | Qwen-Image-Edit | A real run from lightx2v's scaled FP8 2511 file (20 GB), with and without the Lightning merge, vs the BF16 output; speed and memory |
 | LocateAnything-3B | nvidia/LocateAnything-3B (7.6 GB BF16, NVIDIA License, non-commercial) against the release worker on a few images in hybrid mode, greedy; prefill memory and speed at the 25,600-patch limit |
-| Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, MiniMax-H3-Image, Ming-Image | Real weights vs the reference, speed and memory on a 16 GB card. Ready, not run: on a 96 GB card, `HF_TOKEN=<token> bash scripts/verify/run_real_image_checks.sh <cache> <out>` (add model names to run some: qwenimage21 flux3 krea2 ming_image minimax_h3_image; H3_LICENCE_OK=1 adds MiniMax-H3-Image, only where its licence allows). Each pairs scripts/verify/ref_<model>_real.py with diffusion/<model>_real_test.go, then reruns Light with LIGHT_REAL_VRAM_GB=16; table in <out>/summary.md |
+| FLUX 3 Image Klein, Ming-Image | Real runs done (Qwen-Image 2.1, Krea 2 and MiniMax-H3-Image passed). FLUX 3: one teacher-forced step at 3.1x the first step's error (bar 3x); rerun or check step 3. Ming: prompt states 11% off the reference with both sides at BF16; find where. Rerun: `REDO_REF=1 H3_LICENCE_OK=1 bash scripts/verify/run_real_image_checks.sh <cache> <out> flux3 ming_image`; 16 GB card speed runs still to do (VRAM16=1) |
 | Small ports (Florence-2, RMBG-2.0, text embedders, SNAC 32 / 44 kHz, EnCodec 48 kHz, Veena, MotionBricks) and large ports (Vidu S3, IDM-VTON, Leffa, CatVTON, LTX-2.3 and upsamplers, TRELLIS.2, OOTDiffusion, StableVITON, CatV2TON) | Ready, not run: `bash scripts/verify/run_real_small_checks.sh <cache> <out>` on a 16 GB card and `bash scripts/verify/run_real_port_checks.sh <cache> <out>` on a 96 GB one (VIDU_LICENCE_OK=1 adds Vidu S3 where its licence allows; StableVITON and CatV2TON need DensePose inputs, see the scripts); table in <out>/summary.md. FitDiT not covered (gated) |
 | MiniMax-H3 AnyFlow 2.0 | Ref2VA off vs NVlabs/AnyFlow (video 0.079 of the range; T2VA 0.041 is verified): the conditioner already differs (mean 0.238 vs 0.044), but the resized image, pixel patches and rope positions equal diffusers' exactly and the 32B vision tower matches transformers (6e-5): the conditioner's text rows are 1.3% off (relative RMS) but its 578 vision rows 25%: check how the vision features enter Qwen3-VL-32B (the pad rows they replace, the deepstack additions after layers 0 to 2) |
 | Wan 2.2 A14B, Lightning 4-step | Real check still off: without the LoRAs step 1 matches (0.07%), with them block 0 is already 0.92% off; diffusers attaches all 400 adapters with the same 0.125 scale as Light, so the cause is elsewhere in the LoRA path |
