@@ -58,18 +58,71 @@ func visionSnapshot(repo string) (string, error) {
 func cmdClassify(args []string) error {
 	fs := flag.NewFlagSet("classify", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	labels := fs.String("labels", "", "comma-separated candidate labels (required)")
+	labels := fs.String("labels", "", "comma-separated candidate labels (zero-shot CLIP / SigLIP)")
 	tmpl := fs.String("template", "This is a photo of {}.", "text template; {} takes each label")
+	arch := fs.String("model", "", "torchvision architecture (resnet50, vit_b_16, ...; see -list); the image is then the only argument")
+	weights := fs.String("weights", "", "torchvision state_dict (.pth or .safetensors) for -model")
+	topk := fs.Int("k", 5, "classes to print for -model")
+	heads := fs.Int("heads", 0, "attention heads per layer for a -model ViT with a non-standard width (0: from the architecture)")
+	list := fs.Bool("list", false, "list the torchvision architectures and weights presets, then exit")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light classify -labels cat,dog,car [flags] <model> <image>\n\nZero-shot image classification with a CLIP (e.g. openai/clip-vit-base-patch32) or SigLIP\n(google/siglip-base-patch16-224) model: a Hub repo or a folder. Prints each label's\nprobability (CLIP: softmax over the labels; SigLIP: an independent sigmoid) and logit.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light classify -labels cat,dog,car [flags] <model> <image>\n       light classify -model resnet50 -weights resnet50-11ad3fa6.pth [flags] <image>\n\nZero-shot image classification with a CLIP (e.g. openai/clip-vit-base-patch32) or SigLIP\n(google/siglip-base-patch16-224) model: a Hub repo or a folder. Prints each label's\nprobability (CLIP: softmax over the labels; SigLIP: an independent sigmoid) and logit.\n\nWith -model, an ImageNet classifier from torchvision's catalogue (ResNet, VGG, DenseNet,\nMobileNet, EfficientNet, RegNet, ConvNeXt, ViT, Swin, MaxViT, ...) and its state_dict as\ndownloaded from download.pytorch.org: the preset (resize, crop, mean / std) is the one of\nthe weights enum the file name matches. Prints the top -k classes.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	if *list {
+		for _, a := range models.TVArchs() {
+			fmt.Println(a)
+			for _, w := range models.TVWeightsFor(a) {
+				def := ""
+				if w.Default {
+					def = " (default)"
+				}
+				t := w.Transform
+				fmt.Printf("  %-28s %-40s crop %d resize %d acc@1 %.2f%s\n", w.Name, w.File(), t.Crop, t.Resize, w.Acc1, def)
+			}
+		}
+		return nil
+	}
+	if *arch != "" {
+		if fs.NArg() != 1 || *weights == "" {
+			fs.Usage()
+			return fmt.Errorf("want -weights and an image with -model")
+		}
+		d, err := engine.PickDevice(*dev)
+		if err != nil {
+			return err
+		}
+		img, err := engine.LoadImage(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		t0 := time.Now()
+		c, err := models.LoadTorchvisionWith(*arch, *weights, d, models.TVOptions{Heads: *heads})
+		if err != nil {
+			return err
+		}
+		t1 := time.Now()
+		res, err := c.Classify(img, *topk)
+		if err != nil {
+			return err
+		}
+		preset := "the default ImageNet preset"
+		if c.Weights.Name != "" {
+			preset = c.Weights.Name
+		}
+		fmt.Fprintf(os.Stderr, "%s (%s): loaded in %.1f s, classified in %.2f s on %v\n", *arch, preset,
+			t1.Sub(t0).Seconds(), time.Since(t1).Seconds(), d)
+		for _, r := range res {
+			fmt.Printf("%4d %-30s %8.4f  (logit %.4f)\n", r.Class, r.Label, r.Prob, r.Logit)
+		}
+		return nil
+	}
 	if fs.NArg() != 2 || *labels == "" {
 		fs.Usage()
-		return fmt.Errorf("want -labels, a model and an image")
+		return fmt.Errorf("want -labels, a model and an image (or -model, -weights and an image)")
 	}
 	var ls []string
 	for _, l := range strings.Split(*labels, ",") {

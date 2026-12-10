@@ -41,6 +41,17 @@ func TestClassifyCommandTiny(t *testing.T) {
 	}
 }
 
+// light classify -model on the tiny torchvision ResNet (10 classes, so
+// the first ten ImageNet labels).
+func TestClassifyCommandTorchvisionTiny(t *testing.T) {
+	out := runLight(t, cmdClassify, "-device", "cpu", "-model", "resnet18", "-k", "3",
+		"-weights", "../models/testdata/torchvision-tiny/resnet18.pth", "../models/testdata/vision-pre/a.png")
+	t.Log("\n" + out)
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 3 {
+		t.Fatalf("unexpected output:\n%s", out)
+	}
+}
+
 // light depth on the tiny Depth-Anything: a grayscale PNG at the image's size.
 func TestDepthCommandTiny(t *testing.T) {
 	o := testtmp.Dir(t) + "/d.png"
