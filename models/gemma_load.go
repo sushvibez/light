@@ -294,6 +294,8 @@ func LoadChatModelFromHF(repo string, dev device.Device, weightDT dtype.DType) (
 		return LoadLFM3FromHF(repo, dev, weightDT)
 	case "falcon", "RefinedWebModel", "RefinedWeb":
 		return LoadFalconFromHF(repo, dev, weightDT)
+	case "gpt2": // F32 weights (16-bit storage comes from the engine's w16 / bf16 conversion)
+		return LoadGPT2FromHF(repo, dev)
 	default:
 		return LoadCausalLMFromHF(repo, dev, weightDT)
 	}

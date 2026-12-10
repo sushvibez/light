@@ -119,7 +119,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Apertus 1.5 | swiss-ai/Apertus-v1.5-8B (gated) vs transformers main (Apertus1p5); prefetch should skip the vision and audio tokenizers; image and audio input not ported |
 | Qwen3-Omni 30B-A3B | Real weights (70 GB) vs transformers on a GPU; `light voice` wiring (`light run -audio / -image / -speak` only) |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
-| GPT-2 large | Standalone check: the engine does not load model_type gpt2 yet (TestLLMRealGreedy) |
+| GPT-2 large, xl | `scripts/colab/llm_greedy_check.py openai-community/gpt2-large <out>`, then TestLLMRealGreedy (3.2 GB; gpt2-xl 6.4 GB) |
 | Phi-4 14B | A 4-bit path |
 | Mixtral | Route the HF model type |
 | Kimi-Audio | Real weights against Kimi-Audio's own code (7B decoder in BF16, the 19 GB detokenizer checkpoint of which only the DiT is read) |

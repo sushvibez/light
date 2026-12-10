@@ -23,6 +23,23 @@ type GPT2Config struct {
 	LayerNorm  float64
 	Causal     bool // always true for GPT — kept as a flag for clarity
 	Tied       bool // tie LM-head weight with the token embedding (HF default)
+	// The options below are read by the cached inference path
+	// (ForwardWithCache); their zero values are GPT-2's own settings.
+	NInner int    // n_inner: FFN width (0 = 4·NEmbd)
+	Act    string // activation_function: "gelu_new" (""), "gelu_pytorch_tanh", "gelu_fast", "gelu", "relu", "silu"
+	// NoScaleAttn is scale_attn_weights false: scores are not divided by
+	// √head_dim. ScaleByInverseLayerIdx (scale_attn_by_inverse_layer_idx)
+	// also divides layer i's scores by i + 1.
+	NoScaleAttn            bool
+	ScaleByInverseLayerIdx bool
+}
+
+// inner is the FFN width.
+func (cfg GPT2Config) inner() int {
+	if cfg.NInner > 0 {
+		return cfg.NInner
+	}
+	return 4 * cfg.NEmbd
 }
 
 // GPT2Small returns the configuration for `gpt2` (124M params).
@@ -76,11 +93,11 @@ func newGPT2Block(cfg GPT2Config, dev device.Device) (*gpt2Block, error) {
 	if err != nil {
 		return nil, err
 	}
-	fc1, err := nn.NewLinear(cfg.NEmbd, 4*cfg.NEmbd, true, dev)
+	fc1, err := nn.NewLinear(cfg.NEmbd, cfg.inner(), true, dev)
 	if err != nil {
 		return nil, err
 	}
-	fc2, err := nn.NewLinear(4*cfg.NEmbd, cfg.NEmbd, true, dev)
+	fc2, err := nn.NewLinear(cfg.inner(), cfg.NEmbd, true, dev)
 	if err != nil {
 		return nil, err
 	}

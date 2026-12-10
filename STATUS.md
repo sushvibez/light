@@ -30,7 +30,7 @@ behind each row are in its commits.
 | Model | Status | Notes |
 |-------|--------|-------|
 | GPT-2 (small, medium) | ✅ Verified | Greedy output matches PyTorch on CPU, CUDA and WebGPU. |
-| GPT-2 large, xl | Done | Same loader, not run on real weights. |
+| GPT-2 large, xl | Done | The engine loads model_type gpt2 (KV cache, n_inner, activation and attention-scale options); a tiny model matches transformers on CPU and WebGPU. Not run on real weights. |
 | Qwen2, Qwen2.5 | ✅ Verified | Matches transformers, including GGUF, GPTQ and AWQ weights. |
 | Qwen3 (dense) | ✅ Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
 | Qwen3-MoE | Done | Matches transformers on tiny weights, both expert layouts. |
