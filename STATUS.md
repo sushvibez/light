@@ -195,6 +195,10 @@ behind each row are in its commits.
 | torchvision Faster R-CNN, Mask R-CNN (ResNet-50 FPN v1 / v2), RetinaNet (v1 / v2), FCOS | Done | `light detect -model maskrcnn_resnet50_fpn -weights <file>`: JSON with COCO names, mask PNGs; GeneralizedRCNNTransform and postprocess (pasted masks); old checkpoint key layouts; tiny weights match torchvision (exact detection sets, masks to 1e-4) on CPU and WebGPU. SSD, SSDlite, Keypoint R-CNN not ported. |
 | torchvision detection ops | Done | Dilated / grouped Conv2d, RoI Align (aligned, sampling), MultiScaleRoIAlign, NMS and batched NMS (torchvision's tie order), BoxCoder, anchors: CPU and WebGPU, match torchvision.ops. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
+| FSRCNN, ESPCN (x2, x3, x4) | Done | `light upscale -model fsrcnn-x2`: luma through the net, chroma bicubic, as yjn870's scripts; `-bench` times 1080p frames. Matches the reference code on tiny weights (CPU and WebGPU). |
+| Real-ESRGAN compact (realesr-animevideov3, realesr-general-x4v3) | Done | SRVGGNetCompact, PReLU or ReLU, `light upscale`; matches Real-ESRGAN's class on tiny weights (CPU and WebGPU). |
+| Fast style transfer with conditional instance norm | Done | One network, N styles switched or blended by mixing gamma / beta (`light stylize -model cin -styles a,b -mix 0.3`); kewellcjj and pytorch/examples checkpoints; matches the reference on tiny weights (CPU and WebGPU). |
+| AdaIN style transfer | Done | Any style image, several blended (`light stylize -model adain -style s.png`); pytorch-AdaIN's VGG and decoder match on tiny weights (CPU and WebGPU). |
 | Florence-2 (base, large) | ✅ Verified | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; real base and large match transformers (logits 3e-6, boxes within 1 px), greedy decoding only. |
 
 ### 1.5 Time series
@@ -255,6 +259,7 @@ behind each row are in its commits.
 - [x] Sort / TopK (CPU all; CUDA bitonic kernels F32/F64/I32/I64, bit-identical tie order; TopK = sort + narrow on CUDA)
 - [x] Linspace / Meshgrid / Eye (`tensor/constructors.go`)
 - [x] Unfold, PixelShuffle / PixelUnshuffle, ReplicationPad2d (device-agnostic compositions)
+- [x] ReflectionPad2d (CPU + WebGPU kernel, composed elsewhere)
 
 ### Normalization & activations
 
@@ -262,6 +267,7 @@ behind each row are in its commits.
 - [x] LayerNorm, RMSNorm (fused; CUDA F32 + BF16; CPU BF16 via F32 with one rounding)
 - [x] GroupNorm (CUDA F32 + BF16; CPU F32/F64) — SD 1.5
 - [x] InstanceNorm2d (`ops.InstanceNorm`, `nn.InstanceNorm2d`)
+- [x] PReLU (`ops.PReLU`, per-channel or shared; CPU + WebGPU kernel, composed elsewhere)
 - [x] BatchNorm2d train (native CUDA stats + apply + backward) and eval (composed)
 - [x] Dropout (train-mode inverted, CPU + CUDA)
 - [x] GELU tanh-approx (WebGPU clamps the tanh argument to ±15: Intel's D3D12 `tanh` returns NaN for large inputs) + exact-erf `ops.GeluErf` (BERT, Falcon; CUDA F32/F64/BF16/F16), GeGLU fused (CUDA), ReLU6 (composed), Softplus (torch threshold 20; CUDA F32)
@@ -385,6 +391,7 @@ behind each row are in its commits.
 - [x] **`light convert`** (package `convert`): a pipeline's transformer / text encoder cast to weight-only FP8 in Go (float8_e4m3fn linear weights, optional per-tensor scales, 4 GB shards, one tensor in memory, only the component fetched): bit-identical to the PyTorch scripts (`scripts/verify/make_*_fp8_real.py`) on the tiny fixtures and on the real FLUX.2 klein-4B transformer (169 tensors, 7.2 GB → 3.6 GB in 50 s, 1.2 GB of host memory). `light convert -list` and `light image -fp8` / `engine.ImageOptions.FP8` find converted weights under `$LIGHT_CONVERTED_DIRS`, else `<library>/converted`, `<library>/checkpoints` and `~/ck`, matched by the source they record (never by architecture alone when they name another repo). klein-4B at 512² from FP8 transformer + FP8 encoder: the same image sequential, host-cached, with the encoder streamed and with the blocks streamed
 - [x] `light idol <image>`: image of an object → 3DGS `.ply` + input crop + turntable preview (`splat.Render`, CPU EWA splatting)
 - [x] `light triposplat <image>`: VAST-AI/TripoSplat → save_ply-layout `.ply`, optional `.splat`, input crop, turntable
+- [x] `light upscale` / `light stylize` `-bench N`: N frames back to back at 1920x1080 after warm-up, ms per frame against the 2 ms / 16 ms budgets, host vs device time, WebGPU dispatches and clears per frame
 - [x] Per-host performance table (`~/.cache/light/perf.json`, `$LIGHT_PERF_FILE`): per host (CPU, RAM, OS, GPU names per device kind) and model × device: dtype, load time, host RAM and GPU memory growth, prompt length, prefill and decode tok/s; filled by every load / reply and by `light bench`
 - [x] Light Studio (Wails v3 + React desktop app) — moved to its own repository, `light-studio`, (history kept; builds against a sibling checkout of this repo)
 
