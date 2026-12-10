@@ -73,6 +73,7 @@ func init() {
 		{"loopmap", "<image> <image> [image ...]", "structure from motion: cameras (JSON) and a coloured point cloud (.ply) from views of one scene (LoopMap)", cmdLoopMap, []Positional{{Name: "image", Kind: "image", Variadic: true}}},
 		{"vision", "-task caption|od|ocr|ground .. <image>", "captions, object boxes (JSON), OCR, phrase grounding and region tasks on an image (Florence-2)", cmdVision, []Positional{{Name: "image", Kind: "image"}}},
 		{"ground", "<model> <image>", "detection, grounding, pointing, counting and OCR boxes, and alpha mattes per instance, as JSON (WeVisOne-VL, LocateAnything)", cmdGround, []Positional{{Name: "model", Kind: "model", Help: "tencent/WeVisOne-VL-2B or -4B, pulled, nvidia/LocateAnything-3B, or a folder"}, {Name: "image", Kind: "image"}}},
+		{"forecast", "-horizon N [-quantiles] [-json] [file]", "forecast time series from CSV / JSON (stdin or a file) with TimesFM 2.5 / 2.0: point and quantile forecasts", cmdForecast, []Positional{{Name: "file", Kind: "text", Optional: true, Help: "a CSV or JSON file of series (default: stdin)"}}},
 		{"segment", "-point x,y | -box .. <image>", "promptable segmentation into a mask PNG + overlay (SAM)", cmdSegment, []Positional{{Name: "image", Kind: "image"}}},
 		{"commands", "[-json]", "every command with its flags (JSON: what Light Studio builds its forms from)", cmdCommands, nil},
 	}
