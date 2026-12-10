@@ -17,7 +17,8 @@ import (
 // LTX2Config is diffusers' LTX2VideoTransformer3DModel config: LTX-2's
 // joint audio-video DiT. The LTX-2.3 / 2.5 switches (gated attention,
 // prompt AdaLN, perturbed attention, per-modality text projections in the
-// connectors, keyframe embeddings) are rejected.
+// connectors, the keyframe embedding) are read; check says what is
+// supported.
 type LTX2Config struct {
 	InChannels             int     `json:"in_channels"`
 	OutChannels            int     `json:"out_channels"`
@@ -108,8 +109,9 @@ func ltx2ModRows(crossMod bool) int {
 }
 
 // check validates what this port supports: LTX-2's, LTX-2.3's and
-// LTX-2.5's DiTs (the keyframe position embedding is not applied: diffusers'
-// plain pipelines pass no keyframes mask).
+// LTX-2.5's DiTs (the keyframe position embedding is not applied: only
+// diffusers' DFR pipelines pass a keyframes mask; keyframe conditions
+// are LTX2Inputs.KeyframeTimes).
 func (c *LTX2Config) check() error {
 	if c.OutChannels == 0 {
 		c.OutChannels = c.InChannels
@@ -740,6 +742,31 @@ func (c LTX2Config) videoGrid(F, H, W int, fps float64, timeOnly bool, maxT int)
 	return out
 }
 
+// keyframeGrid appends the RoPE grid of appended keyframe latent frames
+// (each H·W tokens on the video's spatial grid) at the given time
+// midpoints in seconds, divided by maxT, to a video grid.
+func (c LTX2Config) keyframeGrid(grid, kf []float32, H, W int, timeOnly bool, maxT int) []float32 {
+	if len(kf) == 0 {
+		return grid
+	}
+	sh, sw := float32(c.VAEScaleFactors[1]), float32(c.VAEScaleFactors[2])
+	for _, t := range kf {
+		t /= float32(maxT)
+		for h := range H {
+			hc := float32(float32(float32(h)*sh)+float32(float32(h+1)*sh)) / 2 / float32(c.BaseHeight)
+			for w := range W {
+				if timeOnly {
+					grid = append(grid, t)
+					continue
+				}
+				wc := float32(float32(float32(w)*sw)+float32(float32(w+1)*sw)) / 2 / float32(c.BaseWidth)
+				grid = append(grid, t, hc, wc)
+			}
+		}
+	}
+	return grid
+}
+
 // audioGrid is the audio tokens' RoPE grid: each latent frame's span in
 // seconds (mel frames ·scale, shifted for the causal first frame, clamped
 // at 0, · hop / sample rate), its midpoint divided by maxT.
@@ -760,13 +787,13 @@ func (c LTX2Config) audioGrid(n int, maxT int) []float32 {
 
 // ropeTables returns the (video, audio, video cross, audio cross) tables
 // for a latent grid and audio length, cached for the last one.
-func (m *LTX2Transformer) ropeTables(F, H, W, A int, fps float64, dev device.Device) error {
-	key := fmt.Sprint(F, H, W, A, fps, dev)
+func (m *LTX2Transformer) ropeTables(F, H, W, A int, fps float64, kf []float32, dev device.Device) error {
+	key := fmt.Sprint(F, H, W, A, fps, kf, dev)
 	if m.ropeKey == key {
 		return nil
 	}
 	c := m.Cfg
-	S := F * H * W
+	S := (F + len(kf)) * H * W
 	crossMax := max(c.PosEmbedMaxPos, c.AudioPosEmbedMaxPos)
 	var err error
 	set := func(i int, grid []float32, npd, n, dim, heads int) {
@@ -774,9 +801,9 @@ func (m *LTX2Transformer) ropeTables(F, H, W, A int, fps float64, dev device.Dev
 			m.rope[i][0], m.rope[i][1], err = LTX2SplitRoPE(grid, npd, n, dim, heads, c.RopeTheta, dev)
 		}
 	}
-	set(0, c.videoGrid(F, H, W, fps, false, c.PosEmbedMaxPos), 3, S, c.inner(), c.NumHeads)
+	set(0, c.keyframeGrid(c.videoGrid(F, H, W, fps, false, c.PosEmbedMaxPos), kf, H, W, false, c.PosEmbedMaxPos), 3, S, c.inner(), c.NumHeads)
 	set(1, c.audioGrid(A, c.AudioPosEmbedMaxPos), 1, A, c.audioInner(), c.AudioNumHeads)
-	set(2, c.videoGrid(F, H, W, fps, true, crossMax), 1, S, c.AudioCrossAttentionDim, c.NumHeads)
+	set(2, c.keyframeGrid(c.videoGrid(F, H, W, fps, true, crossMax), kf, H, W, true, crossMax), 1, S, c.AudioCrossAttentionDim, c.NumHeads)
 	set(3, c.audioGrid(A, crossMax), 1, A, c.AudioCrossAttentionDim, c.AudioNumHeads)
 	if err != nil {
 		return err
@@ -1343,6 +1370,12 @@ type LTX2Inputs struct {
 	Sigma   []float32
 	F, H, W int     // latent grid
 	FPS     float64 // the frame rate the video positions are in
+	// KeyframeTimes appends keyframe latent frames after the F·H·W tokens
+	// (diffusers' LTX2ConditionPipeline: Video then holds (F + K)·H·W
+	// tokens, per-frame Timesteps B·(F + K)): each H·W tokens on the
+	// video's spatial grid at this time midpoint in seconds (no causal
+	// shift; the pipeline computes it).
+	KeyframeTimes []float32
 	// Isolate turns the audio-to-video and video-to-audio attention off
 	// (diffusers' isolate_modalities: modality guidance).
 	Isolate bool
@@ -1358,7 +1391,8 @@ func (m *LTX2Transformer) Forward(in LTX2Inputs) (*tensor.Tensor, *tensor.Tensor
 	c := m.Cfg
 	x, ax := in.Video, in.Audio
 	B, S, A := x.Dim(0), x.Dim(1), ax.Dim(1)
-	if S != in.F*in.H*in.W || x.Dim(2) != c.InChannels || ax.Dim(0) != B || ax.Dim(2) != c.AudioInChannels {
+	K := len(in.KeyframeTimes)
+	if S != (in.F+K)*in.H*in.W || x.Dim(2) != c.InChannels || ax.Dim(0) != B || ax.Dim(2) != c.AudioInChannels {
 		return nil, nil, fmt.Errorf("ltx2: video %v (grid %dx%dx%d), audio %v", x.Shape(), in.F, in.H, in.W, ax.Shape())
 	}
 	tw, aw := c.CaptionChannels, c.CaptionChannels
@@ -1382,8 +1416,8 @@ func (m *LTX2Transformer) Forward(in LTX2Inputs) (*tensor.Tensor, *tensor.Tensor
 	}
 	vts := bcast(in.Timesteps, B)
 	G := 1
-	if len(vts) == B*in.F && in.F > 1 && len(vts) != B {
-		G = in.F
+	if len(vts) == B*(in.F+K) && in.F+K > 1 && len(vts) != B {
+		G = in.F + K
 	} else if len(vts) != B {
 		return nil, nil, fmt.Errorf("ltx2: %d video timesteps for a batch of %d (%d frames)", len(vts), B, in.F)
 	}
@@ -1406,7 +1440,7 @@ func (m *LTX2Transformer) Forward(in LTX2Inputs) (*tensor.Tensor, *tensor.Tensor
 	} else if G != 1 {
 		return nil, nil, fmt.Errorf("ltx2: per-frame video timesteps need Sigma")
 	}
-	if err := m.ropeTables(in.F, in.H, in.W, A, in.FPS, dev); err != nil {
+	if err := m.ropeTables(in.F, in.H, in.W, A, in.FPS, in.KeyframeTimes, dev); err != nil {
 		return nil, nil, err
 	}
 	st := &ltx2StepState{G: G, isolate: in.Isolate, ones: m.ones, aones: m.aones,

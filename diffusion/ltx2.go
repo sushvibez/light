@@ -355,6 +355,20 @@ func (p *LTX2) transformerDir() string {
 	return filepath.Join(p.dir, "transformer")
 }
 
+// DefaultImageCRF is the H.264 CRF diffusers re-compresses image
+// conditions with (resolve_default_image_crf): 18 for LTX-2.5's Gemma 4
+// pipelines, 33 before.
+func (p *LTX2) DefaultImageCRF() int {
+	var hf struct {
+		ModelType string `json:"model_type"`
+	}
+	raw, err := os.ReadFile(filepath.Join(p.dir, "text_encoder", "config.json"))
+	if err == nil && json.Unmarshal(raw, &hf) == nil && strings.HasPrefix(hf.ModelType, "gemma4") {
+		return 18
+	}
+	return 33
+}
+
 func (p *LTX2) loadEncoder() error {
 	load := func(f func() error) error { return f() }
 	wdt := dtype.F32
@@ -424,7 +438,13 @@ type LTX2Options struct {
 	Width, Height          int     // pixels (multiples of 32), default 768 x 512
 	Frames                 int     // 1 + 8k, default 121
 	FPS                    float64 // default 24
-	Steps                  int     // default 40 (len(Sigmas) when set)
+	// MotionSpeed scales the motion against real time (default 1): the
+	// DiT's video positions use FPS / MotionSpeed (diffusers'
+	// conditioning_frame_rate), the audio length and the duration head's
+	// frames stay at FPS. Below 1 is slow motion (0.2: the Slow-Motion
+	// LoRA's 5x).
+	MotionSpeed float64
+	Steps       int // default 40 (len(Sigmas) when set)
 	// Sigmas replaces linspace(1, 1/Steps, Steps) before the scheduler's
 	// shift (LTX2DistilledSigmas for the distilled transformer).
 	Sigmas                  []float32
@@ -465,6 +485,12 @@ type LTX2Options struct {
 	// diffusers does with PyAV (image_crf; LTX-2 trains with 33).
 	Image    image.Image
 	ImageCRF int
+	// Keyframes condition later latent frames on images
+	// (LTX2ConditionPipeline's conditions at a latent index > 0; the first
+	// frame is Image). KeyframeNoise replaces their noise: diffusers' draw
+	// for the appended tokens, packed (1, K·h·w, C).
+	Keyframes     []LTX2Keyframe
+	KeyframeNoise *tensor.Tensor
 	// DecodeAudio also makes the waveform (audio VAE + vocoder);
 	// SkipVideoDecode leaves Video nil (latents only).
 	DecodeAudio, SkipVideoDecode bool
@@ -476,6 +502,22 @@ type LTX2Options struct {
 	DecoderSteps int
 
 	keepTransformer bool // GenerateTwoStage's first pass: no Sequential release
+}
+
+// LTX2Keyframe is an image the clip should pass through: VAE-encoded
+// (mode, normalised) and appended to the noisy sequence as one latent
+// frame of extra tokens placed at the keyframe's pixel frame
+// ((Index − 1)·8 + 1, a one-frame extent, over FPS / MotionSpeed). Each
+// step they run at timestep t·(1 − Strength) and the prediction is blended
+// toward the clean latent by Strength (1 holds them clean); they are
+// dropped at the end. The image is resized to the clip's size (bilinear);
+// CRF > 0 first round-trips it through H.264 (diffusers' default for
+// LTX-2.5 is 18).
+type LTX2Keyframe struct {
+	Image    image.Image
+	Index    int     // latent frame, 1..F−1; negative counts from the end (−1: the last)
+	Strength float32 // 0 means 1
+	CRF      int
 }
 
 // LTX2Result is a generated clip and its soundtrack.
@@ -623,6 +665,16 @@ func rescaleStd(v []float32) float32 {
 // toward x0_c's std (rescale_noise_cfg), back to a velocity (x − x0)/σ.
 // uncond / stg / iso nil leave their terms out.
 func ltx2Guide(x, cond, uncond, stg, iso []float32, sigma, g, s, m, rescale float32) []float32 {
+	gd := ltx2GuideX0(x, cond, uncond, stg, iso, sigma, g, s, m, rescale)
+	out := make([]float32, len(x))
+	for i := range out {
+		out[i] = float32(x[i]-gd[i]) / sigma
+	}
+	return out
+}
+
+// ltx2GuideX0 is ltx2Guide's guided (and rescaled) x0.
+func ltx2GuideX0(x, cond, uncond, stg, iso []float32, sigma, g, s, m, rescale float32) []float32 {
 	n := len(x)
 	x0 := func(v []float32) []float32 {
 		out := make([]float32, n)
@@ -659,11 +711,7 @@ func ltx2Guide(x, cond, uncond, stg, iso []float32, sigma, g, s, m, rescale floa
 			gd[i] = float32(rescale*float32(gd[i]*f)) + float32(keep*gd[i])
 		}
 	}
-	out := make([]float32, n)
-	for i := range out {
-		out[i] = float32(x[i]-gd[i]) / sigma
-	}
-	return out
+	return gd
 }
 
 // host copies a tensor's F32 values to the host.
@@ -725,6 +773,12 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	}
 	if o.FPS == 0 {
 		o.FPS = 24
+	}
+	if o.MotionSpeed == 0 {
+		o.MotionSpeed = 1
+	}
+	if o.MotionSpeed < 0 {
+		return nil, fmt.Errorf("ltx2: motion speed %g", o.MotionSpeed)
 	}
 	if o.MinSeconds == 0 {
 		o.MinSeconds = 1
@@ -906,11 +960,64 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		copy(x, cond)
 		pt.mark("encode image", nil)
 	}
+	// Keyframes: appended latent frames (clean · strength + noise · (1 −
+	// strength), diffusers' order of operations).
+	K := len(o.Keyframes)
+	var kfClean []float32
+	var kfStrength, kfTimes []float32
+	if K > 0 {
+		if o.InitLatents != nil {
+			return nil, fmt.Errorf("ltx2: keyframes with InitLatents")
+		}
+		var kn []float32
+		if o.KeyframeNoise != nil {
+			if o.KeyframeNoise.Shape().NumElements() != K*h*w*C {
+				return nil, fmt.Errorf("ltx2: keyframe noise %v, want (1, %d, %d)", o.KeyframeNoise.Shape(), K*h*w, C)
+			}
+			if kn, err = host(o.KeyframeNoise); err != nil {
+				return nil, err
+			}
+		} else {
+			kn = ltx2Noise(K*h*w*C, rng)
+		}
+		fpsc := float32(o.FPS / o.MotionSpeed)
+		for k, kf := range o.Keyframes {
+			idx := kf.Index
+			if idx < 0 {
+				idx = (idx%F + F) % F
+			}
+			if idx < 1 || idx >= F {
+				return nil, fmt.Errorf("ltx2: keyframe %d at latent frame %d of %d (frame 0 is Image)", k, kf.Index, F)
+			}
+			st := kf.Strength
+			if st == 0 {
+				st = 1
+			}
+			if kf.Image == nil {
+				return nil, fmt.Errorf("ltx2: keyframe %d has no image", k)
+			}
+			lat, err := p.imageLatent(kf.Image, o.Width, o.Height, kf.CRF)
+			if err != nil {
+				return nil, fmt.Errorf("ltx2 keyframe %d: %w", k, err)
+			}
+			mk := 1 - st
+			for j, c := range lat {
+				n := kn[k*h*w*C+j]
+				x = append(x, float32(n*mk)+float32(c*(1-mk)))
+			}
+			kfClean = append(kfClean, lat...)
+			kfStrength = append(kfStrength, st)
+			pf := float32((idx-1)*ts + 1)
+			kfTimes = append(kfTimes, float32(pf/fpsc+float32(pf+1)/fpsc)/2)
+		}
+		pt.mark("encode keyframes", nil)
+	}
+	St := S + K*h*w
 	var sig []float32
 	if o.NoShift {
 		sig = append(append(make([]float32, 0, len(base)+1), base...), 0)
 	} else {
-		sig = ltx2Shifted(p.Scheduler, base, ltx2Mu(p.Scheduler, S))
+		sig = ltx2Shifted(p.Scheduler, base, ltx2Mu(p.Scheduler, St))
 	}
 	upload := func(v []float32, shape ...int) (*tensor.Tensor, error) { return tensor.New(v, shape, p.Dev) }
 	cat := func(a, b *tensor.Tensor) (*tensor.Tensor, error) { return ops.Concat([]*tensor.Tensor{a, b}, 0) }
@@ -927,14 +1034,15 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	for i := range len(sig) - 1 {
 		t := float32(sig[i] * 1000)
 		endProfile := stepProfile(i, p.Dev)
-		in := models.LTX2Inputs{Timesteps: []float32{t}, Sigma: []float32{t}, F: F, H: h, W: w, FPS: o.FPS}
+		in := models.LTX2Inputs{Timesteps: []float32{t}, Sigma: []float32{t}, F: F, H: h, W: w, FPS: o.FPS / o.MotionSpeed,
+			KeyframeTimes: kfTimes}
 		run := func(text, atext *tensor.Tensor, B int, isolate bool, stgb []int) ([]float32, []float32, error) {
 			vx, ax2 := x, ax
 			if B == 2 {
 				vx = append(append(make([]float32, 0, 2*len(x)), x...), x...)
 				ax2 = append(append(make([]float32, 0, 2*len(ax)), ax...), ax...)
 			}
-			vt, err := upload(vx, B, S, C)
+			vt, err := upload(vx, B, St, C)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -944,11 +1052,17 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			}
 			in := in
 			in.Video, in.Audio, in.Text, in.AText, in.Isolate, in.STGBlocks = vt, at, text, atext, isolate, stgb
-			if cond != nil { // per latent frame: the conditioning frame at 0
-				ts := make([]float32, B*F)
+			if cond != nil || K > 0 { // per latent frame: conditions at t·(1 − strength)
+				G := F + K
+				ts := make([]float32, B*G)
 				for b := range B {
-					for f := 1; f < F; f++ {
-						ts[b*F+f] = t
+					for f := range F {
+						if f > 0 || cond == nil {
+							ts[b*G+f] = t
+						}
+					}
+					for k, st := range kfStrength {
+						ts[b*G+F+k] = t * (1 - st)
 					}
 				}
 				in.Timesteps, in.AudioTimesteps = ts, []float32{t}
@@ -996,7 +1110,22 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 			}
 		}
 		s0, s1 := sig[i], sig[i+1]
-		vg := ltx2Guide(x, vc, vu, vs, vi, s0, o.Guidance, o.STG, o.Modality, o.Rescale)
+		var vg []float32
+		if K == 0 {
+			vg = ltx2Guide(x, vc, vu, vs, vi, s0, o.Guidance, o.STG, o.Modality, o.Rescale)
+		} else { // the keyframes' x0 blended toward their clean latents
+			x0 := ltx2GuideX0(x, vc, vu, vs, vi, s0, o.Guidance, o.STG, o.Modality, o.Rescale)
+			for k, st := range kfStrength {
+				off := S*C + k*h*w*C
+				for j := range h * w * C {
+					x0[off+j] = float32(x0[off+j]*(1-st)) + float32(kfClean[k*h*w*C+j]*st)
+				}
+			}
+			vg = make([]float32, len(x))
+			for j := range vg {
+				vg[j] = float32(x[j]-x0[j]) / s0
+			}
+		}
 		ag := ltx2Guide(ax, ac, au, as, ai, s0, o.AudioGuidance, o.AudioSTG, o.AudioModality, o.AudioRescale)
 		dt := s1 - s0
 		for j := range x {
@@ -1009,7 +1138,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 		endProfile()
 		pt.mark(fmt.Sprintf("step %d", i), nil)
 		if o.OnStep != nil {
-			vt, _ := tensor.New(append([]float32(nil), x...), []int{1, S, C}, device.CPU())
+			vt, _ := tensor.New(append([]float32(nil), x[:S*C]...), []int{1, S, C}, device.CPU())
 			at, _ := tensor.New(append([]float32(nil), ax...), []int{1, A, Fa}, device.CPU())
 			o.OnStep(i, vt, at)
 		}
@@ -1020,7 +1149,7 @@ func (p *LTX2) Generate(o LTX2Options) (*LTX2Result, error) {
 	}
 	res := &LTX2Result{IDs: ids, Sigmas: sig, Frames: o.Frames, Seconds: seconds}
 	// Unpack and de-normalise.
-	vt, err := tensor.New(x, []int{1, F, h, w, C}, p.Dev)
+	vt, err := tensor.New(x[:S*C], []int{1, F, h, w, C}, p.Dev)
 	if err != nil {
 		return nil, err
 	}
@@ -1439,6 +1568,9 @@ func (p *LTX2) GenerateTwoStage(o LTX2Options, t LTX2TwoStage) (*LTX2Result, err
 	}
 	if o.InitLatents != nil {
 		return nil, fmt.Errorf("ltx2: GenerateTwoStage starts from noise (InitLatents is set)")
+	}
+	if len(o.Keyframes) > 0 {
+		return nil, fmt.Errorf("ltx2: GenerateTwoStage does not take keyframes yet")
 	}
 	sigmas := t.Sigmas
 	if sigmas == nil {
