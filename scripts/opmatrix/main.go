@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"light/device"
-	"light/dtype"
 	"light/internal/registry"
 	_ "light/ops" // links kernels/cpu, kernels/cuda and kernels/webgpu
 )
@@ -40,7 +39,12 @@ func main() {
 	sort.Strings(ops)
 	for _, op := range ops {
 		for _, dts := range byOp[op] {
-			sort.Slice(dts, func(i, j int) bool { return dtypeRank(dts[i]) < dtypeRank(dts[j]) })
+			sort.Slice(dts, func(i, j int) bool {
+				if ri, rj := dtypeRank(dts[i]), dtypeRank(dts[j]); ri != rj {
+					return ri < rj
+				}
+				return dts[i] < dts[j]
+			})
 		}
 	}
 
@@ -74,11 +78,16 @@ func cell(dts []string) string {
 	return strings.Join(dts, " ")
 }
 
+// dtypeOrder is the column order of the dtypes in a cell: floats by
+// width, unsigned then signed integers, FP8, then the GGUF block types.
+var dtypeOrder = []string{"F16", "BF16", "F32", "F64", "U8", "U16", "U32", "I8", "I16", "I32", "I64", "U64", "F8E4M3",
+	"Q2_K", "Q3_K", "Q4_0", "Q4_1", "Q4_K", "Q5_0", "Q5_1", "Q5_K", "Q6_K", "Q8_0", "Q8_1", "Q8_K"}
+
 func dtypeRank(s string) int {
-	for i, d := range []dtype.DType{dtype.F16, dtype.BF16, dtype.F32, dtype.F64, dtype.U8, dtype.U32, dtype.I64} {
-		if d.String() == s {
+	for i, d := range dtypeOrder {
+		if d == s {
 			return i
 		}
 	}
-	return 100
+	return len(dtypeOrder)
 }
