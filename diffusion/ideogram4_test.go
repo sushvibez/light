@@ -194,6 +194,8 @@ func TestIdeogram4PipelineTinyMatchesDiffusers(t *testing.T) {
 				}{{"dit.cond", cond}, {"dit.uncond", uncond}} {
 					if d := r.rel(t, o.got, o.name); d > tol {
 						t.Errorf("%s differs by %.3g (relative)", o.name, d)
+					} else {
+						t.Logf("%s: relative diff %.3g", o.name, d)
 					}
 				}
 			})

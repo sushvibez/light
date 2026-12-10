@@ -10,7 +10,8 @@ import (
 
 // light image on the tiny Ideogram 4 pipeline: a one-shot run gives an
 // image of the asked size, the same with -stream and -keep-loaded, another
-// with -guidance; the flags Ideogram 4 does not take are refused.
+// with -guidance 5 (at 2 steps the default schedule is 3 throughout, so
+// -guidance 3 would equal it); the flags Ideogram 4 does not take are refused.
 func TestImageCommandTinyIdeogram4(t *testing.T) {
 	const pipe = "../diffusion/testdata/ideogram4-tiny/pipe"
 	dir := testtmp.Dir(t)
@@ -53,10 +54,10 @@ func TestImageCommandTinyIdeogram4(t *testing.T) {
 			t.Errorf("%v gives another image", extra)
 		}
 	}
-	if im, err := run("-guidance", "3"); err != nil {
+	if im, err := run("-guidance", "5"); err != nil {
 		t.Fatal(err)
 	} else if same(im, base) {
-		t.Error("-guidance 3 changes nothing")
+		t.Error("-guidance 5 changes nothing")
 	}
 	for _, bad := range [][]string{{"-negative", "blurry"}, {"-image", filepath.Join(dir, "one.png")}, {"-lora", "x.safetensors"}} {
 		if _, err := run(bad...); err == nil {

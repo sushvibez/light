@@ -453,7 +453,9 @@ func (p *Ideogram4) Generate(o Ideogram4Options) (*Ideogram4Result, error) {
 	}
 	sigmas := p.Scheduler.SigmasFrom(Ideogram4Sigmas(o.Steps, o.Width, o.Height, o.Mu, o.Std), h*w)
 	scalar := func(v float32) (*tensor.Tensor, error) { return tensor.New([]float32{v}, []int{1}, p.Dev) }
-	round16 := p.Transformer.Mixed16()
+	// Only CUDA computes the transformers at 16 bits (Linear.Mixed16); on
+	// CPU and WebGPU they compute in F32, so the time stays F32 too.
+	round16 := p.Transformer.Mixed16() && device.IsCUDA(p.Dev)
 	for i := range o.Steps {
 		ts := float32(sigmas[i] * float32(p.Scheduler.NumTrainTimesteps))
 		t := float32(1 - float32(ts/float32(p.Scheduler.NumTrainTimesteps))) // model time: 0 = noise
