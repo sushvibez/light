@@ -174,19 +174,19 @@ func TestLTX23DistilledTinyMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ref struct {
-		IDs                   []int64
-		L, Frames, Height     int
-		Width                 int
-		FPS                   float64
-		AudioFrames           int         `json:"audio_frames"`
-		Sigmas                []float32   `json:"sigmas"`
-		Timesteps             []float32   `json:"timesteps"`
-		Noise                 []float32   `json:"noise"`
-		AudioNoise            []float32   `json:"audio_noise"`
-		Steps                 [][]float32 `json:"steps"`
-		AudioSteps            [][]float32 `json:"audio_steps"`
-		Latents               ltx2Arr     `json:"latents"`
-		AudioLatents          ltx2Arr     `json:"audio_latents"`
+		IDs               []int64
+		L, Frames, Height int
+		Width             int
+		FPS               float64
+		AudioFrames       int         `json:"audio_frames"`
+		Sigmas            []float32   `json:"sigmas"`
+		Timesteps         []float32   `json:"timesteps"`
+		Noise             []float32   `json:"noise"`
+		AudioNoise        []float32   `json:"audio_noise"`
+		Steps             [][]float32 `json:"steps"`
+		AudioSteps        [][]float32 `json:"audio_steps"`
+		Latents           ltx2Arr     `json:"latents"`
+		AudioLatents      ltx2Arr     `json:"audio_latents"`
 	}
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		t.Fatal(err)
