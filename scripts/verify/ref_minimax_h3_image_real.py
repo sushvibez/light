@@ -23,7 +23,8 @@ SIZE (default 1024x1024; the model is trained at 2048x2048), MIN_AREA
 (default 1024: generate at SIZE itself, as Light's MinArea), PROMPT and
 SEED as real_image_common.py. Writes <out_dir>/ref.safetensors and ref.json:
 noise (1, 24, H/16, W/16), prompt_embeds and text_token_tags (the
-conditioner's state), the generated rows after every step, the final
+conditioner's state), the generated rows after every step (with the rows
+and model output each step started from), the final
 latents (1, 24, H/16, W/16) and the image.
 """
 import gc, json, os, sys, time
@@ -78,6 +79,7 @@ t0 = time.time()
 enc = blocks_without("vae_encoder", "denoise", "decode").init_pipeline(repo)
 load(enc, ["text_encoder"], ["tokenizer", "processor"])
 load_s = time.time() - t0
+precision = dict(text_encoder=c.attr_dtype(enc, "text_encoder"))
 t0 = time.time()
 state = enc(**inputs)
 c.sync()
@@ -95,6 +97,7 @@ t0 = time.time()
 den = blocks_without("before_encode", "text_encoder").init_pipeline(repo)
 load(den, ["transformer", "vae"], ["scheduler"])
 load_s += time.time() - t0
+precision.update(transformer=c.attr_dtype(den, "transformer"), vae=c.attr_dtype(den, "vae"))
 rec = c.Steps(getattr(den, "scheduler", None) or MiniMaxH3Scheduler)
 t0 = time.time()
 for k in ("height", "width", "min_generation_area"):
@@ -108,5 +111,8 @@ print("steps recorded", len(rec.xs))
 c.save(out_dir, {"noise": noise, "prompt_embeds": embeds, "text_token_tags": tags, "latents": state.get("latents"),
                  "image": c.image_pt(state.get("images"))},
        dict(model="minimax_h3_image", repo=repo, prompt=c.PROMPT, width=W, height=H, min_area=MIN_AREA, steps=len(rec.xs),
-            guidance=0.0, seed=c.SEED, load_s=load_s, generate_s=gen_s, encode_s=enc_s, peak_encode_gib=c.gib(peak_enc)),
+            guidance=0.0, seed=c.SEED, load_s=load_s, generate_s=gen_s, encode_s=enc_s, peak_encode_gib=c.gib(peak_enc),
+            precision=precision),
        rec, t0, peak_enc)
+if c.text_f32():
+    c.text_f32_skipped(out_dir, "none for MiniMax-H3-Image: its 32B conditioner at F32 (about 130 GB) does not fit the card")

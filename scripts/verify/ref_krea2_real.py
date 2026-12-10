@@ -13,7 +13,9 @@ as real_image_common.py. Writes <out_dir>/ref.safetensors and ref.json:
 noise (1, 16, H/8, W/8), ids (the template's tokens), prompt_embeds (the
 selected encoder states of the real tokens, (tokens, 12, 2560); the
 pipeline pads the prompt to 512 and masks the pads), the packed latents
-after every step (1, H/16 * W/16, 64) and the image.
+after every step (1, H/16 * W/16, 64), with the latents and model output
+each step started from, and the image. REF_TEXT_F32=1 adds
+prompt_embeds_f32 from the text encoder loaded again at F32.
 """
 import os, sys, time
 
@@ -31,11 +33,12 @@ out_dir = sys.argv[1]
 repo = sys.argv[2] if len(sys.argv) > 2 else "krea/Krea-2-Turbo"
 W, H = c.size()
 
-c.fetch(repo, ["model_index.json", "scheduler/*", "text_encoder/*", "tokenizer/*", "transformer/*", "vae/*"])
+local = c.fetch(repo, ["model_index.json", "scheduler/*", "text_encoder/*", "tokenizer/*", "transformer/*", "vae/*"])
 t0 = time.time()
 pipe = Krea2Pipeline.from_pretrained(repo, torch_dtype=torch.bfloat16).to("cuda")
 pipe.set_progress_bar_config(disable=True)
 load_s = time.time() - t0
+precision = dict(text_encoder=c.attr_dtype(pipe, "text_encoder"), transformer=c.attr_dtype(pipe, "transformer"), vae=c.attr_dtype(pipe, "vae"))
 distilled = bool(pipe.config.is_distilled)
 STEPS = c.steps(8 if distilled else 28)
 G = 0.0 if distilled else 4.5
@@ -60,4 +63,17 @@ rec.restore()
 print("steps recorded", len(rec.xs), "sigmas", pipe.scheduler.sigmas.tolist())
 c.save(out_dir, {"noise": noise, "ids": torch.tensor(ids), "prompt_embeds": states, "image": c.image_pt(img)},
        dict(model="krea2", repo=repo, prompt=c.PROMPT, width=W, height=H, steps=STEPS, guidance=G, distilled=distilled, seed=c.SEED,
-            load_s=load_s, generate_s=gen_s), rec, t0, peak_enc)
+            load_s=load_s, generate_s=gen_s, precision=precision), rec, t0, peak_enc)
+
+if c.text_f32():
+    try:
+        pipe.text_encoder = c.load_f32(pipe.text_encoder, os.path.join(local, "text_encoder"))
+        with torch.no_grad():
+            s32, m32 = pipe.get_text_hidden_states(c.PROMPT, device="cuda")
+        s32 = s32[0][m32[0]]
+        # out_dtype says whether the pipeline rounded the states to its own dtype on the way out.
+        c.save_extra(out_dir, {"prompt_embeds_f32": s32}, dict(
+            text_encoder=c.dtype_name(pipe.text_encoder), out_dtype=c.dtype_name(s32.dtype),
+            bf16_vs_f32=((states.float() - s32.float()).norm() / s32.float().norm()).item()))
+    except Exception as e:  # the F32 pass is extra
+        c.text_f32_skipped(out_dir, f"failed: {e!r}")

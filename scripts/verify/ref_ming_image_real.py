@@ -19,7 +19,8 @@ STEPS (default 8 of the release's 12), PROMPT and SEED as
 real_image_common.py. Writes <out_dir>/ref.safetensors and ref.json: noise
 (1, 16, H/8, W/8), ids (the prompt with the system prompt), cond1 / cond2
 (the connector's condition over the learnable tokens and the projected
-prompt states), the latents after every step, the final latents (as the
+prompt states), the latents after every step (with the latents and model output each step
+started from), the final latents (as the
 VAE gets them, times its scaling factor) and the VAE's RGBA output in
 [0, 1] before any rounding.
 """
@@ -57,6 +58,9 @@ m = BailingMM2NativeForConditionalGeneration.from_pretrained(str(local), torch_d
                                                              image_gen_device="cuda:0")
 m = m.to(device="cuda:0", dtype=DT).eval()
 load_s = time.time() - t0
+# The language model and connector are the text side, diffusion_loss the DiT and VAE.
+precision = dict(text_encoder=c.dtype_name(m), transformer=c.attr_dtype(m, "diffusion_loss"),
+                 vae=c.attr_dtype(getattr(m, "diffusion_loss", None), "vae"), attention="eager")
 
 _, _, bucket = infer.resolve_t2i_size("text-to-image", None, W, H)
 text = processor.apply_chat_template(infer._build_messages("text-to-image", c.PROMPT, None), add_generation_prompt=True)
@@ -108,4 +112,7 @@ im = ((im[:, :, 0] if im.dim() == 5 else im) / 2 + 0.5).clamp(0, 1)
 print("steps recorded", len(rec.xs), "sigmas", dl.noise_scheduler.sigmas.tolist())
 c.save(out_dir, {"noise": noise, "ids": ids, "cond1": c1[0], "cond2": c2[0], "latents": x, "image": im},
        dict(model="ming_image", repo=repo, prompt=c.PROMPT, width=W, height=H, steps=STEPS, guidance=1.0, seed=c.SEED, bucket=bucket,
-            load_s=load_s, generate_s=gen_s, encode_s=enc_s, peak_encode_gib=c.gib(peak_enc)), rec, t0, peak_enc)
+            load_s=load_s, generate_s=gen_s, encode_s=enc_s, peak_encode_gib=c.gib(peak_enc), precision=precision), rec, t0, peak_enc)
+if c.text_f32():
+    c.text_f32_skipped(out_dir, "none for Ming-Image: the language model and connector at F32 (about 80 GB) do not fit beside the "
+                                "rest, and Light runs them with BF16 GEMMs (mixed16), not F32")
