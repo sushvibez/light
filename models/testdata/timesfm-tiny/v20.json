@@ -1,0 +1,49 @@
+{
+ "transformers_version": "5.21.0",
+ "architectures": null,
+ "output_hidden_states": false,
+ "return_dict": true,
+ "dtype": null,
+ "chunk_size_feed_forward": 0,
+ "is_encoder_decoder": false,
+ "id2label": {
+  "0": "LABEL_0",
+  "1": "LABEL_1"
+ },
+ "label2id": {
+  "LABEL_0": 0,
+  "LABEL_1": 1
+ },
+ "problem_type": null,
+ "patch_length": 8,
+ "context_length": 64,
+ "horizon_length": 16,
+ "freq_size": 3,
+ "num_hidden_layers": 2,
+ "hidden_size": 32,
+ "intermediate_size": 48,
+ "head_dim": 16,
+ "num_attention_heads": 2,
+ "tolerance": 1e-06,
+ "rms_norm_eps": 1e-06,
+ "quantiles": [
+  0.1,
+  0.2,
+  0.3,
+  0.4,
+  0.5,
+  0.6,
+  0.7,
+  0.8,
+  0.9
+ ],
+ "pad_val": 1123581321.0,
+ "attention_dropout": 0.0,
+ "use_positional_embedding": true,
+ "initializer_range": 0.02,
+ "min_timescale": 1,
+ "max_timescale": 10000,
+ "_name_or_path": "",
+ "model_type": "timesfm",
+ "output_attentions": false
+}

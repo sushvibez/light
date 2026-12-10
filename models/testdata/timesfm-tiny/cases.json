@@ -1,0 +1,63 @@
+{
+ "ar_all_flags": {
+  "model": "v25",
+  "horizon": 40,
+  "context": 64,
+  "normalize": true,
+  "flip": true,
+  "positive": true,
+  "continuous": true,
+  "fix_crossing": true
+ },
+ "truncate_plain": {
+  "model": "v25",
+  "horizon": 10,
+  "context": 64,
+  "normalize": false,
+  "flip": false,
+  "positive": true,
+  "continuous": false,
+  "fix_crossing": false
+ },
+ "nan_gaps": {
+  "model": "v25",
+  "horizon": 33,
+  "context": 40,
+  "normalize": true,
+  "flip": true,
+  "positive": true,
+  "continuous": true,
+  "fix_crossing": false
+ },
+ "long_flip_noq": {
+  "model": "v25",
+  "horizon": 45,
+  "context": 96,
+  "normalize": true,
+  "flip": true,
+  "positive": false,
+  "continuous": false,
+  "fix_crossing": true
+ },
+ "v20_ar": {
+  "model": "v20",
+  "horizon": 40,
+  "context": 64,
+  "freq": 1,
+  "positive": true
+ },
+ "v20_slide": {
+  "model": "v20",
+  "horizon": 37,
+  "context": 64,
+  "freq": 0,
+  "positive": false
+ },
+ "v20_short": {
+  "model": "v20",
+  "horizon": 16,
+  "context": 64,
+  "freq": 2,
+  "positive": false
+ }
+}

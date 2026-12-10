@@ -167,6 +167,12 @@ behind each row are in its commits.
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
 | Florence-2 (base, large) | Done | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; matches transformers on tiny weights (CPU and WebGPU), greedy decoding only. |
 
+### 1.5 Time series
+
+| Model | Status | Notes |
+|-------|--------|-------|
+| TimesFM 2.5, 2.0 | Done | Point and quantile forecasts, horizons past one output patch, every 2.5 forecasting flag; match the official 2.5 code and transformers on tiny weights (CPU and WebGPU). `light forecast` reads CSV / JSON, `models.LoadTimesFM` + `Forecast` as a library. |
+
 ---
 
 ## 2. Features
