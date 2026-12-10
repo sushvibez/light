@@ -45,6 +45,14 @@ behind each row are in its commits.
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. |
 | Phi-4 (14B) | Done | Same code as Phi-4-mini, not run on real weights. |
+| Phi-1, Phi-1.5, Phi-2 | Done | Llama path with LayerNorm, parallel block and biases; matches transformers on tiny weights (CPU, WebGPU). |
+| Gemma (v1) | Done | GeGLU, √D embedding scale, (1 + w) norms; matches transformers on tiny weights. |
+| StarCoder2 | Done | LayerNorm, GELU MLP, biases, sliding window; matches transformers on tiny weights. |
+| StableLM 2 | Done | Partial rotary, LayerNorm, per-head qk norm, parallel residual; matches transformers on tiny weights. |
+| OLMo 2 | Done | Post-norm blocks, q / k norm over the whole projection; matches transformers on tiny weights. |
+| SmolLM3 | Done | NoPE layers; matches transformers on tiny weights. |
+| MPT | Done | ALiBi, bias-free LayerNorm, clip_qkv; matches transformers on tiny weights. |
+| Mamba | Done | Selective scan on CPU and WebGPU; matches transformers on tiny weights. |
 | Gemma 2 | ✅ Verified | 2B matches transformers. |
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
@@ -610,8 +618,8 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 
 | Group | Light ✅ | Partial ⚠️ | Missing ❌ |
 |-------|---------|------------|-----------|
-| LLMs (dense) | llama, mistral, phi3 (+ Phi-4-mini), gemma / 2 / 3 / 4, qwen2, qwen3, deepseek2, falcon, glm4, granite | — | phi-1/2 (mixformer), gemma v1, chatglm, codegeex4, starcoder2, mpt, persimmon, stable_lm, olmo, helium, lfm2, smol, llama2_c |
-| LLMs (MoE / recurrent) | qwen3_moe | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers) | mamba / mamba2, rwkv v5–v7, based, recurrent_gemma |
+| LLMs (dense) | llama, mistral, phi3 (+ Phi-4-mini), phi-1/2, gemma v1 / 2 / 3 / 4, qwen2, qwen3, deepseek2, falcon, glm4, granite, starcoder2, mpt, stable_lm, olmo 2, smol (SmolLM3) | — | chatglm, codegeex4, persimmon, olmo (v1), helium, lfm2, llama2_c |
+| LLMs (MoE / recurrent) | qwen3_moe, mamba (CPU, WebGPU) | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers), mamba2 (Nemotron-H only) | rwkv v5–v7, based, recurrent_gemma |
 | GGUF | llama / qwen2 / qwen3 / mistral / qwen3moe, qwen35, muse-glimmer, moshi | — | the other Candle quantized modules |
 | Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali, marian |
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
