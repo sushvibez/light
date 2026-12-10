@@ -417,6 +417,10 @@ func TestSDRestyleTinyMatchesDiffusers(t *testing.T) {
 func TestSDSamplerSchedules(t *testing.T) {
 	turbo := DefaultSDSamplerConfig().With(SamplerEulerA)
 	turbo.Spacing = "trailing"
+	// An outdated steps_offset 0 (an SDXL repo keeps it; SD 1.x / 2.x
+	// loaders rewrite it to 1 as diffusers' StableDiffusionPipeline does).
+	off0 := DefaultSDSamplerConfig()
+	off0.StepsOffset = 0
 	for _, c := range []struct {
 		cfg  SDSamplerConfig
 		n    int
@@ -426,6 +430,9 @@ func TestSDSamplerSchedules(t *testing.T) {
 		{turbo, 4, []float64{999, 749, 499, 249}},
 		{turbo, 3, []float64{999, 666, 332}},
 		{DefaultSDSamplerConfig().With(SamplerEuler), 4, []float64{751, 501, 251, 1}},
+		{DefaultSDSamplerConfig(), 4, []float64{751, 501, 251, 1}},
+		{off0, 4, []float64{750, 500, 250, 0}},
+		{off0.With(SamplerEuler), 4, []float64{750, 500, 250, 0}},
 		{DefaultSDSamplerConfig().With(SamplerLCM), 4, []float64{999, 759, 499, 259}},
 		{DefaultSDSamplerConfig().With(SamplerLCM), 1, []float64{999}},
 	} {

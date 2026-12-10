@@ -51,6 +51,9 @@ func LoadSD15FromHFWithDType(repo string, wdt dtype.DType, dev device.Device) (*
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
+	// diffusers' StableDiffusionPipeline (and its img2img / ControlNet
+	// variants) rewrites an outdated steps_offset (0 or missing) to 1.
+	sc.StepsOffset = 1
 	// SD 2.x pads with "!" (SD 1.x with the end token).
 	pad := clipPadID(repo, "tokenizer", tok, tok.EOS())
 	return &StableDiffusion{

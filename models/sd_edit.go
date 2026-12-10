@@ -42,13 +42,13 @@ type sdControlIn struct {
 
 // sdLoop is one denoising run.
 type sdLoop struct {
-	unet         *SDUNet
-	sched        sdSampler
+	unet  *SDUNet
+	sched sdSampler
 	// vpred: the UNet predicts v (prediction_type v_prediction), converted
 	// to ε for the sampler.
 	vpred bool
 	// stepNoise is step i's fresh noise for ancestral / LCM samplers.
-	stepNoise func(i int) (*tensor.Tensor, error)
+	stepNoise    func(i int) (*tensor.Tensor, error)
 	uncond, cond sdCond
 	guidance     float32
 	first        int
