@@ -12,7 +12,10 @@ SIZE (default 1024x1024), STEPS (default 8 of the model's 16), PROMPT and
 SEED as real_image_common.py. Writes <out_dir>/ref.safetensors and ref.json:
 noise (1, in_channels, H/16, W/16), ids (the chat template, before padding),
 prompt_embeds (the stacked Qwen3-VL states of the padded prompt), the packed
-latents after every step and the image.
+latents after every step, with the latents and model output each step
+started from, and the image. REF_TEXT_F32=1 adds prompt_embeds_f32 from
+the text encoder loaded again at F32 (Flux3TextEncoderStep's own function,
+the default layers 4, 8, ..., 32).
 """
 import os, sys, time
 
@@ -27,7 +30,7 @@ repo = sys.argv[2] if len(sys.argv) > 2 else "black-forest-labs/flux-3-image-kle
 W, H = c.size()
 STEPS = c.steps(8)
 
-c.fetch(repo, ["modular_model_index.json", "text_encoder/*", "transformer/*", "vae/*"])  # not the BFL-format files or variants/
+local = c.fetch(repo, ["modular_model_index.json", "text_encoder/*", "transformer/*", "vae/*"])  # not the BFL-format files or variants/
 t0 = time.time()
 blocks = ModularPipeline.from_pretrained(repo).blocks
 blocks.sub_blocks.pop("prompt_upsampler")
@@ -35,6 +38,7 @@ pipe = blocks.init_pipeline(repo)
 pipe.load_components(dtype={"vae": torch.float32, "default": torch.bfloat16})
 pipe.to("cuda")
 load_s = time.time() - t0
+precision = dict(text_encoder=c.attr_dtype(pipe, "text_encoder"), transformer=c.attr_dtype(pipe, "transformer"), vae=c.attr_dtype(pipe, "vae"))
 C = pipe.transformer.config.in_channels
 noise = c.noise(1, C, H // 16, W // 16)
 ids = None
@@ -53,6 +57,22 @@ c.sync()
 gen_s = time.time() - t0
 rec.restore()
 print("steps recorded", len(rec.xs))
-c.save(out_dir, {"noise": noise, "ids": ids, "prompt_embeds": state.get("prompt_embeds"), "image": c.image_pt(state.get("images"))},
+embeds = state.get("prompt_embeds")
+c.save(out_dir, {"noise": noise, "ids": ids, "prompt_embeds": embeds, "image": c.image_pt(state.get("images"))},
        dict(model="flux3", repo=repo, prompt=c.PROMPT, width=W, height=H, steps=STEPS, guidance=0.0, seed=c.SEED,
-            load_s=load_s, generate_s=gen_s), rec, t0)
+            load_s=load_s, generate_s=gen_s, precision=precision), rec, t0)
+
+if c.text_f32():
+    try:
+        from diffusers.modular_pipelines.flux3.encoders import Flux3TextEncoderStep
+        te = c.load_f32(pipe.text_encoder, os.path.join(local, "text_encoder"))
+        with torch.no_grad():
+            e32 = Flux3TextEncoderStep._get_qwen3_vl_prompt_embeds(te, pipe.tokenizer, c.PROMPT, device="cuda", max_sequence_length=8192,
+                                                                  pad_multiple=80, hidden_states_layers=list(range(4, 33, 4)))
+        if embeds is None or tuple(e32.shape) != tuple(embeds.shape):
+            raise ValueError(f"F32 embeds {tuple(e32.shape)}, the pipeline's {None if embeds is None else tuple(embeds.shape)}")
+        c.save_extra(out_dir, {"prompt_embeds_f32": e32}, dict(
+            text_encoder=c.dtype_name(te), out_dtype=c.dtype_name(e32.dtype),
+            bf16_vs_f32=((embeds.float() - e32.float()).norm() / e32.float().norm()).item()))
+    except Exception as e:  # the F32 pass is extra
+        c.text_f32_skipped(out_dir, f"failed: {e!r}")

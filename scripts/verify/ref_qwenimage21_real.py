@@ -10,7 +10,10 @@ SIZE (default 1024x1024), STEPS (default 8 of the pipeline's 40), PROMPT and
 SEED as real_image_common.py. Writes <out_dir>/ref.safetensors and ref.json:
 noise (1, 64, H/16, W/16), ids (the templated prompt), prompt_embeds (the
 last layer's states before the final norm, without the system tokens), the
-packed latents after every step (1, H/16 * W/16, 64) and the RGBA image.
+packed latents after every step (1, H/16 * W/16, 64), with the latents and
+model output each step started from, and the RGBA image. REF_TEXT_F32=1
+adds prompt_embeds_f32 from the text encoder loaded again at F32 (34 GB
+beside the pipeline).
 """
 import os, sys, time
 
@@ -25,11 +28,12 @@ repo = sys.argv[2] if len(sys.argv) > 2 else "Qwen/Qwen-Image-2.1"
 W, H = c.size()
 STEPS = c.steps(8)
 
-c.fetch(repo, ["model_index.json", "processor/*", "scheduler/*", "text_encoder/*", "transformer/*", "vae/*"])
+local = c.fetch(repo, ["model_index.json", "processor/*", "scheduler/*", "text_encoder/*", "transformer/*", "vae/*"])
 t0 = time.time()
 pipe = QwenImage21Pipeline.from_pretrained(repo, torch_dtype=torch.bfloat16).to("cuda")
 pipe.set_progress_bar_config(disable=True)
 load_s = time.time() - t0
+precision = dict(text_encoder=c.attr_dtype(pipe, "text_encoder"), transformer=c.attr_dtype(pipe, "transformer"), vae=c.attr_dtype(pipe, "vae"))
 C = pipe.transformer.config.in_channels
 h, w = H // 16, W // 16
 noise = c.noise(1, C, h, w)
@@ -52,4 +56,15 @@ rec.restore()
 print("steps recorded", len(rec.xs), "sigmas", pipe.scheduler.sigmas.tolist())
 c.save(out_dir, {"noise": noise, "ids": torch.tensor(ids), "prompt_embeds": embeds, "image": c.image_pt(img)},
        dict(model="qwenimage21", repo=repo, prompt=c.PROMPT, width=W, height=H, steps=STEPS, guidance=1.0, seed=c.SEED,
-            load_s=load_s, generate_s=gen_s, peak_encode_gib=c.gib(peak_enc)), rec, t0, peak_enc)
+            load_s=load_s, generate_s=gen_s, peak_encode_gib=c.gib(peak_enc), precision=precision), rec, t0, peak_enc)
+
+if c.text_f32():
+    try:
+        pipe.text_encoder = c.load_f32(pipe.text_encoder, os.path.join(local, "text_encoder"))
+        with torch.no_grad():
+            e32 = pipe._get_qwen_prompt_embeds(c.PROMPT, device="cuda")[0]
+        c.save_extra(out_dir, {"prompt_embeds_f32": e32}, dict(
+            text_encoder=c.dtype_name(pipe.text_encoder), out_dtype=c.dtype_name(e32.dtype),
+            bf16_vs_f32=((embeds.float() - e32.float()).norm() / e32.float().norm()).item()))
+    except Exception as e:  # the F32 pass is extra
+        c.text_f32_skipped(out_dir, f"failed: {e!r}")
