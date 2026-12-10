@@ -53,6 +53,7 @@ behind each row are in its commits.
 | SmolLM3 | Done | NoPE layers; matches transformers on tiny weights. |
 | MPT | Done | ALiBi, bias-free LayerNorm, clip_qkv; matches transformers on tiny weights. |
 | Mamba | Done | Selective scan on CPU and WebGPU; matches transformers on tiny weights. |
+| RWKV v5 (Eagle), v6 (Finch) | Done | WKV state op on CPU and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; matches a torch port of RWKV-LM on tiny weights. |
 | Gemma 2 | ✅ Verified | 2B matches transformers. |
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
@@ -80,6 +81,7 @@ behind each row are in its commits.
 | LLaDA-8B, Dream-7B | ✅ Verified | Masked-diffusion decoding matches the reference code. |
 | MercyLM | Done | A 15M GPT-style model that chats in `examples/38_mercy_chat`. |
 | T5 encoders (T5, v1.1, Flan, UMT5) | ✅ Verified | t5-v1_1-small matches transformers; UMT5 checked on tiny weights. |
+| Marian (Helsinki-NLP/opus-mt-*) | Done | `light translate`: SentencePiece source / target with vocab.json, greedy and beam search as MarianMTModel.generate; matches transformers on tiny weights (CPU and WebGPU). |
 | BERT | ✅ Verified | bge-small-en-v1.5 embeddings match PyTorch. |
 | EmbeddingGemma 2 | ✅ Verified | Embeddings match transformers. |
 | RoBERTa (roberta-base, all-distilroberta-v1) | ✅ Verified | Positions from padding_idx+1; mean-pooled embeddings match transformers on real roberta-base and all-distilroberta-v1 (CPU, CUDA F32 and BF16). |
@@ -337,6 +339,7 @@ behind each row are in its commits.
 - [x] CLIP tokenizer (SD 1.5)
 - [x] WordPiece + BERT normalizer + `[CLS]`/`[SEP]` post-processor (exact match vs HF on bge-small)
 - [x] Unigram / SentencePiece (Viterbi, byte fallback); raw SentencePiece `.model` protobuf (`tokenizer.LoadSentencePieceModel`, verified vs the sentencepiece package)
+- [x] Marian tokenizer (`tokenizer.LoadMarian`: source / target .spm through vocab.json, `>>xx<<` codes) and the RWKV World vocabulary (`tokenizer.LoadRWKVWorld`: greedy longest byte match, as TRIE_TOKENIZER)
 - [x] `tokenizer.Load` / `tokenizer.Parse` dispatch on `tokenizer.json` model type
 - [x] **GGUF-metadata tokenizer** (`tokenizer.LoadGGUF` / `FromGGUFMeta`): `llama` (SentencePiece: score-ranked merges, `▁` prefix, byte fallback) and `gpt2` (byte-level BPE with llama.cpp's per-family pre-tokenizer regex chains for `tokenizer.ggml.pre` = default / llama-bpe / qwen2 / qwen35 / llama4 / gpt-2 / deepseek-llm / deepseek-coder / falcon / starcoder-family / chatglm / poro …, `ignore_merges`), control + user-defined tokens as specials, BOS/EOS/EOT/add_bos; identical ids to llama.cpp on all 46 cases of its 10 vocab fixtures
 - [x] `models.BOSTokenID` from `tokenizer.json` post_processor; `models.EOSTokenIDs` from generation_config / config
@@ -369,7 +372,7 @@ behind each row are in its commits.
 
 ### Engine, CLI and API
 
-- [x] Chat engine (`engine/`): catalog of HF-cache + GGUF models (chat, STT, embedding, speech, pytorch kinds), chat templates (the model's own Jinja `chat_template`, else built-in ChatML, Llama-3, Phi-3, Phi-4, Mistral, Gemma), streaming generation, diffusion-LM streaming, MTP speculative decoding for greedy requests
+- [x] Chat engine (`engine/`): catalog of HF-cache + GGUF models (chat, STT, embedding, speech, pytorch kinds), chat templates (the model's own Jinja `chat_template`, else built-in ChatML, Llama-3, Phi-3, Phi-4, Mistral, Gemma, RWKV), streaming generation, diffusion-LM streaming, MTP speculative decoding for greedy requests
 - [x] OpenAI-compatible API: `/v1/models`, `/v1/chat/completions`, `/v1/audio/transcriptions` (Whisper, Qwen3-ASR), `/v1/audio/speech` (Kokoro, Parler-TTS, Veena, IndicF5, indic-speak; `light serve -tts`), `/v1/embeddings` (EmbeddingGemma 2, BERT, RoBERTa, ModernBERT, Qwen3-Embedding, Nemotron 3.5 Embed; optional named `prompt`), `light embed`, speech-to-speech `/v1/audio/conversations` (Moshi); speech slot releases the chat model; requests load only `-model` / `-tts` and fully cached models (Hub offline after start; `-allow-download` lifts it, 403 otherwise)
 - [x] **`light` CLI** (package `cli`, `cmd/light` is a three-line main over `cli.Main`; `cli.Describe()` / `light commands -json` list every command with its arguments and typed flags, which Light Studio builds its forms from; `light video`'s Wan / LTX-2 / MiniMax-H3 flag sets tagged by variant; replaces `cmd/light-serve`): interactive shell with `/` commands (`/model`, `/list`, `/pull`, `/info`, `/rm`, `/clear`, `/system`, `/set temp|top-p|top-k|max-tokens|seed|device|dtype`, `/verbose`, `/serve [addr|stop]`, `/unload`, `/bench`, `/perf`, `/help`, `/exit`; unique prefixes, `"""` multi-line, Ctrl-C stops a reply); subcommands `list` (`-json`), `pull <org/repo> [file ...]`, `run <model> [prompt]` (shell or one-shot / stdin), `info`, `rm`, `serve`, `bench`, `perf`. Device defaults to CUDA when built in, else the CPU (F32 for safetensors ≤ 6 GB); GOGC 25
 - [x] Image step progress: `ImageOptions.OnStep(step, total)` fires once per denoising step for FLUX.1, FLUX.2, FLUX 3, Qwen-Image 2.1 and Z-Image (the pipelines' `OnStep` callbacks and `DefaultSteps()`)
@@ -572,7 +575,7 @@ Legend: ✅ have · ⚠️ partial · ❌ missing · — not applicable.
 | DTypes | U8 U32 I16 I32 I64 BF16 F16 F32 F64 F8E4M3 (+ storage-only F6/F4/F8E8M0) | F16 BF16 F32 F64 F8E4M3 U8 I8 I16 U16 U32 I32 U64 I64 (CPU); CUDA compute F32/F64 broad, BF16 + F16 GEMM/elementwise, F8E4M3 cast + GEMM | none: F8E4M3 landed with a cuBLASLt FP8 GEMM, which Candle lacks |
 | Core ops | ~45 op families, all three backends | 113 registered ops (§3); the few without a CUDA kernel are lowered (einsum F64, lpnorm, topk) | small |
 | Fused attention | FA2 + FA3 (CUDA), Metal SDPA, CPU flash-attn, paged | FlashAttention CUDA tiled (D≤256) + CPU; split-K decode attention over ring caches | ⚠️ no paged, no varlen |
-| Linear attention / scans | (mamba, rwkv modules) | Gated delta rule (CPU + CUDA chunked), lightning attention | different model families covered |
+| Linear attention / scans | (mamba, rwkv modules) | Gated delta rule (CPU + CUDA chunked), lightning attention, Mamba selective scan and RWKV v5 / v6 WKV (CPU, WebGPU) | no CUDA kernel for the Mamba scan or WKV |
 | **Quantized inference** | GGUF Q4_0…Q8_K matmul on CPU/CUDA/Metal, MMVQ/MMQ fast kernels, quantized MoE, quantized embeddings | GGUF dequant for all 12 types; fused dequant-matmul Q4_0/Q5_0/Q8_0/Q4_K/Q5_K/Q6_K on CUDA (v1 kernels), AVX2 CPU kernels, WebGPU GEMV; quantized MoE and embeddings; GPTQ / AWQ 4-bit; FP8 per-tensor and blockwise; int8 per-column | ⚠️ CUDA kernel speed (MMVQ/MMQ); Light ahead on GPTQ / AWQ / FP8 |
 | MoE | fused `moe_gemm` (f16/bf16/GGUF, CUDA) | ✅ `ops.MoEGemm` F32/BF16/F16 + `ops.MoEGemmQ` GGUF + `ops.MoEInt4`, `MoERoute` / `MoERouteFromIDs`, `nn.SparseMoE` with custom routers (DeepSeek V2 / V3) | WMMA tensor-core tiles are a perf item |
 | Models | ~110 modules (see §4.4) | see §1 | large, by design |
@@ -630,9 +633,9 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | Group | Light ✅ | Partial ⚠️ | Missing ❌ |
 |-------|---------|------------|-----------|
 | LLMs (dense) | llama, mistral, phi3 (+ Phi-4-mini), phi-1/2, gemma v1 / 2 / 3 / 4, qwen2, qwen3, deepseek2, falcon, glm4, granite, starcoder2, mpt, stable_lm, olmo 2, smol (SmolLM3) | — | chatglm, codegeex4, persimmon, olmo (v1), helium, lfm2, llama2_c |
-| LLMs (MoE / recurrent) | qwen3_moe, mamba (CPU, WebGPU) | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers), mamba2 (Nemotron-H only) | rwkv v5–v7, based, recurrent_gemma |
+| LLMs (MoE / recurrent) | qwen3_moe, mamba, rwkv v5 / v6 (CPU, WebGPU) | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers), mamba2 (Nemotron-H only) | rwkv v7, based, recurrent_gemma |
 | GGUF | llama / qwen2 / qwen3 / mistral / qwen3moe, qwen35, muse-glimmer, moshi | — | the other Candle quantized modules |
-| Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali, marian |
+| Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder), marian (encoder-decoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali |
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
 | Multimodal | llava (1.5, NeXT), paligemma (1, 2), pixtral | clip (SD text tower) | siglip, blip, moondream, qwen3_vl, paddleocr_vl, voxtral |
 | Diffusion | flux | stable_diffusion (1.5 only) | SD 2.1 / XL, mmdit (SD3), wuerstchen, z_image |
