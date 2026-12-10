@@ -55,7 +55,8 @@ type MingImage struct {
 	exactSize bool // tests: no size buckets, so that a tiny model runs at a tiny size
 	streamed  bool
 	promptMemo
-	direct *tensor.Tensor // the remembered prompt's second condition
+	direct *tensor.Tensor  // the remembered prompt's second condition
+	teach  *teacherForcing // tests: cond["cond"] and cond["direct"]
 }
 
 // MingImageLoadOptions adjust LoadMingImage.
@@ -361,6 +362,12 @@ func mingPrompt(s string) string {
 // the prompt is the same, else encoded, loading and freeing the models in
 // turn.
 func (p *MingImage) conditioning(prompt string, pt *phaseTimer) (cond, direct *tensor.Tensor, ids []int64, err error) {
+	if p.teach.forced() {
+		if cond, err = p.teach.need("cond"); err == nil {
+			direct, err = p.teach.need("direct")
+		}
+		return cond, direct, nil, err
+	}
 	if c, ok := p.reuse(prompt, false); ok {
 		return c.embeds, p.direct, c.ids, nil
 	}
@@ -484,6 +491,9 @@ func (p *MingImage) Generate(o MingImageOptions) (*MingImageResult, error) {
 	}
 	sigmas := p.Scheduler.SigmasFrom(lin, 0)
 	for i := range o.Steps {
+		if x, err = p.teach.start(i, x); err != nil {
+			return nil, err
+		}
 		dt := sigmas[i+1] - sigmas[i]
 		if dt == 0 { // the reference's last step: no change whatever the model says
 			if o.OnStep != nil {
