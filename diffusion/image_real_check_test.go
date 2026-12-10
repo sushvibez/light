@@ -22,7 +22,7 @@ import (
 )
 
 // The real-weight image checks (Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2,
-// MiniMax-H3-Image, Ming-Image) share this: each reads the folder its
+// MiniMax-H3-Image, Ming-Image, Ideogram 4) share this: each reads the folder its
 // scripts/verify/ref_<model>_real.py wrote (ref.json, ref.safetensors: the
 // starting noise in Light's layout, the latents before and after every
 // step and the model output of every step in the pipeline's layout, the

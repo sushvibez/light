@@ -1,6 +1,6 @@
 """Shared by the real-weight image references (ref_qwenimage21_real.py,
 ref_flux3_real.py, ref_krea2_real.py, ref_minimax_h3_image_real.py,
-ref_ming_image_real.py) that diffusion/*_real_test.go replay.
+ref_ming_image_real.py, ref_ideogram4_real.py) that diffusion/*_real_test.go replay.
 
 Each writes <out_dir>/ref.safetensors and ref.json:
 
