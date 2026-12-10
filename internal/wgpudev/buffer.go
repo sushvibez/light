@@ -16,6 +16,14 @@ type Buffer struct {
 	Size  uint64 // requested bytes (rounded up to a 4-byte multiple)
 	class uint64 // allocated bytes (pool size class)
 	dev   *Device
+
+	// pinned marks a buffer a Plan holds (allocated while recording): Free
+	// only notes that its tensor is gone (dead), and the plan returns it to
+	// the pool when released. Guarded by the pool mutex.
+	pinned, dead bool
+	// external marks a buffer created outside Light (WrapBuffer): never
+	// pooled or released here.
+	external bool
 }
 
 // Raw returns the wgpu buffer for binding.
@@ -32,15 +40,37 @@ func (d *Device) Alloc(n uint64, zero bool) (*Buffer, error) {
 	if err := d.CheckSize(size); err != nil {
 		return nil, err
 	}
-	return d.pool.get(size, zero)
+	b, err := d.pool.get(size, zero)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	if r := d.rec; r != nil {
+		r.own(b, zero)
+	}
+	d.mu.Unlock()
+	return b, nil
+}
+
+// WrapBuffer wraps a storage buffer created outside Light (an engine's) so
+// a tensor can use it as its storage. Light never pools or releases it.
+func (d *Device) WrapBuffer(raw *gpu.Buffer, size uint64) *Buffer {
+	return &Buffer{Buf: raw, Size: size, dev: d, external: true}
 }
 
 // Free returns the buffer to the pool (or releases it when the pool bucket
 // is full). The buffer must not be used afterwards.
 func (d *Device) Free(b *Buffer) {
-	if b == nil || b.Buf == nil {
+	if b == nil || b.Buf == nil || b.external {
 		return
 	}
+	d.pool.mu.Lock()
+	if b.pinned {
+		b.dead = true
+		d.pool.mu.Unlock()
+		return
+	}
+	d.pool.mu.Unlock()
 	d.pool.put(b)
 }
 
@@ -110,9 +140,9 @@ func (p *pool) get(size uint64, zero bool) (*Buffer, error) {
 		p.mu.Unlock()
 		b.Size = size
 		if zero {
-			if err := p.dev.Clear(b.Buf, 0, size); err != nil {
-				return nil, err
-			}
+			p.dev.mu.Lock()
+			p.dev.clearLocked(b.Buf, 0, size) // a recording notes the clear in Alloc
+			p.dev.mu.Unlock()
 		}
 		return b, nil
 	}
