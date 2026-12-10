@@ -50,7 +50,9 @@ func checkTinyLMRef(t *testing.T, dir string, dev device.Device, tol float64) (*
 	cache := NewKVCache(m.NumLayers())
 	row := lastLogits(t, m, ref.IDs, cache, dev)
 	first := slices.Clone(row)
-	if d := maxAbsDiff(first, ref.Last); d > tol {
+	d := maxAbsDiff(first, ref.Last)
+	t.Logf("%v: last-position logits max diff %.2e (max |ref| %.3g)", dev, d, maxAbs(ref.Last))
+	if d > tol {
 		t.Errorf("%v: last-position logits differ from transformers by %.2e (tol %.0e)", dev, d, tol)
 	}
 	var greedy []int64
