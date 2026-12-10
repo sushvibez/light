@@ -229,7 +229,9 @@ func (p *ViduS3) EncodePrompt(prompt string) (*tensor.Tensor, error) {
 		wdt = dtype.BF16
 	}
 	if p.text == nil {
-		if p.text, err = models.LoadT5GemmaEncoder(dir, p.encDev, wdt); err != nil {
+		// Vidu runs T5Gemma under transformers 4.x's sdpa attention, which
+		// drops Gemma 2's attention logit softcap.
+		if p.text, err = models.LoadT5GemmaEncoderOpts(dir, p.encDev, wdt, models.T5GemmaOptions{NoAttnSoftcap: true}); err != nil {
 			return nil, err
 		}
 	}
