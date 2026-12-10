@@ -61,7 +61,7 @@ func assertClose(t *testing.T, name string, want, got []float32, tol float64) {
 	if len(want) != len(got) {
 		t.Fatalf("%s: length mismatch CPU=%d GPU=%d", name, len(want), len(got))
 	}
-	bad := 0
+	bad, maxDiff := 0, 0.0
 	for i := range want {
 		w, g := float64(want[i]), float64(got[i])
 		if math.IsNaN(w) && math.IsNaN(g) {
@@ -77,6 +77,7 @@ func assertClose(t *testing.T, name string, want, got []float32, tol float64) {
 			continue
 		}
 		diff := math.Abs(w - g)
+		maxDiff = max(maxDiff, diff)
 		if diff > tol+tol*math.Abs(w) {
 			bad++
 			if bad <= 5 {
@@ -87,6 +88,7 @@ func assertClose(t *testing.T, name string, want, got []float32, tol float64) {
 	if bad > 5 {
 		t.Errorf("%s: %d mismatches total", name, bad)
 	}
+	t.Logf("%s: WebGPU vs CPU max diff %.3g (tol %g)", name, maxDiff, tol)
 }
 
 // parity2 runs a 2-input op on CPU and WebGPU and compares.
