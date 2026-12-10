@@ -15,7 +15,7 @@ import (
 // same device; the result (K, C, outH, outW). Each output bin averages
 // sampling x sampling bilinear samples (sampling <= 0: ceil(roi size /
 // out) per RoI) of the RoI scaled by spatialScale; aligned shifts the RoI
-// by -0.5 pixel, otherwise RoIs are at least 1 x 1. CPU and WebGPU
+// by -0.5 pixel, otherwise RoIs are at least 1 x 1. CPU, CUDA and WebGPU
 // kernels; other devices go through the CPU.
 func RoIAlign(x, rois *tensor.Tensor, outH, outW int, spatialScale float32, sampling int, aligned bool) (*tensor.Tensor, error) {
 	if x.Rank() != 4 || rois.Rank() != 2 || rois.Dim(1) != 5 {
@@ -30,7 +30,7 @@ func RoIAlign(x, rois *tensor.Tensor, outH, outW int, spatialScale float32, samp
 	if outH <= 0 || outW <= 0 {
 		return nil, fmt.Errorf("RoIAlign: output size %d x %d", outH, outW)
 	}
-	if k := x.Device().Kind(); k != device.KindCPU && k != device.KindWebGPU {
+	if k := x.Device().Kind(); k != device.KindCPU && k != device.KindWebGPU && k != device.KindCUDA {
 		xc, err := x.To(device.CPU())
 		if err != nil {
 			return nil, err

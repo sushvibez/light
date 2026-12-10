@@ -171,8 +171,9 @@ func conv2dF32Launcher(ctx *registry.Context) error {
 	return conv2dCudnnLauncher(ctx, cudart.DnnF32, dtype.F32)
 }
 
-// conv2dCudnnLauncher is the shared cuDNN dispatch used by both F32 and
-// BF16 conv2d launchers. It validates dtypes, fetches the per-device cuDNN
+// conv2dCudnnLauncher is the shared cuDNN dispatch used by the F32, BF16
+// and F16 conv2d launchers; Attrs["dilation"] ([2]int, absent for 1) is
+// passed to cuDNN. It validates dtypes, fetches the per-device cuDNN
 // handle, and forwards to cudart.Conv2DForward.
 func conv2dCudnnLauncher(ctx *registry.Context, dt cudart.DnnDType, expect dtype.DType) error {
 	in := ctx.Inputs[0]
@@ -209,13 +210,17 @@ func conv2dCudnnLauncher(ctx *registry.Context, dt cudart.DnnDType, expect dtype
 	if err != nil {
 		return err
 	}
-	return cudart.Conv2DForward(
+	dil := [2]int{1, 1}
+	if d, ok := ctx.Attrs["dilation"].([2]int); ok {
+		dil = d
+	}
+	return cudart.Conv2DForwardDilated(
 		h, dt,
 		in.Storage().CUDAPtr(), w.Storage().CUDAPtr(), biasPtr, out.Storage().CUDAPtr(),
 		N, Cin, H, W,
 		Cout, kH, kW,
 		Hout, Wout,
-		stride[0], stride[1], pad[0], pad[1],
+		stride[0], stride[1], pad[0], pad[1], dil[0], dil[1],
 	)
 }
 
