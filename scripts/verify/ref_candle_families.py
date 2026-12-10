@@ -68,6 +68,10 @@ def families():
             layer_norm_epsilon=1e-5,
             attn_config={"alibi": True, "alibi_bias_max": 8, "clip_qkv": 1.5},
             bos_token_id=1, eos_token_id=2, pad_token_id=0)),
+        "mamba": lambda: tf.MambaForCausalLM(tf.MambaConfig(
+            vocab_size=256, hidden_size=48, state_size=8, num_hidden_layers=2, expand=2,
+            conv_kernel=4, time_step_rank=6, layer_norm_epsilon=1e-5, use_bias=False,
+            use_conv_bias=True, tie_word_embeddings=True, bos_token_id=1, eos_token_id=2, pad_token_id=0)),
     }
 
 
@@ -76,7 +80,11 @@ def perturb(m):
     with torch.no_grad():
         for name, p in m.named_parameters():
             n = name.lower()
-            if "norm" in n:
+            if name.endswith(("A_log", "mixer.D")):  # Mamba: keep A = -exp(A_log) a decay
+                p.add_(0.3 * torch.randn(p.shape, generator=g))
+            elif name.endswith("conv1d.weight"):
+                p.copy_(torch.randn(p.shape, generator=g) / p.shape[-1] ** 0.5)
+            elif "norm" in n:
                 p.add_(0.3 * torch.randn(p.shape, generator=g))
             elif name.endswith("bias"):
                 p.copy_(0.1 * torch.randn(p.shape, generator=g))
