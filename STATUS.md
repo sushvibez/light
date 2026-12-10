@@ -45,7 +45,7 @@ behind each row are in its commits.
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. |
 | Phi-4 (14B) | Done | Same code as Phi-4-mini. 4-bit: GPTQ and AWQ (the fused qkv_proj / gate_up_proj split at load, kept in 4 bits) and phi3-architecture GGUFs (also Phi-4-mini's LongRoPE and partial rotary); tiny ones match transformers on CPU and WebGPU. Real Phi-3-mini-4k GPTQ (kaitchup) matches ref_int4.py's dequantized F32 model (greedy up to <|end|>, CPU and CUDA); Phi-4 itself not run. |
-| Phi-1, Phi-1.5, Phi-2 | ✅ Verified | Llama path with LayerNorm, parallel block and biases; phi-2's greedy text matches transformers on the CPU (F32). On CUDA it writes garbage from the first token. |
+| Phi-1, Phi-1.5, Phi-2 | ✅ Verified | Llama path with LayerNorm, parallel block and biases; phi-2's greedy text matches transformers on the CPU (F32). On CUDA it writes garbage from the first token (cause unconfirmed; decode graphs are now refused at head dim 80, and TestPhi2ShapesCPUCUDAParity awaits a GPU run). |
 | Gemma (v1) | ✅ Verified | GeGLU, √D embedding scale, (1 + w) norms; gemma-1.1-2b-it's greedy text matches transformers on CPU and CUDA. |
 | StarCoder2 | ✅ Verified | LayerNorm, GELU MLP, biases, sliding window; starcoder2-3b's greedy text matches transformers on CPU and CUDA. |
 | StableLM 2 | ✅ Verified | Partial rotary, LayerNorm, per-head qk norm, parallel residual; stablelm-2-1_6b's greedy text matches transformers on CUDA. |

@@ -817,6 +817,11 @@ func (m *Llama) DecodeGraphOK() error {
 	if m.Cfg.Alibi {
 		return errors.New("ALiBi attention")
 	}
+	if kh := m.Cfg.NumKVHeads; kh > 0 && !ops.DecodeAttentionOnDevice(m.Cfg.HeadDim, m.Cfg.NumHeads/kh) {
+		// phi-2: head dim 80. The composed decode attention reads the
+		// position back to the host, which a graph cannot replay.
+		return fmt.Errorf("decode attention at head dim %d, group %d composes with a host-side length", m.Cfg.HeadDim, m.Cfg.NumHeads/kh)
+	}
 	return nil
 }
 
