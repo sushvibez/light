@@ -1,0 +1,41 @@
+{
+ "model_type": "indicconformer",
+ "encoder_config": {
+  "hidden_size": 32,
+  "num_hidden_layers": 2,
+  "num_attention_heads": 4,
+  "intermediate_size": 64,
+  "conv_kernel_size": 9,
+  "subsampling_factor": 8,
+  "subsampling_conv_channels": 8,
+  "num_mel_bins": 16,
+  "subsampling_conv_kernel_size": 3,
+  "subsampling_conv_stride": 2,
+  "scale_input": true,
+  "attention_bias": true,
+  "convolution_bias": true,
+  "dropout": 0.0,
+  "attention_dropout": 0.0,
+  "activation_dropout": 0.0,
+  "layerdrop": 0.0
+ },
+ "languages": [
+  "hi",
+  "ta",
+  "bn"
+ ],
+ "language_offsets": {
+  "hi": 0,
+  "ta": 12,
+  "bn": 24
+ },
+ "lang_vocab_size": 12,
+ "ctc_vocab_size": 37,
+ "blank_token_id": 36,
+ "pred_vocab_size": 37,
+ "decoder_hidden_size": 24,
+ "num_decoder_layers": 2,
+ "sos_token_id": 12,
+ "max_symbols_per_step": 10,
+ "hidden_act": "relu"
+}

@@ -527,6 +527,7 @@ type TranscribeOpts struct {
 	Translate bool   // translate to English instead of transcribing
 	MaxTokens int    // default 224 (half the context, as OpenAI does); 512 for Qwen3-ASR
 	Prompt    string // Qwen3-ASR only: system-prompt context / hotwords to bias the transcript
+	Decoder   string // IndicConformer only: "ctc" (default) or "rnnt"
 }
 
 // Prompt builds the decoder prefix for opts:

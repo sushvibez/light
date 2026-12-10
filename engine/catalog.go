@@ -51,7 +51,8 @@ type hfConfig struct {
 }
 
 // sttTypes are the speech-to-text model_types the Transcriber loads.
-var sttTypes = map[string]bool{"whisper": true, "qwen3_asr": true}
+var sttTypes = map[string]bool{"whisper": true, "qwen3_asr": true,
+	"parakeet_tdt": true, "parakeet_rnnt": true, "parakeet_ctc": true, "indicconformer": true}
 
 func scanHFCache() ([]Entry, error) {
 	root, err := hub.CacheDir()
@@ -89,7 +90,7 @@ func scanHFCache() ([]Entry, error) {
 			cfg.VocabSize = cfg.TextConfig.VocabSize
 		}
 		snapDir := filepath.Dir(snaps[len(snaps)-1])
-		if !hasTokenizer(snapDir, cfg.ModelType) {
+		if !hasTokenizer(snapDir, cfg.ModelType) && !(cfg.ModelType == "indicconformer" && fileExists(filepath.Join(snapDir, "vocab.json"))) {
 			continue
 		}
 		if sttTypes[cfg.ModelType] {
@@ -98,8 +99,11 @@ func scanHFCache() ([]Entry, error) {
 				size = fi.Size()
 			}
 			dt, params := "f32", whisperParams(repo)
-			if cfg.ModelType == "qwen3_asr" {
+			switch cfg.ModelType {
+			case "qwen3_asr":
 				dt, params = "bf16", paramsFromName(repo)
+			case "parakeet_tdt", "parakeet_rnnt", "parakeet_ctc", "indicconformer":
+				params = paramsFromName(repo)
 			}
 			out = append(out, Entry{
 				Spec: Spec{ID: repo, Repo: repo, DType: dt, Device: "gpu"}, Kind: "stt",

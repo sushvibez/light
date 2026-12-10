@@ -1,10 +1,10 @@
 package engine
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -18,14 +18,20 @@ import (
 )
 
 // Transcriber is a loaded speech-to-text checkpoint with its tokenizer and
-// mel filterbank: Whisper (openai/whisper-*) or Qwen3-ASR
-// (Qwen/Qwen3-ASR-*-hf). Exactly one of Model / Qwen is set.
+// mel filterbank: Whisper (openai/whisper-*), Qwen3-ASR
+// (Qwen/Qwen3-ASR-*-hf), NVIDIA Parakeet (nvidia/parakeet-tdt-0.6b-v3 and
+// the -ctc / -rnnt checkpoints in transformers' layout) or AI4Bharat
+// IndicConformer (a folder converted by scripts/verify/
+// convert_indicconformer.py). Exactly one model field is set.
 type Transcriber struct {
 	Spec     Spec
-	Model    *models.Whisper  // Family "whisper"
-	Qwen     *models.Qwen3ASR // Family "qwen3_asr"
-	Tok      *tokenizer.BPE
+	Model    *models.Whisper        // Family "whisper"
+	Qwen     *models.Qwen3ASR       // Family "qwen3_asr"
+	Parakeet *models.Parakeet       // Family "parakeet_tdt" / "parakeet_rnnt" / "parakeet_ctc"
+	Indic    *models.IndicConformer // Family "indicconformer"
+	Tok      *tokenizer.BPE         // nil for IndicConformer (vocab.json per language)
 	Filters  [][]float32
+	Mel      audio.NeMoMelConfig // Parakeet / IndicConformer front end
 	LoadTime time.Duration
 }
 
@@ -54,24 +60,24 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 	if spec.Repo == "" {
 		return nil, errors.New("engine: transcriber spec needs Repo")
 	}
-	modelType, err := hfModelType(spec.Repo)
+	modelType, err := models.ParakeetModelType(spec.Repo) // config.json's model_type, repo or folder
 	if err != nil {
 		return nil, err
 	}
-	tokPath, err := hub.Download(spec.Repo, "main", "tokenizer.json")
-	if err != nil {
+	tr := &Transcriber{Spec: spec}
+	if modelType == "indicconformer" {
+		if err = loadWeights(false, 0, func() (err error) { tr.Indic, err = models.LoadIndicConformer(spec.Repo, dev); return }); err != nil {
+			return nil, err
+		}
+		tr.Mel = tr.Indic.MelConfig()
+		tr.Filters = tr.Mel.NeMoFilterBank()
+		tr.Spec.Family = modelType
+		tr.LoadTime = time.Since(t0)
+		return tr, nil
+	}
+	if tr.Tok, err = loadRepoBPE(spec.Repo); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(tokPath)
-	if err != nil {
-		return nil, err
-	}
-	tok, err := tokenizer.LoadBPE(f)
-	f.Close()
-	if err != nil {
-		return nil, err
-	}
-	tr := &Transcriber{Spec: spec, Tok: tok}
 	switch modelType {
 	case "whisper":
 		if err = loadWeights(false, 0, func() (err error) { tr.Model, err = models.LoadWhisperFromHF(spec.Repo, dev); return }); err != nil {
@@ -91,6 +97,13 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 		}
 		tr.Filters = audio.MelFilterBank(tr.Qwen.Cfg.NumMelBins, audio.WhisperNFFT, audio.WhisperSampleRate, 0, 8000)
 		tr.Spec.Family = "qwen3_asr"
+	case "parakeet_tdt", "parakeet_rnnt", "parakeet_ctc":
+		if err = loadWeights(false, 0, func() (err error) { tr.Parakeet, err = models.LoadParakeet(spec.Repo, dev); return }); err != nil {
+			return nil, err
+		}
+		tr.Mel = tr.Parakeet.MelConfig()
+		tr.Filters = tr.Mel.NeMoFilterBank()
+		tr.Spec.Family = modelType
 	default:
 		return nil, fmt.Errorf("engine: %s is model_type %q, not a speech model", spec.Repo, modelType)
 	}
@@ -100,21 +113,23 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 
 // hfModelType reads model_type from a repo's config.json.
 func hfModelType(repo string) (string, error) {
-	path, err := hub.Download(repo, "main", "config.json")
+	return models.HFModelType(repo)
+}
+
+// loadRepoBPE loads tokenizer.json from a Hub repo or a folder.
+func loadRepoBPE(repo string) (*tokenizer.BPE, error) {
+	path := filepath.Join(repo, "tokenizer.json")
+	if st, err := os.Stat(repo); err != nil || !st.IsDir() {
+		if path, err = hub.Download(repo, "main", "tokenizer.json"); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	var c struct {
-		ModelType string `json:"model_type"`
-	}
-	if err := json.Unmarshal(raw, &c); err != nil {
-		return "", err
-	}
-	return c.ModelType, nil
+	defer f.Close()
+	return tokenizer.LoadBPE(f)
 }
 
 // TranscribeWAV decodes a WAV file and transcribes it.
@@ -134,6 +149,9 @@ func (t *Transcriber) TranscribeWAV(path string, opts models.TranscribeOpts) (*T
 func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
 	if t.Qwen != nil {
 		return t.transcribeQwen(samples, rate, opts)
+	}
+	if t.Parakeet != nil || t.Indic != nil {
+		return t.transcribeConformer(samples, rate, opts)
 	}
 	start := time.Now()
 	s16, err := audio.Resample(samples, rate, audio.WhisperSampleRate)
@@ -181,6 +199,91 @@ func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.Transc
 	}
 	res.Text = strings.TrimSpace(strings.Join(parts, ""))
 	res.Language = opts.Language
+	if wall := time.Since(start).Seconds(); wall > 0 {
+		res.RealTimeX = res.AudioSec / wall
+	}
+	return res, nil
+}
+
+// conformerChunkSec bounds one Parakeet / IndicConformer encoder pass: the
+// encoder attends over the whole chunk (memory grows with its square), so
+// longer audio is cut into consecutive chunks whose transcripts are joined.
+const conformerChunkSec = 40
+
+// transcribeConformer is the Parakeet / IndicConformer pipeline: 16 kHz
+// audio, NeMo log-mel features, the FastConformer encoder, greedy TDT /
+// RNN-T / CTC decoding. IndicConformer needs opts.Language and takes
+// opts.Decoder ("ctc", the default, or "rnnt").
+func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
+	start := time.Now()
+	var lang string
+	if t.Indic != nil {
+		var err error
+		if lang, err = t.Indic.Language(opts.Language); err != nil {
+			return nil, err
+		}
+	}
+	s16, err := audio.Resample(samples, rate, audio.WhisperSampleRate)
+	if err != nil {
+		return nil, err
+	}
+	res := &TranscribeResult{AudioSec: float64(len(s16)) / audio.WhisperSampleRate, Language: lang}
+	chunk := audio.WhisperSampleRate * conformerChunkSec
+	minLen := 2*t.Mel.Hop + t.Mel.NFFT/2 + 1 // two frames, and room for reflect padding
+	var parts []string
+	for off := 0; off < len(s16) || off == 0; off += chunk {
+		piece := s16[off:min(off+chunk, len(s16))]
+		if len(piece) < minLen {
+			if off > 0 {
+				break // a sliver after the last full chunk
+			}
+			piece = append(slices.Clone(piece), make([]float32, minLen-len(piece))...)
+		}
+		t0 := time.Now()
+		mel, frames, err := audio.NeMoLogMel(piece, t.Filters, t.Mel)
+		if err != nil {
+			return nil, err
+		}
+		res.MelMS += ms(time.Since(t0))
+		t1 := time.Now()
+		var enc *tensor.Tensor
+		if t.Indic != nil {
+			enc, err = t.Indic.Enc.Encode(mel, frames)
+		} else {
+			enc, err = t.Parakeet.Enc.Encode(mel, frames)
+		}
+		if err != nil {
+			return nil, err
+		}
+		res.EncodeMS += ms(time.Since(t1))
+		t2 := time.Now()
+		var ids []int64
+		switch {
+		case t.Indic == nil:
+			ids, err = t.Parakeet.Decode(enc)
+		case strings.EqualFold(opts.Decoder, "rnnt"):
+			ids, err = t.Indic.DecodeRNNT(enc, lang)
+		case opts.Decoder == "" || strings.EqualFold(opts.Decoder, "ctc"):
+			ids, err = t.Indic.DecodeCTC(enc, lang)
+		default:
+			err = fmt.Errorf("IndicConformer: decoder %q (ctc or rnnt)", opts.Decoder)
+		}
+		if err != nil {
+			return nil, err
+		}
+		res.DecodeMS += ms(time.Since(t2))
+		res.Tokens += len(ids)
+		res.Chunks++
+		if t.Indic != nil {
+			parts = append(parts, t.Indic.Text(ids, lang))
+		} else {
+			parts = append(parts, strings.TrimSpace(t.Tok.Decode(toInt32(ids))))
+		}
+		if len(s16) == 0 {
+			break
+		}
+	}
+	res.Text = strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " ")
 	if wall := time.Since(start).Seconds(); wall > 0 {
 		res.RealTimeX = res.AudioSec / wall
 	}
@@ -320,6 +423,10 @@ func (t *Transcriber) Describe() string {
 		n = t.Model.ParamCount()
 	} else if t.Qwen != nil {
 		n = t.Qwen.ParamCount()
+	} else if t.Parakeet != nil {
+		n = t.Parakeet.ParamCount()
+	} else if t.Indic != nil {
+		n = t.Indic.ParamCount()
 	}
 	return fmt.Sprintf("%s (%.0fM params)", t.Spec.ID, float64(n)/1e6)
 }
