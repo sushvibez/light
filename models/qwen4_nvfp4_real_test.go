@@ -81,23 +81,46 @@ func TestQwen4NVFP4MatchesTransformers(t *testing.T) {
 
 	// Greedy with the cache: the first tokens must agree; later ones may part
 	// at a near tie between BF16 engines.
-	got := []int64{int64(idx[0])}
+	got, rows := []int64{int64(idx[0])}, [][]float32{last}
 	for len(got) < len(ref.Greedy) {
 		l := qwen4Forward(t, m, got[len(got)-1:], cache, dev)
-		best := 0
-		for i, v := range l[len(l)-V:] {
-			if v > l[len(l)-V+best] {
-				best = i
-			}
-		}
-		got = append(got, int64(best))
+		row := l[len(l)-V:]
+		rows = append(rows, row)
+		got = append(got, int64(top2(row)[0]))
 	}
 	same := 0
 	for same < len(got) && got[same] == ref.Greedy[same] {
 		same++
 	}
 	t.Logf("greedy: %d of %d tokens as the reference (%q); Light %v", same, len(ref.Greedy), ref.GreedyText, got)
+	if same < len(got) {
+		// Where they part: the cached step's top two and their margin, and what
+		// one forward over the whole prefix (no cache, the reference's way) picks.
+		// The same pick as the cached step with a wide margin points at the
+		// prompt path (compare layers at F32), the reference's pick at the
+		// decode path.
+		whole := qwen4Forward(t, m, append(append([]int64{}, ref.IDs...), got[:same]...), NewKVCache(m.NumLayers()), dev)
+		a, b := rows[same], whole[len(whole)-V:]
+		ta, tb := top2(a), top2(b)
+		t.Logf("token %d: cached decode %d (%.3f) over %d (%.3f); one forward over the prefix %d (%.3f) over %d (%.3f); the reference's token %d: %.3f cached, %.3f whole",
+			same, ta[0], a[ta[0]], ta[1], a[ta[1]], tb[0], b[tb[0]], tb[1], b[tb[1]], ref.Greedy[same], a[ref.Greedy[same]], b[ref.Greedy[same]])
+	}
 	if want := min(8, len(ref.Greedy)); same < want {
 		t.Errorf("greedy agrees on %d tokens, want at least %d", same, want)
 	}
+}
+
+// top2 is the indices of the two largest values of row.
+func top2(row []float32) [2]int {
+	a, b := 0, -1
+	for i, v := range row[1:] {
+		i++
+		switch {
+		case v > row[a]:
+			a, b = i, a
+		case b < 0 || v > row[b]:
+			b = i
+		}
+	}
+	return [2]int{a, b}
 }
