@@ -20,11 +20,14 @@ Writes <out_dir>/ref.safetensors, per clip i: audio.<i>, mel.<i> (128 x
 valid frames), enc.<i> (encoder output, valid rows), emb.<i> (projected
 rows), and the featurizer's window / fb as NeMo holds them after loading;
 ref.json: repo, dtype, the prompt ids, per clip the answer ids (EOS
-removed), the text and the frame counts.
+removed), the text, the frame counts and the seconds SALM.generate takes
+from audio to ids (timed on a second pass, after a warm-up pass over the
+clips).
 """
 import json
 import os
 import sys
+import time
 import wave
 
 import numpy as np
@@ -61,7 +64,10 @@ prompt_text = f"Transcribe the following: {model.audio_locator_tag}"
 tensors = {"window": feat.window.float().cpu().contiguous(), "fb": feat.fb.float().cpu().contiguous()}
 runs = []
 prompt_ids = None
-for i, clip in enumerate(clips):
+for i, clip in enumerate(clips * 2):
+    # The clips run twice; the first pass warms up, the second is timed and kept.
+    warm = i < len(clips)
+    i %= len(clips)
     audio = read_wav(clip)
     sig = torch.from_numpy(audio)[None].to(dev)
     sig_len = torch.tensor([len(audio)], device=dev)
@@ -69,8 +75,16 @@ for i, clip in enumerate(clips):
         mel, mel_len = model.perception.preprocessor(input_signal=sig.float(), length=sig_len)
         enc, enc_len = model.perception.encoder(audio_signal=mel.to(dtype), length=mel_len)
         emb = model.perception.proj(enc.transpose(1, 2))
+        if dev == "cuda":
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
         ids = model.generate(prompts=[[{"role": "user", "content": prompt_text}]], audios=sig.to(dtype),
                              audio_lens=sig_len, max_new_tokens=max_new)[0].tolist()
+        if dev == "cuda":
+            torch.cuda.synchronize()
+        secs = time.perf_counter() - t0
+    if warm:
+        continue
     if model.text_eos_id in ids:
         ids = ids[:ids.index(model.text_eos_id)]
     text = model.tokenizer.ids_to_text(ids)
@@ -79,12 +93,14 @@ for i, clip in enumerate(clips):
         fmt = PromptFormatter.resolve(model.cfg.prompt_format)(model.tokenizer)
         prompt_ids = fmt.encode_dialog(turns=[{"role": "user", "content": prompt_text}])["input_ids"].tolist()
     valid, n_enc = int(mel_len[0]), int(enc_len[0])
-    print(f"{clip}: {text!r} ({len(ids)} tokens, {valid} frames, {n_enc} encoder rows)")
+    print(f"{clip}: {text!r} ({len(ids)} tokens, {valid} frames, {n_enc} encoder rows; "
+          f"{secs * 1000:.0f} ms for {len(audio) / 16000:.1f} s of audio)")
     tensors[f"audio.{i}"] = torch.from_numpy(audio)
     tensors[f"mel.{i}"] = mel[0, :, :valid].float().cpu().contiguous()
     tensors[f"enc.{i}"] = enc[0, :, :n_enc].T.float().cpu().contiguous()
     tensors[f"emb.{i}"] = emb[0, :n_enc].float().cpu().contiguous()
-    runs.append(dict(clip=os.path.basename(clip), ids=ids, text=text, valid_frames=valid, encoder_frames=n_enc))
+    runs.append(dict(clip=os.path.basename(clip), ids=ids, text=text, valid_frames=valid, encoder_frames=n_enc,
+                     seconds=secs))
 save_file(tensors, os.path.join(out_dir, "ref.safetensors"))
 with open(os.path.join(out_dir, "ref.json"), "w", encoding="utf-8") as f:
     json.dump(dict(repo=repo, dtype=str(dtype).replace("torch.", ""), device=dev, torch=torch.__version__,
