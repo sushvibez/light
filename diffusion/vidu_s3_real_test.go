@@ -33,7 +33,13 @@ import (
 // (the W8A8 refiner moves a whole int8 step where an activation sits on a
 // rounding boundary, and the reference's VIDU_ATTENTION=native runs
 // quantised Sage attention: expect more there). LIGHT_VIDU_S3_OWN_PROMPT=1
-// edits with Light's own caption states instead of the reference's.
+// edits with Light's own caption states instead of the reference's (by
+// default both sides denoise on the reference's).
+//
+// With a reference that saved its per-chunk states (mid<i>, ref_latent<i>)
+// a teacher-forced pass follows (viduS3Teach): every chunk from the
+// reference's history, so its difference is that chunk's own error and
+// not drift fed forward from earlier chunks.
 //
 // The caption states are reported only: T5Gemma 9B at BF16 is 4 % from
 // itself at F32 in Vidu's own encoder (the error grows from layer 25 on),
@@ -120,6 +126,12 @@ func TestViduS3RealMatchesReference(t *testing.T) {
 				r.Compare("source latents", x, "source_latent", portTol(realTolEmbeds))
 				return
 			}
+			if i, ok := chunk(name, "mid"); ok {
+				if r.Ref(name) != nil {
+					r.CompareInfo(fmt.Sprintf("backbone chunk %d at the last step", i), x, name, 0)
+				}
+				return
+			}
 			if i, ok := chunk(name, "low"); ok {
 				r.Step(i, nil) // times the backbone chunks
 				tol := 0.0
@@ -170,5 +182,51 @@ func TestViduS3RealMatchesReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	viduS3Teach(t, r, p, prompt, refs)
 	r.Finish(first)
+}
+
+// viduS3Teach is the teacher-forced pass, run when the reference has its
+// per-chunk states (mid<i>, ref_latent<i>) unless LIGHT_VIDU_S3_TEACHER=0:
+// Edit again on the reference's source and reference latents, caption
+// states and noise, with every chunk's KV cache built from the
+// reference's own state (BackboneMid) and the refiner fed the reference's
+// backbone frames and HR references. Each chunk's difference is then its
+// own error, not the drift the free run carries from chunk to chunk.
+// Reported only.
+func viduS3Teach(t *testing.T, r *imageReal, p *ViduS3, prompt *tensor.Tensor, refs []*tensor.Tensor) {
+	if os.Getenv("LIGHT_VIDU_S3_TEACHER") == "0" || r.Ref("mid0") == nil || r.Ref("ref_latent0") == nil {
+		t.Log("teacher pass: skipped (LIGHT_VIDU_S3_TEACHER=0, or a reference without mid<i> / ref_latent<i>)")
+		return
+	}
+	var latents []*tensor.Tensor
+	for i := range 2 {
+		if x := r.Ref(fmt.Sprintf("ref_latent%d", i)); x != nil {
+			latents = append(latents, x)
+		}
+	}
+	ref := func(prefix string, shift int) func(int) *tensor.Tensor {
+		return func(i int) *tensor.Tensor { return r.Ref(fmt.Sprintf("%s%d", prefix, i+shift)) }
+	}
+	_, err := p.Edit(ViduS3Options{
+		Source: r.Ref("pixels"), References: refs, Prompt: prompt, Seed: int64(r.RawInt("seed", 42)),
+		SourceLatents: r.Ref("source_latent"), ReferenceLatents: latents,
+		BackboneNoise: ref("bnoise", 0), RefinerNoise: ref("rnoise", 0),
+		BackboneMid: ref("mid", 0), RefinerInput: ref("low", 0), RefinerReference: ref("feedback", -1),
+		Trace: func(name string, x *tensor.Tensor) {
+			for _, k := range []struct{ prefix, what string }{
+				{"mid", "teacher: backbone chunk %d at the last step"}, {"low", "teacher: backbone chunk %d"},
+				{"refined", "teacher: refined chunk %d"},
+			} {
+				if strings.HasPrefix(name, k.prefix) && r.Ref(name) != nil {
+					if i, err := strconv.Atoi(strings.TrimPrefix(name, k.prefix)); err == nil {
+						r.CompareInfo(fmt.Sprintf(k.what, i), x, name, 0)
+					}
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Errorf("teacher pass: %v", err)
+	}
 }
