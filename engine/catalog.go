@@ -42,17 +42,23 @@ func Catalog() ([]Entry, error) {
 }
 
 type hfConfig struct {
-	ModelType  string `json:"model_type"`
-	VocabSize  int    `json:"vocab_size"`
-	Dtype      string `json:"torch_dtype"`
-	TextConfig *struct {
+	ModelType string `json:"model_type"`
+	VocabSize int    `json:"vocab_size"`
+	Dtype     string `json:"torch_dtype"`
+	DModel    int    `json:"d_model"` // Whisper width (params of fine-tunes named without a size)
+	// NeMo SALM (nvidia/canary-qwen-2.5b) has no model_type: a perception
+	// block and the LLM it wraps.
+	Perception    json.RawMessage `json:"perception"`
+	PretrainedLLM string          `json:"pretrained_llm"`
+	TextConfig    *struct {
 		VocabSize int `json:"vocab_size"`
 	} `json:"text_config"` // multimodal wrappers (qwen3_asr)
 }
 
-// sttTypes are the speech-to-text model_types the Transcriber loads.
+// sttTypes are the speech-to-text model_types the Transcriber loads
+// ("canary_qwen" stands for a NeMo SALM config, which has none).
 var sttTypes = map[string]bool{"whisper": true, "qwen3_asr": true,
-	"parakeet_tdt": true, "parakeet_rnnt": true, "parakeet_ctc": true, "indicconformer": true}
+	"parakeet_tdt": true, "parakeet_rnnt": true, "parakeet_ctc": true, "indicconformer": true, "canary_qwen": true}
 
 func scanHFCache() ([]Entry, error) {
 	root, err := hub.CacheDir()
@@ -83,27 +89,37 @@ func scanHFCache() ([]Entry, error) {
 			continue
 		}
 		var cfg hfConfig
-		if json.Unmarshal(raw, &cfg) != nil || (!supportedTypes[cfg.ModelType] && !sttTypes[cfg.ModelType] && !embedTypes[cfg.ModelType]) {
+		if json.Unmarshal(raw, &cfg) == nil && cfg.ModelType == "" && len(cfg.Perception) > 0 && cfg.PretrainedLLM != "" {
+			cfg.ModelType = "canary_qwen"
+		}
+		if cfg.ModelType == "" || (!supportedTypes[cfg.ModelType] && !sttTypes[cfg.ModelType] && !embedTypes[cfg.ModelType]) {
 			continue
 		}
 		if cfg.VocabSize == 0 && cfg.TextConfig != nil {
 			cfg.VocabSize = cfg.TextConfig.VocabSize
 		}
 		snapDir := filepath.Dir(snaps[len(snaps)-1])
-		if !hasTokenizer(snapDir, cfg.ModelType) && !(cfg.ModelType == "indicconformer" && fileExists(filepath.Join(snapDir, "vocab.json"))) {
+		if !hasTokenizer(snapDir, cfg.ModelType) && !sttOwnTokenizer(snapDir, cfg.ModelType) {
 			continue
 		}
 		if sttTypes[cfg.ModelType] {
 			var size int64
-			if fi, err := os.Stat(filepath.Join(snapDir, "model.safetensors")); err == nil {
-				size = fi.Size()
+			for _, w := range []string{"model.safetensors", "pytorch_model.bin"} {
+				if fi, err := os.Stat(filepath.Join(snapDir, w)); err == nil {
+					size = fi.Size()
+					break
+				}
 			}
 			dt, params := "f32", whisperParams(repo)
 			switch cfg.ModelType {
-			case "qwen3_asr":
+			case "qwen3_asr", "canary_qwen":
 				dt, params = "bf16", paramsFromName(repo)
 			case "parakeet_tdt", "parakeet_rnnt", "parakeet_ctc", "indicconformer":
 				params = paramsFromName(repo)
+			case "whisper":
+				if params == "" {
+					params = whisperParamsByWidth(cfg.DModel)
+				}
 			}
 			out = append(out, Entry{
 				Spec: Spec{ID: repo, Repo: repo, DType: dt, Device: "gpu"}, Kind: "stt",
@@ -304,6 +320,28 @@ func whisperParams(repo string) string {
 		}
 	}
 	return ""
+}
+
+// whisperParamsByWidth names a Whisper size from d_model (fine-tunes such
+// as kavyamanohar/AI4B-Indicwhisper-ml do not carry it in the repo name).
+func whisperParamsByWidth(d int) string {
+	return map[int]string{384: "39M", 512: "74M", 768: "244M", 1024: "769M", 1280: "1.5B"}[d]
+}
+
+// sttOwnTokenizer reports whether a speech repo without tokenizer.json
+// still has what its loader needs: IndicConformer's vocab.json, a
+// Whisper fine-tune's vocab.json + merges.txt (AI4Bharat IndicWhisper);
+// Canary-Qwen takes Qwen3's tokenizer from its pretrained_llm repo.
+func sttOwnTokenizer(dir, modelType string) bool {
+	switch modelType {
+	case "indicconformer":
+		return fileExists(filepath.Join(dir, "vocab.json"))
+	case "whisper":
+		return fileExists(filepath.Join(dir, "vocab.json")) && fileExists(filepath.Join(dir, "merges.txt"))
+	case "canary_qwen":
+		return true
+	}
+	return false
 }
 
 func fileExists(p string) bool {

@@ -1,0 +1,14 @@
+{
+ "<|startoftranscript|>": 260,
+ "<|en|>": 261,
+ "<|hi|>": 262,
+ "<|ta|>": 263,
+ "<|bn|>": 264,
+ "<|sa|>": 265,
+ "<|translate|>": 266,
+ "<|transcribe|>": 267,
+ "<|startoflm|>": 268,
+ "<|startofprev|>": 269,
+ "<|nocaptions|>": 270,
+ "<|notimestamps|>": 271
+}

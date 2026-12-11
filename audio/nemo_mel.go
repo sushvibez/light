@@ -29,6 +29,10 @@ type NeMoMelConfig struct {
 	// VarFloor clamps the per-feature variance from below (IndicConformer
 	// 2^-24); 0 leaves it.
 	VarFloor float64
+	// Window, when set (WinLength values), replaces the symmetric Hann
+	// window: NeMo checkpoints that store featurizer.window (Canary-Qwen,
+	// in BF16) run with the stored values.
+	Window []float32
 }
 
 // ParakeetMelConfig is transformers' ParakeetFeatureExtractor (nvidia
@@ -106,10 +110,17 @@ func NeMoLogMel(samples []float32, filters [][]float32, cfg NeMoMelConfig) ([]fl
 	}
 	// Symmetric Hann (torch.hann_window(periodic=False), F32) centred in
 	// the n_fft frame, as torch.stft pads a shorter window.
+	if cfg.Window != nil && len(cfg.Window) != win {
+		return nil, 0, fmt.Errorf("audio.NeMoLogMel: window has %d values, want %d", len(cfg.Window), win)
+	}
 	w := make([]float64, nfft)
 	off := (nfft - win) / 2
 	for i := range win {
-		w[off+i] = float64(float32(0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(win-1))))
+		if cfg.Window != nil {
+			w[off+i] = float64(cfg.Window[i])
+		} else {
+			w[off+i] = float64(float32(0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(win-1))))
+		}
 	}
 	tw := make([]complex128, nfft)
 	for i := range nfft {

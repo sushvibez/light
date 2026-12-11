@@ -523,10 +523,10 @@ func causalMaskF32(T, prior int, dev device.Device) (*tensor.Tensor, error) {
 
 // TranscribeOpts controls Whisper.Transcribe.
 type TranscribeOpts struct {
-	Language  string // "en", "de", … ("" = let the model pick on multilingual checkpoints)
+	Language  string // "en", "de", … ("" = let the model pick on multilingual checkpoints; "none" = no language token)
 	Translate bool   // translate to English instead of transcribing
 	MaxTokens int    // default 224 (half the context, as OpenAI does); 512 for Qwen3-ASR
-	Prompt    string // Qwen3-ASR only: system-prompt context / hotwords to bias the transcript
+	Prompt    string // Qwen3-ASR: system-prompt context / hotwords; Canary-Qwen: the user turn
 	Decoder   string // IndicConformer only: "ctc" (default) or "rnnt"
 }
 
@@ -537,7 +537,7 @@ type TranscribeOpts struct {
 func (m *Whisper) Prompt(opts TranscribeOpts) ([]int64, error) {
 	ids := []int64{int64(m.Cfg.SOTToken)}
 	if m.Cfg.IsMultilingual {
-		if opts.Language != "" {
+		if opts.Language != "" && !m.noLanguageToken(opts.Language) {
 			id, ok := m.Cfg.LangToID[opts.Language]
 			if !ok {
 				return nil, fmt.Errorf("whisper: unknown language %q", opts.Language)
@@ -551,6 +551,23 @@ func (m *Whisper) Prompt(opts TranscribeOpts) ([]int64, error) {
 		ids = append(ids, int64(m.Cfg.TaskToID[task]))
 	}
 	return append(ids, int64(m.Cfg.NoTimestamps)), nil
+}
+
+// whisperUntokenedLanguages are languages Whisper has no token for that
+// fine-tunes still transcribe with the prompt <|sot|><|transcribe|>
+// <|notimestamps|> (AI4Bharat's IndicWhisper Odia model, as its README
+// sets forced_decoder_ids with language=None).
+var whisperUntokenedLanguages = map[string]bool{"or": true}
+
+// noLanguageToken reports whether lang is decoded without a language
+// token: "none", or a language without one in this vocabulary that
+// whisperUntokenedLanguages lists.
+func (m *Whisper) noLanguageToken(lang string) bool {
+	if lang == "none" {
+		return true
+	}
+	_, ok := m.Cfg.LangToID[lang]
+	return !ok && whisperUntokenedLanguages[lang]
 }
 
 // Transcribe greedily decodes one 30-second log-mel chunk (1, nMels, 3000)

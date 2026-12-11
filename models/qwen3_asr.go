@@ -487,15 +487,22 @@ func (m *Qwen3ASR) PromptIDs(nAudio int, system, prefill []int64) (ids []int64, 
 // and returns the last-position logits (V) on the CPU. cache receives
 // the prompt's K/V.
 func (m *Qwen3ASR) Prefill(ids []int64, audioOffset int, audio *tensor.Tensor, cache *KVCache) ([]float32, error) {
+	return prefillWithAudio(m.LM, m.dev, ids, audioOffset, audio, cache)
+}
+
+// prefillWithAudio embeds ids with lm, replaces the audio.Dim(0) rows
+// from audioOffset with audio (S, D), runs the decoder once and returns
+// the last-position logits on the host (Qwen3-ASR, Canary-Qwen).
+func prefillWithAudio(lm *Llama, dev device.Device, ids []int64, audioOffset int, audio *tensor.Tensor, cache *KVCache) ([]float32, error) {
 	S := audio.Dim(0)
 	if audioOffset+S > len(ids) {
-		return nil, fmt.Errorf("Qwen3ASR.Prefill: %d audio rows do not fit at offset %d of %d ids", S, audioOffset, len(ids))
+		return nil, fmt.Errorf("prefill: %d audio rows do not fit at offset %d of %d ids", S, audioOffset, len(ids))
 	}
-	tok, err := tensor.New(ids, []int{1, len(ids)}, m.dev)
+	tok, err := tensor.New(ids, []int{1, len(ids)}, dev)
 	if err != nil {
 		return nil, err
 	}
-	emb, err := m.LM.Embed(tok) // (1, T, D)
+	emb, err := lm.Embed(tok) // (1, T, D)
 	if err != nil {
 		return nil, err
 	}
@@ -523,7 +530,7 @@ func (m *Qwen3ASR) Prefill(ids []int64, audioOffset int, audio *tensor.Tensor, c
 	if emb, err = ops.Concat(parts, 1); err != nil {
 		return nil, err
 	}
-	logits, err := m.LM.ForwardEmbeds(emb, cache)
+	logits, err := lm.ForwardEmbeds(emb, cache)
 	if err != nil {
 		return nil, err
 	}

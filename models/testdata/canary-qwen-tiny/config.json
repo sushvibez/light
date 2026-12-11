@@ -1,0 +1,56 @@
+{
+ "audio_locator_tag": "<|audioplaceholder|>",
+ "lora": {
+  "lora_alpha": 16,
+  "lora_dropout": 0.0,
+  "r": 8,
+  "target_modules": [
+   "q_proj",
+   "v_proj"
+  ],
+  "task_type": "CAUSAL_LM"
+ },
+ "perception": {
+  "encoder": {
+   "_target_": "nemo.collections.asr.modules.ConformerEncoder",
+   "att_context_size": [
+    -1,
+    -1
+   ],
+   "conv_kernel_size": 9,
+   "conv_norm_type": "batch_norm",
+   "d_model": 32,
+   "feat_in": 16,
+   "feat_out": -1,
+   "ff_expansion_factor": 4,
+   "n_heads": 4,
+   "n_layers": 2,
+   "self_attention_model": "rel_pos",
+   "subsampling": "dw_striding",
+   "subsampling_conv_channels": 8,
+   "subsampling_factor": 8,
+   "untie_biases": true,
+   "xscaling": false
+  },
+  "modality_adapter": {
+   "_target_": "nemo.collections.speechlm2.modules.perception.IdentityConnector",
+   "d_model": 32
+  },
+  "output_dim": 64,
+  "preprocessor": {
+   "_target_": "nemo.collections.asr.modules.AudioToMelSpectrogramPreprocessor",
+   "dither": 1e-05,
+   "features": 16,
+   "log": true,
+   "n_fft": 512,
+   "normalize": "per_feature",
+   "sample_rate": 16000,
+   "window": "hann",
+   "window_size": 0.025,
+   "window_stride": 0.01
+  }
+ },
+ "pretrained_llm": "Qwen/Qwen3-1.7B",
+ "prompt_format": "qwen",
+ "torch_dtype": "float32"
+}

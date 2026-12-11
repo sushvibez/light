@@ -1,9 +1,12 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -11,6 +14,7 @@ import (
 	"light/device"
 	"light/hub"
 	"light/tensor"
+	"light/tokenizer"
 )
 
 type whisperHFConfig struct {
@@ -84,6 +88,24 @@ func fetchWhisperConfig(repo string) (WhisperConfig, error) {
 			}
 		}
 	}
+	if len(cfg.LangToID) == 0 {
+		// Older fine-tunes (IndicWhisper's whisper-large checkpoints) ship a
+		// generation_config.json without lang_to_id: read the language, task
+		// and no-timestamps ids from the tokenizer's added tokens.
+		if added, err := whisperAddedTokens(repo); err == nil {
+			for tok, id := range added {
+				switch {
+				case whisperLangToken.MatchString(tok):
+					cfg.LangToID[strings.Trim(tok, "<|>")] = id
+				case tok == "<|transcribe|>" || tok == "<|translate|>":
+					cfg.TaskToID[strings.Trim(tok, "<|>")] = id
+				case tok == "<|notimestamps|>" && cfg.NoTimestamps == 0:
+					cfg.NoTimestamps = id
+				}
+			}
+			cfg.IsMultilingual = len(cfg.LangToID) > 0
+		}
+	}
 	if cfg.NoTimestamps == 0 {
 		cfg.NoTimestamps = cfg.SOTToken + 105 // multilingual layout; english-only: sot+3
 		if !cfg.IsMultilingual {
@@ -91,6 +113,117 @@ func fetchWhisperConfig(repo string) (WhisperConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// whisperLangToken matches a language token ("<|hi|>", "<|haw|>").
+var whisperLangToken = regexp.MustCompile(`^<\|[a-z]{2,3}\|>$`)
+
+// whisperAddedTokens returns a Whisper repo's added tokens by content:
+// tokenizer.json's added_tokens, else added_tokens.json (checkpoints that
+// ship vocab.json + merges.txt only).
+func whisperAddedTokens(repo string) (map[string]int, error) {
+	out := map[string]int{}
+	if p, err := hub.Download(repo, "main", "tokenizer.json"); err == nil {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		var tj struct {
+			Added []struct {
+				ID      int    `json:"id"`
+				Content string `json:"content"`
+			} `json:"added_tokens"`
+		}
+		if err := json.Unmarshal(raw, &tj); err != nil {
+			return nil, fmt.Errorf("tokenizer.json: %w", err)
+		}
+		for _, a := range tj.Added {
+			out[a.Content] = a.ID
+		}
+		return out, nil
+	}
+	p, err := hub.Download(repo, "main", "added_tokens.json")
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("added_tokens.json: %w", err)
+	}
+	return out, nil
+}
+
+// LoadWhisperTokenizer loads a Whisper repo's tokenizer.json, or builds
+// the same byte-level BPE from vocab.json, merges.txt and
+// added_tokens.json (the AI4Bharat IndicWhisper releases ship no
+// tokenizer.json).
+func LoadWhisperTokenizer(repo string) (*tokenizer.BPE, error) {
+	if p, err := hub.Download(repo, "main", "tokenizer.json"); err == nil {
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return tokenizer.LoadBPE(f)
+	}
+	read := func(name string) ([]byte, error) {
+		p, err := hub.Download(repo, "main", name)
+		if err != nil {
+			return nil, err
+		}
+		return os.ReadFile(p)
+	}
+	vocab, err := read("vocab.json")
+	if err != nil {
+		return nil, fmt.Errorf("whisper tokenizer: no tokenizer.json and no vocab.json: %w", err)
+	}
+	mraw, err := read("merges.txt")
+	if err != nil {
+		return nil, err
+	}
+	var merges []string
+	for _, l := range strings.Split(strings.ReplaceAll(string(mraw), "\r\n", "\n"), "\n") {
+		if l != "" && !strings.HasPrefix(l, "#version") {
+			merges = append(merges, l)
+		}
+	}
+	addedMap, err := whisperAddedTokens(repo)
+	if err != nil {
+		addedMap = map[string]int{} // a vocabulary without added tokens
+	}
+	var base map[string]int
+	if err := json.Unmarshal(vocab, &base); err != nil {
+		return nil, fmt.Errorf("vocab.json: %w", err)
+	}
+	type addedTok struct {
+		ID         int    `json:"id"`
+		Content    string `json:"content"`
+		SingleWord bool   `json:"single_word"`
+		LStrip     bool   `json:"lstrip"`
+		RStrip     bool   `json:"rstrip"`
+		Normalized bool   `json:"normalized"`
+		Special    bool   `json:"special"`
+	}
+	added := []addedTok{}
+	for c, id := range addedMap {
+		added = append(added, addedTok{ID: id, Content: c, Special: true})
+	}
+	sort.Slice(added, func(i, j int) bool { return added[i].ID < added[j].ID })
+	doc := map[string]any{
+		"added_tokens":  added,
+		"pre_tokenizer": map[string]any{"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": true},
+		"decoder":       map[string]any{"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": true, "use_regex": true},
+		"model": map[string]any{"type": "BPE", "vocab": json.RawMessage(vocab), "merges": merges,
+			"byte_fallback": false, "ignore_merges": false},
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	return tokenizer.LoadBPE(bytes.NewReader(data))
 }
 
 // LoadWhisperMelFilters reads the slaney mel filterbank (nMels × 201) from
@@ -134,7 +267,7 @@ func LoadWhisperFromHF(repo string, dev device.Device) (*Whisper, error) {
 	if err != nil {
 		return nil, err
 	}
-	hf, err := loadSafetensorsAuto(repo)
+	hf, err := loadCheckpointTensors(repo) // safetensors, else pytorch_model.bin (IndicWhisper)
 	if err != nil {
 		return nil, fmt.Errorf("LoadWhisperFromHF: %w", err)
 	}
