@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"light/device"
+	"light/dtype"
 	"light/ops"
 	"light/tensor"
 )
@@ -110,9 +111,13 @@ func relDiff(t *testing.T, got, want []float32) float64 {
 	return md / scale
 }
 
+// hostF32 copies x to the host as contiguous F32 (casting 16-bit dtypes).
 func hostF32(t *testing.T, x *tensor.Tensor) []float32 {
 	t.Helper()
 	h, err := x.To(device.CPU())
+	if err == nil && h.DType() != dtype.F32 {
+		h, err = ops.Cast(h, dtype.F32)
+	}
 	if err == nil {
 		h, err = h.Contiguous()
 	}
