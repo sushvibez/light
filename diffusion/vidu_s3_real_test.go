@@ -25,8 +25,8 @@ import (
 // backbone chunk and peak memory (image_real_check_test.go). Writes
 // light.json, light.png (the first frame) and light.mp4.
 //
-// Bars (relative RMS, BF16 on both sides): caption states and source
-// latents 2e-2 (realTolEmbeds); the first backbone chunk 3e-2
+// Bars (relative RMS, BF16 on both sides): source latents 2e-2
+// (realTolEmbeds); the first backbone chunk 3e-2
 // (realTolStep1), the last backbone chunk, the last refined chunk and the
 // video 8e-2 (realTolLatents / realTolImage); the other chunks and the
 // fed-back latents are reported only. LIGHT_PORT_TOL_SCALE scales them all
@@ -34,6 +34,12 @@ import (
 // rounding boundary, and the reference's VIDU_ATTENTION=native runs
 // quantised Sage attention: expect more there). LIGHT_VIDU_S3_OWN_PROMPT=1
 // edits with Light's own caption states instead of the reference's.
+//
+// The caption states are reported only: T5Gemma 9B at BF16 is 4 % from
+// itself at F32 in Vidu's own encoder (the error grows from layer 25 on),
+// so two BF16 implementations land about 5 % apart. The encoder's bar is
+// TestT5GemmaRealLayers (models), F32 against Vidu's F32 (measured
+// 1.8e-5).
 //
 // The Vidu S3 Community License does not cover the EU, the UK, the US or
 // South Korea: the test skips unless VIDU_LICENCE_OK=1. The backbone alone
@@ -88,7 +94,7 @@ func TestViduS3RealMatchesReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Compare("caption states", hidden, "prompt_embeds", portTol(realTolEmbeds))
+	r.Compare("caption states", hidden, "prompt_embeds", 0) // BF16 rounding: see above
 	prompt := r.Ref("prompt_embeds")
 	if os.Getenv("LIGHT_VIDU_S3_OWN_PROMPT") == "1" {
 		prompt = hidden
