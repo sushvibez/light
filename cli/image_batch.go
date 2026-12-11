@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -20,18 +21,26 @@ type batchRow struct {
 	guidance             *float64
 }
 
-// batchSettings are the columns that set something; every other column is
-// part of the prompt.
+// batchSettings are light image -batch's columns that set something; every
+// other column is part of the prompt.
 var batchSettings = []string{"o", "seed", "width", "height", "steps", "guidance"}
 
-// readBatchCSV reads the rows of a -batch file. A first row naming at least
-// one of "prompt" and the setting columns is a header: the setting columns
-// set the image's file, seed, size, steps and guidance, and all the others,
-// whatever they are called, are joined with sep in column order to make the
-// prompt (empty cells left out). Without a header every column is part of
-// the prompt. Rows without a prompt and rows starting with # are skipped.
-// It also returns the names of the prompt's columns (nil without a header).
-func readBatchCSV(path, sep string) ([]batchRow, []string, error) {
+// csvRow is one row of a -batch file: the prompt and the row's settings by
+// column name (only the non-empty cells).
+type csvRow struct {
+	prompt string
+	set    map[string]string
+}
+
+// readCSVRows reads a -batch file. A first row naming at least one of
+// "prompt" and the setting columns is a header: the setting columns (and
+// their aliases; "output", "file" and "out" are always "o") go to the row's
+// settings, and all the others, whatever they are called, are joined with
+// sep in column order to make the prompt (empty cells left out). Without a
+// header every column is part of the prompt. Rows without a prompt and
+// rows starting with # are skipped. It also returns the names of the
+// prompt's columns (nil without a header).
+func readCSVRows(path, sep string, settings []string, alias map[string]string) ([]csvRow, []string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
@@ -48,7 +57,10 @@ func readBatchCSV(path, sep string) ([]batchRow, []string, error) {
 		case "output", "file", "out":
 			c = "o"
 		}
-		for _, k := range batchSettings {
+		if a, ok := alias[c]; ok {
+			c = a
+		}
+		for _, k := range settings {
 			if c == k {
 				return k
 			}
@@ -74,53 +86,25 @@ func readBatchCSV(path, sep string) ([]batchRow, []string, error) {
 			recs = recs[1:]
 		}
 	}
-	var rows []batchRow
+	var rows []csvRow
 	for _, rec := range recs {
-		row := batchRow{}
 		if len(rec) > 0 && strings.HasPrefix(strings.TrimSpace(rec[0]), "#") {
 			continue
 		}
+		row := csvRow{set: map[string]string{}}
 		for i, v := range rec {
 			v = strings.TrimSpace(v)
 			if v == "" || (cols != nil && i >= len(cols)) {
 				continue
 			}
-			if cols == nil || cols[i] == "" {
-				if row.prompt != "" {
-					row.prompt += sep
-				}
-				row.prompt += v
+			if cols != nil && cols[i] != "" {
+				row.set[cols[i]] = v
 				continue
 			}
-			var err error
-			switch cols[i] {
-			case "o":
-				row.out = v
-			case "seed":
-				var n uint64
-				n, err = strconv.ParseUint(v, 10, 64)
-				row.seed = &n
-			case "guidance":
-				var f float64
-				f, err = strconv.ParseFloat(v, 64)
-				row.guidance = &f
-			default:
-				var n int
-				if n, err = strconv.Atoi(v); err == nil && n < 0 {
-					err = errors.New("negative")
-				}
-				switch cols[i] {
-				case "width":
-					row.width = &n
-				case "height":
-					row.height = &n
-				default:
-					row.steps = &n
-				}
+			if row.prompt != "" {
+				row.prompt += sep
 			}
-			if err != nil {
-				return nil, nil, fmt.Errorf("%s: %s %q of prompt %q: not a valid number", path, cols[i], v, row.prompt)
-			}
+			row.prompt += v
 		}
 		if row.prompt != "" {
 			rows = append(rows, row)
@@ -130,6 +114,71 @@ func readBatchCSV(path, sep string) ([]batchRow, []string, error) {
 		return nil, nil, fmt.Errorf("%s: no prompts", path)
 	}
 	return rows, parts, nil
+}
+
+// num parses a row's setting as a number of type T; nil when the row does
+// not give it.
+func csvNum[T int | uint64 | float64](path string, row csvRow, name string) (*T, error) {
+	v, ok := row.set[name]
+	if !ok {
+		return nil, nil
+	}
+	var out T
+	var err error
+	switch p := any(&out).(type) {
+	case *int:
+		if *p, err = strconv.Atoi(v); err == nil && *p < 0 {
+			err = errors.New("negative")
+		}
+	case *uint64:
+		*p, err = strconv.ParseUint(v, 10, 64)
+	case *float64:
+		*p, err = strconv.ParseFloat(v, 64)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s %q of prompt %q: not a valid number", path, name, v, row.prompt)
+	}
+	return &out, nil
+}
+
+// readBatchCSV reads light image -batch's rows (see readCSVRows).
+func readBatchCSV(path, sep string) ([]batchRow, []string, error) {
+	raw, parts, err := readCSVRows(path, sep, batchSettings, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows := make([]batchRow, len(raw))
+	for i, c := range raw {
+		row := batchRow{prompt: c.prompt, out: c.set["o"]}
+		var e [5]error
+		row.seed, e[0] = csvNum[uint64](path, c, "seed")
+		row.width, e[1] = csvNum[int](path, c, "width")
+		row.height, e[2] = csvNum[int](path, c, "height")
+		row.steps, e[3] = csvNum[int](path, c, "steps")
+		row.guidance, e[4] = csvNum[float64](path, c, "guidance")
+		if err := errors.Join(e[:]...); err != nil {
+			return nil, nil, err
+		}
+		rows[i] = row
+	}
+	return rows, parts, nil
+}
+
+// numbered is the next free <stem>_NNN<ext> after *n, for outputs a batch
+// row does not name.
+func numbered(base, defExt string, n *int) string {
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	if ext == "" {
+		ext = defExt
+	}
+	for {
+		*n++
+		p := fmt.Sprintf("%s_%03d%s", stem, *n, ext)
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			return p
+		}
+	}
 }
 
 // batch makes one image per row with the loaded pipeline. A row that fails

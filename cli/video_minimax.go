@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +43,8 @@ type minimaxH3Flags struct {
 	vshift, ashift              *float64
 	refSize                     *int
 	refs                        *stringList
+	seconds                     *float64
+	batch, batchSep             *string
 	upscale, upscaler           *string
 	upSteps                     *int
 	upHFF                       *float64
@@ -58,7 +61,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		tok:       fs.String("tokenizer", "", "tokenizer.json to use instead of the pipeline's tokenizer/"),
 		width:     fs.Int("width", 0, "width in pixels, a multiple of 32 (default: 768 short edge, at most 768x1344 pixels, the keyframe's aspect or 16:9)"),
 		height:    fs.Int("height", 0, "height in pixels, a multiple of 32"),
-		frames:    fs.Int("frames", 124, "frames at 24 fps, rounded up to 17n + 5; MiniMax-H3 makes 5 to 15 s (120 .. 360)"),
+		frames:    fs.Int("frames", diffusion.MiniMaxH3MaxFrames, "frames at 24 fps, rounded up to 17n + 5; MiniMax-H3 makes 5 to 15 s: 124 (5.2 s) to 345 (14.4 s, the default: the longest clip). A longer clip takes proportionally more time and memory"),
 		steps:     fs.Int("steps", 50, "sigma grid points, the terminal 0 included (steps - 1 transformer forwards); a few-step -lora sets its own count unless this is given"),
 		seed:      fs.Uint64("seed", 0, "noise seed"),
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
@@ -81,8 +84,11 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 	f.upSteps = fs.Int("upscale-steps", 0, "upscaler steps (0: 4 for the 4-step model, 30 for the base)")
 	f.upHFF = fs.Float64("upscale-hff", -1, "upscaler sharpness target in [0, 1]; -1 lets the model decide")
 	f.refSize = fs.Int("ref-size", 0, "short edge in pixels that -ref images are resized to, a multiple of 32 (0: 768 with AnyFlow's ref2va adapter, which it was trained at, else the checkpoint's 2048): smaller is faster and takes less memory, with less detail to follow. A 16:9 image adds about 14600 rows to the sequence at 2048, 3600 at 1024 and 2000 at 768; a 5 s clip at 1344x768 is 37700")
+	f.seconds = fs.Float64("seconds", 0, "clip length in seconds, 5 to 15, in place of -frames: the nearest frame count the model takes (5 gives 124 frames, 10 gives 243, 15 gives 345)")
+	f.batch = fs.String("batch", "", "make a clip for every row of this CSV file with one command (give the pipeline only). With a header row, the columns o (the clip's file), seed, width, height, frames, seconds, image and last-image set those (left out or empty: the flags' values) and every other column is a part of the prompt, joined in column order with -batch-sep. Without a header row all columns are parts of the prompt. Clips without an o are numbered from -o: video_001.mp4, ...")
+	f.batchSep = fs.String("batch-sep", ", ", "with -batch: what joins a row's prompt columns")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n       light video -batch clips.csv [flags] <MiniMaxAI/MiniMax-H3 or folder>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -138,14 +144,26 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if err := parseFlags(f.fs, args); err != nil {
 		return err
 	}
-	if f.fs.NArg() != 2 {
+	if *f.batch != "" && f.fs.NArg() != 1 {
+		return errors.New("with -batch: the pipeline repo only (the prompts are in the file)")
+	}
+	if *f.batch == "" && f.fs.NArg() != 2 {
 		f.fs.Usage()
 		return errors.New("need a pipeline repo and a prompt")
 	}
-	repo, prompt := f.fs.Arg(0), f.fs.Arg(1)
-	frames := diffusion.MiniMaxH3AlignFrames(*f.frames)
-	if s := float64(frames) / diffusion.MiniMaxH3FPS; s < 5 || s > 15 {
-		return fmt.Errorf("-frames %d (%d after rounding to 17n + 5) is %.2f s; MiniMax-H3 generates 5 to 15 s", *f.frames, frames, s)
+	repo, prompt := f.fs.Arg(0), f.fs.Arg(1) // "" with -batch
+	frames, err := h3Frames(*f.frames, *f.seconds)
+	if err != nil {
+		return err
+	}
+	var rows []h3Clip
+	if *f.batch != "" {
+		if len(*f.refs) > 0 {
+			return errors.New("-batch does not take -ref yet")
+		}
+		if rows, err = readH3Batch(*f.batch, *f.batchSep, frames, *f.seconds); err != nil {
+			return fmt.Errorf("-batch: %w", err)
+		}
 	}
 	d, err := engine.PickDevice(*f.dev)
 	if err != nil {
@@ -287,16 +305,162 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if err != nil {
 		return err
 	}
-	t1 := time.Now()
-	r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: prompt, Image: first, LastImage: last, Width: *f.width,
-		Height: *f.height, Frames: frames, Sampling: smp, Seed: *f.seed, References: refs, RefShortEdge: *f.refSize,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }, Upscaler: up, Upscale: upOpt})
-	if err != nil {
-		return err
+	one := func(c h3Clip) error {
+		t1 := time.Now()
+		r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: c.prompt, Image: c.first, LastImage: c.last, Width: c.width,
+			Height: c.height, Frames: c.frames, Sampling: smp, Seed: c.seed, References: refs, RefShortEdge: *f.refSize,
+			OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }, Upscaler: up, Upscale: upOpt})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "\ngenerated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
+			float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
+		return writeMiniMaxH3(c.out, r)
 	}
-	fmt.Fprintf(os.Stderr, "\ngenerated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
-		float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
-	return writeMiniMaxH3(*f.out, r)
+	flags := h3Clip{prompt: prompt, out: *f.out, first: first, last: last, width: *f.width, height: *f.height, frames: frames, seed: *f.seed}
+	if rows == nil {
+		return one(flags)
+	}
+	failed, n := 0, 0
+	for i, c := range rows {
+		fmt.Fprintf(os.Stderr, "[%d/%d] %s\n", i+1, len(rows), c.prompt)
+		err := func() (err error) {
+			defer func() { // a clip that panics (out of memory in a kernel) does not end the batch
+				if v := recover(); v != nil {
+					err = fmt.Errorf("%v", v)
+				}
+			}()
+			if c, err = c.over(flags, &n); err != nil {
+				return err
+			}
+			return one(c)
+		}()
+		diffusion.ReleaseMemory()
+		if err != nil {
+			failed++
+			fmt.Fprintln(os.Stderr, "error:", err)
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d clips failed", failed, len(rows))
+	}
+	return nil
+}
+
+// h3Clip is one clip's settings: the flags' for a single run, a row's in a
+// batch (zero values and "" there: the flags').
+type h3Clip struct {
+	prompt, out        string
+	image, lastImage   string // a row's keyframe files
+	first, last        image.Image
+	width, height      int
+	frames             int
+	seed               uint64
+	seedSet, framesSet bool
+}
+
+// over fills what the row leaves out from the flags, loads the row's
+// keyframes and picks its output file (numbered from the flags' -o).
+func (c h3Clip) over(flags h3Clip, n *int) (h3Clip, error) {
+	if c.out == "" {
+		c.out = numbered(flags.out, ".mp4", n)
+	}
+	if !c.seedSet {
+		c.seed = flags.seed
+	}
+	if !c.framesSet {
+		c.frames = flags.frames
+	}
+	if c.width == 0 {
+		c.width = flags.width
+	}
+	if c.height == 0 {
+		c.height = flags.height
+	}
+	c.first, c.last = flags.first, flags.last
+	var err error
+	if c.image != "" {
+		if c.first, err = engine.LoadImage(c.image); err != nil {
+			return c, err
+		}
+	}
+	if c.lastImage != "" {
+		if c.last, err = engine.LoadImage(c.lastImage); err != nil {
+			return c, err
+		}
+	}
+	return c, nil
+}
+
+// h3Frames is the clip's frame count from -frames or, when given, -seconds:
+// on the model's 17n + 5 grid and within its 5 to 15 s.
+func h3Frames(frames int, seconds float64) (int, error) {
+	if seconds != 0 {
+		if seconds < 5 || seconds > 15 {
+			return 0, fmt.Errorf("-seconds %g: MiniMax-H3 generates 5 to 15 s", seconds)
+		}
+		return min(diffusion.MiniMaxH3AlignFrames(int(math.Round(seconds*diffusion.MiniMaxH3FPS))), diffusion.MiniMaxH3MaxFrames), nil
+	}
+	n := diffusion.MiniMaxH3AlignFrames(frames)
+	if s := float64(n) / diffusion.MiniMaxH3FPS; s < 5 || s > 15 {
+		return 0, fmt.Errorf("-frames %d (%d after rounding to 17n + 5) is %.2f s; MiniMax-H3 generates 5 to 15 s (124 to %d frames)", frames, n, s, diffusion.MiniMaxH3MaxFrames)
+	}
+	return n, nil
+}
+
+var h3BatchSettings = []string{"o", "seed", "width", "height", "frames", "seconds", "image", "last-image"}
+
+// readH3Batch reads light video -batch's rows for MiniMax-H3, every number
+// checked before a model loads.
+func readH3Batch(path, sep string, frames int, seconds float64) ([]h3Clip, error) {
+	raw, parts, err := readCSVRows(path, sep, h3BatchSettings, map[string]string{"last_image": "last-image", "first-image": "image", "first_image": "image"})
+	if err != nil {
+		return nil, err
+	}
+	if len(parts) > 1 {
+		fmt.Fprintf(os.Stderr, "-batch: %d rows; the prompt is the columns %s joined with %q\n", len(raw), strings.Join(parts, " + "), sep)
+	}
+	rows := make([]h3Clip, len(raw))
+	for i, r := range raw {
+		c := h3Clip{prompt: r.prompt, out: r.set["o"], image: r.set["image"], lastImage: r.set["last-image"]}
+		seed, e0 := csvNum[uint64](path, r, "seed")
+		w, e1 := csvNum[int](path, r, "width")
+		h, e2 := csvNum[int](path, r, "height")
+		fr, e3 := csvNum[int](path, r, "frames")
+		sec, e4 := csvNum[float64](path, r, "seconds")
+		if err := errors.Join(e0, e1, e2, e3, e4); err != nil {
+			return nil, err
+		}
+		if seed != nil {
+			c.seed, c.seedSet = *seed, true
+		}
+		if w != nil {
+			c.width = *w
+		}
+		if h != nil {
+			c.height = *h
+		}
+		if fr != nil || sec != nil {
+			a, b := 0, 0.0
+			if fr != nil {
+				a = *fr
+			}
+			if sec != nil {
+				b = *sec
+			}
+			if c.frames, err = h3Frames(a, b); err != nil {
+				return nil, fmt.Errorf("%s: prompt %q: %w", path, r.prompt, err)
+			}
+			c.framesSet = true
+		}
+		for _, p := range []string{c.image, c.lastImage} {
+			if p != "" && !isFile(p) {
+				return nil, fmt.Errorf("%s: prompt %q: no image file %s", path, r.prompt, p)
+			}
+		}
+		rows[i] = c
+	}
+	return rows, nil
 }
 
 // pickConverted fills -text-encoder and -transformer from the converted
