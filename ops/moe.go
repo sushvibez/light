@@ -27,6 +27,24 @@ type MoERouting struct {
 // by expert for the grouped GEMM. Everything runs on probs' device; probs
 // must be F32.
 func MoERoute(probs *tensor.Tensor, topk int, normalize bool) (*MoERouting, error) {
+	r, err := MoERouteTopK(probs, topk, normalize)
+	if err != nil {
+		return nil, err
+	}
+	flat, err := r.TopKIDs.Reshape(r.TopKIDs.NumElements())
+	if err != nil {
+		return nil, err
+	}
+	if r.SortedExpts, r.SortedPairs, err = Sort(flat, false); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// MoERouteTopK is MoERoute without the expert-sorted pairs (SortedPairs and
+// SortedExpts nil), for kernels that take the pairs in token order
+// (MoENVFP4SiLU's fused decode).
+func MoERouteTopK(probs *tensor.Tensor, topk int, normalize bool) (*MoERouting, error) {
 	if probs.Rank() != 2 || probs.DType() != dtype.F32 {
 		return nil, fmt.Errorf("moe_route: probs must be (T, E) F32, got %v %v", probs.Shape(), probs.DType())
 	}
@@ -59,15 +77,7 @@ func MoERoute(probs *tensor.Tensor, topk int, normalize bool) (*MoERouting, erro
 	if err != nil {
 		return nil, err
 	}
-	flat, err := idsC.Reshape(T * topk)
-	if err != nil {
-		return nil, err
-	}
-	sortedExpts, sortedPairs, err := Sort(flat, false)
-	if err != nil {
-		return nil, err
-	}
-	return &MoERouting{TopKIDs: idsC, Weights: weights, SortedPairs: sortedPairs, SortedExpts: sortedExpts}, nil
+	return &MoERouting{TopKIDs: idsC, Weights: weights}, nil
 }
 
 // MoERouteFromIDs builds a routing from an explicit top-k selection:

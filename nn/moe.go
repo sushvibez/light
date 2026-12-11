@@ -154,6 +154,29 @@ func (m *SparseMoE) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	if m.Stream != nil && m.Next != nil && m.Next.Stream != nil && T <= prefetchMaxTokens {
 		m.Next.prefetchFor(gateIn)
 	}
+	if m.GateUpFP4 != nil && m.Act == nil && m.Router == nil && ops.MoENVFP4Fused(flat.Device(), T*m.TopK, flat.DType()) {
+		// Decode: the routed SwiGLU in two fused launches, which take the
+		// pairs in token order (no sort).
+		logits, err := m.Gate.Forward(gateIn)
+		if err == nil && logits.DType() != dtype.F32 {
+			logits, err = ops.Cast(logits, dtype.F32)
+		}
+		if err == nil {
+			logits, err = ops.Softmax(logits, -1)
+		}
+		var route *ops.MoERouting
+		if err == nil {
+			route, err = ops.MoERouteTopK(logits, m.TopK, m.NormTopK)
+		}
+		var y *tensor.Tensor
+		if err == nil {
+			y, err = ops.MoENVFP4SiLU(flat, *m.GateUpFP4, *m.DownFP4, route, m.TopK)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return y.Reshape(dims...)
+	}
 	route, err := m.route(gateIn)
 	if err != nil {
 		return nil, err

@@ -332,3 +332,148 @@ moe_nvfp4_mma_bf16(const __nv_bfloat16 *x, const uint2 *codes, const unsigned ch
   nvfp4_mma<__nv_bfloat16>(x, codes, scales, rowScale, pairs, offsets, tiles, topkW, out, topk, sizeM, N, K,
                            rowPerPair, numExperts);
 }
+
+// ---------------------------------------------------------------------------
+// Decode, fused (ops.MoENVFP4SiLU): the routed SwiGLU of a few tokens in two
+// launches instead of the GEMV, a narrow, SiLU, a product, the GEMV and topk
+// adds. The dot products are the GEMV's (the same lanes, the same order), and
+// every value is rounded where the unfused ops round it, so the result is
+// theirs.
+//
+//   moe_nvfp4_swiglu_*  one block per pair p and 32 rows n of the expert's
+//                       intermediate: gate row n and up row I + n together,
+//                       h[p, n] = silu(gate) · up
+//   moe_nvfp4_down_*    one block per token and 32 output rows: the topk
+//                       pairs' down rows in slot order, each times its routing
+//                       weight, summed: out[t, n]
+//
+// ids (M,) is the expert of each pair p = token·topk + slot (the router's
+// top-k ids, unsorted).
+
+__device__ __forceinline__ float nv_round(float v, const float *) { return v; }
+__device__ __forceinline__ float nv_round(float v, const __nv_bfloat16 *) {
+  return __bfloat162float(__float2bfloat16_rn(v));
+}
+
+// Adds this lane's partial dot products of rows row0 .. row0 + nRows - 1 with
+// the activations xp to acc, over the lane's 16-value blocks (as nvfp4_gemv).
+template <typename T>
+__device__ __forceinline__ void nv_rows(const T *xp, const uint2 *codes, const unsigned char *scales, const float *lut,
+                                        long long row0, int nRows, int nb, int lane, float *acc) {
+  for (int b = lane; b < nb; b += 32) {
+    float xv[16];
+    nv_load16(xp + 16 * b, xv);
+#pragma unroll
+    for (int r = 0; r < NV_ROWS; r++) {
+      if (r < nRows) {
+        const long long row = row0 + r;
+        const uint2 c = codes[row * nb + b];
+        const float sc = nv_ue4m3(scales[row * nb + b]);
+        float part = 0.f;
+#pragma unroll
+        for (int j = 0; j < 4; j++) {
+          unsigned int v = (c.x >> (8 * j)) & 0xFFu;
+          part += lut[v & 15] * xv[2 * j] + lut[v >> 4] * xv[2 * j + 1];
+        }
+#pragma unroll
+        for (int j = 0; j < 4; j++) {
+          unsigned int v = (c.y >> (8 * j)) & 0xFFu;
+          part += lut[v & 15] * xv[8 + 2 * j] + lut[v >> 4] * xv[8 + 2 * j + 1];
+        }
+        acc[r] += part * sc;
+      }
+    }
+  }
+}
+
+__device__ __forceinline__ float nv_warp_sum(float v) {
+#pragma unroll
+  for (int off = 16; off > 0; off >>= 1) v += __shfl_xor_sync(0xffffffffu, v, off);
+  return v;
+}
+
+template <typename T>
+__device__ void nvfp4_swiglu(const T *x, const uint2 *codes, const unsigned char *scales, const float *rowScale,
+                             const long long *ids, T *out, int topk, int I, int K) {
+  __shared__ float lut[16];
+  if (threadIdx.x < 16) lut[threadIdx.x] = nv_e2m1(threadIdx.x);
+  __syncthreads();
+  const long long p = blockIdx.y, e = ids[p];
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  const int n0 = (blockIdx.x * NV_WARPS + warp) * NV_ROWS;
+  if (n0 >= I) return;
+  const int nb = K >> 4, nRows = min(NV_ROWS, I - n0), N = 2 * I;
+  const T *xp = x + (p / topk) * (long long)K;
+  float g[NV_ROWS], u[NV_ROWS];
+#pragma unroll
+  for (int r = 0; r < NV_ROWS; r++) g[r] = u[r] = 0.f;
+  nv_rows(xp, codes, scales, lut, e * N + n0, nRows, nb, lane, g);
+  nv_rows(xp, codes, scales, lut, e * N + I + n0, nRows, nb, lane, u);
+#pragma unroll
+  for (int r = 0; r < NV_ROWS; r++) {
+    const float gs = nv_warp_sum(g[r]), us = nv_warp_sum(u[r]);
+    if (lane == 0 && r < nRows) {
+      const float gv = nv_round(gs * rowScale[e * N + n0 + r], out);
+      const float uv = nv_round(us * rowScale[e * N + I + n0 + r], out);
+      const float s = nv_round(gv / (1.0f + expf(-gv)), out);
+      nv_store(out, p * I + n0 + r, s * uv);
+    }
+  }
+}
+
+extern "C" __global__ void __launch_bounds__(NV_WARPS * 32)
+moe_nvfp4_swiglu_f32(const float *x, const uint2 *codes, const unsigned char *scales, const float *rowScale,
+                     const long long *ids, float *out, int topk, int I, int K) {
+  nvfp4_swiglu<float>(x, codes, scales, rowScale, ids, out, topk, I, K);
+}
+
+extern "C" __global__ void __launch_bounds__(NV_WARPS * 32)
+moe_nvfp4_swiglu_bf16(const __nv_bfloat16 *x, const uint2 *codes, const unsigned char *scales, const float *rowScale,
+                      const long long *ids, __nv_bfloat16 *out, int topk, int I, int K) {
+  nvfp4_swiglu<__nv_bfloat16>(x, codes, scales, rowScale, ids, out, topk, I, K);
+}
+
+template <typename T>
+__device__ void nvfp4_down_sum(const T *h, const uint2 *codes, const unsigned char *scales, const float *rowScale,
+                               const long long *ids, const float *w, T *out, int topk, int H, int I) {
+  __shared__ float lut[16];
+  if (threadIdx.x < 16) lut[threadIdx.x] = nv_e2m1(threadIdx.x);
+  __syncthreads();
+  const long long t = blockIdx.y;
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  const int n0 = (blockIdx.x * NV_WARPS + warp) * NV_ROWS;
+  if (n0 >= H) return;
+  const int nb = I >> 4, nRows = min(NV_ROWS, H - n0);
+  float total[NV_ROWS];
+#pragma unroll
+  for (int r = 0; r < NV_ROWS; r++) total[r] = 0.f;
+  for (int s = 0; s < topk; s++) {
+    const long long p = t * topk + s, e = ids[p];
+    float acc[NV_ROWS];
+#pragma unroll
+    for (int r = 0; r < NV_ROWS; r++) acc[r] = 0.f;
+    nv_rows(h + p * (long long)I, codes, scales, lut, e * H + n0, nRows, nb, lane, acc);
+#pragma unroll
+    for (int r = 0; r < NV_ROWS; r++) {
+      const float v = nv_round(nv_warp_sum(acc[r]) * rowScale[e * H + n0 + min(r, nRows - 1)] * w[p], out);
+      total[r] = s == 0 ? v : nv_round(total[r] + v, out);
+    }
+  }
+  if (lane == 0) {
+#pragma unroll
+    for (int r = 0; r < NV_ROWS; r++)
+      if (r < nRows) nv_store(out, t * H + n0 + r, total[r]);
+  }
+}
+
+extern "C" __global__ void __launch_bounds__(NV_WARPS * 32)
+moe_nvfp4_down_f32(const float *h, const uint2 *codes, const unsigned char *scales, const float *rowScale,
+                   const long long *ids, const float *w, float *out, int topk, int H, int I) {
+  nvfp4_down_sum<float>(h, codes, scales, rowScale, ids, w, out, topk, H, I);
+}
+
+extern "C" __global__ void __launch_bounds__(NV_WARPS * 32)
+moe_nvfp4_down_bf16(const __nv_bfloat16 *h, const uint2 *codes, const unsigned char *scales, const float *rowScale,
+                    const long long *ids, const float *w, __nv_bfloat16 *out, int topk, int H, int I) {
+  nvfp4_down_sum<__nv_bfloat16>(h, codes, scales, rowScale, ids, w, out, topk, H, I);
+}

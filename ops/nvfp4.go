@@ -265,6 +265,95 @@ func MoENVFP4(x *tensor.Tensor, gateUp, down NVFP4Weight, route *MoERouting, top
 	return MoECombine(y, topk)
 }
 
+// NVFP4FusedMaxPairs is the most routed pairs MoENVFP4SiLU runs through the
+// fused decode kernels.
+const NVFP4FusedMaxPairs = 64
+
+// MoENVFP4Fused reports whether MoENVFP4SiLU fuses M routed pairs of x's
+// dtype dt on dev: it then needs only the routing's TopKIDs and Weights
+// (MoERouteTopK), not the sorted pairs.
+func MoENVFP4Fused(dev device.Device, M int, dt dtype.DType) bool {
+	if M > NVFP4FusedMaxPairs || M == 0 {
+		return false
+	}
+	_, e1 := registry.Lookup(registry.Key{Op: "moe_nvfp4_swiglu", Dev: dev.Kind(), DType: dt})
+	_, e2 := registry.Lookup(registry.Key{Op: "moe_nvfp4_down_sum", Dev: dev.Kind(), DType: dt})
+	return e1 == nil && e2 == nil
+}
+
+// MoENVFP4SiLU is MoENVFP4 with SiLU as the gate's activation. Where
+// MoENVFP4Fused holds it is two launches: the gate and up rows of each pair
+// with silu(gate) · up, then each token's down rows over its slots, times
+// their routing weights and summed. The dot products and roundings are the
+// unfused ops'. Otherwise it is MoENVFP4 (the routing must have its sorted
+// pairs then).
+func MoENVFP4SiLU(x *tensor.Tensor, gateUp, down NVFP4Weight, route *MoERouting, topk int) (*tensor.Tensor, error) {
+	_, I2, H := gateUp.Dims()
+	_, Hd, I := down.Dims()
+	if I2 != 2*I || Hd != H || x.Rank() != 2 || x.Dim(1) != H {
+		return nil, fmt.Errorf("ops.MoENVFP4SiLU: x %v, gate-up %v, down %v", x.Shape(), shapeOf(gateUp.Codes), shapeOf(down.Codes))
+	}
+	T, dev := x.Dim(0), x.Device()
+	if !MoENVFP4Fused(dev, T*topk, x.DType()) {
+		if route.SortedPairs == nil {
+			return nil, fmt.Errorf("ops.MoENVFP4SiLU: %d pairs do not fuse on %v and the routing is not sorted", T*topk, dev)
+		}
+		return MoENVFP4(x, gateUp, down, route, topk, SiLU)
+	}
+	if err := gateUp.Validate(); err != nil {
+		return nil, err
+	}
+	if err := down.Validate(); err != nil {
+		return nil, err
+	}
+	if !dev.SameAs(gateUp.Codes.Device()) || !dev.SameAs(down.Codes.Device()) || !dev.SameAs(route.TopKIDs.Device()) {
+		return nil, fmt.Errorf("ops.MoENVFP4SiLU: x on %v, weights on %v / %v, routing on %v", dev, gateUp.Codes.Device(), down.Codes.Device(), route.TopKIDs.Device())
+	}
+	if route.TopKIDs.NumElements() != T*topk || route.Weights.NumElements() != T*topk || route.TopKIDs.DType() != dtype.I64 || route.Weights.DType() != dtype.F32 {
+		return nil, fmt.Errorf("ops.MoENVFP4SiLU: routing of %d ids / %d weights for %d pairs", route.TopKIDs.NumElements(), route.Weights.NumElements(), T*topk)
+	}
+	ins := []*tensor.Tensor{x, gateUp.Codes, gateUp.Scales, gateUp.Global, route.TopKIDs}
+	for i, t := range ins {
+		c, err := ensureContig(t)
+		if err != nil {
+			return nil, err
+		}
+		ins[i] = c
+	}
+	h, err := tensor.Empty(x.DType(), []int{T * topk, I}, dev)
+	if err != nil {
+		return nil, err
+	}
+	k, err := registry.Lookup(registry.Key{Op: "moe_nvfp4_swiglu", Dev: dev.Kind(), DType: x.DType()})
+	if err != nil {
+		return nil, err
+	}
+	if err := k(&registry.Context{Inputs: ins, Output: h, Attrs: map[string]any{"topk": topk}}); err != nil {
+		return nil, err
+	}
+	w, err := ensureContig(route.Weights)
+	if err != nil {
+		return nil, err
+	}
+	ins = []*tensor.Tensor{h, down.Codes, down.Scales, down.Global, ins[4], w}
+	for i, t := range ins[1:4] {
+		if ins[i+1], err = ensureContig(t); err != nil {
+			return nil, err
+		}
+	}
+	out, err := tensor.Empty(x.DType(), []int{T, H}, dev)
+	if err != nil {
+		return nil, err
+	}
+	if k, err = registry.Lookup(registry.Key{Op: "moe_nvfp4_down_sum", Dev: dev.Kind(), DType: x.DType()}); err != nil {
+		return nil, err
+	}
+	if err := k(&registry.Context{Inputs: ins, Output: out, Attrs: map[string]any{"topk": topk}}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // QuantizeNVFP4 rounds w (E, N, K) F32 on the host to NVFP4 with one global
 // scale a matrix (global[e], positive; 0 picks amax / (6 · 448)) by Model
 // Optimizer's rule: per 16 values the E4M3 scale amax / 6 / global, then each
