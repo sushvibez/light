@@ -72,7 +72,8 @@ func cmdImage(args []string) error {
 	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files; openai/clip-vit-large-patch14 for XLabs' FLUX.1 files)")
 	rewrite := fs.String("rewrite", "", "expand each prompt with this chat model first (a `light list` name, Hub repo or folder; e.g. Qwen/Qwen3-1.7B), with the pipeline's official rewriter instruction (FLUX.2 upsampling, Qwen-Image polishing, Z-Image's enhancer; a generic one elsewhere), greedily; the rewrite is printed. Sessions: /rewrite on|off|MODEL")
 	rewriteDev := fs.String("rewrite-device", "", "the -rewrite chat model's device (default: as light run: CUDA when present, else cpu)")
-	batch := fs.String("batch", "", "make an image for every row of this CSV file with one model load (give the repo only): a `prompt` column, and optionally o (the image's file), seed, width, height, steps, guidance (left out or empty: the flags' values); without a header row the first column is the prompt. Images without an o are numbered from -o: image_001.png, ...")
+	batch := fs.String("batch", "", "make an image for every row of this CSV file with one model load (give the repo only). With a header row, the columns o (the image's file), seed, width, height, steps and guidance set those (left out or empty: the flags' values) and every other column is a part of the prompt: the parts are joined in column order with -batch-sep, so `subject,style,lighting` columns make one prompt. Without a header row all columns are parts of the prompt. Images without an o are numbered from -o: image_001.png, ...")
+	batchSep := fs.String("batch-sep", ", ", "with -batch: what joins a row's prompt columns")
 	rewriteKeep := fs.Bool("rewrite-keep", false, "keep the -rewrite chat model loaded between prompts (default: loaded for each rewrite and freed before the text encoder runs)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
@@ -110,8 +111,12 @@ func cmdImage(args []string) error {
 			return fmt.Errorf("%s: -batch is not available for this pipeline", repo)
 		}
 		var err error
-		if rows, err = readBatchCSV(*batch); err != nil {
+		var parts []string
+		if rows, parts, err = readBatchCSV(*batch, *batchSep); err != nil {
 			return fmt.Errorf("-batch: %w", err)
+		}
+		if len(parts) > 1 {
+			fmt.Fprintf(os.Stderr, "-batch: %d rows; the prompt is the columns %s joined with %q\n", len(rows), strings.Join(parts, " + "), *batchSep)
 		}
 	}
 	strengthSet, keepSet, seedSet, ipScaleSet := false, false, false, false

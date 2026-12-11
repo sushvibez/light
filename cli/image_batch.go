@@ -20,44 +20,56 @@ type batchRow struct {
 	guidance             *float64
 }
 
-var batchColumns = []string{"prompt", "o", "seed", "width", "height", "steps", "guidance"}
+// batchSettings are the columns that set something; every other column is
+// part of the prompt.
+var batchSettings = []string{"o", "seed", "width", "height", "steps", "guidance"}
 
-// readBatchCSV reads the rows of a -batch file. A first row with a cell
-// "prompt" names the columns; without one the first column is the prompt.
-// Rows without a prompt and rows starting with # are skipped.
-func readBatchCSV(path string) ([]batchRow, error) {
+// readBatchCSV reads the rows of a -batch file. A first row naming at least
+// one of "prompt" and the setting columns is a header: the setting columns
+// set the image's file, seed, size, steps and guidance, and all the others,
+// whatever they are called, are joined with sep in column order to make the
+// prompt (empty cells left out). Without a header every column is part of
+// the prompt. Rows without a prompt and rows starting with # are skipped.
+// It also returns the names of the prompt's columns (nil without a header).
+func readBatchCSV(path, sep string) ([]batchRow, []string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))))
 	r.FieldsPerRecord, r.LazyQuotes, r.TrimLeadingSpace = -1, true, true
 	recs, err := r.ReadAll()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	cols := []string{"prompt"}
+	setting := func(c string) string {
+		c = strings.ToLower(strings.TrimSpace(c))
+		switch c {
+		case "output", "file", "out":
+			c = "o"
+		}
+		for _, k := range batchSettings {
+			if c == k {
+				return k
+			}
+		}
+		return ""
+	}
+	var cols, parts []string // cols: a setting's name, or "" for a part of the prompt
 	if len(recs) > 0 {
 		head := false
 		for _, c := range recs[0] {
-			head = head || strings.EqualFold(strings.TrimSpace(c), "prompt")
+			head = head || setting(c) != "" || strings.EqualFold(strings.TrimSpace(c), "prompt")
 		}
 		if head {
-			cols = nil
 			for _, c := range recs[0] {
-				c = strings.ToLower(strings.TrimSpace(c))
-				switch c {
-				case "output", "file", "out":
-					c = "o"
+				cols = append(cols, setting(c))
+				if setting(c) == "" {
+					parts = append(parts, strings.TrimSpace(c))
 				}
-				known := false
-				for _, k := range batchColumns {
-					known = known || c == k
-				}
-				if !known {
-					return nil, fmt.Errorf("%s: column %q (columns: %s)", path, c, strings.Join(batchColumns, ", "))
-				}
-				cols = append(cols, c)
+			}
+			if len(parts) == 0 {
+				return nil, nil, fmt.Errorf("%s: no column for the prompt", path)
 			}
 			recs = recs[1:]
 		}
@@ -70,13 +82,18 @@ func readBatchCSV(path string) ([]batchRow, error) {
 		}
 		for i, v := range rec {
 			v = strings.TrimSpace(v)
-			if i >= len(cols) || v == "" {
+			if v == "" || (cols != nil && i >= len(cols)) {
+				continue
+			}
+			if cols == nil || cols[i] == "" {
+				if row.prompt != "" {
+					row.prompt += sep
+				}
+				row.prompt += v
 				continue
 			}
 			var err error
 			switch cols[i] {
-			case "prompt":
-				row.prompt = v
 			case "o":
 				row.out = v
 			case "seed":
@@ -102,7 +119,7 @@ func readBatchCSV(path string) ([]batchRow, error) {
 				}
 			}
 			if err != nil {
-				return nil, fmt.Errorf("%s: %s %q of prompt %q: not a valid number", path, cols[i], v, row.prompt)
+				return nil, nil, fmt.Errorf("%s: %s %q of prompt %q: not a valid number", path, cols[i], v, row.prompt)
 			}
 		}
 		if row.prompt != "" {
@@ -110,9 +127,9 @@ func readBatchCSV(path string) ([]batchRow, error) {
 		}
 	}
 	if len(rows) == 0 {
-		return nil, fmt.Errorf("%s: no prompts", path)
+		return nil, nil, fmt.Errorf("%s: no prompts", path)
 	}
-	return rows, nil
+	return rows, parts, nil
 }
 
 // batch makes one image per row with the loaded pipeline. A row that fails
