@@ -277,6 +277,17 @@ func LoadWhisperFromHF(repo string, dev device.Device) (*Whisper, error) {
 	if err != nil {
 		return nil, fmt.Errorf("LoadWhisperFromHF: %w", err)
 	}
+	// A checkpoint saved from the bare WhisperModel (the IndicWhisper Hindi
+	// models) has no "model." prefix; transformers adds it on load.
+	if _, ok := hf["model.encoder.conv1.weight"]; !ok {
+		if _, ok := hf["encoder.conv1.weight"]; ok {
+			pre := make(map[string]*tensor.Tensor, len(hf))
+			for k, v := range hf {
+				pre["model."+k] = v
+			}
+			hf = pre
+		}
+	}
 	m, err := NewWhisper(cfg, dev)
 	if err != nil {
 		return nil, err

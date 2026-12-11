@@ -24,12 +24,14 @@ which it needs.
 
 Writes <out_dir>/ref.safetensors, per clip i: audio.<i>, mel.<i> (80 x
 3000), enc.<i> (1500 x d_model); ref.json: model, lang, the prompt, per
-clip the generated ids and the text (WhisperTokenizer from vocab.json and
-merges.txt, special tokens skipped).
+clip the generated ids, the text (WhisperTokenizer from vocab.json and
+merges.txt, special tokens skipped) and the seconds from audio to ids
+(timed on a second pass, after a warm-up pass over the clips).
 """
 import json
 import os
 import sys
+import time
 import wave
 
 import numpy as np
@@ -79,8 +81,14 @@ prompt += [added["<|transcribe|>"], added["<|notimestamps|>"]]
 suppress = gen.get("suppress_tokens", cfg.get("suppress_tokens")) or []
 begin = gen.get("begin_suppress_tokens", cfg.get("begin_suppress_tokens")) or []
 tensors, runs = {}, []
-for i, clip in enumerate(clips):
+for i, clip in enumerate(clips * 2):
+    # The clips run twice; the first pass warms up, the second is timed and kept.
+    warm = i < len(clips)
+    i %= len(clips)
     audio = read_wav(clip)
+    if dev == "cuda":
+        torch.cuda.synchronize()
+    t0 = time.perf_counter()
     mel = fe(audio, sampling_rate=16000, return_tensors="pt").input_features.to(dev)
     with torch.no_grad():
         enc = model.model.encoder(mel).last_hidden_state
@@ -97,12 +105,17 @@ for i, clip in enumerate(clips):
                 break
             new.append(k)
             x = torch.tensor([[k]], device=dev)
+    if dev == "cuda":
+        torch.cuda.synchronize()
+    secs = time.perf_counter() - t0
+    if warm:
+        continue
     text = tok.decode(new, skip_special_tokens=True)
-    print(f"{clip}: {text!r} ({len(new)} tokens)")
+    print(f"{clip}: {text!r} ({len(new)} tokens; {secs * 1000:.0f} ms for {len(audio) / 16000:.1f} s of audio)")
     tensors[f"audio.{i}"] = torch.from_numpy(audio)
     tensors[f"mel.{i}"] = mel[0].float().cpu().contiguous()
     tensors[f"enc.{i}"] = enc[0].float().cpu().contiguous()
-    runs.append(dict(clip=os.path.basename(clip), ids=new, text=text))
+    runs.append(dict(clip=os.path.basename(clip), ids=new, text=text, seconds=secs))
 save_file(tensors, os.path.join(out_dir, "ref.safetensors"))
 with open(os.path.join(out_dir, "ref.json"), "w", encoding="utf-8") as f:
     json.dump(dict(model=os.path.abspath(model_dir), lang=lang, prompt=prompt, max_new_tokens=max_new, device=dev,
