@@ -40,6 +40,7 @@ type DecodeGraph struct {
 	keep    []*storage.Storage
 	nodes   int
 	reserve int
+	key     int // the model's decodeGraphKey at the capture
 }
 
 // ErrNoGraph says the decode step could not be captured (the model's
@@ -52,6 +53,19 @@ var ErrNoGraph = errors.New("decode graph: step not capturable")
 // reports an error, decodes eagerly.
 type GraphDecodable interface {
 	DecodeGraphOK() error
+}
+
+// graphStepState is implemented by models whose step reads decode state of
+// their own (Qwen4's token history and indexer buffers) or whose launches
+// change at some positions.
+type graphStepState interface {
+	// decodeGraphPrepare gets the state ready, outside the capture, for a step
+	// at cache.Len: what the step reads on the device sized and uploaded. tok
+	// is the step's token, -1 for the capture itself.
+	decodeGraphPrepare(cache *KVCache, tok int64) error
+	// decodeGraphKey names the launches of the step at cache.Len: a step
+	// whose key differs from the captured one re-captures.
+	decodeGraphKey(cache *KVCache) int
 }
 
 // NewDecodeGraph captures the decode step of m over cache, which must hold
@@ -127,6 +141,13 @@ func (g *DecodeGraph) capture() error {
 	if _, err := c.position(g.dev); err != nil { // upload now, outside the capture
 		return err
 	}
+	var key int
+	if s, ok := g.m.(graphStepState); ok {
+		if err := s.decodeGraphPrepare(c, -1); err != nil {
+			return err
+		}
+		key = s.decodeGraphKey(c)
+	}
 	var (
 		logits *tensor.Tensor
 		exec   uintptr
@@ -151,7 +172,7 @@ func (g *DecodeGraph) capture() error {
 		return err
 	}
 	g.dropExec()
-	g.exec, g.logits, g.keep, g.nodes = exec, logits, keep, nodes
+	g.exec, g.logits, g.keep, g.nodes, g.key = exec, logits, keep, nodes, key
 	return nil
 }
 
@@ -248,8 +269,13 @@ func (g *DecodeGraph) forward() (*tensor.Tensor, error) {
 // the device; they stay valid until the next Step.
 func (g *DecodeGraph) Step(tok int64) (*tensor.Tensor, error) {
 	c := g.cache
+	s, stateful := g.m.(graphStepState)
+	recapture := stateful && s.decodeGraphKey(c) != g.key
 	if c.Len+1 > c.Capacity() { // outgrew the buffers: bigger ones, new capture
 		g.reserve = c.Len + 1 + 1024
+		recapture = true
+	}
+	if recapture {
 		if err := cudart.DeviceSynchronize(); err != nil {
 			return nil, err
 		}
@@ -259,6 +285,11 @@ func (g *DecodeGraph) Step(tok int64) (*tensor.Tensor, error) {
 	}
 	if !c.posSynced { // the cache advanced outside this graph (speculative decoding)
 		if _, err := c.position(g.dev); err != nil {
+			return nil, err
+		}
+	}
+	if stateful {
+		if err := s.decodeGraphPrepare(c, tok); err != nil {
 			return nil, err
 		}
 	}

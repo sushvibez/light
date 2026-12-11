@@ -157,6 +157,11 @@ type qwen4State struct {
 	// Per layer (1, 1, capacity, IndexDim): the indexer's raw keys by token, at
 	// the activation dtype, and its block keys, F32.
 	raw, keys []*tensor.Tensor
+	// hist (capacity,) I64 holds the token ids on the device for the device
+	// step (qwen4_step.go), the first devN of them correct. Device steps that
+	// the host was not told about leave tokens shorter than the cache.
+	hist *tensor.Tensor
+	devN int
 }
 
 // qwen4Pass is one forward's view of the state.
@@ -169,6 +174,13 @@ type qwen4Pass struct {
 	convIn   []*tensor.Tensor   // per layer: the PLE conv's inputs (1, T, W), for a specPass
 	masks    *qwen4Masks
 	ids      []int64
+
+	// The device step (qwen4_step.go): the tokens (1, T) and their positions
+	// (T,), one (1,) tensor each in each, on the device.
+	device   bool
+	tok, pos *tensor.Tensor
+	each     []*tensor.Tensor
+	steps    []*qwen4Step
 }
 
 // beginQwen4 starts a forward over the tokens ids after cache.Len; pos are
@@ -184,15 +196,17 @@ func (m *Qwen35) beginQwen4(ids []int64, pos *[3][]int64, cache *KVCache, dev de
 		st = &qwen4State{conv: make([]*tensor.Tensor, L), raw: make([]*tensor.Tensor, L), keys: make([]*tensor.Tensor, L)}
 		cache.State = st
 	}
-	if len(st.tokens) < prior {
-		return fmt.Errorf("qwen4: the state holds %d tokens, the cache %d", len(st.tokens), prior)
+	if err := st.hostTokens(prior); err != nil {
+		return err
 	}
 	st.tokens = append(st.tokens[:prior], ids...)
+	st.devN = min(st.devN, prior)
 	for s := range st.blocks {
-		st.blocks[s] = st.blocks[s][:(prior+r-1)/r]
-		for p := (prior + r - 1) / r * r; p < prior+T; p += r {
+		// Device steps keep no block positions: theirs are their first tokens'.
+		st.blocks[s] = st.blocks[s][:min(len(st.blocks[s]), (prior+r-1)/r)]
+		for p := len(st.blocks[s]) * r; p < prior+T; p += r {
 			v := int64(p)
-			if pos != nil {
+			if pos != nil && p >= prior {
 				v = pos[s][p-prior]
 			}
 			st.blocks[s] = append(st.blocks[s], v)
@@ -328,11 +342,14 @@ func (m *Qwen35) runQwen4Block(blk *qwen35Block, h *tensor.Tensor, T, prior int,
 func (m *Qwen35) perLayerEmbedding(p *qwen4PLE, h *tensor.Tensor, layer int, dev device.Device) (*tensor.Tensor, error) {
 	q, act, o := m.Cfg.Qwen4, m.Cfg.activationDType(), &iop{}
 	S, D, T, W := q.Streams, m.Cfg.HiddenSize, h.Dim(1), h.Dim(2)
-	emb, err := p.table.rows(p.table.ids(m.q4.st.tokens[:m.q4.prior], m.q4.ids), act)
-	if err != nil {
-		return nil, err
+	var emb *tensor.Tensor
+	var err error
+	if m.q4.device {
+		emb, err = ops.NgramEmbed(p.table.dev, m.q4.st.hist, m.q4.tok, m.q4.pos, act)
+	} else if emb, err = p.table.rows(p.table.ids(m.q4.st.tokens[:m.q4.prior], m.q4.ids), act); err == nil {
+		emb, err = emb.To(dev)
 	}
-	if emb, err = emb.To(dev); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	key, query := m.streamNorm(o, o.lin(p.Key, emb), p.NormKey), m.streamNorm(o, h, p.NormQuery)
@@ -379,13 +396,20 @@ func (q *qwen4Pass) keepConv(layer, n, held int) error {
 	if err != nil {
 		return err
 	}
-	all, err := ops.Concat([]*tensor.Tensor{q.st.conv[layer], in}, 1)
+	old := q.st.conv[layer]
+	all, err := ops.Concat([]*tensor.Tensor{old, in}, 1)
 	if err != nil {
 		return err
 	}
-	q.st.conv[layer], err = narrowContig(all, 1, n, held)
-	q.convIn[layer] = nil
-	return err
+	next, err := narrowContig(all, 1, n, held)
+	if err != nil {
+		return err
+	}
+	if old.IsContiguous() && old.Offset() == 0 && old.Shape().Equal(next.Shape()) && old.DType() == next.DType() {
+		return old.CopyFrom(next) // in place: a captured step reads the state at its address
+	}
+	q.st.conv[layer] = next
+	return nil
 }
 
 // commitQwen4 makes the first n tokens of a specPass part of the state (the
@@ -411,7 +435,7 @@ func grown(buf *tensor.Tensor, have, need, dim int, dt dtype.DType, dev device.D
 	if buf != nil {
 		c = max(c, 2*buf.Dim(2))
 	}
-	b, err := tensor.Empty(dt, []int{1, 1, c, dim}, dev)
+	b, err := tensor.Zeros(dt, []int{1, 1, c, dim}, dev) // the device step reads rows not written yet
 	if err != nil || have == 0 {
 		return b, err
 	}
@@ -745,6 +769,9 @@ func (m *Qwen35) specSparse(cache *KVCache, layer int, index *tensor.Tensor) fun
 		one, err := narrowContig(index, 2, j, 1)
 		if err != nil {
 			return nil, err
+		}
+		if m.q4.device {
+			return m.sparseStepDevice(cache, layer, j, q, one)
 		}
 		return m.sparseStep(cache, layer, prior+j, q, one)
 	}
