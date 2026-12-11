@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"
@@ -212,7 +213,7 @@ func writeQwen4NVFP4(t *testing.T, dir string) (nvfp4, dense string) {
 // weights in BF16 computes: the reference's prompt in one forward and as a
 // prefill and steps, F32 and BF16 activations, on every device.
 func TestQwen4NVFP4MatchesWidened(t *testing.T) {
-	nvDir, denseDir := writeQwen4NVFP4(t, t.TempDir())
+	nvDir, denseDir := writeQwen4NVFP4(t, testtmp.Dir(t))
 	ref := qwen4Ref(t)
 	ids := tensor.MustSlice[int64](ref["bf16.ids"])
 	devs := mtpTestDevices(t)

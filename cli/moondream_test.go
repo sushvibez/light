@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ import (
 func moondreamTinyDir(t *testing.T) (string, string) {
 	t.Helper()
 	const td = "../models/testdata/moondream-tiny/"
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	w, err := os.ReadFile(td + "model.safetensors")
 	if err != nil {
 		t.Fatal(err)
