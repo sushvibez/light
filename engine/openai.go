@@ -204,8 +204,8 @@ func OpenAIHandlerLimits(rt *Runtime, lim Limits) http.Handler {
 	mux.HandleFunc("POST /v1/completions", func(w http.ResponseWriter, r *http.Request) { completions(w, r, rt, lim) })
 	// OpenAI audio API: multipart form with `file` (WAV), optional `model`
 	// (catalog id of a speech-to-text repo), `language`, `response_format`,
-	// and (Light extensions) `prompt` for Qwen3-ASR, `decoder` (ctc / rnnt)
-	// for IndicConformer.
+	// and (Light extensions) `prompt` for Qwen3-ASR (context) and
+	// Canary-Qwen (the user turn), `decoder` (ctc / rnnt) for IndicConformer.
 	mux.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
 		samples, rate, ok := readWAVUpload(w, r, lim.UploadBytes, lim.AudioSeconds)
 		if !ok {

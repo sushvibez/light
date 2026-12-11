@@ -18,10 +18,11 @@ import (
 )
 
 // Transcriber is a loaded speech-to-text checkpoint with its tokenizer and
-// mel filterbank: Whisper (openai/whisper-*), Qwen3-ASR
-// (Qwen/Qwen3-ASR-*-hf), NVIDIA Parakeet (nvidia/parakeet-tdt-0.6b-v3 and
-// the -ctc / -rnnt checkpoints in transformers' layout) or AI4Bharat
-// IndicConformer (a folder converted by scripts/verify/
+// mel filterbank: Whisper (openai/whisper-* and fine-tunes such as
+// AI4Bharat's IndicWhisper), Qwen3-ASR (Qwen/Qwen3-ASR-*-hf), NVIDIA
+// Parakeet (nvidia/parakeet-tdt-0.6b-v3 and the -ctc / -rnnt checkpoints
+// in transformers' layout), NVIDIA Canary-Qwen (nvidia/canary-qwen-2.5b)
+// or AI4Bharat IndicConformer (a folder converted by scripts/verify/
 // convert_indicconformer.py). Exactly one model field is set.
 type Transcriber struct {
 	Spec     Spec
@@ -29,9 +30,10 @@ type Transcriber struct {
 	Qwen     *models.Qwen3ASR       // Family "qwen3_asr"
 	Parakeet *models.Parakeet       // Family "parakeet_tdt" / "parakeet_rnnt" / "parakeet_ctc"
 	Indic    *models.IndicConformer // Family "indicconformer"
+	Canary   *models.CanaryQwen     // Family "canary_qwen"
 	Tok      *tokenizer.BPE         // nil for IndicConformer (vocab.json per language)
 	Filters  [][]float32
-	Mel      audio.NeMoMelConfig // Parakeet / IndicConformer front end
+	Mel      audio.NeMoMelConfig // Parakeet / IndicConformer / Canary-Qwen front end
 	LoadTime time.Duration
 }
 
@@ -48,9 +50,9 @@ type TranscribeResult struct {
 	RealTimeX float64 `json:"real_time_x"` // audio seconds per wall second
 }
 
-// LoadTranscriber loads a Whisper repo (openai/whisper-tiny … large-v3) or
-// a Qwen3-ASR repo. Spec.DType picks the Qwen3-ASR decoder precision
-// (bf16 default; its encoder is always F32).
+// LoadTranscriber loads a speech-to-text repo or folder (see Transcriber).
+// Spec.DType picks the Qwen3-ASR / Canary-Qwen decoder precision (bf16
+// default; their encoders are always F32).
 func LoadTranscriber(spec Spec) (*Transcriber, error) {
 	t0 := time.Now()
 	dev, err := pickDevice(spec.Device)
@@ -60,7 +62,7 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 	if spec.Repo == "" {
 		return nil, errors.New("engine: transcriber spec needs Repo")
 	}
-	modelType, err := models.ParakeetModelType(spec.Repo) // config.json's model_type, repo or folder
+	modelType, err := models.SpeechModelType(spec.Repo) // config.json's model_type, repo or folder
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +77,30 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 		tr.LoadTime = time.Since(t0)
 		return tr, nil
 	}
-	if tr.Tok, err = loadRepoBPE(spec.Repo); err != nil {
+	if modelType == "canary_qwen" {
+		dt := dtype.BF16
+		if strings.EqualFold(spec.DType, "f32") {
+			dt = dtype.F32
+		}
+		if err = loadWeights(false, 0, func() (err error) { tr.Canary, err = models.LoadCanaryQwen(spec.Repo, dev, dt); return }); err != nil {
+			return nil, err
+		}
+		if tr.Tok, err = loadRepoBPE(tr.Canary.LLMRepo); err != nil { // Qwen3's tokenizer
+			return nil, err
+		}
+		models.CanaryQwenAudioTagID(tr.Tok, tr.Canary.AudioTag) // register <|audioplaceholder|> before sharing
+		tr.Mel = tr.Canary.Mel
+		tr.Filters = tr.Canary.Filters
+		tr.Spec.Family = modelType
+		tr.LoadTime = time.Since(t0)
+		return tr, nil
+	}
+	if modelType == "whisper" {
+		tr.Tok, err = models.LoadWhisperTokenizer(spec.Repo) // tokenizer.json, else vocab.json + merges.txt
+	} else {
+		tr.Tok, err = loadRepoBPE(spec.Repo)
+	}
+	if err != nil {
 		return nil, err
 	}
 	switch modelType {
@@ -150,7 +175,7 @@ func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.Transc
 	if t.Qwen != nil {
 		return t.transcribeQwen(samples, rate, opts)
 	}
-	if t.Parakeet != nil || t.Indic != nil {
+	if t.Parakeet != nil || t.Indic != nil || t.Canary != nil {
 		return t.transcribeConformer(samples, rate, opts)
 	}
 	start := time.Now()
@@ -205,15 +230,20 @@ func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.Transc
 	return res, nil
 }
 
-// conformerChunkSec bounds one Parakeet / IndicConformer encoder pass: the
-// encoder attends over the whole chunk (memory grows with its square), so
-// longer audio is cut into consecutive chunks whose transcripts are joined.
+// conformerChunkSec bounds one Parakeet / IndicConformer / Canary-Qwen
+// encoder pass: the encoder attends over the whole chunk (memory grows
+// with its square), so longer audio is cut into consecutive chunks whose
+// transcripts are joined. 40 s is also Canary-Qwen's training maximum.
 const conformerChunkSec = 40
 
-// transcribeConformer is the Parakeet / IndicConformer pipeline: 16 kHz
-// audio, NeMo log-mel features, the FastConformer encoder, greedy TDT /
-// RNN-T / CTC decoding. IndicConformer needs opts.Language and takes
-// opts.Decoder ("ctc", the default, or "rnnt").
+// transcribeConformer is the Parakeet / IndicConformer / Canary-Qwen
+// pipeline: 16 kHz audio, NeMo log-mel features, the FastConformer
+// encoder, then greedy TDT / RNN-T / CTC decoding or (Canary-Qwen) the
+// projected frames in the Qwen3 prompt, decoded greedily. IndicConformer
+// needs opts.Language and takes opts.Decoder ("ctc", the default, or
+// "rnnt"); Canary-Qwen takes opts.Prompt as the user turn (default
+// "Transcribe the following: <|audioplaceholder|>"; the tag is appended
+// when missing).
 func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
 	start := time.Now()
 	var lang string
@@ -228,6 +258,19 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 		return nil, err
 	}
 	res := &TranscribeResult{AudioSec: float64(len(s16)) / audio.WhisperSampleRate, Language: lang}
+	var prompt []int64
+	var audioTag int64
+	if t.Canary != nil {
+		text := opts.Prompt
+		if text == "" {
+			text = "Transcribe the following: " + t.Canary.AudioTag
+		} else if !strings.Contains(text, t.Canary.AudioTag) {
+			text += " " + t.Canary.AudioTag
+		}
+		if prompt, audioTag, err = models.CanaryQwenPrompt(t.Tok, text, t.Canary.AudioTag); err != nil {
+			return nil, err
+		}
+	}
 	chunk := audio.WhisperSampleRate * conformerChunkSec
 	minLen := 2*t.Mel.Hop + t.Mel.NFFT/2 + 1 // two frames, and room for reflect padding
 	var parts []string
@@ -247,7 +290,9 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 		res.MelMS += ms(time.Since(t0))
 		t1 := time.Now()
 		var enc *tensor.Tensor
-		if t.Indic != nil {
+		if t.Canary != nil {
+			enc, err = t.Canary.Encode(mel, frames)
+		} else if t.Indic != nil {
 			enc, err = t.Indic.Enc.Encode(mel, frames)
 		} else {
 			enc, err = t.Parakeet.Enc.Encode(mel, frames)
@@ -259,6 +304,8 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 		t2 := time.Now()
 		var ids []int64
 		switch {
+		case t.Canary != nil:
+			ids, err = t.Canary.Generate(enc, prompt, audioTag, opts.MaxTokens, nil)
 		case t.Indic == nil:
 			ids, err = t.Parakeet.Decode(enc)
 		case strings.EqualFold(opts.Decoder, "rnnt"):
@@ -427,6 +474,8 @@ func (t *Transcriber) Describe() string {
 		n = t.Parakeet.ParamCount()
 	} else if t.Indic != nil {
 		n = t.Indic.ParamCount()
+	} else if t.Canary != nil {
+		n = t.Canary.ParamCount()
 	}
 	return fmt.Sprintf("%s (%.0fM params)", t.Spec.ID, float64(n)/1e6)
 }
