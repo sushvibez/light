@@ -90,7 +90,7 @@ func cmdAniGen(args []string) error {
 		return *steps
 	}
 	progress := func(stage string) func(i, n int) {
-		return func(i, n int) { fmt.Fprintf(os.Stderr, "\r%s step %d/%d", stage, i+1, n) }
+		return stepPrinter(stage + " ")
 	}
 	simp := *simplify
 	if simp <= 0 {

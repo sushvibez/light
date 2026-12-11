@@ -52,7 +52,7 @@ func tryOnOOTD(person image.Image, garmentPath string, clothes []bool, model, pa
 	t1 := time.Now()
 	img, err := m.Generate(models.OOTDOptions{Person: person, Garment: garment, Mask: clothes, Category: category,
 		Width: W, Height: H, Steps: steps, Guidance: float32(guidance), Seed: sd,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		OnStep: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err

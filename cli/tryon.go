@@ -710,7 +710,7 @@ func tryOnCatVTON(person image.Image, garmentPath string, clothes, cropMask []bo
 	t1 := time.Now()
 	res, err := c.Generate(models.CatVTONOptions{Person: person, Garment: garment, Mask: clothes, CropMask: cropMask, Width: W, Height: H,
 		Steps: steps, Guidance: float32(guidance), Seed: sd,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		OnStep: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err
@@ -781,7 +781,7 @@ func tryOnLeffa(person image.Image, garmentPath, densePath string, clothes []boo
 	t1 := time.Now()
 	res, err := l.Generate(models.LeffaOptions{Person: person, Garment: garment, Mask: clothes, DensePose: dp, Width: W, Height: H,
 		Steps: steps, Guidance: float32(guidance), RefOnce: refOnce, Seed: sd,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		OnStep: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err

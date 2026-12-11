@@ -116,7 +116,7 @@ func tryOnIDMVTON(person image.Image, garmentPath, densePath string, clothes []b
 	t1 := time.Now()
 	res, err := m.Generate(models.IDMVTONOptions{Person: cropImage(person, r), Garment: garment, Pose: cropImage(pose, r), Mask: mask,
 		Description: *f.desc, Width: W, Height: H, Steps: steps, Guidance: float32(guidance), Seed: sd,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		OnStep: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err
