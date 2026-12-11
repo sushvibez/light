@@ -130,12 +130,18 @@ func (m *Qwen35) specForward(tokens, pos *tensor.Tensor, cache *KVCache) (hidden
 		return nil, nil, nil, err
 	}
 	if m.Cfg.Qwen4 != nil {
-		ids, err := tokenIDs(tokens)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		if err := m.beginQwen4(ids, nil, cache, dev); err != nil {
-			return nil, nil, nil, err
+		if m.qwen4OnDevice(dev, cache) {
+			if err := m.beginQwen4Device(tokens, pos, pass.pos, cache); err != nil {
+				return nil, nil, nil, err
+			}
+		} else {
+			ids, err := tokenIDs(tokens)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if err := m.beginQwen4(ids, nil, cache, dev); err != nil {
+				return nil, nil, nil, err
+			}
 		}
 		pass.q4 = m.q4
 		if h, err = m.spread(h); err != nil {
@@ -235,20 +241,24 @@ type specGraph struct {
 func (s *specVerifier) run(tokens []int64) (hidden, logits *tensor.Tensor, pass *specPass, steady bool, err error) {
 	T := len(tokens)
 	steady = true
+	key := s.m.specGraphKey(s.cache, T)
 	if !s.eager {
-		// The first pass of a length runs eagerly: it compiles the kernels
+		// The first pass of a kind runs eagerly: it compiles the kernels
 		// and uploads the shape tables that a capture may not.
-		g := s.graphs[T]
+		g := s.graphs[key]
 		steady = g != nil
-		if g == nil && s.ran[T] {
+		if g == nil && s.ran[key] {
 			if g, err = s.capture(T); err != nil {
 				s.eager = true
 				graphNote("speculative decoding runs eagerly", err)
 			} else {
-				s.graphs[T] = g
+				s.graphs[key] = g
 			}
 		}
 		if g != nil {
+			if err := s.m.decodeGraphPrepare(s.cache, -1); err != nil {
+				return nil, nil, nil, false, err
+			}
 			for i, t := range tokens {
 				cudart.StoreHostInt64(g.host+uintptr(8*i), t)
 				cudart.StoreHostInt64(g.host+uintptr(8*(T+i)), int64(s.cache.Len+i))
@@ -263,10 +273,11 @@ func (s *specVerifier) run(tokens []int64) (hidden, logits *tensor.Tensor, pass 
 			if err := cudart.GraphLaunch(g.exec, stream); err != nil {
 				return nil, nil, nil, false, err
 			}
+			s.m.specGraphLaunched(s.cache, T)
 			return g.hidden, g.logits, g.pass, steady, nil
 		}
 	}
-	s.ran[T] = true
+	s.ran[key] = true
 	x, err := tensor.New(tokens, []int{1, T}, s.dev)
 	if err != nil {
 		return nil, nil, nil, false, err
@@ -294,6 +305,9 @@ func (s *specVerifier) capture(T int) (*specGraph, error) {
 		cudart.SetStream(stream)
 	}
 	if err := cudart.DeviceSynchronize(); err != nil {
+		return nil, err
+	}
+	if err := s.m.decodeGraphPrepare(s.cache, -1); err != nil {
 		return nil, err
 	}
 	g := &specGraph{}

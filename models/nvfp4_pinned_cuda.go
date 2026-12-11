@@ -33,6 +33,20 @@ func pinnedNVFP4(w ops.NVFP4Weight, dev device.Device) (ops.NVFP4Weight, error) 
 	return out, nil
 }
 
+// pinnedTensor copies a host tensor into page-locked host memory and wraps
+// it as a dev tensor that kernels read over the bus.
+func pinnedTensor(t *tensor.Tensor, dev device.Device) (*tensor.Tensor, error) {
+	src := hostBytes(t)
+	buf, err := cudart.MallocHostBytes(len(src))
+	if err != nil {
+		return nil, err
+	}
+	copy(buf, src)
+	st := storage.NewCUDAFromPointer(dev, t.DType(), t.NumElements(), len(buf), uintptr(unsafe.Pointer(&buf[0])),
+		func() { _ = cudart.FreeHostBytes(buf) })
+	return tensor.FromStorage(st, t.Shape().Dims())
+}
+
 // cudaFreeBytes is dev's free memory as the driver reports it.
 func cudaFreeBytes(dev device.Device) (int64, bool) {
 	if err := cudart.SetDevice(dev.Ordinal()); err != nil {

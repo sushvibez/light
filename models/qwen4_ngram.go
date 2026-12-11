@@ -11,6 +11,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/kernels/cpu"
+	"light/ops"
 	"light/tensor"
 )
 
@@ -29,6 +30,12 @@ type qwen4Ngram struct {
 	shards []*tensor.Tensor // (shardRows, dim) each, BF16 or F8E4M3
 	dim    int
 	scale  float32 // of F8E4M3 rows; the product is rounded to BF16
+
+	// dev describes the table for ops.NgramEmbed (the device step), nil until
+	// placeQwen4Ngrams maps it; devShards are its copies on the device or in
+	// pinned host memory.
+	dev       *ops.NgramTable
+	devShards []*tensor.Tensor
 }
 
 // newQwen4Ngram derives the hash of the index-th embedding from the config.

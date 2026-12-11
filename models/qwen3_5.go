@@ -152,6 +152,8 @@ type Qwen35 struct {
 
 	q4     *qwen4Pass     // Qwen4: the forward under way
 	q4Ones *tensor.Tensor // (D,) F32
+	// q4ForceDevice runs Qwen4's device step on the CPU too (tests).
+	q4ForceDevice bool
 }
 
 // newLinear is an uninitialised projection at the activation dtype, or a
@@ -427,12 +429,22 @@ func (m *Qwen35) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 		return nil, fmt.Errorf("Qwen35.Forward: sequence length %d > MaxPosition %d", prior+T, m.Cfg.MaxPosition)
 	}
 	if m.Cfg.Qwen4 != nil {
-		ids, err := tokenIDs(tokens)
-		if err != nil {
-			return nil, err
-		}
-		if err := m.beginQwen4(ids, nil, cache, dev); err != nil {
-			return nil, err
+		if T == 1 && m.spec == nil && m.qwen4OnDevice(dev, cache) {
+			pos, err := cache.position(dev)
+			if err != nil {
+				return nil, err
+			}
+			if err := m.beginQwen4Device(tokens, pos, []*tensor.Tensor{pos}, cache); err != nil {
+				return nil, err
+			}
+		} else {
+			ids, err := tokenIDs(tokens)
+			if err != nil {
+				return nil, err
+			}
+			if err := m.beginQwen4(ids, nil, cache, dev); err != nil {
+				return nil, err
+			}
 		}
 		defer func() { m.q4 = nil }()
 	}
@@ -613,7 +625,8 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	var qg, k, v *tensor.Tensor
 	var err error
 	var index *tensor.Tensor // Qwen4: the indexer's queries
-	if blk.q4 != nil {
+	onDevice := blk.q4 != nil && m.q4 != nil && m.q4.device
+	if blk.q4 != nil && !onDevice {
 		if index, err = m.index(blk, h, pos, layer); err != nil {
 			return nil, err
 		}
@@ -676,10 +689,35 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	if k, err = m.rope(k, pos); err != nil {
 		return nil, err
 	}
+	if onDevice {
+		// The device step: the indexer writes at positions read on the
+		// device, into buffers as long as the key / value ones.
+		kbuf, _, _, err := cache.ensureBuf(layer, k, T)
+		if err != nil {
+			return nil, err
+		}
+		if index, err = m.indexDevice(blk, h, layer, kbuf.Dim(2), cache.capturing); err != nil {
+			return nil, err
+		}
+	}
 	kvPrior := 0
 	var ctx *tensor.Tensor // (B, NH, T, HD)
 	if m.spec != nil {
 		if ctx, err = m.spec.attend(cache, layer, q, k, v, m.attnScaleVal, m.specSparse(cache, layer, index)); err != nil {
+			return nil, err
+		}
+	} else if index != nil && T == 1 && m.Cfg.Qwen4.sparse(m.q4.prior+1) && onDevice {
+		kbuf, vbuf, prior, err := cache.ensureBuf(layer, k, 1)
+		if err != nil {
+			return nil, err
+		}
+		if err := ops.KVAppend(kbuf, vbuf, k, v, pos); err != nil {
+			return nil, err
+		}
+		if err := cache.setView(layer, prior+1); err != nil {
+			return nil, err
+		}
+		if ctx, err = m.sparseStepDevice(cache, layer, 0, q, index); err != nil {
 			return nil, err
 		}
 	} else if index != nil && T == 1 && m.Cfg.Qwen4.sparse(m.q4.prior+1) {
@@ -921,13 +959,18 @@ var _ CausalLM = (*Qwen35)(nil)
 
 // DecodeGraphOK: the text decode step reads its position on the device
 // at every layer (full attention and DeltaNet alike); only the
-// multimodal forward, with its per-token mRoPE tables, does not.
+// multimodal forward, with its per-token mRoPE tables, does not. Qwen4
+// needs its device step.
 func (m *Qwen35) DecodeGraphOK() error {
 	if m.mrope != nil {
 		return fmt.Errorf("multimodal rope tables in use")
 	}
 	if m.Cfg.Qwen4 != nil {
-		return fmt.Errorf("n-gram embeddings and attention blocks are picked on the host")
+		// The device step (qwen4_step.go) keeps the n-grams and the sparse
+		// attention's blocks on the device.
+		if err := m.qwen4DeviceOK(m.device()); err != nil {
+			return err
+		}
 	}
 	for i, b := range m.Blocks {
 		if b.MoE != nil && (b.MoE.GateUpQ4 != nil || b.MoE.GateUpF8 != nil || b.MoE.Stream != nil) {

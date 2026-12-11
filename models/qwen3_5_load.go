@@ -340,6 +340,9 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 		if err := qwen4AllRead(hf); err != nil {
 			return nil, err
 		}
+		if device.IsCUDA(dev) {
+			m.placeQwen4Ngrams(dev)
+		}
 	}
 	return m, nil
 }

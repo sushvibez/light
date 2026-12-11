@@ -7,6 +7,7 @@ import (
 
 	"light/device"
 	"light/ops"
+	"light/tensor"
 )
 
 func pinnedNVFP4(ops.NVFP4Weight, device.Device) (ops.NVFP4Weight, error) {
@@ -14,3 +15,7 @@ func pinnedNVFP4(ops.NVFP4Weight, device.Device) (ops.NVFP4Weight, error) {
 }
 
 func cudaFreeBytes(device.Device) (int64, bool) { return 0, false }
+
+func pinnedTensor(*tensor.Tensor, device.Device) (*tensor.Tensor, error) {
+	return nil, fmt.Errorf("pinned host tables need CUDA")
+}
