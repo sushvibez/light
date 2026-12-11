@@ -76,6 +76,18 @@ func StopGPUTrace() (map[string]GPUTime, error) {
 	return out, nil
 }
 
+// recordEvent records ev on the current stream. Under stream capture it is an
+// event node of the graph, which a replay records: a plain cudaEventRecord
+// there only orders the capture's streams, and the event is never recorded.
+func recordEvent(ev C.cudaEvent_t) {
+	s := C.cudaStream_t(unsafe.Pointer(current.Load()))
+	if capturing.Load() {
+		C.cudaEventRecordWithFlags(ev, s, C.cudaEventRecordExternal)
+		return
+	}
+	C.cudaEventRecord(ev, s)
+}
+
 // gpuSpanBegin records the opening event of a span on the current stream
 // (nil when not tracing).
 func gpuSpanBegin(name string) *gpuSpan {
@@ -86,7 +98,7 @@ func gpuSpanBegin(name string) *gpuSpan {
 	if C.cudaEventCreate(&s.a) != C.cudaSuccess || C.cudaEventCreate(&s.b) != C.cudaSuccess {
 		return nil
 	}
-	C.cudaEventRecord(s.a, C.cudaStream_t(unsafe.Pointer(current.Load())))
+	recordEvent(s.a)
 	return s
 }
 
@@ -94,7 +106,7 @@ func (s *gpuSpan) end() {
 	if s == nil {
 		return
 	}
-	C.cudaEventRecord(s.b, C.cudaStream_t(unsafe.Pointer(current.Load())))
+	recordEvent(s.b)
 	gpuMu.Lock()
 	gpuSpans = append(gpuSpans, *s)
 	gpuMu.Unlock()
@@ -131,4 +143,97 @@ func gpuSpansCount(t map[string]GPUTime) []int {
 		n += v.Count
 	}
 	return make([]int, n)
+}
+
+// Regions: the GPU time of named parts of a model's step (a layer's mixer,
+// its MoE, the LM head), whatever kernels they launch. GPURegion brackets a
+// part with a pair of events while recording is on; under stream capture the
+// events become nodes of the graph, read after a replay. A region's time is
+// from its first event to its second: its kernels and the gaps between them
+// (in an eager step, the host's launch time where the GPU waits for it).
+var (
+	regionRec   atomic.Bool
+	regionMu    sync.Mutex
+	regionSpans []regionSpan
+)
+
+type regionSpan struct {
+	gpuSpan
+	launches uint64
+}
+
+// RegionTime is one region's share of a traced step: how often it ran, its
+// GPU time and the kernels and GEMMs it launched (counted on the host, so a
+// captured step's at the capture).
+type RegionTime struct {
+	Count, Launches int
+	Micros          float64
+}
+
+// StartGPURegions drops the spans of an earlier trace and starts recording.
+func StartGPURegions() {
+	regionMu.Lock()
+	for _, s := range regionSpans {
+		C.cudaEventDestroy(s.a)
+		C.cudaEventDestroy(s.b)
+	}
+	regionSpans = nil
+	regionMu.Unlock()
+	regionRec.Store(true)
+}
+
+// PauseGPURegions stops recording and keeps the spans recorded so far (a
+// captured graph replays into them).
+func PauseGPURegions() { regionRec.Store(false) }
+
+// GPURegion opens a region on the current stream and returns the function
+// that closes it (a no-op when not recording).
+func GPURegion(name string) func() {
+	if !regionRec.Load() {
+		return func() {}
+	}
+	s := regionSpan{gpuSpan: gpuSpan{name: name}}
+	if C.cudaEventCreate(&s.a) != C.cudaSuccess || C.cudaEventCreate(&s.b) != C.cudaSuccess {
+		return func() {}
+	}
+	n0 := atomic.LoadUint64(&counters.Launches) + atomic.LoadUint64(&counters.Gemms)
+	recordEvent(s.a)
+	return func() {
+		recordEvent(s.b)
+		s.launches = atomic.LoadUint64(&counters.Launches) + atomic.LoadUint64(&counters.Gemms) - n0
+		regionMu.Lock()
+		regionSpans = append(regionSpans, s)
+		regionMu.Unlock()
+	}
+}
+
+// StopGPURegions stops recording, waits for the device and returns the time
+// per region name. The events are destroyed: a graph captured with them must
+// not be launched again.
+func StopGPURegions() (map[string]RegionTime, error) {
+	regionRec.Store(false)
+	if err := DeviceSynchronize(); err != nil {
+		return nil, err
+	}
+	regionMu.Lock()
+	spans := regionSpans
+	regionSpans = nil
+	regionMu.Unlock()
+	out := map[string]RegionTime{}
+	for _, s := range spans {
+		var ms C.float
+		rc := C.cudaEventElapsedTime(&ms, s.a, s.b)
+		C.cudaEventDestroy(s.a)
+		C.cudaEventDestroy(s.b)
+		if rc != C.cudaSuccess {
+			C.cudaGetLastError()
+			continue
+		}
+		t := out[s.name]
+		t.Count++
+		t.Launches += int(s.launches)
+		t.Micros += float64(ms) * 1000
+		out[s.name] = t
+	}
+	return out, nil
 }

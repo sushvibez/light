@@ -154,6 +154,9 @@ type Qwen35 struct {
 	q4Ones *tensor.Tensor // (D,) F32
 	// q4ForceDevice runs Qwen4's device step on the CPU too (tests).
 	q4ForceDevice bool
+
+	eagerSteps int  // single-token steps run eagerly on CUDA (LIGHT_PROFILE_DECODE)
+	hcUnfused  bool // Qwen4: the hyper-connections as separate ops (tests)
 }
 
 // newLinear is an uninitialised projection at the activation dtype, or a
@@ -428,6 +431,13 @@ func (m *Qwen35) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 	if m.Cfg.MaxPosition > 0 && prior+T > m.Cfg.MaxPosition {
 		return nil, fmt.Errorf("Qwen35.Forward: sequence length %d > MaxPosition %d", prior+T, m.Cfg.MaxPosition)
 	}
+	if T == 1 && m.spec == nil {
+		if done := profileEager(&m.eagerSteps, dev, cache); done != nil {
+			defer done()
+		}
+		defer region("step")()
+	}
+	endEmbed := region("embed")
 	if m.Cfg.Qwen4 != nil {
 		if T == 1 && m.spec == nil && m.qwen4OnDevice(dev, cache) {
 			pos, err := cache.position(dev)
@@ -452,6 +462,7 @@ func (m *Qwen35) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 	if err != nil {
 		return nil, err
 	}
+	endEmbed()
 	return m.forwardHidden(h, B, T, prior, dev, cache)
 }
 
@@ -501,6 +512,7 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 			return nil, err
 		}
 	}
+	defer region("head")()
 	if m.Mixer != nil {
 		if h, _, err = m.mixStreams(m.Mixer, h); err != nil {
 			return nil, err
@@ -542,16 +554,20 @@ func (m *Qwen35) runBlockMasked(blk *qwen35Block, x *tensor.Tensor, B, T, prior 
 		rows = flashRows
 	}
 	var o *tensor.Tensor
+	var end func()
 	if blk.linear {
+		end = region("deltanet")
 		o, err = byRows(h, rows, func(h *tensor.Tensor) (*tensor.Tensor, error) {
 			return m.deltaNet(blk, h, B, h.Dim(1), cache, layer)
 		})
 	} else {
+		end = region("attention")
 		o, err = m.attention(blk, h, B, T, pos, dev, cache, layer, fullMask, flash)
 	}
 	if err != nil {
 		return nil, err
 	}
+	end()
 	if x, err = ops.Add(x, o); err != nil {
 		return nil, err
 	}
@@ -567,9 +583,14 @@ func (m *Qwen35) runBlockMasked(blk *qwen35Block, x *tensor.Tensor, B, T, prior 
 
 // feedForward is the MLP, or the routed experts plus the gated shared expert.
 func (m *Qwen35) feedForward(blk *qwen35Block, h *tensor.Tensor) (*tensor.Tensor, error) {
+	if blk.MoE == nil {
+		defer region("mlp")()
+		return m.mlp(blk, h)
+	}
+	end := region("shared expert")
 	mlp, err := m.mlp(blk, h)
-	if err != nil || blk.MoE == nil {
-		return mlp, err
+	if err != nil {
+		return nil, err
 	}
 	sg, err := blk.SharedGate.Forward(h)
 	if err != nil {
@@ -581,6 +602,8 @@ func (m *Qwen35) feedForward(blk *qwen35Block, h *tensor.Tensor) (*tensor.Tensor
 	if mlp, err = ops.Mul(mlp, sg); err != nil {
 		return nil, err
 	}
+	end()
+	defer region("moe")()
 	routed, err := blk.MoE.Forward(h)
 	if err != nil {
 		return nil, err
@@ -627,9 +650,11 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	var index *tensor.Tensor // Qwen4: the indexer's queries
 	onDevice := blk.q4 != nil && m.q4 != nil && m.q4.device
 	if blk.q4 != nil && !onDevice {
+		end := region("attention.indexer")
 		if index, err = m.index(blk, h, pos, layer); err != nil {
 			return nil, err
 		}
+		end()
 	}
 	if fusedRow(h, blk.QProj, blk.KProj, blk.VProj) {
 		// Decode: the three projections in one launch.
@@ -696,9 +721,11 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 		if err != nil {
 			return nil, err
 		}
+		end := region("attention.indexer")
 		if index, err = m.indexDevice(blk, h, layer, kbuf.Dim(2), cache.capturing); err != nil {
 			return nil, err
 		}
+		end()
 	}
 	kvPrior := 0
 	var ctx *tensor.Tensor // (B, NH, T, HD)
@@ -717,9 +744,11 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 		if err := cache.setView(layer, prior+1); err != nil {
 			return nil, err
 		}
+		end := region("attention.sparse")
 		if ctx, err = m.sparseStepDevice(cache, layer, 0, q, index); err != nil {
 			return nil, err
 		}
+		end()
 	} else if index != nil && T == 1 && m.Cfg.Qwen4.sparse(m.q4.prior+1) {
 		if _, _, err = cache.appendKV(layer, k, v); err != nil {
 			return nil, err

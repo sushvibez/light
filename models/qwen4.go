@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"os"
 	"runtime"
 	"slices"
 	"sync"
@@ -282,6 +283,29 @@ func (o *iop) f32(x *tensor.Tensor) *tensor.Tensor { return o.cast(x, dtype.F32)
 func (m *Qwen35) mixStreams(g *gatedResidual, h *tensor.Tensor) (x, inject *tensor.Tensor, err error) {
 	S, D, act, o := m.Cfg.Qwen4.Streams, m.Cfg.HiddenSize, m.Cfg.activationDType(), &iop{}
 	T := h.Dim(1)
+	if m.fusedHC(h) {
+		// Four launches and the three projections, where the ops below take
+		// about twenty (BF16): most of a decode step's launches otherwise.
+		n, flat, err := ops.HCNorm(h, g.Norm, S, m.Cfg.RmsEps)
+		if err != nil {
+			return nil, nil, err
+		}
+		up := o.lin(g.Up, o.do(func() (*tensor.Tensor, error) { return ops.HCGate(o.lin(g.Down, flat), 1/float64(S)) }))
+		var inj *tensor.Tensor
+		if g.Inject != nil {
+			inj = o.lin(g.Inject, flat)
+		}
+		if o.err != nil {
+			return nil, nil, o.err
+		}
+		if x, inject, err = ops.HCMix(up, n, inj, S); err != nil {
+			return nil, nil, err
+		}
+		if inject != nil {
+			inject = o.reshape(inject, 1, T, S, 1)
+		}
+		return x, inject, o.err
+	}
 	n := m.streamNorm(o, h, g.Norm)
 	flat := o.reshape(o.cast(n, act), 1, T, S*D)
 	w := o.un(ops.SiLU, o.affine(o.lin(g.Down, flat), 1/float64(S), 0))
@@ -294,8 +318,21 @@ func (m *Qwen35) mixStreams(g *gatedResidual, h *tensor.Tensor) (x, inject *tens
 	return x, inject, o.err
 }
 
+// fusedHC reports whether the hyper-connections over the streams h run as
+// ops.HCNorm and the rest (CUDA; LIGHT_QWEN4_FUSED_HC=0 or hcUnfused turns
+// them off).
+func (m *Qwen35) fusedHC(h *tensor.Tensor) bool {
+	return !m.hcUnfused && !hcFusedOff && h.DType() == m.Cfg.activationDType() && ops.HCAvailable(h)
+}
+
+// hcFusedOff is LIGHT_QWEN4_FUSED_HC=0.
+var hcFusedOff = os.Getenv("LIGHT_QWEN4_FUSED_HC") == "0"
+
 // injectStreams adds a block's output x (1, T, D) to the streams.
 func (m *Qwen35) injectStreams(h, x, w *tensor.Tensor) (*tensor.Tensor, error) {
+	if m.fusedHC(h) && x.DType() == h.DType() && w.DType() == h.DType() {
+		return ops.HCInject(h, x, w, m.Cfg.Qwen4.Streams)
+	}
 	o, T, D := &iop{}, h.Dim(1), m.Cfg.HiddenSize
 	return o.add(h, o.reshape(o.mul(o.reshape(x, 1, T, 1, D), w), 1, T, h.Dim(2))), o.err
 }
@@ -303,6 +340,7 @@ func (m *Qwen35) injectStreams(h, x, w *tensor.Tensor) (*tensor.Tensor, error) {
 // runQwen4Block is one layer over the streams h (1, T, W).
 func (m *Qwen35) runQwen4Block(blk *qwen35Block, h *tensor.Tensor, T, prior int, pos *tensor.Tensor, dev device.Device, cache *KVCache, layer int) (*tensor.Tensor, error) {
 	if blk.q4.ple != nil {
+		end := region("n-gram embedding")
 		e, err := m.perLayerEmbedding(blk.q4.ple, h, layer, dev)
 		if err != nil {
 			return nil, err
@@ -310,29 +348,38 @@ func (m *Qwen35) runQwen4Block(blk *qwen35Block, h *tensor.Tensor, T, prior int,
 		if h, err = ops.Add(h, e); err != nil {
 			return nil, err
 		}
+		end()
 	}
+	end := region("hyper-connections")
 	x, w, err := m.mixStreams(blk.q4.attnHC, h)
 	if err != nil {
 		return nil, err
 	}
+	end()
 	if blk.linear {
+		end = region("deltanet")
 		x, err = m.deltaNet(blk, x, 1, T, cache, layer)
 	} else {
+		end = region("attention")
 		flash := prior == 0 && x.DType() == dtype.BF16 && m.spec == nil && m.wholePrefill(T, dev)
 		x, err = m.attention(blk, x, 1, T, pos, dev, cache, layer, nil, flash)
 	}
 	if err != nil {
 		return nil, err
 	}
+	end()
+	end = region("hyper-connections")
 	if h, err = m.injectStreams(h, x, w); err != nil {
 		return nil, err
 	}
 	if x, w, err = m.mixStreams(blk.q4.mlpHC, h); err != nil {
 		return nil, err
 	}
+	end()
 	if x, err = m.feedForward(blk, x); err != nil {
 		return nil, err
 	}
+	defer region("hyper-connections")()
 	return m.injectStreams(h, x, w)
 }
 
