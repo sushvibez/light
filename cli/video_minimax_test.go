@@ -62,7 +62,7 @@ func TestVideoCommandMiniMaxH3LoRA(t *testing.T) {
 	run := func(name string, extra ...string) ([]byte, string) {
 		t.Helper()
 		out := filepath.Join(dir, name+".gif")
-		args := append([]string{"-device", "cpu", "-width", "64", "-height", "32", "-tokenizer", tj, "-o", out}, extra...)
+		args := append([]string{"-device", "cpu", "-width", "64", "-height", "32", "-frames", "124", "-tokenizer", tj, "-o", out}, extra...)
 		log, err := captureStderr(t, func() error { return cmdVideo(append(args, dd+"minimax-h3-tiny-pipe", "a red fox")) })
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, log)
@@ -131,7 +131,7 @@ func TestVideoCommandMiniMaxH3FP8(t *testing.T) {
 	run := func(name string, extra ...string) ([]byte, string) {
 		t.Helper()
 		out := filepath.Join(dir, name+".gif")
-		args := append([]string{"-device", "cpu", "-width", "64", "-height", "32", "-steps", "3", "-tokenizer", tj, "-o", out}, extra...)
+		args := append([]string{"-device", "cpu", "-width", "64", "-height", "32", "-frames", "124", "-steps", "3", "-tokenizer", tj, "-o", out}, extra...)
 		log, err := captureStderr(t, func() error { return cmdVideo(append(args, pipe, "a red fox")) })
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, log)

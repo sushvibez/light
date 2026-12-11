@@ -21,7 +21,9 @@ import (
 
 // MiniMax-H3's fixed generation facts (diffusers' MiniMaxH3ModularPipeline).
 const (
-	MiniMaxH3FPS         = 24
+	MiniMaxH3FPS = 24
+	// MiniMaxH3MaxFrames is the longest clip: the last 17n + 5 within 15 s.
+	MiniMaxH3MaxFrames   = 345
 	MiniMaxH3SampleRate  = 32000 // the audio VAE's; read from its config when loaded
 	minimaxH3AudioRate   = 40    // audio latents a second
 	minimaxH3NoiseAug    = 0.999 // the t a conditioning keyframe is held at
