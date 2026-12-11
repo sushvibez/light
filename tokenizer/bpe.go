@@ -43,6 +43,7 @@ type BPE struct {
 	// expand to `<0xNN>` byte pieces.
 	spm             bool
 	spmStripLeading bool // decoder has a Strip step: drop one leading space on decode
+	spmSplit        bool // Metaspace split: BPE runs per "▁"-led word, not over the whole segment
 	byteFallback    bool
 	normalizer      *textNormalizer
 	unkID           int32 // -1 when absent
@@ -304,6 +305,28 @@ func (b *BPE) encodeSPM(text string) []int32 {
 	if text == "" {
 		return nil
 	}
+	if b.spmSplit {
+		// Metaspace split (MergedWithNext): a word starts at each "▁".
+		var out []int32
+		for start := 0; start < len(text); {
+			rest, skip := text[start:], 0
+			if strings.HasPrefix(rest, "▁") {
+				skip = len("▁")
+			}
+			end := len(text)
+			if i := strings.Index(rest[skip:], "▁"); i >= 0 {
+				end = start + skip + i
+			}
+			out = append(out, b.mergeSPM(text[start:end])...)
+			start = end
+		}
+		return out
+	}
+	return b.mergeSPM(text)
+}
+
+// mergeSPM runs SentencePiece BPE over one normalized word.
+func (b *BPE) mergeSPM(text string) []int32 {
 	var syms []string
 	for _, r := range text {
 		s := string(r)

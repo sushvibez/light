@@ -13,11 +13,13 @@ Environment: DEVICE cuda (default when present) or cpu.
 Writes <out_dir>/ref.safetensors, per clip i: audio.<i>, mel.<i>
 (n_mels, valid frames), enc.<i> (encoder output, valid rows), and
 ref.json: repo, model_type, per clip the ids (blank removed), the decoded
-text and the frame counts.
+text, the frame counts and the seconds for features-to-ids (timed on a
+second pass, after a warm-up pass over the clips).
 """
 import json
 import os
 import sys
+import time
 import wave
 
 import numpy as np
@@ -76,10 +78,16 @@ blank = getattr(cfg, "blank_token_id", None)
 if blank is None:
     blank = cfg.pad_token_id
 tensors, runs = {}, []
-for i, clip in enumerate(clips):
+for i, clip in enumerate(clips * 2):
+    # The clips run twice; the first pass warms up, the second is timed and kept.
+    warm = i < len(clips)
+    i %= len(clips)
     audio = read_wav(clip)
     mel, mask, valid = features(audio, n_mels)
     mel, mask = mel.to(dev), mask.to(dev)
+    if dev == "cuda":
+        torch.cuda.synchronize()
+    t0 = time.perf_counter()
     with torch.no_grad():
         if cfg.model_type == "parakeet_ctc":
             enc = model.encoder(input_features=mel, attention_mask=mask)
@@ -101,12 +109,18 @@ for i, clip in enumerate(clips):
                                  pad_token_id=blank, eos_token_id=None, **kw)
             ids = [int(x) for x in gen.sequences[0, 1:] if int(x) != blank]
             hidden = out.last_hidden_state
+    if dev == "cuda":
+        torch.cuda.synchronize()
+    secs = time.perf_counter() - t0
+    if warm:
+        continue
     text = tok.decode(ids, skip_special_tokens=True)
-    print(f"{clip}: {text!r} ({len(ids)} tokens)")
+    print(f"{clip}: {text!r} ({len(ids)} tokens; {secs * 1000:.0f} ms for {len(audio) / 16000:.1f} s of audio)")
     tensors[f"audio.{i}"] = torch.from_numpy(audio)
     tensors[f"mel.{i}"] = mel[0, :valid].T.float().cpu().contiguous()
     tensors[f"enc.{i}"] = hidden[0, :n_enc].float().cpu().contiguous()
-    runs.append(dict(clip=os.path.basename(clip), ids=ids, text=text, valid_frames=valid, encoder_frames=n_enc))
+    runs.append(dict(clip=os.path.basename(clip), ids=ids, text=text, valid_frames=valid, encoder_frames=n_enc,
+                     seconds=secs))
 save_file(tensors, os.path.join(out_dir, "ref.safetensors"))
 import transformers  # noqa: E402
 
