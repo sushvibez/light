@@ -312,7 +312,8 @@ type ViduS3Options struct {
 	BackboneMid, RefinerInput, RefinerReference func(i int) *tensor.Tensor
 	// Trace, when set, sees the intermediate latents: "source", "mid<i>"
 	// (chunk i's state at the last Euler step), "low<i>", "refined<i>",
-	// "feedback<i>".
+	// "feedback<i>"; with BackboneMid also "forced<i>", the last Euler
+	// step taken from BackboneMid(i).
 	Trace func(name string, t *tensor.Tensor)
 	// Progress, when set, hears each stage's chunks.
 	Progress func(stage string, i, n int)
@@ -494,6 +495,9 @@ func (p *ViduS3) Edit(o ViduS3Options) (*tensor.Tensor, error) {
 				return nil, err
 			}
 			trace(fmt.Sprintf("mid%d", i), mid)
+			if f := st.ForcedOut(); f != nil {
+				trace(fmt.Sprintf("forced%d", i), f)
+			}
 		}
 		trace(fmt.Sprintf("low%d", i), low[i])
 	}
