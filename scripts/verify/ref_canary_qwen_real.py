@@ -11,6 +11,9 @@ PyTorch 2.6+). Clips default to testdata/whisper/front_center_16k.wav; give
 longer audio into 40 s chunks). Environment: DEVICE cuda (default when
 present) or cpu; DTYPE float32 (default: the run Light's F32 test replays)
 or bfloat16 (the checkpoint's own precision); MAX_NEW_TOKENS (256).
+NeMo's encoder on CUDA differs from its own CPU run by about 6e-4 relative
+even with TF32 off; Light (CUDA or CPU) is within 4e-6 of the CPU run, so
+DEVICE=cpu gives the tight encoder comparison.
 
 Per clip the script runs SALM's own pieces: perception.preprocessor
 (features), perception.encoder, perception.proj, then SALM.generate with
