@@ -47,11 +47,11 @@ func runHiDreamO1(repo, prompt string, refs []string, d device.Device, out strin
 		Guidance: guidance, Shift: shift, Seed: seed, KeepAspect: len(imgs) == 1 && w == 0 && h == 0,
 		Dev: strings.Contains(name, "-dev")}
 	t1 := time.Now()
-	o.OnStep = func(i, n int) {
-		fmt.Fprintf(os.Stderr, "\rstep %d/%d  %.1f s", i, n, time.Since(t1).Seconds())
-		if i == n {
-			fmt.Fprintln(os.Stderr)
-		}
+	last := t1
+	o.OnStep = func(i, n int) { // i counts from 1 here
+		now := time.Now()
+		fmt.Fprintf(os.Stderr, "step %d/%d  %.1f s\n", i, n, now.Sub(last).Seconds())
+		last = now
 	}
 	img, err := p.Generate(o)
 	if err != nil {

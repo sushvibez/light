@@ -117,7 +117,14 @@ func tryOnCatV2TON(a catv2tonArgs) error {
 	res, err := m.Generate(models.CatV2TONOptions{Frames: frames, Masks: masks, Pose: pose, Garment: garment,
 		Steps: a.steps, Guidance: float32(a.guidance), SliceFrames: a.slice, PreFrames: a.overlap, NoAdaCN: a.noAdaCN,
 		Repaint: a.repaint, Seed: sd,
-		OnStep: func(c, i, n int) { fmt.Fprintf(os.Stderr, "\rclip %d step %d/%d", c+1, i+1, n) }})
+		OnStep: func() func(c, i, n int) {
+			last := time.Now()
+			return func(c, i, n int) {
+				now := time.Now()
+				fmt.Fprintf(os.Stderr, "clip %d step %d/%d  %.1f s\n", c+1, i+1, n, now.Sub(last).Seconds())
+				last = now
+			}
+		}()})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err

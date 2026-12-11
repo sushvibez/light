@@ -67,7 +67,7 @@ func cmdTripoSplat(args []string) error {
 	}
 	t1 := time.Now()
 	res, err := p.Generate(diffusion.TripoSplatOptions{Image: img, Seed: *seed, Steps: *steps, Guidance: g, Shift: *shift,
-		NumGaussians: count, Step: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		NumGaussians: count, Step: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err

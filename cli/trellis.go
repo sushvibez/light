@@ -70,7 +70,7 @@ func cmdTrellis(args []string) error {
 	fmt.Fprintf(os.Stderr, "loaded TRELLIS in %.1f s\n", time.Since(t0).Seconds())
 	t1 := time.Now()
 	progress := func(stage string) func(i, n int) {
-		return func(i, n int) { fmt.Fprintf(os.Stderr, "\r%s step %d/%d", stage, i+1, n) }
+		return stepPrinter(stage + " ")
 	}
 	res, err := p.Generate(diffusion.TrellisOptions{Image: img, Preprocessed: *pre, Seed: *seed,
 		Steps: *ssSteps, CFG: *ssCFG, SLatSteps: *slatSteps, SLatCFG: *slatCFG,

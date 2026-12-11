@@ -109,7 +109,7 @@ func tryOnFitDiT(person image.Image, garmentPath, posePath string, clothes []boo
 	t1 := time.Now()
 	res, err := p.Generate(diffusion.FitDiTOptions{Person: rgbImage(prgb, W, H), Garment: rgbImage(grgb, W, H),
 		Pose: rgbImage(posergb, W, H), Mask: mask, Width: W, Height: H, Steps: steps, Guidance: float32(guidance), Seed: sd,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		OnStep: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err

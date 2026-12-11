@@ -65,7 +65,7 @@ func cmdIdol(args []string) error {
 	}
 	t1 := time.Now()
 	res, err := p.Generate(diffusion.IdolOptions{Image: img, Mode: *mode, Seed: *seed, Steps: *steps, CFG: g, Shift: *shift,
-		NumGaussians: *n, Step: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		NumGaussians: *n, Step: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err

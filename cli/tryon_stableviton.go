@@ -101,7 +101,7 @@ func tryOnStableVITON(person, agnostic image.Image, clothes []bool, garmentPath,
 	t1 := time.Now()
 	res, err := m.Generate(models.StableVITONOptions{Person: person, Agnostic: agnostic, Mask: clothes, DensePose: dp, Garment: garment,
 		Width: W, Height: H, Steps: steps, Guidance: float32(guidance), Seed: sd, Repaint: *o.repaint,
-		OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }})
+		OnStep: stepPrinter("")})
 	fmt.Fprintln(os.Stderr)
 	if err != nil {
 		return err
