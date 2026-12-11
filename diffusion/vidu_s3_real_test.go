@@ -34,7 +34,9 @@ import (
 // rounding boundary, and the reference's VIDU_ATTENTION=native runs
 // quantised Sage attention: expect more there). LIGHT_VIDU_S3_OWN_PROMPT=1
 // edits with Light's own caption states instead of the reference's (by
-// default both sides denoise on the reference's).
+// default both sides denoise on the reference's). LIGHT_VIDU_S3_F32=1
+// runs Light's backbone and refiner at F32 (linears and attention) against
+// the same BF16 reference, to see how much of a difference is rounding.
 //
 // With a reference that saved its per-chunk states (mid<i>, ref_latent<i>)
 // a teacher-forced pass follows (viduS3Teach): every chunk from the
@@ -69,7 +71,7 @@ func TestViduS3RealMatchesReference(t *testing.T) {
 	if textRepo == "" {
 		textRepo = ViduS3TextEncoder
 	}
-	p, err := LoadViduS3(r.repo, r.dev, ViduS3LoadOptions{Storage16: true, Quantized: r.RawString("backbone") == "int8",
+	p, err := LoadViduS3(r.repo, r.dev, ViduS3LoadOptions{Storage16: os.Getenv("LIGHT_VIDU_S3_F32") != "1", Quantized: r.RawString("backbone") == "int8",
 		TextEncoder: textRepo})
 	if err != nil {
 		t.Fatal(err)
@@ -217,10 +219,15 @@ func viduS3Teach(t *testing.T, r *imageReal, p *ViduS3, prompt *tensor.Tensor, r
 			for _, k := range []struct{ prefix, what string }{
 				{"mid", "teacher: backbone chunk %d at the last step"}, {"low", "teacher: backbone chunk %d"},
 				{"refined", "teacher: refined chunk %d"},
+				{"forced", "teacher: backbone chunk %d, its last step alone"},
 			} {
-				if strings.HasPrefix(name, k.prefix) && r.Ref(name) != nil {
+				key := name
+				if k.prefix == "forced" {
+					key = "low" + strings.TrimPrefix(name, k.prefix)
+				}
+				if strings.HasPrefix(name, k.prefix) && r.Ref(key) != nil {
 					if i, err := strconv.Atoi(strings.TrimPrefix(name, k.prefix)); err == nil {
-						r.CompareInfo(fmt.Sprintf(k.what, i), x, name, 0)
+						r.CompareInfo(fmt.Sprintf(k.what, i), x, key, 0)
 					}
 				}
 			}

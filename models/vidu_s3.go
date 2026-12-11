@@ -609,7 +609,13 @@ type ViduS3EditState struct {
 	chunk      int
 	h, w       int
 	mid        *tensor.Tensor // the last chunk's tokens at Timesteps[1]
+	forcedOut  *tensor.Tensor // ChunkForced: the last step from the given mid
 }
+
+// ForcedOut is, after ChunkForced with a mid, the frame its last Euler
+// step makes from that mid (one velocity evaluation on the other run's
+// state); nil otherwise.
+func (s *ViduS3EditState) ForcedOut() *tensor.Tensor { return s.forcedOut }
 
 // Chunks is the number of frames made so far.
 func (s *ViduS3EditState) Chunks() int { return s.chunk }
@@ -807,10 +813,14 @@ func (m *ViduS3Backbone) ChunkForced(st *ViduS3EditState, source, noise, mid *te
 		if forced != nil && forced.DType() != x.DType() {
 			forced = o.do(func() (*tensor.Tensor, error) { return ops.Cast(forced, x.DType()) })
 		}
-		_, current = m.editStep(o, st, forced, src, 1, pos, cacheSink)
+		var v *tensor.Tensor
+		v, current = m.editStep(o, st, forced, src, 1, pos, cacheSink)
+		st.forcedOut = o.reshape(o.perm(o.add(forced, o.affine(v, ts[0]-ts[1], 0)), 1, 0), 1, C, 1, h, w)
 		if o.err != nil {
 			return nil, o.err
 		}
+	} else {
+		st.forcedOut = nil
 	}
 	st.cache = append(st.cache, current)
 	if len(st.cache) > m.SinkChunks+m.WindowChunks {
