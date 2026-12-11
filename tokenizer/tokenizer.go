@@ -275,6 +275,7 @@ type preTokenizerJSON struct {
 	PrependScheme  string             `json:"prepend_scheme"`
 	Split          *bool              `json:"split"`
 	Pretokenizers  []preTokenizerJSON `json:"pretokenizers"`
+	Decoders       []preTokenizerJSON `json:"decoders"` // a Sequence decoder (decoderStripsLeadingSpace)
 }
 
 // findMetaspace returns the first Metaspace block in a (possibly nested)

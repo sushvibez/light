@@ -73,26 +73,47 @@ func (h *hfTokenizerJSON) isSentencePieceBPE() bool {
 }
 
 // metaspaceBPE returns the pre_tokenizer of the newer SentencePiece BPE
-// export (Llama 2 with legacy=false, Indic Parler-TTS's prompt tokenizer):
-// no normalizer, a single Metaspace (split false) that turns spaces into
-// "▁" and prepends one, with byte fallback. Nil otherwise.
+// export: a single Metaspace that turns spaces into "▁" and prepends one,
+// with byte fallback. Llama 2 with legacy=false and Indic Parler-TTS's
+// prompt tokenizer have no normalizer and split false; Parakeet has a
+// Precompiled normalizer (not applied) and split true. Nil otherwise.
 func (h *hfTokenizerJSON) metaspaceBPE() *preTokenizerJSON {
-	norm := strings.TrimSpace(string(h.Normalizer))
-	if (norm != "" && norm != "null") || !h.Model.ByteFallback {
+	if !h.Model.ByteFallback {
 		return nil
 	}
 	var pt preTokenizerJSON
-	if json.Unmarshal(h.PreTokenizer, &pt) != nil || pt.Type != "Metaspace" || (pt.Split != nil && *pt.Split) {
+	if json.Unmarshal(h.PreTokenizer, &pt) != nil || pt.Type != "Metaspace" {
 		return nil
 	}
 	return &pt
 }
 
-// decoderStripsLeadingSpace reports whether the decoder chain contains a
-// Strip step (Llama-2 / Mistral / Phi-3 remove the space that Prepend "▁"
-// added). Gemma's decoder has no Strip, so a leading space survives decode.
+// decoderStripsLeadingSpace reports whether the decoder drops the space
+// the encoder prepended: a Strip step (Llama-2 / Mistral / Phi-3), or a
+// Metaspace decoder whose prepend_scheme is not "never" (Parakeet; HF
+// strips the leading "▁" of the first token). Gemma's decoder does
+// neither, so a leading space survives decode.
 func (h *hfTokenizerJSON) decoderStripsLeadingSpace() bool {
-	return strings.Contains(string(h.Decoder), `"Strip"`)
+	if strings.Contains(string(h.Decoder), `"Strip"`) {
+		return true
+	}
+	var d preTokenizerJSON
+	if json.Unmarshal(h.Decoder, &d) != nil {
+		return false
+	}
+	var walk func(d *preTokenizerJSON) bool
+	walk = func(d *preTokenizerJSON) bool {
+		if d.Type == "Metaspace" {
+			return d.PrependScheme != "never" && (d.AddPrefixSpace == nil || *d.AddPrefixSpace || d.PrependScheme != "")
+		}
+		for i := range d.Decoders {
+			if walk(&d.Decoders[i]) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(&d)
 }
 
 // mergeLines decodes the merges field, accepting both the legacy "a b"
@@ -197,6 +218,9 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 		}
 		bpe.SetSentencePiece(norm, cfg.Model.ByteFallback, cfg.Model.UnkToken)
 		bpe.spmStripLeading = cfg.decoderStripsLeadingSpace()
+		if ms := cfg.metaspaceBPE(); ms != nil {
+			bpe.spmSplit = ms.Split == nil || *ms.Split
+		}
 		return bpe, nil
 	}
 	bpe.SetIgnoreMerges(cfg.Model.IgnoreMerges)
