@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -83,10 +84,14 @@ func nvfp4Module(hf map[string]*tensor.Tensor, mod string) bool {
 }
 
 // nvfp4Part is one quantized matrix on the host, as the checkpoint has it.
+// codes and scales may point into a memory-mapped checkpoint file, which is
+// unmapped once no tensor on it is left: src keeps the tensors they come
+// from alive (runtime.KeepAlive(p.src) after the last use of the bytes).
 type nvfp4Part struct {
 	codes, scales []byte // (N, K/2), (N, K/16)
 	global        float32
 	N, K          int
+	src           []*tensor.Tensor
 }
 
 // takeNVFP4 removes mod's tensors from hf and returns them.
@@ -104,7 +109,7 @@ func takeNVFP4(hf map[string]*tensor.Tensor, mod string) (nvfp4Part, error) {
 	if err != nil {
 		return nvfp4Part{}, fmt.Errorf("%s.weight_scale_2: %w", mod, err)
 	}
-	return nvfp4Part{codes: hostBytes(w), scales: hostBytes(s), global: gv, N: w.Dim(0), K: 2 * w.Dim(1)}, nil
+	return nvfp4Part{codes: hostBytes(w), scales: hostBytes(s), global: gv, N: w.Dim(0), K: 2 * w.Dim(1), src: []*tensor.Tensor{w, s}}, nil
 }
 
 func dtypeOf(t *tensor.Tensor) any {
@@ -147,6 +152,7 @@ func widenNVFP4(p nvfp4Part, dt dtype.DType) (*tensor.Tensor, error) {
 			out[r*p.K+k+1] = float32(float64(ops.E2M1[b>>4]) * s)
 		}
 	}
+	runtime.KeepAlive(p.src)
 	t, err := tensor.New(out, []int{p.N, p.K}, device.CPU())
 	if err != nil || dt == dtype.F32 {
 		return t, err
@@ -172,6 +178,7 @@ func stackNVFP4(parts [][]nvfp4Part) (ops.NVFP4Weight, error) {
 			n += p.N
 			codes = append(codes, p.codes...)
 			scales = append(scales, p.scales...)
+			runtime.KeepAlive(p.src)
 			for range p.N {
 				global = binary.LittleEndian.AppendUint32(global, math.Float32bits(p.global))
 			}
