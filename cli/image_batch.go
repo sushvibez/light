@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -67,6 +68,9 @@ func readCSVRows(path, sep string, settings []string, alias map[string]string) (
 		}
 		return ""
 	}
+	recs = slices.DeleteFunc(recs, func(rec []string) bool { // comments, also above the header
+		return len(rec) > 0 && strings.HasPrefix(strings.TrimSpace(rec[0]), "#")
+	})
 	var cols, parts []string // cols: a setting's name, or "" for a part of the prompt
 	if len(recs) > 0 {
 		head := false
@@ -88,9 +92,6 @@ func readCSVRows(path, sep string, settings []string, alias map[string]string) (
 	}
 	var rows []csvRow
 	for _, rec := range recs {
-		if len(rec) > 0 && strings.HasPrefix(strings.TrimSpace(rec[0]), "#") {
-			continue
-		}
 		row := csvRow{set: map[string]string{}}
 		for i, v := range rec {
 			v = strings.TrimSpace(v)

@@ -1,0 +1,7 @@
+# light image -batch examples/batch/image.csv -width 832 -height 1216 -o out/img.png Tongyi-MAI/Z-Image-Turbo
+# Setting columns: o, seed, width, height, steps, guidance (empty cell: the flag's value).
+# Every other column is a part of the prompt, joined in column order with ", " (-batch-sep).
+subject,setting,style,seed,width,height,steps,guidance,o
+a woman in her thirties with freckles and auburn hair,by a rain-streaked window,"85mm portrait, soft overcast light, shallow depth of field",7,,,,,
+an old fisherman with a weathered face and grey beard,on a harbour at dawn,"85mm portrait, golden light, natural skin texture",,,,,,fisherman.png
+a red fox in fresh snow,in a pine forest,"wildlife photograph, telephoto, golden hour",,1216,832,,,
