@@ -97,7 +97,7 @@ behind each row are in its commits.
 |-------|--------|-------|
 | Whisper (tiny to large-v3) | ✅ Verified | Transcripts match transformers. |
 | Qwen3-ASR (0.6B, 1.7B) | ✅ Verified | 1.7B matches transformers. |
-| Parakeet TDT 0.6B v3 (also Parakeet RNN-T and CTC) | ✅ Verified | FastConformer encoder (8x depthwise subsampling, relative-position attention, conv module), greedy TDT / RNN-T / CTC decoding, NeMo log-mel features; ,  STT. Real nvidia/parakeet-tdt-0.6b-v3 matches transformers on English, German and French clips (encoder 6e-6, ids and text exact) on CPU and CUDA; about 19 ms per second of audio on an L4 (transformers 21 ms). |
+| Parakeet TDT 0.6B v3 (also Parakeet RNN-T and CTC) | ✅ Verified | FastConformer encoder (8x depthwise subsampling, relative-position attention, conv module), greedy TDT / RNN-T / CTC decoding, NeMo log-mel features; `light transcribe`, `light serve` STT. Real nvidia/parakeet-tdt-0.6b-v3 matches transformers on English, German and French clips (encoder 6e-6, ids and text exact) on CPU and CUDA; about 19 ms per second of audio on an L4 (transformers 21 ms). |
 | IndicConformer 600M (22 Indian languages) | Done | Same Conformer encoder; per-language CTC and RNN-T decoding as the official model_onnx.py (`-language`, `-decoder ctc / rnnt`), from a folder made by scripts/verify/convert_indicconformer.py. Matches a reference transcription on tiny weights; its features match the official preprocessor.ts. |
 | Kimi-Audio (7B) | Done | Audio in, text and speech out (`light run -audio`, `-speak`); matches the reference on tiny weights. |
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
