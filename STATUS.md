@@ -41,7 +41,7 @@ behind each row are in its commits.
 | Mistral 7B | ✅ Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
 | Granite 3.x, 4.0 (attention) | ✅ Verified | granite-4.0-micro matches transformers; Mamba layers not supported. |
 | Ministral 3 (text) | ✅ Verified | The 3B FP8 checkpoint matches transformers. |
-| Mixtral | Done | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter; a tiny model matches transformers on CPU and WebGPU. Real Isotonic/TinyMixtral-4x248M-MoE does not: the first greedy token already differs (CPU and CUDA alike; transformers 4.57 and 5.14 agree with each other). |
+| Mixtral | ✅ Verified | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter. Real Isotonic/TinyMixtral-4x248M-MoE matches transformers per layer (relative 2e-6, despite near-tied routings) and over 32 greedy tokens, on CPU and CUDA. |
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. |
 | Phi-4 (14B) | Done | Same code as Phi-4-mini. 4-bit: GPTQ and AWQ (the fused qkv_proj / gate_up_proj split at load, kept in 4 bits) and phi3-architecture GGUFs (also Phi-4-mini's LongRoPE and partial rotary); tiny ones match transformers on CPU and WebGPU. Real Phi-3-mini-4k GPTQ (kaitchup) matches ref_int4.py's dequantized F32 model (greedy up to <|end|>, CPU and CUDA); Phi-4 itself not run. |
@@ -97,7 +97,7 @@ behind each row are in its commits.
 |-------|--------|-------|
 | Whisper (tiny to large-v3) | ✅ Verified | Transcripts match transformers. |
 | Qwen3-ASR (0.6B, 1.7B) | ✅ Verified | 1.7B matches transformers. |
-| Parakeet TDT 0.6B v3 (also Parakeet RNN-T and CTC) | Done | FastConformer encoder (8x depthwise subsampling, relative-position attention, conv module), greedy TDT / RNN-T / CTC decoding, NeMo log-mel features; `light transcribe`, `light serve` STT. Matches transformers' Parakeet on tiny weights (features, encoder, ids; CPU and WebGPU). |
+| Parakeet TDT 0.6B v3 (also Parakeet RNN-T and CTC) | ✅ Verified | FastConformer encoder (8x depthwise subsampling, relative-position attention, conv module), greedy TDT / RNN-T / CTC decoding, NeMo log-mel features; ,  STT. Real nvidia/parakeet-tdt-0.6b-v3 matches transformers on English, German and French clips (encoder 6e-6, ids and text exact) on CPU and CUDA; about 19 ms per second of audio on an L4 (transformers 21 ms). |
 | IndicConformer 600M (22 Indian languages) | Done | Same Conformer encoder; per-language CTC and RNN-T decoding as the official model_onnx.py (`-language`, `-decoder ctc / rnnt`), from a folder made by scripts/verify/convert_indicconformer.py. Matches a reference transcription on tiny weights; its features match the official preprocessor.ts. |
 | Kimi-Audio (7B) | Done | Audio in, text and speech out (`light run -audio`, `-speak`); matches the reference on tiny weights. |
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
