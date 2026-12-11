@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 // light detect on the tiny torchvision detectors (random weights, CPU):
 // the JSON parses, has detections and Keypoint R-CNN's 17 named keypoints.
 func TestDetectCommandTorchvisionTiny(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	img := writeTestPNG(t, dir, "in.png", 90, 70)
 	for _, arch := range []string{"ssd300_vgg16", "ssdlite320_mobilenet_v3_large", "keypointrcnn_resnet50_fpn",
 		"fasterrcnn_mobilenet_v3_large_fpn", "fasterrcnn_mobilenet_v3_large_320_fpn", "maskrcnn_resnet50_fpn"} {

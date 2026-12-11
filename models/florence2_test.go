@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"light/internal/testtmp"
 	"math"
 	"os"
 	"reflect"
@@ -57,7 +58,7 @@ func TestFlorence2ConfigReadsGenerationConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(j["text_config"].(map[string]any), "forced_eos_token_id")
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	b, _ := json.Marshal(j)
 	if err := os.WriteFile(dir+"/config.json", b, 0o644); err != nil {
 		t.Fatal(err)

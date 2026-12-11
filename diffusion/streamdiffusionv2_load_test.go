@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,7 @@ func TestStreamDiffusionV2LoadAndStream(t *testing.T) {
 	b.WriteString(`]},"added_tokens":[{"id":0,"content":"<pad>","special":true},{"id":1,"content":"</s>","special":true},{"id":2,"content":"<unk>","special":true}],"normalizer":null,`)
 	b.WriteString(`"pre_tokenizer":{"type":"Metaspace","replacement":"▁","prepend_scheme":"always","split":true},`)
 	b.WriteString(`"post_processor":{"type":"TemplateProcessing","single":[{"Sequence":{"id":"A","type_id":0}},{"SpecialToken":{"id":"</s>","type_id":0}}],"pair":[],"special_tokens":{"</s>":{"id":"</s>","ids":[1],"tokens":["</s>"]}}}}`)
-	tok := filepath.Join(t.TempDir(), "tokenizer.json")
+	tok := filepath.Join(testtmp.Dir(t), "tokenizer.json")
 	if err := os.WriteFile(tok, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}

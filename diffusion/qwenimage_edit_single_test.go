@@ -5,6 +5,7 @@ import (
 	"image"
 	_ "image/png"
 	"io/fs"
+	"light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ func TestQwenImageEditSingleTinyMatchesReference(t *testing.T) {
 		t.Skipf("tokenizer: %v", err)
 	}
 	// The tiny 2509 pipeline's components under a QwenImageEditPipeline index.
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	src := "testdata/qwenimage-edit-tiny-pipe"
 	if err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

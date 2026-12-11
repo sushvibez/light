@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,7 @@ import (
 // or by config.json model_type) to groundLocate and refuses WeVisOne-only
 // flags for them; WeVisOne folders stay on the WeVisOne path.
 func TestGroundLocateDispatch(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	la := filepath.Join(dir, "la")
 	wv := filepath.Join(dir, "wv")
 	for p, mt := range map[string]string{la: "locateanything", wv: "qwen3_vl"} {
