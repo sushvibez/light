@@ -1,0 +1,8 @@
+# light video -batch examples/batch/video.csv -width=672 -height=384 -o out/clip.mp4 [-transformer ... -lora ...] MiniMaxAI/MiniMax-H3
+# Setting columns: o, seed, width, height, frames, seconds (5 to 15), image, last-image (empty cell: the flag's value).
+# Every other column is a part of the prompt, joined in column order with ", " (-batch-sep).
+# The model makes the soundtrack too: describe the sound.
+subject,action,camera,sound,seconds,seed,width,height,image,last-image,o
+a red fox,walking through a snowy pine forest at golden hour,tracking shot at eye level,"paws crunching in snow, light wind",5,7,,,,,
+an old fisherman,mending a net on a harbour at dawn,slow push in,"gulls, water lapping, he hums quietly",10,,,,,,fisherman.mp4
+a paper boat,drifting down a rain-filled gutter,low angle following the boat,"rain on pavement, distant traffic",5,,,,,,
