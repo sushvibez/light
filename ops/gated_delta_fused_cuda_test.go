@@ -13,20 +13,6 @@ import (
 	"light/tensor"
 )
 
-func hostF32(t *testing.T, x *tensor.Tensor) []float32 {
-	t.Helper()
-	c, err := x.To(device.CPU())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.DType() != dtype.F32 {
-		if c, err = ops.Cast(c, dtype.F32); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return tensor.MustSlice[float32](c)
-}
-
 func maxRelDiff(a, b []float32) float64 {
 	var worst float64
 	for i := range a {

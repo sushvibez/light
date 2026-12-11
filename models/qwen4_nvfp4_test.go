@@ -246,6 +246,11 @@ func TestQwen4NVFP4MatchesWidened(t *testing.T) {
 				tol, tolMean := 2e-5*scale, 2e-6*scale
 				if dt == dtype.BF16 {
 					tol, tolMean = math.Inf(1), 0.02*scale // BF16 sums in another order: near ties flip routings
+				} else if device.IsCUDA(dev) {
+					// CUDA's tensor-core NVFP4 tiles (more than 64 token-expert
+					// pairs: the prompt) round F32 activations to BF16, as
+					// TestMoEGemmNVFP4 allows; later layers' routings can flip.
+					tol, tolMean = math.Inf(1), 5e-3*scale
 				}
 				for name, g := range map[string][]float32{"one forward": got, "prefill and steps": steps} {
 					most, mean := diffs(g, want)
