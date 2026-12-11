@@ -56,6 +56,9 @@ Environment:
                     replaced by PyTorch's exact BF16 scaled_dot_product_attention
                     (Light computes exact attention; Sage quantises Q, K to
                     int8 and P, V to FP8); native: Vidu's kernels as released
+  VIDU_GRAPH        0 (default): the chunks after the cache fills run the
+                    eager editing_denoise Vidu's CUDA graph is captured from,
+                    so each chunk's mid<i> is recorded; 1: the graph
   T5GEMMA           the text encoder's repo or folder (default
                     google/t5gemma-9b-9b-prefixlm-it; only its encoder shards
                     are fetched, into a filtered folder under <out_dir>)
@@ -74,6 +77,10 @@ Writes <out_dir>/ref.safetensors and ref.json:
                     (1, 48, 1, 2h, 2w) noise of chunk i (the refiner draws on
                     the CUDA generator, which Light does not reproduce)
   low<i> = step<i>  the backbone's output of chunk i
+  mid<i>            chunk i's state at the last Euler step (t = 0.75), whose
+                    K/V the cache keeps, and ref_latent<i> the references'
+                    latents: Light's teacher-forced pass starts each chunk
+                    from these (VIDU_GRAPH below)
   refined<i>, feedback<i>  the refiner's output and the re-encoded last frame
   video             the decoded edit (1, 3, F, 2H, 2W) in [0, 1]
 and in ref.json the caption, sizes, seconds per backbone chunk, per stage,
@@ -185,6 +192,41 @@ def sdpa_patch():
 
 if ATTENTION == "sdpa":
     sdpa_patch()
+
+# Each chunk's state at the last Euler step (mid<i>: its K/V are what the
+# cache keeps), for Light's teacher-forced pass. Vidu replays a CUDA graph
+# once the cache is full (chunks 7 on), whose Python does not run per
+# chunk; with VIDU_GRAPH=0 (default) those chunks take the eager
+# editing_denoise the graph was captured from, the same calls on the same
+# cache, so every chunk has its mid. VIDU_GRAPH=1 keeps the graph (no mid
+# for those chunks).
+GRAPH = os.environ.get("VIDU_GRAPH", "0") == "1"
+MID = []  # (h·w, C) tokens, one per eager chunk, in order
+
+
+def mid_patch():
+    from engine.transformer.models.dense_backbone import ViduS3DenseBackbone as B
+
+    def editing_denoise(self, video, source, pos, cache, *, cache_sink, layers=None):
+        current = None
+        for step in range(len(self.timesteps) - 1, 0, -1):
+            s, t = self.timesteps[step - 1], self.timesteps[step]
+            if step == 1 and layers is None:
+                MID.append(video.float().cpu())
+            velocity, current = self.editing_step(
+                video.to(self.dtype), source, step, pos, cache, cache_sink=cache_sink, write=step == 1, layers=layers,
+            )
+            video = video + velocity * (s - t)
+        return video, current
+
+    assert hasattr(B, "editing_denoise") and hasattr(B, "replay_editing_graph"), f"not the code at {COMMIT}"
+    B.editing_denoise = editing_denoise
+    if not GRAPH:
+        B.replay_editing_graph = lambda self, video, source, pos, cache, entry: self.editing_denoise(
+            video, source, pos, cache, cache_sink=False)
+
+
+mid_patch()
 
 # One rank: the engine's VAE wants an initialised process group.
 s = socket.socket()
@@ -314,7 +356,7 @@ with torch.inference_mode():
                                  "dtype": "bf16", "gemm_backend": BACKBONE}, task="editing")
     load_backbone_s = time.time() - stage_t0["backbone"]
     g = torch.Generator(device="cpu").manual_seed(c.SEED)  # the backbone's own draws, replayed
-    bnoise, low, stamps = [], [], []
+    bnoise, low, stamps, mids = [], [], [], []
     request = ViduS3EditingBackboneRequest(
         source_latent=source, prompt=hidden, prompt_mask=mask, reference_latents=ref_latents or (source[:, :, :1],),
         seed=c.SEED, video_latent_size=(H // 16, W // 16), mode="prefill")
@@ -323,9 +365,11 @@ with torch.inference_mode():
     for i in range(T):
         noise = torch.randn((h * w, C), generator=g, dtype=torch.float32)
         bnoise.append(noise.T.reshape(1, C, 1, h, w).contiguous())
+        n_mid = len(MID)
         low.append(model.infer(request).video_latent.float().cpu())
         torch.cuda.synchronize()
         stamps.append(time.time())
+        mids.append(MID[-1].T.reshape(1, C, 1, h, w).contiguous() if len(MID) > n_mid else None)
         request = replace(request, mode="decode")
     model.release()
     del model
@@ -368,6 +412,11 @@ tensors = {"pixels": pixels, "ids": torch.tensor(ids), "prompt_embeds": hidden, 
            "video": video, "noise": bnoise[0]}
 for i, r in enumerate(references):
     tensors[f"ref{i}"] = r
+for i, z in enumerate(ref_latents):
+    tensors[f"ref_latent{i}"] = z.float()
+for i, m in enumerate(mids):
+    if m is not None:
+        tensors[f"mid{i}"] = m
 for i in range(T):
     tensors[f"bnoise{i}"], tensors[f"rnoise{i}"] = bnoise[i], rnoise[i]
     tensors[f"low{i}"] = tensors[f"step{i}"] = low[i]
@@ -378,7 +427,7 @@ step_s = [stamps[0] - t_chunks] + [b - a for a, b in zip(stamps, stamps[1:])]
 steady = (stamps[-1] - stamps[0]) / (len(stamps) - 1) if len(stamps) > 1 else step_s[0]
 meta = dict(model="vidu_s3", repo=repo, prompt=prompt, width=W, height=H, steps=T, frames=expected,
             inference_frames=n, resolution=RES, seed=c.SEED, backbone=BACKBONE, attention=ATTENTION,
-            text_encoder=T5GEMMA, references=len(references), commit=COMMIT, load_backbone_s=load_backbone_s,
+            text_encoder=T5GEMMA, references=len(references), commit=COMMIT, cuda_graph=GRAPH, load_backbone_s=load_backbone_s,
             step_s=step_s, steady_step_s=steady, generate_s=sum(v["seconds"] for v in report["stages"].values()),
             peak_gib=max(v["peak_gib"] for v in report["stages"].values()),
             peak_steps_gib=report["stages"]["backbone"]["peak_gib"], stages=report["stages"])

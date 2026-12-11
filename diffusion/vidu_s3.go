@@ -298,8 +298,21 @@ type ViduS3Options struct {
 	// i, (1, C, 1, h, w) and (1, C, 1, 2h, 2w) (default: seeded Go
 	// generators; Vidu's torch generators are not reproduced).
 	BackboneNoise, RefinerNoise func(i int) *tensor.Tensor
-	// Trace, when set, sees the intermediate latents: "source", "low<i>",
-	// "refined<i>", "feedback<i>".
+	// Teacher forcing, to tell one chunk's error from the drift the chunks
+	// feed forward (each nil by default, or returning nil: Light's own).
+	// SourceLatents / ReferenceLatents replace the VAE encodes of Source
+	// and References (normalised, (1, C, T, h, w) and (1, C, 1, h', w'));
+	// BackboneMid(i) is chunk i's state at the last Euler step's time whose
+	// K/V the backbone's cache keeps (models.ViduS3Backbone.ChunkForced);
+	// RefinerInput(i) the low-resolution frame the refiner gets for chunk
+	// i, and RefinerReference(i) (i >= 1) its HR reference in place of
+	// Light's re-encoded last decoded frame.
+	SourceLatents                               *tensor.Tensor
+	ReferenceLatents                            []*tensor.Tensor
+	BackboneMid, RefinerInput, RefinerReference func(i int) *tensor.Tensor
+	// Trace, when set, sees the intermediate latents: "source", "mid<i>"
+	// (chunk i's state at the last Euler step), "low<i>", "refined<i>",
+	// "feedback<i>".
 	Trace func(name string, t *tensor.Tensor)
 	// Progress, when set, hears each stage's chunks.
 	Progress func(stage string, i, n int)
@@ -417,18 +430,29 @@ func (p *ViduS3) Edit(o ViduS3Options) (*tensor.Tensor, error) {
 			return nil, err
 		}
 	}
-	source, err := p.encode(src)
-	if err != nil {
-		return nil, err
+	forced := func(f func(int) *tensor.Tensor, i int) *tensor.Tensor {
+		if f == nil {
+			return nil
+		}
+		return f(i)
 	}
-	trace("source", source)
-	var refs []*tensor.Tensor
-	for _, r := range o.References {
-		z, err := p.encode(r)
-		if err != nil {
+	source := o.SourceLatents
+	if source == nil {
+		var err error
+		if source, err = p.encode(src); err != nil {
 			return nil, err
 		}
-		refs = append(refs, z)
+	}
+	trace("source", source)
+	refs := o.ReferenceLatents
+	if refs == nil {
+		for _, r := range o.References {
+			z, err := p.encode(r)
+			if err != nil {
+				return nil, err
+			}
+			refs = append(refs, z)
+		}
 	}
 	if len(refs) == 0 {
 		first, err := viduS3Frame(source, 0)
@@ -461,8 +485,15 @@ func (p *ViduS3) Edit(o ViduS3Options) (*tensor.Tensor, error) {
 		if err != nil {
 			return nil, err
 		}
-		if low[i], err = p.Backbone.Chunk(st, s, noise); err != nil {
+		if low[i], err = p.Backbone.ChunkForced(st, s, noise, forced(o.BackboneMid, i)); err != nil {
 			return nil, fmt.Errorf("vidu s3 backbone chunk %d: %w", i, err)
+		}
+		if o.Trace != nil {
+			mid, err := st.Mid()
+			if err != nil {
+				return nil, err
+			}
+			trace(fmt.Sprintf("mid%d", i), mid)
 		}
 		trace(fmt.Sprintf("low%d", i), low[i])
 	}
@@ -488,7 +519,14 @@ func (p *ViduS3) Edit(o ViduS3Options) (*tensor.Tensor, error) {
 		} else if noise, err = models.ViduS3RefinerNoise(o.Seed, i, C, 2*h, 2*w); err != nil {
 			return nil, err
 		}
-		refined, err := p.Refiner.Refine(low[i], reference, noise)
+		lr := low[i]
+		if x := forced(o.RefinerInput, i); x != nil {
+			lr = x
+		}
+		if x := forced(o.RefinerReference, i); x != nil && i > 0 {
+			reference = x
+		}
+		refined, err := p.Refiner.Refine(lr, reference, noise)
 		if err != nil {
 			return nil, fmt.Errorf("vidu s3 refiner chunk %d: %w", i, err)
 		}

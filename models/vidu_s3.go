@@ -608,10 +608,22 @@ type ViduS3EditState struct {
 	cache      [][]viduKV
 	chunk      int
 	h, w       int
+	mid        *tensor.Tensor // the last chunk's tokens at Timesteps[1]
 }
 
 // Chunks is the number of frames made so far.
 func (s *ViduS3EditState) Chunks() int { return s.chunk }
+
+// Mid is the last chunk's state at Timesteps[1] (1, C, 1, h, w): the
+// input of its last Euler step, whose K/V the cache keeps (nil before the
+// first chunk).
+func (s *ViduS3EditState) Mid() (*tensor.Tensor, error) {
+	if s.mid == nil {
+		return nil, nil
+	}
+	o := &iop{}
+	return o.reshape(o.perm(s.mid, 1, 0), 1, s.mid.Dim(1), 1, s.h, s.w), o.err
+}
 
 // viduTokens turns a latent frame (1, C, 1, h, w) into (h·w, C) tokens.
 func viduTokens(o *iop, x *tensor.Tensor) *tensor.Tensor {
@@ -727,15 +739,28 @@ type viduPos struct {
 // frame (1, C, 1, h, w) and the unit noise (1, C, 1, h, w), with
 // len(Timesteps) − 1 Euler steps, and adds it to the KV cache.
 func (m *ViduS3Backbone) Chunk(st *ViduS3EditState, source, noise *tensor.Tensor) (*tensor.Tensor, error) {
+	return m.ChunkForced(st, source, noise, nil)
+}
+
+// ChunkForced is Chunk with the KV cache teacher-forced: when mid (1, C, 1,
+// h, w) is set, the cache keeps the K/V of mid at Timesteps[1] (another
+// run's state there, see Mid) instead of this chunk's own, so the next
+// chunk sees that run's history; the returned frame is still this chunk's.
+func (m *ViduS3Backbone) ChunkForced(st *ViduS3EditState, source, noise, mid *tensor.Tensor) (*tensor.Tensor, error) {
 	C, Dh := m.Cfg.VideoChannels, m.Cfg.headDim()
-	for _, t := range []*tensor.Tensor{source, noise} {
-		if t.Rank() != 5 || t.Dim(0) != 1 || t.Dim(1) != C || t.Dim(2) != 1 {
+	if source == nil || noise == nil {
+		return nil, fmt.Errorf("vidu s3: chunk needs a source frame and noise")
+	}
+	for _, t := range []*tensor.Tensor{source, noise, mid} {
+		if t != nil && (t.Rank() != 5 || t.Dim(0) != 1 || t.Dim(1) != C || t.Dim(2) != 1) {
 			return nil, fmt.Errorf("vidu s3: chunk input %v, want (1, %d, 1, h, w)", t.Shape(), C)
 		}
 	}
 	h, w := source.Dim(3), source.Dim(4)
-	if noise.Dim(3) != h || noise.Dim(4) != w {
-		return nil, fmt.Errorf("vidu s3: noise %v for source %v", noise.Shape(), source.Shape())
+	for _, t := range []*tensor.Tensor{noise, mid} {
+		if t != nil && (t.Dim(3) != h || t.Dim(4) != w) {
+			return nil, fmt.Errorf("vidu s3: chunk input %v for source %v", t.Shape(), source.Shape())
+		}
 	}
 	if st.chunk > 0 && (h != st.h || w != st.w) {
 		return nil, fmt.Errorf("vidu s3: source size changed within an edit")
@@ -765,11 +790,24 @@ func (m *ViduS3Backbone) Chunk(st *ViduS3EditState, source, noise *tensor.Tensor
 	var current []viduKV
 	ts := m.Timesteps
 	for step := len(ts) - 1; step > 0; step-- {
+		if step == 1 {
+			st.mid = x
+		}
 		v, kv := m.editStep(o, st, x, src, step, pos, cacheSink)
 		x = o.add(x, o.affine(v, ts[step-1]-ts[step], 0))
 		if step == 1 {
 			current = kv
 		}
+		if o.err != nil {
+			return nil, o.err
+		}
+	}
+	if mid != nil {
+		forced := viduTokens(o, o.do(func() (*tensor.Tensor, error) { return mid.To(m.dev) }))
+		if forced != nil && forced.DType() != x.DType() {
+			forced = o.do(func() (*tensor.Tensor, error) { return ops.Cast(forced, x.DType()) })
+		}
+		_, current = m.editStep(o, st, forced, src, 1, pos, cacheSink)
 		if o.err != nil {
 			return nil, o.err
 		}
