@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"light/internal/testtmp"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ func writeTecoTiny(t *testing.T, dir, which string) string {
 // light upscale -model tecogan-bd / frvsr-bi over a folder of frames, and
 // -bench, on tiny random weights (CPU).
 func TestUpscaleTemporalCLI(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	frames := filepath.Join(dir, "frames")
 	if err := os.Mkdir(frames, 0o755); err != nil {
 		t.Fatal(err)
