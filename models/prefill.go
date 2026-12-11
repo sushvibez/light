@@ -9,8 +9,8 @@ import (
 	"light/autograd"
 	"light/device"
 	"light/dtype"
-	"light/internal/cudart"
 	"light/ops"
+	"light/storage"
 	"light/tensor"
 )
 
@@ -24,22 +24,54 @@ import (
 
 // prefillScoreBudget is the most attention scores (heads · T · S) one layer
 // materialises during Prefill: 2 GB in BF16, and within the int32 element
-// counts GPU kernels are launched with. The scaled, masked and softmaxed
-// copies live beside them, so a CUDA card under 32 GB gets 1/32 of its bytes
-// (16 GB: 2^29 scores, 1 GB in BF16).
+// counts GPU kernels are launched with.
 const prefillScoreBudget = 1 << 30
 
+// On CUDA each chunk's budget comes from the device memory free when it
+// starts, with the allocator's cached blocks (which any allocation reuses):
+// what the weights, the cache and the other buffers hold is not the scores'.
+// A score takes prefillScoreBytes of it: the BF16 scores, their scaled,
+// masked and softmaxed copies and the mask live side by side until a
+// collection returns them (of F32 scores, half as many copies fit). The card
+// keeps prefillMargin back, and an empty one gives at most 1/32 of its bytes
+// (16 GB: 2^29 scores, 1 GB in BF16), as when the card's total alone sized
+// the budget: then a 64k-token prompt on Qwen4-35B-A3B NVFP4 (23 GB of
+// weights on a 32 GB card) ran out of memory in a chunk of 2048 tokens after
+// 28k. With next to nothing free the chunks shrink to PrefillChunk's least.
+const (
+	prefillScoreBytes = 12
+	prefillScoreMin   = 1 << 16
+)
+
+// prefillMargin is the device memory a chunk leaves free: 1/16 of the card,
+// at least 512 MB.
+func prefillMargin(total int) int { return max(total/16, 512<<20) }
+
+// deviceMemory is the available (free and cached by the allocator) and total
+// bytes of a CUDA dev, ok false for other devices. A variable for the tests.
+var deviceMemory = func(dev device.Device) (avail, total int, ok bool) {
+	if !device.IsCUDA(dev) {
+		return 0, 0, false
+	}
+	f, t, err := device.CUDAMemInfo(dev.Ordinal())
+	if err != nil || t == 0 {
+		return 0, 0, false
+	}
+	return int(f) + int(storage.CUDAPoolCachedBytes()), int(t), true
+}
+
+// scoreBudget is the score budget of the next chunk of a prefill on dev.
 func scoreBudget(dev device.Device) int {
-	if device.IsCUDA(dev) {
-		if _, total, err := cudart.MemInfo(); err == nil && total > 0 {
-			return budgetFor(int(total))
-		}
+	if avail, total, ok := deviceMemory(dev); ok {
+		return budgetFor(avail, total)
 	}
 	return prefillScoreBudget
 }
 
-// budgetFor is the score budget of a card with total bytes of memory.
-func budgetFor(total int) int { return max(1<<27, min(prefillScoreBudget, total/32)) }
+// budgetFor is the score budget with avail of a card's total bytes available.
+func budgetFor(avail, total int) int {
+	return max(prefillScoreMin, min(prefillScoreBudget, total/32, (avail-prefillMargin(total))/prefillScoreBytes))
+}
 
 // prefillChunkEnv is $LIGHT_PREFILL_CHUNK, a fixed chunk length in tokens
 // (0: automatic; past the prompt length: one forward).
@@ -95,7 +127,7 @@ func Prefill(m CausalLM, prompt []int64, cache *KVCache, dev device.Device) (*te
 	if len(prompt) == 0 {
 		return nil, fmt.Errorf("models.Prefill: empty prompt")
 	}
-	heads, budget := 0, scoreBudget(dev)
+	heads := 0
 	lp, ok := m.(longPrefiller)
 	if ok {
 		heads = lp.prefillHeads()
@@ -111,7 +143,7 @@ func Prefill(m CausalLM, prompt []int64, cache *KVCache, dev device.Device) (*te
 				chunk = fc.flashChunk(off, n, dev)
 			}
 			if chunk == 0 {
-				chunk = PrefillChunk(heads, off, n, budget)
+				chunk = PrefillChunk(heads, off, n, scoreBudget(dev)) // what the chunks before left free
 			}
 			n = chunk
 		}

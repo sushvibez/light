@@ -35,12 +35,90 @@ func TestPrefillChunk(t *testing.T) {
 			t.Logf("%d heads, %d tokens: %d chunks", heads, total, chunks)
 		}
 	}
-	if b := budgetFor(16 << 30); b != 1<<29 || budgetFor(80<<30) != prefillScoreBudget || PrefillChunk(32, 0, 5000, b) != 4096 {
-		t.Errorf("16 GB card: budget %d, first of 5000 tokens %d", b, PrefillChunk(32, 0, 5000, b))
+	if b := budgetFor(15<<30, 16<<30); b != 1<<29 || budgetFor(79<<30, 80<<30) != prefillScoreBudget || PrefillChunk(32, 0, 5000, b) != 4096 {
+		t.Errorf("empty 16 GB card: budget %d, first of 5000 tokens %d", b, PrefillChunk(32, 0, 5000, b))
+	}
+	// What the weights hold is not the scores': Qwen4-35B-A3B NVFP4 leaves
+	// about 8 GB of a 32 GB card. After 28k tokens of a 64k prompt the chunks
+	// stay within it (2048 tokens, 1 GB of BF16 scores a copy, did not).
+	b := budgetFor(8<<30, 32<<30)
+	if n := PrefillChunk(16, 28<<10, 36<<10, b); n > 1024 || 16*n*(28<<10+n)*prefillScoreBytes > 6<<30 {
+		t.Errorf("8 of 32 GB free, 28k tokens in: budget %d, chunk %d", b, n)
+	}
+	if b := budgetFor(256<<20, 16<<30); b != prefillScoreMin {
+		t.Errorf("a full card: budget %d, want the least, %d", b, prefillScoreMin)
 	}
 	t.Setenv("LIGHT_PREFILL_CHUNK", "100")
 	if n := PrefillChunk(32, 0, 5000, prefillScoreBudget); n != 100 {
 		t.Errorf("LIGHT_PREFILL_CHUNK=100: chunk %d", n)
+	}
+}
+
+// chunkRecorder is a model whose forwards' lengths are recorded.
+type chunkRecorder struct {
+	*Qwen35
+	chunks []int
+}
+
+func (c *chunkRecorder) ForwardWithCache(x *tensor.Tensor, cache *KVCache) (*tensor.Tensor, error) {
+	c.chunks = append(c.chunks, x.Dim(1))
+	return c.Qwen35.ForwardWithCache(x, cache)
+}
+
+// Each chunk of a prefill is sized from the memory free when it starts: as
+// the cache and the rest fill the card, they shrink, and the logits are those
+// of the prompt in one forward (tiny Qwen4, whose sparse attention is
+// materialised).
+func TestPrefillChunksFollowFreeMemory(t *testing.T) {
+	t.Setenv("LIGHT_PREFILL_CHUNK", "")
+	mem := deviceMemory
+	defer func() { deviceMemory = mem }()
+	prompt := make([]int64, 400)
+	for i := range prompt {
+		prompt[i] = int64((37*i + 11) % 120)
+	}
+	const total = 16 << 30
+	for _, dev := range mtpTestDevices(t) {
+		m := &chunkRecorder{Qwen35: loadQwen4(t, qwen4Tiny, dev, dtype.F32)}
+		deviceMemory = func(device.Device) (int, int, bool) { return total, total, true }
+		row, err := Prefill(m, prompt, NewKVCache(m.NumLayers()), dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := hostF32s(t, row)
+		if len(m.chunks) != 1 {
+			t.Fatalf("%v, all memory free: chunks %v, want one", dev, m.chunks)
+		}
+		// Every call finds less free, as if the chunks before had filled it.
+		var budgets []int
+		deviceMemory = func(device.Device) (int, int, bool) {
+			b := max(200000-60000*len(budgets), 40000)
+			budgets = append(budgets, b)
+			return prefillMargin(total) + prefillScoreBytes*b, total, true
+		}
+		m.chunks = nil
+		if row, err = Prefill(m, prompt, NewKVCache(m.NumLayers()), dev); err != nil {
+			t.Fatal(err)
+		}
+		if len(budgets) != len(m.chunks) || len(m.chunks) < 4 || m.chunks[2] >= m.chunks[0] {
+			t.Fatalf("%v: chunks %v for budgets %v, want one budget a chunk", dev, m.chunks, budgets)
+		}
+		heads, off := m.Cfg.NumHeads, 0
+		for i, n := range m.chunks {
+			if n > 64 && heads*n*(off+n) > budgets[i] {
+				t.Errorf("%v: chunk %d of %d tokens after %d is over its budget %d", dev, i, n, off, budgets[i])
+			}
+			off += n
+		}
+		got := hostF32s(t, row)
+		var scale float64
+		for _, v := range want {
+			scale = math.Max(scale, math.Abs(float64(v)))
+		}
+		if d := maxAbsDiff(got, want); d > 1e-4*scale || argmaxF32(got) != argmaxF32(want) {
+			t.Errorf("%v: chunks %v: logits differ from one forward by %g of %g", dev, m.chunks, d, scale)
+		}
+		t.Logf("%v: chunks %v", dev, m.chunks)
 	}
 }
 
