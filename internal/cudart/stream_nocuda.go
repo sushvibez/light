@@ -36,3 +36,13 @@ type GPUTime struct {
 func StartGPUTrace()                             {}
 func StopGPUTrace() (map[string]GPUTime, error)  { return nil, errNoCUDA }
 func GPUTraceTop(map[string]GPUTime, int) string { return "" }
+
+type RegionTime struct {
+	Count, Launches int
+	Micros          float64
+}
+
+func StartGPURegions()                               {}
+func PauseGPURegions()                               {}
+func GPURegion(string) func()                        { return func() {} }
+func StopGPURegions() (map[string]RegionTime, error) { return nil, errNoCUDA }

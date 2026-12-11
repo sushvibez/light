@@ -41,6 +41,12 @@ type DecodeGraph struct {
 	nodes   int
 	reserve int
 	key     int // the model's decodeGraphKey at the capture
+
+	// LIGHT_PROFILE_DECODE: whether the graph holds region events, the
+	// replays so far, whether the profile was printed, and whether the graph
+	// must be captured again without its (destroyed) events.
+	traced, profiled, stale bool
+	steps                   int
 }
 
 // ErrNoGraph says the decode step could not be captured (the model's
@@ -154,7 +160,11 @@ func (g *DecodeGraph) capture() error {
 		keep   []*storage.Storage
 		nodes  int
 	)
-	if err := c.recordStep(func() (cerr error) {
+	traced := profileDecodeStep() > 0 && !g.profiled
+	if traced {
+		cudart.StartGPURegions()
+	}
+	err := c.recordStep(func() (cerr error) {
 		exec, keep, nodes, cerr = captureGraph(g.stream, func() (err error) {
 			if logits, err = g.forward(); err == nil && captureFault != nil {
 				err = captureFault()
@@ -162,7 +172,11 @@ func (g *DecodeGraph) capture() error {
 			return err
 		})
 		return cerr
-	}); err != nil {
+	})
+	if traced {
+		cudart.PauseGPURegions()
+	}
+	if err != nil {
 		if exec != 0 { // captured, but the views could not be put back
 			_ = cudart.GraphExecDestroy(exec)
 			for _, s := range keep {
@@ -173,6 +187,7 @@ func (g *DecodeGraph) capture() error {
 	}
 	g.dropExec()
 	g.exec, g.logits, g.keep, g.nodes, g.key = exec, logits, keep, nodes, key
+	g.traced, g.stale = traced, false
 	return nil
 }
 
@@ -270,7 +285,7 @@ func (g *DecodeGraph) forward() (*tensor.Tensor, error) {
 func (g *DecodeGraph) Step(tok int64) (*tensor.Tensor, error) {
 	c := g.cache
 	s, stateful := g.m.(graphStepState)
-	recapture := stateful && s.decodeGraphKey(c) != g.key
+	recapture := stateful && s.decodeGraphKey(c) != g.key || g.stale
 	if c.Len+1 > c.Capacity() { // outgrew the buffers: bigger ones, new capture
 		g.reserve = c.Len + 1 + 1024
 		recapture = true
@@ -307,6 +322,11 @@ func (g *DecodeGraph) Step(tok int64) (*tensor.Tensor, error) {
 				return nil, err
 			}
 		}
+	}
+	g.steps++
+	if g.traced && g.steps >= profileDecodeStep() {
+		printRegions(fmt.Sprintf("graph step %d, position %d, %d nodes", g.steps, c.Len-1, g.nodes))
+		g.traced, g.profiled, g.stale = false, true, true
 	}
 	return g.logits, nil
 }
