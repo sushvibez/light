@@ -33,7 +33,7 @@ type indicWhisperRef struct {
 func TestIndicWhisperLayoutMatchesReference(t *testing.T) {
 	dir := filepath.Join("testdata", "indicwhisper-tiny")
 	var meta indicWhisperRef
-	ref := loadASRRef(t, dir, &meta)
+	ref := loadASRRef(t, filepath.Join(dir, "ref"), &meta)
 	samples := refF32(t, ref, "audio")
 	head := refF32(t, ref, "mel_head")
 	padV := refF32(t, ref, "mel_pad")[0]

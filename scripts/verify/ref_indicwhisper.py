@@ -192,10 +192,14 @@ print("detected", detected, "encode", enc_ids)
 HEAD = 128
 pad = mel[0, :, HEAD:]
 assert torch.all(pad == pad[0, 0]), "features past the audio are not constant"
+# The reference goes in a subfolder: the model folder must hold no other
+# .safetensors file, since the loader prefers safetensors to pytorch_model.bin.
+refdir = os.path.join(out, "ref")
+os.makedirs(refdir, exist_ok=True)
 save_file({"audio": torch.from_numpy(audio), "mel_head": mel[0, :, :HEAD].contiguous(), "mel_pad": pad[0, :1].clone(),
            "enc_head": enc[0, :200].contiguous(), "logits_hi": logits_hi.contiguous()},
-          os.path.join(out, "ref.safetensors"))
-with open(os.path.join(out, "ref.json"), "w", encoding="utf-8") as f:
+          os.path.join(refdir, "ref.safetensors"))
+with open(os.path.join(refdir, "ref.json"), "w", encoding="utf-8") as f:
     json.dump(dict(ids_hi=runs["hi"], ids_or=runs["or"], ids_auto=runs["auto"], detected=detected,
                    max_new_tokens=MAX_NEW, sentence=sentence, sentence_ids=enc_ids, langs=LANGS,
                    notimestamps=NOTS, transcribe=TRANSCRIBE), f, ensure_ascii=False, indent=1)

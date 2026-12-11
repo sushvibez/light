@@ -93,6 +93,12 @@ func fetchWhisperConfig(repo string) (WhisperConfig, error) {
 		// generation_config.json without lang_to_id: read the language, task
 		// and no-timestamps ids from the tokenizer's added tokens.
 		if added, err := whisperAddedTokens(repo); err == nil {
+			if cfg.LangToID == nil {
+				cfg.LangToID = map[string]int{}
+			}
+			if cfg.TaskToID == nil {
+				cfg.TaskToID = map[string]int{}
+			}
 			for tok, id := range added {
 				switch {
 				case whisperLangToken.MatchString(tok):
