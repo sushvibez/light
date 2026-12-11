@@ -217,7 +217,8 @@ func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.Transc
 		for i, v := range ids {
 			ids32[i] = int32(v)
 		}
-		parts = append(parts, t.Tok.Decode(ids32))
+		// A chunk cut off mid-character ends in U+FFFD, as HF's decode.
+		parts = append(parts, tokenizer.ReplaceInvalidUTF8(t.Tok.Decode(ids32)))
 		if len(s16) == 0 {
 			break
 		}

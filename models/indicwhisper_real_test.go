@@ -13,6 +13,7 @@ import (
 	"light/device"
 	"light/safetensors"
 	"light/tensor"
+	"light/tokenizer"
 )
 
 // TestIndicWhisperRealMatchesReference replays
@@ -103,7 +104,7 @@ func TestIndicWhisperRealMatchesReference(t *testing.T) {
 				plain = append(plain, int32(id))
 			}
 		}
-		text := tok.Decode(plain)
+		text := tokenizer.ReplaceInvalidUTF8(tok.Decode(plain))
 		t.Logf("%s: decode %.0f ms, %d tokens: %q", name, float64(time.Since(t2).Microseconds())/1000, len(ids), text)
 		asrIDs(t, name, ids, r.IDs)
 		if strings.TrimSpace(text) != strings.TrimSpace(r.Text) {
