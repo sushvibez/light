@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"io"
+	"light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ func loadLTX25Ref(t *testing.T) ltx25Ref {
 // shares with LTX-2.3 (scripts/verify/ref_ltx25.py builds it the same way).
 func ltx25Pipe(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	copyDir := func(src, dst string) {
 		err := filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
 			if err != nil {

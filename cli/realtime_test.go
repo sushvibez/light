@@ -3,6 +3,7 @@ package cli
 import (
 	"image"
 	"image/png"
+	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,7 +47,7 @@ func pngSize(t *testing.T, p string) (int, int) {
 // TestUpscaleStylizeCLI runs light upscale and light stylize end to end on
 // the tiny reference weights (CPU): an image each, and a short -bench.
 func TestUpscaleStylizeCLI(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	in := writeTestPNG(t, dir, "in.png", 12, 8)
 	const td = "../models/testdata/"
 

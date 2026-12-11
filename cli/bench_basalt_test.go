@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"light/internal/testtmp"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -9,7 +10,7 @@ import (
 )
 
 func TestBasaltFixtures(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t)
 	path := filepath.Join(dir, "prefill.ids")
 	if err := os.WriteFile(path, []byte("1,2\r\n10,11,12,13\n\n7\n"), 0o644); err != nil {
 		t.Fatal(err)
