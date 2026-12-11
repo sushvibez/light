@@ -307,13 +307,21 @@ func cmdVideoMiniMaxH3(args []string) error {
 	}
 	one := func(c h3Clip) error {
 		t1 := time.Now()
+		last := t1
+		// One line per step with its time, so that a log read line by line
+		// (light-remote, a file) shows the progress as it happens.
+		onStep := func(i, n int) {
+			now := time.Now()
+			fmt.Fprintf(os.Stderr, "step %d/%d  %.1f s\n", i+1, n, now.Sub(last).Seconds())
+			last = now
+		}
 		r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: c.prompt, Image: c.first, LastImage: c.last, Width: c.width,
 			Height: c.height, Frames: c.frames, Sampling: smp, Seed: c.seed, References: refs, RefShortEdge: *f.refSize,
-			OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i+1, n) }, Upscaler: up, Upscale: upOpt})
+			OnStep: onStep, Upscaler: up, Upscale: upOpt})
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "\ngenerated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
+		fmt.Fprintf(os.Stderr, "generated %v frames + %.2f s of stereo audio in %s\n", r.Video.Dim(2),
 			float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
 		return writeMiniMaxH3(c.out, r)
 	}
