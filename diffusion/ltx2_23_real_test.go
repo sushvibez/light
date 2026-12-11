@@ -96,8 +96,12 @@ func TestLTX23TemporalTwoStageRealMatchesDiffusers(t *testing.T) {
 // realTeacherFactor times the first step's (at least realTolTeacherFloor),
 // as the image checks' teacher pass does. ltx23Diag (ltx2_23_diag_test.go)
 // then maps the error and, with the reference's LTX_REF_DIAG=1 pass, says
-// which side carries it and from which block.
-func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Options) error, offset func() int) {
+// which side carries it and from which block. With exact (Light's
+// LIGHT_LTX2_F32_ACT=exact arithmetic: unrounded linear inputs) the
+// F32-activation bars are information only: those calls round the
+// linears' inputs, which alone moves a step's velocity by up to 3 %; the
+// exact free run against x32_* holds the bars instead.
+func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Options) error, offset func() int, exact bool) {
 	t.Helper()
 	type stepRec struct{ pv, pa, v, a, x, ax []float32 }
 	steps := map[int]*stepRec{}
@@ -202,13 +206,17 @@ func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Option
 				if e > worst {
 					worst, at = e, g
 				}
-				if !(e <= c.bar) {
+				if !(e <= c.bar) && !exact {
 					t.Errorf("teacher: step %d %s velocity %.3g from diffusers with F32 activations > %.3g (the BF16 reference: %.3g)",
 						g+1, c.what, e, c.bar, c.bf[g])
 				}
 			}
-			t.Logf("teacher: %s velocity against diffusers with F32 activations: step 1 %.3g, worst step %d %.3g, bar %.3g (BF16 reference: information only)",
-				c.what, c.errs[0], at+1, worst, c.bar)
+			note := "BF16 reference: information only"
+			if exact {
+				note = "information only: Light's linears take unrounded inputs, these calls rounded ones"
+			}
+			t.Logf("teacher: %s velocity against diffusers with F32 activations: step 1 %.3g, worst step %d %.3g, bar %.3g (%s)",
+				c.what, c.errs[0], at+1, worst, c.bar, note)
 			sum[c.what+"_f32_step1"], sum[c.what+"_f32_worst"], sum[c.what+"_f32_worst_step"], sum[c.what+"_f32_bar"] = c.errs[0], worst, at+1, c.bar
 			sum["velocity_"+c.what+"_f32"] = c.errs
 		}
@@ -530,7 +538,7 @@ func ltx23Real(t *testing.T, r *imageReal, mode string) {
 		} else {
 			t.Log("teacher pass: on Light's connector states")
 		}
-		ltx23Teacher(t, r, o, func(o LTX2Options) error { _, err := run(o); return err }, func() int { return offset })
+		ltx23Teacher(t, r, o, func(o LTX2Options) error { _, err := run(o); return err }, func() int { return offset }, act == "exact")
 	}
 	first, err := res.Video.Narrow(2, 0, 1)
 	if err == nil {
