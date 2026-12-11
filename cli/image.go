@@ -72,13 +72,14 @@ func cmdImage(args []string) error {
 	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files; openai/clip-vit-large-patch14 for XLabs' FLUX.1 files)")
 	rewrite := fs.String("rewrite", "", "expand each prompt with this chat model first (a `light list` name, Hub repo or folder; e.g. Qwen/Qwen3-1.7B), with the pipeline's official rewriter instruction (FLUX.2 upsampling, Qwen-Image polishing, Z-Image's enhancer; a generic one elsewhere), greedily; the rewrite is printed. Sessions: /rewrite on|off|MODEL")
 	rewriteDev := fs.String("rewrite-device", "", "the -rewrite chat model's device (default: as light run: CUDA when present, else cpu)")
+	batch := fs.String("batch", "", "make an image for every row of this CSV file with one model load (give the repo only): a `prompt` column, and optionally o (the image's file), seed, width, height, steps, guidance (left out or empty: the flags' values); without a header row the first column is the prompt. Images without an o are numbered from -o: image_001.png, ...")
 	rewriteKeep := fs.Bool("rewrite-keep", false, "keep the -rewrite chat model loaded between prompts (default: loaded for each rewrite and freed before the text encoder runs)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
 	var refs, loraSpecs stringList
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image / Qwen-Image-Edit: reference image for editing (repeatable; Qwen-Image-Edit: 1 to 3, \"picture 1\" ... in the prompt; FLUX.2 and Qwen-Image 2.1 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's (MiniMax-H3-Image: its shape, at about 2048x2048 pixels; Qwen-Image 2.1: the last one's shape, at about -output-resolution squared). A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands).\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), Ideogram4Pipeline (ideogram-ai/ideogram-4-fp8, gated; Ideogram non-commercial licence; text to image, 48 steps at 2048x2048 with two 9.3B transformers, so -stream on 16 GB cards), PixelGen (pixel space, no VAE, Apache 2.0: BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 takes an ImageNet class id or name as the prompt, 256 x 256; .../PixelGen-XXL-16-512-t2i takes text, 512 x 512), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; QwenImageEditPipeline, the first Qwen-Image-Edit: one -image; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB; lightx2v/Qwen-Image-Edit-2511-Lightning's 4-step LoRA, about 10 times faster: -lora lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n       light image -batch prompts.csv [flags] <org/repo>\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands), or from the rows of a CSV file with -batch.\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), Ideogram4Pipeline (ideogram-ai/ideogram-4-fp8, gated; Ideogram non-commercial licence; text to image, 48 steps at 2048x2048 with two 9.3B transformers, so -stream on 16 GB cards), PixelGen (pixel space, no VAE, Apache 2.0: BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 takes an ImageNet class id or name as the prompt, 256 x 256; .../PixelGen-XXL-16-512-t2i takes text, 512 x 512), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; QwenImageEditPipeline, the first Qwen-Image-Edit: one -image; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB; lightx2v/Qwen-Image-Edit-2511-Lightning's 4-step LoRA, about 10 times faster: -lora lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -100,6 +101,19 @@ func cmdImage(args []string) error {
 		prompt = strings.Join(fs.Args()[1:], " ")
 	}
 	interactive := fs.NArg() == 1
+	var rows []batchRow
+	if *batch != "" {
+		if !interactive {
+			return errors.New("with -batch: the pipeline repo only (the prompts are in the file)")
+		}
+		if diffusion.IsPixelGen(repo) || diffusion.IsTwinFlow(repo) || diffusion.IsHiDreamO1(repo) {
+			return fmt.Errorf("%s: -batch is not available for this pipeline", repo)
+		}
+		var err error
+		if rows, err = readBatchCSV(*batch); err != nil {
+			return fmt.Errorf("-batch: %w", err)
+		}
+	}
 	strengthSet, keepSet, seedSet, ipScaleSet := false, false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		strengthSet = strengthSet || f.Name == "strength"
@@ -979,6 +993,9 @@ func cmdImage(args []string) error {
 			s.memory = func() string { return residentText(pipe, first) }
 		}
 		fmt.Fprintln(os.Stderr, resident)
+		if rows != nil {
+			return s.batch(rows)
+		}
 		return s.run(imageStdin, true)
 	}
 	t1 := time.Now()
