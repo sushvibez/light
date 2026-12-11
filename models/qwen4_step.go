@@ -156,6 +156,9 @@ func (st *qwen4State) hostTokens(n int) error {
 	if err == nil {
 		part, err = part.To(device.CPU())
 	}
+	if err == nil { // on the CPU To is the view itself, at an offset
+		part, err = part.Contiguous()
+	}
 	if err != nil {
 		return err
 	}

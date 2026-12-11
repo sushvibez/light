@@ -1,6 +1,7 @@
 package models
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -182,7 +183,9 @@ func TestQwen4DecodeGraphMatchesEager(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if after := cudart.ReadCounters(); after.DtoH != before.DtoH || after.Syncs != before.Syncs {
+					// The first step uploads, once, the position and the prompt's
+					// token ids (a sync each on a stream); no step reads back.
+					if after := cudart.ReadCounters(); after.DtoH != before.DtoH || (i > 0 && after.Syncs != before.Syncs) {
 						t.Fatalf("step %d: %d reads back and %d syncs", i, after.DtoH-before.DtoH, after.Syncs-before.Syncs)
 					}
 					rows = append(rows, hostF32s(t, logits))
@@ -222,6 +225,55 @@ func TestQwen4DecodeGraphMatchesEager(t *testing.T) {
 					t.Errorf("the host saw %d tokens of %d", len(st.tokens), cache.Len)
 				}
 			})
+		}
+	}
+}
+
+// A failed capture of Qwen4's device step leaves eager decoding as if none
+// was tried: the capture's prepare and pass touch the token history and the
+// indexer buffers as well as the cache, and the steps after it, across the
+// indexer's budget, give the logits of a run that never captured.
+func TestQwen4FailedCaptureCUDA(t *testing.T) {
+	if !device.CUDAAvailable() {
+		t.Skip("no CUDA")
+	}
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := tensor.MustSlice[int64](qwen4Ref(t)["bf16.ids"])[:16]
+	const steps = 20
+	m := loadQwen4(t, qwen4Tiny, dev, dtype.F32)
+	decode := func(fail bool) ([]int64, [][]float32) {
+		cache := NewKVCache(m.NumLayers())
+		row := lastLogits(t, m, ids, cache, dev)
+		if fail {
+			captureFault = func() error { return errors.New("injected capture failure") }
+			g, err := NewDecodeGraph(m, cache, dev, len(ids)+steps+1)
+			captureFault = nil
+			if err == nil {
+				g.Close()
+				t.Fatal("capture succeeded despite the injected failure")
+			}
+			if cache.Len != len(ids) {
+				t.Fatalf("cache.Len %d after the failed capture, want %d", cache.Len, len(ids))
+			}
+		}
+		toks, rows := []int64{argmaxF32(row)}, [][]float32{row}
+		for i := range steps {
+			rows = append(rows, lastLogits(t, m, toks[i:i+1], cache, dev))
+			toks = append(toks, argmaxF32(rows[len(rows)-1]))
+		}
+		return toks, rows
+	}
+	want, wantRows := decode(false)
+	got, gotRows := decode(true)
+	if !slices.Equal(got, want) {
+		t.Fatalf("tokens %v after the failed capture, %v without one", got, want)
+	}
+	for i := range wantRows {
+		if d := maxAbsDiff(gotRows[i], wantRows[i]); d > 1e-5 {
+			t.Errorf("step %d: logits differ by %.3g from the run without a capture", i, d)
 		}
 	}
 }
