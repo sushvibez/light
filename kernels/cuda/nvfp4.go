@@ -22,6 +22,60 @@ func init() {
 	modules = append(modules, &lazyModule{name: "nvfp4", data: nvfp4PTX})
 	for dt, s := range map[dtype.DType]string{dtype.F32: "f32", dtype.BF16: "bf16"} {
 		registry.Register(registry.Key{Op: "moe_gemm_nvfp4", Dev: device.KindCUDA, DType: dt}, moeGemmNVFP4Launcher(s))
+		registry.Register(registry.Key{Op: "moe_nvfp4_swiglu", Dev: device.KindCUDA, DType: dt}, moeNVFP4SwiGLULauncher(s))
+		registry.Register(registry.Key{Op: "moe_nvfp4_down_sum", Dev: device.KindCUDA, DType: dt}, moeNVFP4DownSumLauncher(s))
+	}
+}
+
+const nvfp4RowsPerBlock = 8 * 4 // NV_WARPS × NV_ROWS
+
+// moeNVFP4SwiGLULauncher runs the first fused decode kernel of
+// ops.MoENVFP4SiLU. Inputs: x (T, K), gate-up codes, scales, row scales,
+// the top-k expert ids (M,); Output h (M, I).
+func moeNVFP4SwiGLULauncher(suffix string) registry.Kernel {
+	return func(ctx *registry.Context) error {
+		x, codes, scales, global, ids, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Inputs[2], ctx.Inputs[3], ctx.Inputs[4], ctx.Output
+		M, I, K := out.Dim(0), int32(out.Dim(1)), int32(x.Dim(1))
+		topk := int32(ctx.Attrs["topk"].(int))
+		if err := cudart.SetDevice(out.Device().Ordinal()); err != nil {
+			return err
+		}
+		fn, err := GetKernel("moe_nvfp4_swiglu_" + suffix)
+		if err != nil {
+			return err
+		}
+		xP, cP, sP, gP, iP, oP := devPtr(x), devPtr(codes), devPtr(scales), devPtr(global), devPtr(ids), devPtr(out)
+		args := []unsafe.Pointer{unsafe.Pointer(&xP), unsafe.Pointer(&cP), unsafe.Pointer(&sP), unsafe.Pointer(&gP), unsafe.Pointer(&iP),
+			unsafe.Pointer(&oP), unsafe.Pointer(&topk), unsafe.Pointer(&I), unsafe.Pointer(&K)}
+		if err := cudart.LaunchKernel(fn, uint32((int(I)+nvfp4RowsPerBlock-1)/nvfp4RowsPerBlock), uint32(M), 1, 256, 1, 1, 0, 0, args); err != nil {
+			return fmt.Errorf("cuda moe_nvfp4_swiglu_%s: %w", suffix, err)
+		}
+		return nil
+	}
+}
+
+// moeNVFP4DownSumLauncher runs the second: Inputs h (M, I), down codes,
+// scales, row scales, the top-k expert ids and routing weights (M,);
+// Output (T, H).
+func moeNVFP4DownSumLauncher(suffix string) registry.Kernel {
+	return func(ctx *registry.Context) error {
+		h, codes, scales, global, ids, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Inputs[2], ctx.Inputs[3], ctx.Inputs[4], ctx.Inputs[5], ctx.Output
+		T, H, I := out.Dim(0), int32(out.Dim(1)), int32(h.Dim(1))
+		topk := int32(ctx.Attrs["topk"].(int))
+		if err := cudart.SetDevice(out.Device().Ordinal()); err != nil {
+			return err
+		}
+		fn, err := GetKernel("moe_nvfp4_down_" + suffix)
+		if err != nil {
+			return err
+		}
+		hP, cP, sP, gP, iP, wP, oP := devPtr(h), devPtr(codes), devPtr(scales), devPtr(global), devPtr(ids), devPtr(w), devPtr(out)
+		args := []unsafe.Pointer{unsafe.Pointer(&hP), unsafe.Pointer(&cP), unsafe.Pointer(&sP), unsafe.Pointer(&gP), unsafe.Pointer(&iP),
+			unsafe.Pointer(&wP), unsafe.Pointer(&oP), unsafe.Pointer(&topk), unsafe.Pointer(&H), unsafe.Pointer(&I)}
+		if err := cudart.LaunchKernel(fn, uint32((int(H)+nvfp4RowsPerBlock-1)/nvfp4RowsPerBlock), uint32(T), 1, 256, 1, 1, 0, 0, args); err != nil {
+			return fmt.Errorf("cuda moe_nvfp4_down_%s: %w", suffix, err)
+		}
+		return nil
 	}
 }
 
