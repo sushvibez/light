@@ -1,6 +1,7 @@
+# Comment lines start with # and must not contain double quotes.
 # light video -batch examples/batch/video.csv -width=672 -height=384 -o out/clip.mp4 [-transformer ... -lora ...] MiniMaxAI/MiniMax-H3
 # Setting columns: o, seed, width, height, frames, seconds (5 to 15), image, last-image (empty cell: the flag's value).
-# Every other column is a part of the prompt, joined in column order with ", " (-batch-sep).
+# Every other column is a part of the prompt, joined in column order with a comma and a space (see -batch-sep).
 # The model makes the soundtrack too: describe the sound.
 subject,action,camera,sound,seconds,seed,width,height,image,last-image,o
 a red fox,walking through a snowy pine forest at golden hour,tracking shot at eye level,"paws crunching in snow, light wind",5,7,,,,,
