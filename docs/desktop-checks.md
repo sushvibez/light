@@ -109,17 +109,13 @@ shipped PTX.
 
 FP8 weights used to be widened to BF16 before every GEMM, so the FP8 and FP4
 tensor cores sat idle. `-native-fp` rounds the activations too and multiplies
-the codes. Written and tested against CPU reference kernels; the three steps
-below are its first runs on a GPU. Stop at the first that fails.
+the codes. Step 1 passes on the RTX 5060 Ti (2026-12-12); 2 and 3 are to run.
 
 1. The CUDA kernels against the CPU ones (seconds, < 1 GB):
 ```
 go test -count=1 -run 'QuantAct|NativeFP' -v ./ops
 go test -count=1 -run 'WanNVFP4|MiniMaxH3FusedCUDA' -v ./models
 ```
-A `cublasLtMatmulAlgoGetHeuristic ... 0 algorithms` for NVFP4 alone means
-cuBLASLt wants a BF16 output there: `matmul_nvfp4_act` then needs a BF16
-buffer and a cast.
 
 2. What each GEMM costs at MiniMax-H3's shapes (~2 GB on the card):
 ```

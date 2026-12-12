@@ -22,6 +22,8 @@ type LtHandle struct {
 	handle    C.cublasLtHandle_t
 	workspace uintptr
 	wsBytes   uintptr
+	scales    uintptr // NVFP4 block scales in tiles (Scales)
+	scaleCap  uintptr
 	scalars   uintptr // two floats: one for callers, one 0 (Scalars)
 
 	mu    sync.Mutex
@@ -32,6 +34,30 @@ type LtHandle struct {
 // to write (work runs in order on one stream, so each GEMM reads the value
 // queued before it), the second always 0.
 func (lt *LtHandle) Scalars() (free, zero uintptr) { return lt.scalars, lt.scalars + 4 }
+
+// Scales is a device buffer of at least n bytes for the block scales of the
+// next NVFP4 GEMM, shared by all of them (work runs in order on one stream).
+func (lt *LtHandle) Scales(n uintptr) (uintptr, error) {
+	lt.mu.Lock()
+	defer lt.mu.Unlock()
+	if n <= lt.scaleCap {
+		return lt.scales, nil
+	}
+	p, err := MallocRetry(n)
+	if err != nil {
+		return 0, err
+	}
+	if lt.scales != 0 { // GEMMs queued with the old one finish first
+		if err := DeviceSynchronize(); err != nil {
+			return 0, err
+		}
+		if err := Free(lt.scales); err != nil {
+			return 0, err
+		}
+	}
+	lt.scales, lt.scaleCap = p, n
+	return p, nil
+}
 
 const ltWorkspaceBytes = 32 << 20 // cuBLASLt's recommended size for Hopper+
 
@@ -245,7 +271,8 @@ func MatmulFP8RowMajor(lt *LtHandle, m, n, k int, a, b, c uintptr, aScale, bScal
 // MatmulNVFP4RowMajor computes C (M, N) = *alpha · A (M, K) @ B (N, K)ᵀ with
 // A and B in NVFP4: E2M1 codes, the even column in the low nibble, times an
 // unsigned E4M3 scale per 16 values of a row (aScales (M, K/16), bScales (N,
-// K/16)). alpha and zero are device floats, alpha the product of the two
+// K/16)) in the tiled order cuBLASLt reads (nf_swizzle in native_fp.cu).
+// alpha and zero are device floats, alpha the product of the two
 // global scales, as NVIDIA's Transformer Engine passes them; cType is F32 or
 // BF16. K must be a multiple of 32 and the GPU a Blackwell.
 func MatmulNVFP4RowMajor(lt *LtHandle, m, n, k int, a, aScales, b, bScales, c, alpha, zero uintptr, cType DataType) error {

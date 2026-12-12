@@ -11,6 +11,7 @@ import (
 	"light/dtype"
 	"light/internal/cudart"
 	"light/internal/registry"
+	"light/tensor"
 )
 
 //go:embed ptx/native_fp.ptx
@@ -119,6 +120,17 @@ func matmulF8Act(ctx *registry.Context) error {
 	return cudart.MatmulFP8RowMajor(lt, x.Dim(0), w.Dim(0), w.Dim(1), devPtr(x), devPtr(w), devPtr(out), s, 0, cudart.DataF32)
 }
 
+// nfSwizzle queues the block scales s (rows, blocks) into out in cuBLASLt's order.
+func nfSwizzle(s *tensor.Tensor, out uintptr) error {
+	in, rows, blocks := devPtr(s), int32(s.Dim(0)), int32(s.Dim(1))
+	return nfLaunch("nf_swizzle", int64(rows)*int64((blocks+3)/4), 256, unsafe.Pointer(&in), unsafe.Pointer(&out), unsafe.Pointer(&rows), unsafe.Pointer(&blocks))
+}
+
+// nfTileBytes is the size of (rows, blocks) scales in whole tiles.
+func nfTileBytes(s *tensor.Tensor) uintptr {
+	return uintptr((s.Dim(0)+127)/128*128) * uintptr((s.Dim(1)+3)/4*4)
+}
+
 // matmulNVFP4Act: Inputs x codes (M, K/2), x global (1), x scales (M, K/16),
 // weight codes (N, K/2), weight scales (N, K/16); Attr w_global; Output F32
 // (M, N). The two global scales go in as the GEMM's alpha, on the device.
@@ -135,9 +147,21 @@ func matmulNVFP4Act(ctx *registry.Context) error {
 	if err != nil {
 		return err
 	}
+	nx := nfTileBytes(xs)
+	sx, err := lt.Scales(nx + nfTileBytes(ws))
+	if err != nil {
+		return err
+	}
+	sw := sx + nx
+	if err := nfSwizzle(xs, sx); err != nil {
+		return err
+	}
+	if err := nfSwizzle(ws, sw); err != nil {
+		return err
+	}
 	alpha, zero := lt.Scalars()
 	if err := nfScalar(alpha, devPtr(xg), ctx.Attrs["w_global"].(float32), 0); err != nil {
 		return err
 	}
-	return cudart.MatmulNVFP4RowMajor(lt, x.Dim(0), w.Dim(0), 2*w.Dim(1), devPtr(x), devPtr(xs), devPtr(w), devPtr(ws), devPtr(out), alpha, zero, cudart.DataF32)
+	return cudart.MatmulNVFP4RowMajor(lt, x.Dim(0), w.Dim(0), 2*w.Dim(1), devPtr(x), sx, devPtr(w), sw, devPtr(out), alpha, zero, cudart.DataF32)
 }
