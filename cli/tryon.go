@@ -553,10 +553,8 @@ func dilate(m []bool, w, h, r int) []bool {
 }
 
 func writePNG(path string, img image.Image) error {
-	if dir := filepath.Dir(path); dir != "." && !strings.HasPrefix(dir, "..") {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
 	}
 	f, err := os.Create(path)
 	if err != nil {

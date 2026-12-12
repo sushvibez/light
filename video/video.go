@@ -24,6 +24,9 @@ type Writer interface {
 // the extension: .avi (MJPEG, quality 90), .gif, or anything else through
 // ffmpeg (.mp4, .mkv, .webm, .mov; an error when ffmpeg is not on PATH).
 func Create(path string, w, h int, fps float64) (Writer, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
 	case ".avi":
 		f, err := os.Create(path)

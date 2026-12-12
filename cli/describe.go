@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -89,7 +90,24 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		})
 		return errDescribed
 	}
-	return fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return makeOutDir(fs)
+}
+
+// makeOutDir makes the folder that a -o given on the command line goes in,
+// before anything loads: a path that cannot be written fails at once and not
+// after the work.
+func makeOutDir(fs *flag.FlagSet) (err error) {
+	fs.Visit(func(f *flag.Flag) {
+		if dir := filepath.Dir(f.Value.String()); f.Name == "o" && f.Value.String() != "" && dir != "." {
+			if e := os.MkdirAll(dir, 0o755); e != nil {
+				err = fmt.Errorf("-o: %w", e)
+			}
+		}
+	})
+	return err
 }
 
 // Flags that name a file by what the command does with it.
