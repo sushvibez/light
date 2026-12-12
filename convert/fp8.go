@@ -53,14 +53,14 @@ type Manifest struct {
 	Source    string `json:"source"` // Hub repo or folder the weights came from
 	Revision  string `json:"revision,omitempty"`
 	Component string `json:"component"`        // Transformer, TransformerRef or TextEncoder
-	Format    string `json:"format"`           // "fp8_e4m3"
+	Format    string `json:"format"`           // FormatFP8 or FormatNVFP4
 	Layers    int    `json:"layers,omitempty"` // decoder layers kept of a text encoder (0: all)
 	Scaled    bool   `json:"scaled"`           // per-tensor <name>.weight_scale tensors
 	Class     string `json:"class,omitempty"`
 	Created   string `json:"created,omitempty"`
 }
 
-// Options describes one FP8 conversion.
+// Options describes one conversion.
 type Options struct {
 	// Source is a Hub repo ("org/name": only the component's files are
 	// fetched, or read from the cache) or a folder: a pipeline with the
@@ -69,6 +69,10 @@ type Options struct {
 	Revision  string // Hub revision (default "main")
 	Component string // Transformer (default), TransformerRef or TextEncoder
 	Out       string // output folder
+	// Format is FormatFP8 (default) or FormatNVFP4: 4-bit codes with an 8-bit
+	// scale per 16 weights (0.56 bytes a weight), for the transformers of
+	// MiniMax-H3 and Wan. Scale is for FP8.
+	Format string
 	// Scale is "on" (per-tensor scales: the largest weight maps to 448),
 	// "off" (a plain cast) or "auto" / "": plain for FLUX.1 and FLUX.2
 	// transformers, as their community FP8 files are, scaled otherwise.
@@ -94,7 +98,7 @@ type Result struct {
 	Out       string
 	Files     []string // weight files, in order
 	Params    int64    // parameters in all
-	ParamsFP8 int64    // of them stored at 8 bits
+	ParamsFP8 int64    // of them stored at 8 bits (4 with FormatNVFP4)
 	InBytes   int64
 	OutBytes  int64
 	Scaled    bool
@@ -112,6 +116,7 @@ type item struct {
 	shape []int
 	bytes int64
 	fp8   bool
+	fp4   bool // with fp8: NVFP4 (a row a multiple of the 32 values its GEMM needs), else FP8
 }
 
 // isLinearWeight reports whether a tensor is cast to FP8: the 2-D float
@@ -374,6 +379,7 @@ type partial struct {
 	Revision  string            `json:"revision,omitempty"`
 	Component string            `json:"component"`
 	Scaled    bool              `json:"scaled"`
+	Format    string            `json:"format,omitempty"`
 	Layers    int               `json:"layers,omitempty"`
 	Done      []string          `json:"done"` // source files
 	Files     []string          `json:"files"`
@@ -419,6 +425,17 @@ func FP8(o Options) (*Result, error) {
 	if o.Component != Transformer && o.Component != TransformerRef && o.Component != TextEncoder {
 		return nil, fmt.Errorf("convert: component %q: %s, %s or %s", o.Component, Transformer, TransformerRef, TextEncoder)
 	}
+	switch o.Format {
+	case "":
+		o.Format = FormatFP8
+	case FormatFP8, FormatNVFP4:
+	default:
+		return nil, fmt.Errorf("convert: format %q: %s or %s", o.Format, FormatFP8, FormatNVFP4)
+	}
+	fp4 := o.Format == FormatNVFP4
+	if fp4 && o.Component == TextEncoder {
+		return nil, errors.New("convert: text encoders convert to FP8, not NVFP4")
+	}
 	if o.Out == "" {
 		return nil, errors.New("convert: no output folder")
 	}
@@ -437,6 +454,9 @@ func FP8(o Options) (*Result, error) {
 		return nil, errors.New("convert: the output folder is the source")
 	}
 	class := configClass(dir)
+	if fp4 && !nvfp4Class(class) {
+		return nil, fmt.Errorf("convert: NVFP4 is for the transformers of MiniMax-H3 and Wan, not %s", class)
+	}
 	var scaled bool
 	switch strings.ToLower(o.Scale) {
 	case "on", "true", "yes":
@@ -450,17 +470,18 @@ func FP8(o Options) (*Result, error) {
 		return nil, fmt.Errorf("convert: scale %q: on, off or auto", o.Scale)
 	}
 
+	scaled = scaled || fp4
 	if err := os.MkdirAll(o.Out, 0o755); err != nil {
 		return nil, err
 	}
 	byFile := src.total > 0 || len(src.files) > 1
-	st := partial{Source: o.Source, Revision: o.Revision, Component: o.Component, Scaled: scaled, Layers: src.layers, WeightMap: map[string]string{}}
+	st := partial{Source: o.Source, Revision: o.Revision, Component: o.Component, Scaled: scaled, Format: o.Format, Layers: src.layers, WeightMap: map[string]string{}}
 	progressFile := filepath.Join(o.Out, progressName)
 	resumed := false
 	if b, err := os.ReadFile(progressFile); byFile && !o.Force && err == nil {
 		var old partial
 		if json.Unmarshal(b, &old) == nil && old.Source == st.Source && old.Revision == st.Revision && old.Component == st.Component &&
-			old.Scaled == st.Scaled && old.Layers == st.Layers && old.WeightMap != nil {
+			old.Scaled == st.Scaled && (old.Format == st.Format || old.Format == "" && !fp4) && old.Layers == st.Layers && old.WeightMap != nil {
 			st, resumed = old, true
 		}
 	}
@@ -526,7 +547,7 @@ func FP8(o Options) (*Result, error) {
 	}
 
 	if !single {
-		idx := map[string]any{"metadata": map[string]any{"total_size": res.OutBytes, "light": "fp8 weight-only cast of " + o.Source}, "weight_map": st.WeightMap}
+		idx := map[string]any{"metadata": map[string]any{"total_size": res.OutBytes, "light": formatName(o.Format) + " weight-only cast of " + o.Source}, "weight_map": st.WeightMap}
 		if err := writeJSON(filepath.Join(o.Out, indexName(o.Component)), idx); err != nil {
 			return nil, err
 		}
@@ -553,7 +574,7 @@ func FP8(o Options) (*Result, error) {
 			return nil, err
 		}
 	}
-	m := Manifest{Source: o.Source, Revision: o.Revision, Component: o.Component, Format: "fp8_e4m3", Scaled: scaled, Class: class, Layers: src.layers,
+	m := Manifest{Source: o.Source, Revision: o.Revision, Component: o.Component, Format: o.Format, Scaled: scaled, Class: class, Layers: src.layers,
 		Created: time.Now().UTC().Format(time.RFC3339)}
 	if err := writeJSON(filepath.Join(o.Out, ManifestName), m); err != nil {
 		return nil, err
@@ -600,6 +621,7 @@ func convertFiles(o Options, src *source, class string, shards []string, c *cast
 				continue
 			}
 			it.fp8 = isLinearWeight(o.Component, class, n, dt, in.Shape)
+			it.fp4 = it.fp8 && o.Format == FormatNVFP4 && in.Shape[1]%32 == 0 && strings.Contains(n, "blocks.")
 			count := int64(1)
 			for _, d := range in.Shape {
 				count *= int64(d)
@@ -630,6 +652,9 @@ func convertFiles(o Options, src *source, class string, shards []string, c *cast
 			return it.bytes
 		}
 		n := int64(it.shape[0]) * int64(it.shape[1])
+		if it.fp4 {
+			return n/2 + n/16 + 4
+		}
 		if scaled {
 			n += 4
 		}
@@ -663,6 +688,21 @@ func convertFiles(o Options, src *source, class string, shards []string, c *cast
 				st.WeightMap[it.name] = name
 				continue
 			}
+			if it.fp4 { // Model Optimizer's names
+				sn := it.name + "_scale"
+				entries = append(entries,
+					safetensors.Entry{Name: it.name, DType: dtype.U8, Shape: []int{it.shape[0], it.shape[1] / 2}, Data: func() (*tensor.Tensor, error) { return c.fp4Codes(it) }},
+					safetensors.Entry{Name: sn, DType: dtype.F8E4M3, Shape: []int{it.shape[0], it.shape[1] / 16}, Data: func() (*tensor.Tensor, error) { return c.fp4Scales(it) }},
+					safetensors.Entry{Name: sn + "_2", DType: dtype.F32, Shape: []int{1}, Data: func() (*tensor.Tensor, error) {
+						s, err := c.scale(it)
+						if err != nil {
+							return nil, err
+						}
+						return tensor.New([]float32{s / 6}, []int{1}, device.CPU())
+					}})
+				st.WeightMap[it.name], st.WeightMap[sn], st.WeightMap[sn+"_2"] = name, name, name
+				continue
+			}
 			entries = append(entries, safetensors.Entry{Name: it.name, DType: dtype.F8E4M3, Shape: it.shape, Data: func() (*tensor.Tensor, error) { return c.codes(it) }})
 			st.WeightMap[it.name] = name
 			if scaled {
@@ -677,8 +717,8 @@ func convertFiles(o Options, src *source, class string, shards []string, c *cast
 				st.WeightMap[sn] = name
 			}
 		}
-		note := "fp8 weight-only cast of " + o.Source
-		if scaled {
+		note := formatName(o.Format) + " weight-only cast of " + o.Source
+		if scaled && o.Format == FormatFP8 {
 			note += " (per-tensor scales)"
 		}
 		n, err := writeFile(filepath.Join(o.Out, name), entries, map[string]string{"format": "pt", "light": note})
@@ -689,6 +729,13 @@ func convertFiles(o Options, src *source, class string, shards []string, c *cast
 		st.OutBytes += n
 	}
 	return nil
+}
+
+func formatName(f string) string {
+	if f == FormatNVFP4 {
+		return "nvfp4"
+	}
+	return "fp8"
 }
 
 func indexName(component string) string {
@@ -783,7 +830,8 @@ type caster struct {
 	scaled   bool
 	mu       sync.Mutex
 	scales   map[string]float32
-	ee, ww   float64 // Σ|W − Ŵ|², Σ|W|² over the converted weights
+	blocks   map[string][]byte // NVFP4 block scales not written yet
+	ee, ww   float64           // Σ|W − Ŵ|², Σ|W|² over the converted weights
 	done     int64
 	total    int64
 	progress func(done, total int64)

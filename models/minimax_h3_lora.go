@@ -522,10 +522,10 @@ func (m *MiniMaxH3Transformer) applyLoaded(uses []h3LoRAUse) error {
 func applyH3LoRAs(uses []h3LoRAUse, lins map[string]*nn.Linear) error {
 	for _, u := range uses {
 		if err := applyLoRAWith(u.ad.FluxLoRA, u.strength, lins, func(l *nn.Linear, a, b *tensor.Tensor, scale float64) (*nn.LoRA, error) {
-			if l.W.DType() != dtype.F32 && a.Dim(0)%2 == 0 && a.Dim(1)%2 == 0 { // 16-bit matmuls read pairs
-				return nn.NewLoRA16(a, b, scale, l.W.Device())
+			if !l.WeightIsF32() && a.Dim(0)%2 == 0 && a.Dim(1)%2 == 0 { // 16-bit matmuls read pairs
+				return nn.NewLoRA16(a, b, scale, l.WeightDevice())
 			}
-			return nn.NewLoRA(a, b, scale, l.W.Device())
+			return nn.NewLoRA(a, b, scale, l.WeightDevice())
 		}); err != nil {
 			return err
 		}

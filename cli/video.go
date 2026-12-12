@@ -60,6 +60,7 @@ func cmdVideo(args []string) error {
 	seed := fs.Uint64("seed", 0, "noise seed")
 	fps := fs.Float64("fps", 0, "frames per second of the file (default the model's: Wan2.1 16, Wan2.2-TI2V 24)")
 	bf16 := fs.Bool("bf16", false, "BF16 weights; on CUDA the DiT computes at BF16 on tensor cores, ~5x faster (L4, 832x480x17: 1.5 s a step vs 7.4 s), half as far from F32 as diffusers' BF16 (default: F32 weights and compute; always on for A14B)")
+	nfp := nativeFPFlag(fs)
 	vae := fs.String("vae", "auto", "VAE convolution precision: f32, bf16 (F32 accumulation; 2.2x faster on CUDA, clip mean |diff| 8e-4), or auto (bf16 on CUDA, else f32)")
 	encDev := fs.String("encoder-device", "cpu", "UMT5 text encoder device (it is 22 GB at F32, 11 GB with -bf16)")
 	keep := fs.Bool("keep-loaded", false, "hold the text encoder, DiT and VAE together (default: load the encoder and DiT in turn)")
@@ -92,6 +93,7 @@ func cmdVideo(args []string) error {
 	if err != nil {
 		return err
 	}
+	useNativeFP(*nfp, d)
 	ed, err := engine.PickDevice(*encDev)
 	if err != nil {
 		return err

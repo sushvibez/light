@@ -25,6 +25,7 @@ import (
 func cmdConvert(args []string) error {
 	fs := flag.NewFlagSet("convert", flag.ContinueOnError)
 	component := fs.String("component", "transformer", "what to convert: transformer, text-encoder (FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2 / MiniMax-H3 / Ming-Image: their language models; of MiniMax-H3's only the 50 layers it reads, the embedding and the vision tower; of Ming-Image's not the vision tower), transformer-ref (MiniMax-H3's ref2va DiT) or all (transformer and text encoder)")
+	format := fs.String("format", "fp8", "fp8 (1 byte a weight) or nvfp4 (4-bit codes and an 8-bit scale per 16 weights, 0.56 bytes a weight: the transformers of MiniMax-H3 and Wan; light video -nvfp4 uses the result)")
 	out := fs.String("o", "", "output folder for one component (default: <model library>/converted/<org>--<name>-<component>-fp8, which -fp8 searches)")
 	scale := fs.String("scale", "auto", "per-tensor scales (the largest weight maps to FP8's 448): on, off (a plain cast) or auto (plain for FLUX.1 / FLUX.2 transformers, as their community FP8 files are; scaled otherwise)")
 	rev := fs.String("revision", "main", "Hub branch, tag or commit")
@@ -69,11 +70,22 @@ func cmdConvert(args []string) error {
 		}
 		return convertEncoderGGUF(src, *rev, *ggufQ, *out)
 	}
-	cmd := "image"
+	fm := convert.FormatFP8
+	switch strings.ToLower(*format) {
+	case "", "fp8":
+	case "nvfp4":
+		fm = convert.FormatNVFP4
+		if len(comps) > 1 || comps[0] == convert.TextEncoder {
+			return errors.New("-format nvfp4 converts a transformer; convert the text encoder to FP8")
+		}
+	default:
+		return fmt.Errorf("-format %q: fp8 or nvfp4", *format)
+	}
+	cmd, pick := "image", "-fp8"
 	for _, c := range comps {
-		o := convert.Options{Source: src, Revision: *rev, Component: c, Out: *out, Scale: *scale, Force: *force, DeleteSource: *del}
+		o := convert.Options{Source: src, Revision: *rev, Component: c, Out: *out, Scale: *scale, Format: fm, Force: *force, DeleteSource: *del}
 		if o.Out == "" {
-			o.Out = convert.DefaultOut(src, c)
+			o.Out = convert.DefaultOutFormat(src, c, fm)
 			if c == convert.TextEncoder {
 				o.Out = convert.DefaultOut(convert.TextEncoderRepo(src), c)
 			}
@@ -106,18 +118,27 @@ func cmdConvert(args []string) error {
 		if err != nil {
 			return err
 		}
-		kind := "plain cast"
+		kind, bits := "plain cast", "FP8"
 		if res.Scaled {
 			kind = "per-tensor scales"
+		}
+		if fm == convert.FormatNVFP4 {
+			kind, bits, pick = "a scale per 16 weights", "NVFP4", "-nvfp4"
+			if cmd != "video" || !strings.HasPrefix(res.Pipeline, "MiniMaxH3") { // -nvfp4 is MiniMax-H3 video's
+				pick = "-transformer " + o.Out
+			}
+			if res.Pipeline == "" || strings.HasPrefix(res.Pipeline, "Wan") {
+				cmd = "video"
+			}
 		}
 		if res.Layers > 0 {
 			label += fmt.Sprintf(" (its first %d layers)", res.Layers)
 		}
-		fmt.Printf("%s: %.2fB of %.2fB parameters in FP8 (%s), %s -> %s in %d file(s), relative RMS weight error %.3g, %s\n",
-			label, float64(res.ParamsFP8)/1e9, float64(res.Params)/1e9, kind, gb(res.InBytes), gb(res.OutBytes), len(res.Files), res.RelErr,
+		fmt.Printf("%s: %.2fB of %.2fB parameters in %s (%s), %s -> %s in %d file(s), relative RMS weight error %.3g, %s\n",
+			label, float64(res.ParamsFP8)/1e9, float64(res.Params)/1e9, bits, kind, gb(res.InBytes), gb(res.OutBytes), len(res.Files), res.RelErr,
 			time.Since(t0).Round(100*time.Millisecond))
 	}
-	fmt.Printf("use: light %s -fp8 %s \"<prompt>\"\n", cmd, src)
+	fmt.Printf("use: light %s %s %s \"<prompt>\"\n", cmd, pick, src)
 	return nil
 }
 
@@ -137,7 +158,11 @@ func listConverted() error {
 		if src == "" {
 			src = "(source not recorded: matched to a pipeline by its config)"
 		}
-		fmt.Printf("%-13s %8s  fp8 %-6s  %s\n              from %s\n", strings.ReplaceAll(f.Component, "_", " "), gb(f.Bytes), kind, f.Path, src)
+		bits := "fp8"
+		if f.Format == convert.FormatNVFP4 {
+			bits, kind = "nvfp4", ""
+		}
+		fmt.Printf("%-13s %8s  %s %-6s  %s\n              from %s\n", strings.ReplaceAll(f.Component, "_", " "), gb(f.Bytes), bits, kind, f.Path, src)
 	}
 	return nil
 }

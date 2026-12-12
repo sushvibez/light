@@ -102,6 +102,8 @@ func pipelineSizes(encDir string, depth int, trDir string, s16, keepFP8 bool) (P
 // storage, matmul weights at 16 bits (FP8 at 8 when kept), else F32.
 func deviceBytes(dt string, n int64, rank int, s16, keepFP8 bool) int64 {
 	switch {
+	case dt == "U8" && rank == 2: // NVFP4 codes, two weights a byte
+		return n
 	case dt == "BYTES": // eachTensor's GGUF entries: n is the stored size
 		return n
 	case !s16 || rank < 2:

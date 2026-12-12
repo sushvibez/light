@@ -159,10 +159,10 @@ func (h *h3AnyFlowHead) set(t, r float32) error {
 		return err
 	}
 	var lr *nn.LoRA
-	if h.lin.W.DType() != dtype.F32 && h.rank%2 == 0 && h.lin.InFeatures()%2 == 0 { // as applyH3LoRAs
-		lr, err = nn.NewLoRA16(h.a, bt, h.scale, h.lin.W.Device())
+	if !h.lin.WeightIsF32() && h.rank%2 == 0 && h.lin.InFeatures()%2 == 0 { // as applyH3LoRAs
+		lr, err = nn.NewLoRA16(h.a, bt, h.scale, h.lin.WeightDevice())
 	} else {
-		lr, err = nn.NewLoRA(h.a, bt, h.scale, h.lin.W.Device())
+		lr, err = nn.NewLoRA(h.a, bt, h.scale, h.lin.WeightDevice())
 	}
 	if err != nil {
 		return err

@@ -30,6 +30,7 @@ type h3ScratchPlan struct {
 	FFRows         int // rows per feed-forward slice, at most S
 	A              int // F32 elements: S · inner, or two (FFRows, ffn)
 	M              int // BF16 elements of the feed-forward product (0: it fits in q)
+	X              int // values of the largest GEMM input, rounded to FP8 or NVFP4 (nn.SetNativeFP)
 }
 
 func newH3ScratchPlan(c MiniMaxH3Config, S, ffRows int) h3ScratchPlan {
@@ -40,12 +41,15 @@ func newH3ScratchPlan(c MiniMaxH3Config, S, ffRows int) h3ScratchPlan {
 	if p.FFRows*p.F > S*inner {
 		p.M = p.FFRows * p.F
 	}
+	if nn.NativeFP() {
+		p.X = max(S*max(inner, p.D), p.FFRows*p.F)
+	}
 	return p
 }
 
 // Bytes is the buffers' total.
 func (p h3ScratchPlan) Bytes() int64 {
-	return 4*int64(p.A) + 2*int64(p.M) + 2*int64(p.S)*int64(p.D+3*p.H*p.Dh)
+	return int64(p.X) + 4*int64(p.A) + 2*int64(p.M) + 2*int64(p.S)*int64(p.D+3*p.H*p.Dh)
 }
 
 // h3FreeRows is the largest feed-forward slice that needs no buffer of its
@@ -80,11 +84,12 @@ func (m *MiniMaxH3Transformer) ffRowsFused(S int, total int64) int {
 // h3Scratch holds a forward's buffers.
 type h3Scratch struct {
 	h3ScratchPlan
-	a       *tensor.Tensor // F32 (A)
-	n       *tensor.Tensor // BF16 (S, D)
-	q, k, v *tensor.Tensor // BF16 (1, S, H, Dh)
-	m       *tensor.Tensor // BF16 (M), or q's elements
-	lora    *h3LoRAScratch // nil: no adapters
+	a       *tensor.Tensor   // F32 (A)
+	n       *tensor.Tensor   // BF16 (S, D)
+	q, k, v *tensor.Tensor   // BF16 (1, S, H, Dh)
+	m       *tensor.Tensor   // BF16 (M), or q's elements
+	lora    *h3LoRAScratch   // nil: no adapters
+	acts    [2]*ops.QuantAct // the input rounded to FP8, NVFP4 (made on first use)
 }
 
 // h3LoRARows is how many rows an adapter's side path runs at a time: its
@@ -160,9 +165,54 @@ func (s *h3LoRAScratch) gate(scale float64, cols int) (*tensor.Tensor, error) {
 	return t, err
 }
 
-// gemm is x (R, in) times l with its adapters, F32 in a (h3Gemm).
-func (s *h3Scratch) gemm(l *nn.Linear, x *tensor.Tensor, skip int) (*tensor.Tensor, error) {
-	y, err := h3Gemm(l, x, s.a, skip)
+// h3In is a GEMM input and which roundings of it s.acts hold, so that the
+// layers that share it round it once.
+type h3In struct {
+	x       *tensor.Tensor
+	rounded [2]bool
+}
+
+// native is l on in's rounded values on the FP8 / NVFP4 tensor cores, into
+// out; false when l does not run there.
+func (s *h3Scratch) native(l *nn.Linear, in *h3In, out *tensor.Tensor) (bool, error) {
+	nvfp4, ok := l.NativeFormat(in.x.Dim(0))
+	if !ok {
+		return false, nil
+	}
+	i := 0
+	if nvfp4 {
+		i = 1
+	}
+	if s.acts[i] == nil {
+		var err error
+		if s.acts[i], err = ops.NewQuantAct(nvfp4, max(s.X, in.x.NumElements()), in.x.Device()); err != nil {
+			return false, err
+		}
+	}
+	if !in.rounded[i] {
+		if err := s.acts[i].Set(in.x); err != nil {
+			return false, err
+		}
+		in.rounded[i] = true
+	}
+	return true, l.NativeInto(out, s.acts[i])
+}
+
+// gemm is in (R, in features) times l with its adapters, F32 in a after its
+// first skip rows of that width.
+func (s *h3Scratch) gemm(l *nn.Linear, in *h3In, skip int) (*tensor.Tensor, error) {
+	x := in.x
+	y, err := h3View(s.a, skip+x.Dim(0), l.OutFeatures())
+	if err == nil && skip > 0 {
+		y, err = y.Narrow(0, skip, x.Dim(0))
+	}
+	if err != nil {
+		return nil, err
+	}
+	ok, err := s.native(l, in, y)
+	if err == nil && !ok {
+		err = h3Gemm(l, x, y)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +297,7 @@ func (s *h3Scratch) addLoRA(a *nn.LoRA, x *tensor.Tensor, skip int) error {
 
 // h3FusedLinear reports whether l runs on the fused path.
 func h3FusedLinear(l *nn.Linear) bool {
-	if l == nil || l.W == nil || l.W4 != nil || l.B != nil || l.WBlockScale != nil || !l.Mixed16 {
+	if l == nil || (l.W == nil && l.WFP4 == nil) || l.W4 != nil || l.B != nil || l.WBlockScale != nil || !l.Mixed16 {
 		return false
 	}
 	for a := l.LoRA; a != nil; a = a.Next { // h3Scratch.addLoRA runs 16-bit factors only
@@ -255,7 +305,7 @@ func h3FusedLinear(l *nn.Linear) bool {
 			return false
 		}
 	}
-	return l.W.DType() == dtype.BF16 || (l.W.DType() == dtype.F8E4M3 && l.F8WeightOnly)
+	return l.WFP4 != nil || l.W.DType() == dtype.BF16 || (l.W.DType() == dtype.F8E4M3 && l.F8WeightOnly)
 }
 
 func h3FusedBlock(b *h3Block) bool {
@@ -342,24 +392,20 @@ func h3View(buf *tensor.Tensor, shape ...int) (*tensor.Tensor, error) {
 	return v.Reshape(shape...)
 }
 
-// h3Gemm is x (R, in) BF16 times l's weight, F32 (R, out), in buf after its
-// first skip rows of that width.
-func h3Gemm(l *nn.Linear, x, buf *tensor.Tensor, skip int) (*tensor.Tensor, error) {
-	out, err := h3View(buf, skip+x.Dim(0), l.W.Dim(0))
-	if err == nil && skip > 0 {
-		out, err = out.Narrow(0, skip, x.Dim(0))
-	}
-	if err != nil {
-		return nil, err
+// h3Gemm is x (R, in) BF16 times l's weight into out (R, features) F32, the
+// weight widened to BF16 when it is FP8 or NVFP4.
+func h3Gemm(l *nn.Linear, x, out *tensor.Tensor) error {
+	if l.WFP4 != nil {
+		return ops.MatMulNVFP4WInto(out, x, l.WFP4)
 	}
 	if l.F8WeightOnly {
-		return out, ops.MatMulF8PerTensorMixedF32OutInto(out, x, l.W, l.WScale)
+		return ops.MatMulF8PerTensorMixedF32OutInto(out, x, l.W, l.WScale)
 	}
 	wT, err := l.W.Transpose(0, 1)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return out, ops.MatMulMixedF32OutInto(out, x, wT)
+	return ops.MatMulMixedF32OutInto(out, x, wT)
 }
 
 // fusedBlock runs one block on x in place; mod holds its six modulation
@@ -368,12 +414,13 @@ func (m *MiniMaxH3Transformer) fusedBlock(b *h3Block, x *tensor.Tensor, mod ops.
 	if err := ops.H3ResRMS(x, nil, ops.H3Mod{}, 0, s.n, b.Norm1.Weight, mod, 1, 0, m.Cfg.NormEps); err != nil {
 		return err
 	}
+	n := &h3In{x: s.n}
 	for _, p := range []struct {
 		l   *nn.Linear
 		n   *nn.RMSNorm
 		out *tensor.Tensor
 	}{{b.Attn.Q, b.Attn.NormQ, s.q}, {b.Attn.K, b.Attn.NormK, s.k}, {b.Attn.V, nil, s.v}} {
-		y, err := s.gemm(p.l, s.n, 0)
+		y, err := s.gemm(p.l, n, 0)
 		if err != nil {
 			return err
 		}
@@ -400,7 +447,7 @@ func (m *MiniMaxH3Transformer) fusedBlock(b *h3Block, x *tensor.Tensor, mod ops.
 	if err != nil {
 		return err
 	}
-	y, err := s.gemm(b.Attn.Out, in, 0)
+	y, err := s.gemm(b.Attn.Out, &h3In{x: in}, 0)
 	if err != nil {
 		return err
 	}
@@ -418,10 +465,11 @@ func (m *MiniMaxH3Transformer) fusedBlock(b *h3Block, x *tensor.Tensor, mod ops.
 // fusedFF adds the gated SwiGLU MLP of rows r..r+n of the norm (s.n) to
 // those rows of x.
 func fusedFF(b *h3Block, x *tensor.Tensor, mod ops.H3Mod, s *h3Scratch, r, n int) error {
-	in, err := s.n.Narrow(0, r, n)
+	nr, err := s.n.Narrow(0, r, n)
 	if err != nil {
 		return err
 	}
+	in := &h3In{x: nr}
 	u, err := s.gemm(b.FF.Up, in, 0)
 	if err != nil {
 		return err
@@ -437,7 +485,7 @@ func fusedFF(b *h3Block, x *tensor.Tensor, mod ops.H3Mod, s *h3Scratch, r, n int
 	if err := ops.SiLUMulBF16Into(p, g, u); err != nil {
 		return err
 	}
-	y, err := s.gemm(b.FF.Down, p, 0) // over u, which is used up
+	y, err := s.gemm(b.FF.Down, &h3In{x: p}, 0) // over u, which is used up
 	if err != nil {
 		return err
 	}

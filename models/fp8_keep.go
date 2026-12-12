@@ -282,9 +282,23 @@ func installLlamaFP8(m *Llama, hf map[string]*tensor.Tensor, prefix string, scal
 		}
 		l.Mixed16 = mixed
 		if fp8 {
-			l.F8WeightOnly, l.WScale = true, sc
+			l.F8WeightOnly, l.WScale, l.KeepWide = true, sc, true // an encoder: never rounds its activations
 			delete(hf, name)
 		}
 	}
 	return nil
+}
+
+// nvfp4MatrixOf is mod's NVFP4 weight in hf (nvfp4Module), leaving hf as it
+// is: streamed blocks read it every step.
+func nvfp4MatrixOf(hf map[string]*tensor.Tensor, mod string) (*ops.NVFP4Matrix, error) {
+	g, err := scalarF32(hf[mod+".weight_scale_2"])
+	if err != nil {
+		return nil, fmt.Errorf("%s.weight_scale_2: %w", mod, err)
+	}
+	w := &ops.NVFP4Matrix{Codes: hf[mod+".weight"], Scales: hf[mod+".weight_scale"], Global: g}
+	if err := w.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", mod, err)
+	}
+	return w, nil
 }

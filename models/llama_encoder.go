@@ -341,7 +341,7 @@ func (s *llamaStream) build(m *Llama, i int) (*llamaBlock, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		if fp8 {
-			l.F8WeightOnly, l.WScale = true, sc
+			l.F8WeightOnly, l.WScale, l.KeepWide = true, sc, true
 		} else {
 			l.Mixed16 = s.mixed && dt != dtype.F32
 		}

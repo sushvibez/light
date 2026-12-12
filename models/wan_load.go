@@ -171,10 +171,25 @@ func wanLinear(l *nn.Linear, hf map[string]*tensor.Tensor, name string, dev devi
 	if src.Rank() != 2 {
 		return fmt.Errorf("%s.weight: rank %d, want 2", name, src.Rank())
 	}
-	if wdt != dtype.F32 && src.Dim(1)%2 != 0 {
+	if nvfp4Module(hf, name) {
+		w, err := nvfp4MatrixOf(hf, name)
+		if err != nil {
+			return err
+		}
+		if w, err = w.To(dev); err != nil {
+			return err
+		}
+		if err := l.SetNVFP4(w); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		l.Mixed16, src = mixed, nil
+	} else if src.DType() == dtype.U8 {
+		return fmt.Errorf("%s: 4-bit codes without weight_scale and weight_scale_2", name)
+	}
+	if src != nil && wdt != dtype.F32 && src.Dim(1)%2 != 0 {
 		wdt = dtype.F32
 	}
-	if src.DType() == dtype.F8E4M3 {
+	if src != nil && src.DType() == dtype.F8E4M3 {
 		sc, err := fp8ScaleOf(hf, name+".weight")
 		if err != nil {
 			return err
@@ -221,7 +236,7 @@ func wanLinear(l *nn.Linear, hf map[string]*tensor.Tensor, name string, dev devi
 	}
 	if drop {
 		base := name + ".weight"
-		for _, k := range []string{base, name + ".bias", name + ".weight_scale", name + ".scale_weight"} {
+		for _, k := range []string{base, name + ".bias", name + ".weight_scale", name + ".scale_weight", name + ".weight_scale_2"} {
 			delete(hf, k)
 		}
 	}

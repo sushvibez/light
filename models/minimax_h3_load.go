@@ -108,6 +108,18 @@ func (b h3Builders) splitFF(p string) h3Builders {
 			return b
 		}
 		halves[p+n+".weight"] = h
+		if nvfp4Module(b.hf, p+".net.0.proj") { // scales by row, one global scale
+			s := b.hf[p+".net.0.proj.weight_scale"]
+			if s, err = s.Narrow(0, i*F, F); err == nil {
+				s, err = s.Contiguous()
+			}
+			if err != nil {
+				*b.err = err
+				return b
+			}
+			halves[p+n+".weight_scale"], halves[p+n+".weight_scale_2"] = s, b.hf[p+".net.0.proj.weight_scale_2"]
+			continue
+		}
 		// A weight-only FP8 checkpoint's per-tensor scale holds for both
 		// halves.
 		for _, sk := range []string{".weight_scale", ".scale_weight"} {
@@ -117,7 +129,7 @@ func (b h3Builders) splitFF(p string) h3Builders {
 		}
 	}
 	if b.drop {
-		for _, sk := range []string{".weight", ".weight_scale", ".scale_weight"} {
+		for _, sk := range []string{".weight", ".weight_scale", ".scale_weight", ".weight_scale_2"} {
 			delete(b.hf, p+".net.0.proj"+sk)
 		}
 	}

@@ -34,7 +34,7 @@ type minimaxH3Flags struct {
 	seed                        *uint64
 	bf16, streamEnc             *bool
 	tr, te                      *string
-	fp8                         *bool
+	fp8, nvfp4, nativeFP        *bool
 	resident, slots             *int
 	hostAdaLN                   *bool
 	ffRows                      *int
@@ -68,6 +68,8 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time; on CUDA without -stream it is chosen when they do not fit)"),
 		tr:        fs.String("transformer", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's transformer/ (e.g. an FP8 folder from scripts/verify/make_minimax_h3_fp8_real.py, kept at 8 bits)"),
 		te:        fs.String("text-encoder", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
+		nvfp4:     fs.Bool("nvfp4", false, "use this pipeline's transformer converted to NVFP4 (light convert -format nvfp4), about half the FP8 one, and its FP8 text encoder; the 4-bit weights are widened to BF16 unless -native-fp"),
+		nativeFP:  nativeFPFlag(fs),
 		fp8:       fs.Bool("fp8", false, "use this pipeline's converted FP8 text encoder and transformer where the converted folders have them (light convert -list); -text-encoder and -transformer still win"),
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: on CUDA as many as fit, all of them if they do; elsewhere all)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
@@ -256,9 +258,10 @@ func cmdVideoMiniMaxH3(args []string) error {
 			return fmt.Errorf("%s: %w", c.flag, err)
 		}
 	}
-	if *f.fp8 {
+	if *f.fp8 || *f.nvfp4 {
 		f.pickConverted(repo, len(refs) > 0)
 	}
+	useNativeFP(*f.nativeFP, d)
 	fmt.Fprintln(os.Stderr, minimaxH3License)
 	loras, err := parseLoRAs(*f.loras)
 	if err != nil {
@@ -497,15 +500,19 @@ func (f *minimaxH3Flags) pickConverted(repo string, ref bool) {
 			}
 		}
 		name := strings.ReplaceAll(c.component, "_", "-")
-		m, how, ok := convert.Match(repo, c.component, have)
+		fm, flagName := convert.FormatFP8, "-fp8"
+		if *f.nvfp4 && c.component != convert.TextEncoder {
+			fm, flagName = convert.FormatNVFP4, "-nvfp4"
+		}
+		m, how, ok := convert.MatchFormat(repo, c.component, fm, have)
 		switch {
 		case ok:
-			fmt.Fprintf(os.Stderr, "-fp8: %s from %s (matched by %s)\n", name, m.Path, how)
+			fmt.Fprintf(os.Stderr, "%s: %s from %s (matched by %s)\n", flagName, name, m.Path, how)
 			*c.dst = m.Path
 		case unsure != "":
-			fmt.Fprintf(os.Stderr, "-fp8: %s does not say whether it is the transformer or the ref2va one: pass it with -transformer\n", unsure)
+			fmt.Fprintf(os.Stderr, "%s: %s does not say whether it is the transformer or the ref2va one: pass it with -transformer\n", flagName, unsure)
 		default:
-			fmt.Fprintf(os.Stderr, "-fp8: no converted %s for %s (light convert -component %s %s makes one)\n", name, repo, name, repo)
+			fmt.Fprintf(os.Stderr, "%s: no converted %s for %s (light convert -format %s -component %s %s makes one)\n", flagName, name, repo, strings.TrimPrefix(flagName, "-"), name, repo)
 		}
 	}
 }
@@ -515,7 +522,7 @@ func (f *minimaxH3Flags) pickConverted(repo string, ref bool) {
 func h3OnlyFlags(args []string) error {
 	for _, a := range args {
 		n, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if strings.HasPrefix(a, "-") && (n == "fp8" || n == "text-encoder") {
+		if strings.HasPrefix(a, "-") && (n == "fp8" || n == "nvfp4" || n == "text-encoder") {
 			return fmt.Errorf("-%s: light video has it for MiniMax-H3 only; Wan and LTX-2 take an FP8 DiT with -transformer", n)
 		}
 	}

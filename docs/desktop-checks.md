@@ -104,3 +104,38 @@ Re-run the klein-9B line from section 5 with `bin/light-sm120` into
 shipped PTX.
 
 **Send back:** `prof-k9-sm120.txt`.
+
+## 8. Native FP8 and NVFP4 on Blackwell
+
+FP8 weights used to be widened to BF16 before every GEMM, so the FP8 and FP4
+tensor cores sat idle. `-native-fp` rounds the activations too and multiplies
+the codes. Written and tested against CPU reference kernels; the three steps
+below are its first runs on a GPU. Stop at the first that fails.
+
+1. The CUDA kernels against the CPU ones (seconds, < 1 GB):
+```
+go test -count=1 -run 'QuantAct|NativeFP' -v ./ops
+go test -count=1 -run 'WanNVFP4|MiniMaxH3FusedCUDA' -v ./models
+```
+A `cublasLtMatmulAlgoGetHeuristic ... 0 algorithms` for NVFP4 alone means
+cuBLASLt wants a BF16 output there: `matmul_nvfp4_act` then needs a BF16
+buffer and a cast.
+
+2. What each GEMM costs at MiniMax-H3's shapes (~2 GB on the card):
+```
+LIGHT_NATIVE_FP_BENCH=1 go test -count=1 -run NativeFPBench -v ./ops
+```
+`-native-fp` is worth it where rounding + native gemm is below `widened`;
+q / k / v share one rounding, the two halves of the gated up projection too.
+
+3. One MiniMax-H3 clip, the same seed four ways. The NVFP4 folder is made once
+from the original transformer (a ~66 GB download if it is not cached):
+```
+bin/light convert -format nvfp4 MiniMaxAI/MiniMax-H3
+for f in "-fp8" "-fp8 -native-fp" "-nvfp4" "-nvfp4 -native-fp"; do
+  LIGHT_TIMINGS=1 bin/light video -device gpu -bf16 $f -width 672 -height 384 -seconds 5 -seed 7 \
+    -o "out/h3$(echo $f | tr -d ' ').mp4" MiniMaxAI/MiniMax-H3 "a red fox runs through snow"
+done
+```
+**Send back:** the per-step times, `dev-peak`, and whether the four clips look
+alike.
