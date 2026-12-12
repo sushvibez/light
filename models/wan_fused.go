@@ -57,11 +57,15 @@ func (m *WanTransformer) fusedDType(x *tensor.Tensor) (dtype.DType, bool) {
 	}
 	for _, b := range blocks {
 		for _, l := range []*nn.Linear{b.Attn1.Q, b.Attn1.K, b.Attn1.V, b.Attn1.Out, b.Attn2.Q, b.Attn2.K, b.Attn2.V, b.Attn2.Out, b.FF1, b.FF2} {
-			if l == nil || l.W == nil || l.W4 != nil || l.B == nil || l.WBlockScale != nil {
+			if l == nil || (l.W == nil && l.WFP4 == nil) || l.W4 != nil || l.B == nil || l.WBlockScale != nil {
 				return 0, false
 			}
 			var d dtype.DType
 			switch {
+			case l.WFP4 != nil && l.Mixed16:
+				d = dtype.BF16
+			case l.WFP4 != nil:
+				return 0, false
 			case l.W.DType() == dtype.F32:
 				d = dtype.F32
 			case l.W.DType() == dtype.BF16 && l.Mixed16:
@@ -118,18 +122,29 @@ func (f *wanFused) gemm(l *nn.Linear, x *tensor.Tensor) *tensor.Tensor {
 		if flat, err = flat.Reshape(B*S, in); err != nil {
 			return nil, err
 		}
-		wT, err := l.W.Transpose(0, 1)
-		if err != nil {
-			return nil, err
-		}
 		var y *tensor.Tensor
+		nvfp4, native := l.NativeFormat(B * S)
 		switch {
+		case native:
+			if y, err = tensor.Empty(dtype.F32, []int{B * S, l.OutFeatures()}, x.Device()); err == nil {
+				err = ops.WithSharedAct(nvfp4, flat, func(a *ops.QuantAct) error { return l.NativeInto(y, a) })
+			}
+		case l.WFP4 != nil:
+			if y, err = tensor.Empty(dtype.F32, []int{B * S, l.OutFeatures()}, x.Device()); err == nil {
+				err = ops.MatMulNVFP4WInto(y, flat, l.WFP4)
+			}
 		case l.F8WeightOnly:
 			y, err = ops.MatMulF8PerTensorMixedF32Out(flat, l.W, l.WScale)
-		case x.DType() == dtype.F32:
-			y, err = ops.MatMul(flat, wT)
 		default:
-			y, err = ops.MatMulMixedF32Out(flat, wT)
+			var wT *tensor.Tensor
+			if wT, err = l.W.Transpose(0, 1); err != nil {
+				return nil, err
+			}
+			if x.DType() == dtype.F32 {
+				y, err = ops.MatMul(flat, wT)
+			} else {
+				y, err = ops.MatMulMixedF32Out(flat, wT)
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -137,7 +152,7 @@ func (f *wanFused) gemm(l *nn.Linear, x *tensor.Tensor) *tensor.Tensor {
 		if y, err = l.AddLoRAOutput(flat, y); err != nil { // a side-path adapter, before the bias as in PEFT
 			return nil, err
 		}
-		return y.Reshape(B, S, l.W.Dim(0))
+		return y.Reshape(B, S, l.OutFeatures())
 	})
 }
 

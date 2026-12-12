@@ -23,6 +23,7 @@ type Found struct {
 	Source string `json:"source"`
 	Class  string `json:"class"`
 	Scaled bool   `json:"scaled"`
+	Format string `json:"format"` // FormatFP8 or FormatNVFP4
 	Bytes  int64  `json:"bytes"`
 	// Recorded: Component comes from the folder's manifest, not from the
 	// file names.
@@ -55,12 +56,18 @@ func libraryDir() string {
 // DefaultOut is where `light convert` writes a source's component:
 // <library>/converted/<org>--<name>-<component>-fp8.
 func DefaultOut(source, component string) string {
+	return DefaultOutFormat(source, component, FormatFP8)
+}
+
+// DefaultOutFormat is DefaultOut for a format: the folder ends in -fp8 or
+// -nvfp4.
+func DefaultOutFormat(source, component, format string) string {
 	name := strings.Trim(source, "/")
 	if isDir(source) {
 		name = filepath.Base(filepath.Clean(source))
 	}
 	name = strings.NewReplacer("/", "--", "\\", "--", ":", "-").Replace(name)
-	return filepath.Join(libraryDir(), "converted", name+"-"+strings.ReplaceAll(component, "_", "-")+"-fp8")
+	return filepath.Join(libraryDir(), "converted", name+"-"+strings.ReplaceAll(component, "_", "-")+"-"+formatName(format))
 }
 
 var castOf = regexp.MustCompile(`cast of (\S+)`)
@@ -75,7 +82,7 @@ func Inspect(dir string) (Found, bool) {
 	if isFile(filepath.Join(dir, progressName)) {
 		return Found{}, false // a conversion in progress, or interrupted
 	}
-	f := Found{Path: dir, Class: configClass(dir), Component: Transformer}
+	f := Found{Path: dir, Class: configClass(dir), Component: Transformer, Format: FormatFP8}
 	if strings.HasPrefix(filepath.Base(files[0]), "model") {
 		f.Component = TextEncoder
 	}
@@ -99,6 +106,9 @@ func Inspect(dir string) (Found, bool) {
 		}
 		for name, in := range infos {
 			fp8 = fp8 || strings.HasPrefix(in.DType, "F8")
+			if strings.HasSuffix(name, ".weight_scale_2") {
+				f.Format = FormatNVFP4
+			}
 			f.Scaled = f.Scaled || strings.HasSuffix(name, ".weight_scale")
 		}
 		if note == "" {
@@ -154,11 +164,14 @@ func inspectFile(p string) (Found, bool) {
 	if err != nil {
 		return Found{}, false
 	}
-	f := Found{Path: p, Component: Transformer}
+	f := Found{Path: p, Component: Transformer, Format: FormatFP8}
 	fp8 := false
 	for name, in := range infos {
 		fp8 = fp8 || strings.HasPrefix(in.DType, "F8")
 		f.Scaled = f.Scaled || strings.HasSuffix(name, ".weight_scale")
+		if strings.HasSuffix(name, ".weight_scale_2") {
+			f.Format = FormatNVFP4
+		}
 	}
 	if !fp8 {
 		return Found{}, false
@@ -221,12 +234,17 @@ func isRepoID(s string) bool {
 // whatever its config: equal architectures are not equal weights. how is
 // "source" or "config".
 func Match(repo, component string, found []Found) (f Found, how string, ok bool) {
+	return MatchFormat(repo, component, FormatFP8, found)
+}
+
+// MatchFormat is Match among the folders of one format.
+func MatchFormat(repo, component, format string, found []Found) (f Found, how string, ok bool) {
 	if component == TextEncoder {
 		repo = TextEncoderRepo(repo)
 	}
 	var byConfig []Found
 	for _, c := range found {
-		if c.Component != component {
+		if c.Component != component || (c.Format != format && (c.Format != "" || format != FormatFP8)) {
 			continue
 		}
 		switch {

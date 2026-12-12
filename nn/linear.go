@@ -46,6 +46,12 @@ type Linear struct {
 	// W4 holds a group-quantized 4-bit weight (GPTQ / AWQ, converted to
 	// quant.Int4) instead of W; Forward runs ops.MatMulInt4.
 	W4 *quant.Int4
+	// WFP4 holds an NVFP4 weight instead of W (SetNVFP4), widened inside the
+	// matmul as a weight-only FP8 one is.
+	WFP4 *ops.NVFP4Matrix
+	// KeepWide keeps an FP8 or NVFP4 weight a storage format when SetNativeFP
+	// is on (text encoders).
+	KeepWide bool
 	// LoRA, when set, adds a low-rank adapter on top of the base weight
 	// (whatever its format); see LoRA.
 	LoRA *LoRA
@@ -225,6 +231,9 @@ func (l *Linear) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	if l.W4 != nil {
 		return l.forwardInt4(x)
 	}
+	if l.WFP4 != nil {
+		return l.forwardNVFP4(x)
+	}
 	if l.W == nil {
 		return nil, fmt.Errorf("nn.Linear: weight not loaded (placeholder layer %d→%d)", l.inFeatures, l.outFeatures)
 	}
@@ -282,7 +291,9 @@ func (l *Linear) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 		// widened inside the matmul on CPU / WebGPU, a reused dequantize
 		// scratch + GEMM otherwise (BF16 when Mixed16 on CUDA).
 		mixed := l.Mixed16 && device.IsCUDA(flat.Device())
-		if l.WBlockScale != nil {
+		if _, native := l.NativeFormat(flat.Dim(0)); native {
+			y, err = l.matMulFP(flat, true, false, mixed)
+		} else if l.WBlockScale != nil {
 			y, err = ops.MatMulF8W(flat, l.W, l.WBlockScale, l.WBlock[0], l.WBlock[1], mixed)
 		} else {
 			y, err = ops.MatMulF8PerTensor(flat, l.W, l.WScale, mixed)
@@ -449,6 +460,8 @@ func (l *Linear) Parameters() []*tensor.Tensor {
 	if l.W4 != nil {
 		// Packed codes (8 per element) plus per-group scales / zeros.
 		ps = []*tensor.Tensor{l.W4.Codes, l.W4.Scales, l.W4.Zeros}
+	} else if l.WFP4 != nil {
+		ps = []*tensor.Tensor{l.WFP4.Codes, l.WFP4.Scales}
 	} else {
 		ps = []*tensor.Tensor{l.W}
 	}
@@ -549,6 +562,40 @@ func (l *Linear) forwardInt4(x *tensor.Tensor) (*tensor.Tensor, error) {
 			if y, err = ops.Cast(y, x.DType()); err != nil {
 				return nil, err
 			}
+		}
+	}
+	dims[len(dims)-1] = l.outFeatures
+	return autograd.Reshape(y, dims...)
+}
+
+// forwardNVFP4 is Forward for an NVFP4 weight (inference only), F32 or BF16
+// activations.
+func (l *Linear) forwardNVFP4(x *tensor.Tensor) (*tensor.Tensor, error) {
+	if !x.Device().SameAs(l.WFP4.Codes.Device()) {
+		return nil, fmt.Errorf("nn.Linear: x on %v but the NVFP4 weight on %v", x.Device(), l.WFP4.Codes.Device())
+	}
+	if x.Rank() < 1 || x.Dim(-1) != l.inFeatures || (x.DType() != dtype.F32 && x.DType() != dtype.BF16) {
+		return nil, fmt.Errorf("nn.Linear: NVFP4 weight with %d inputs, x %v %v", l.inFeatures, x.DType(), x.Shape())
+	}
+	dims := x.Shape().Dims()
+	flat, err := autograd.Reshape(x, -1, l.inFeatures)
+	if err != nil {
+		return nil, err
+	}
+	nvfp4, native := l.NativeFormat(flat.Dim(0))
+	y, err := l.matMulFP(flat, native, nvfp4, device.IsCUDA(x.Device()) && (l.Mixed16 || x.DType() == dtype.BF16))
+	if err != nil {
+		return nil, err
+	}
+	if l.B != nil {
+		b := l.B
+		if b.DType() != y.DType() {
+			if b, err = ops.Cast(b, y.DType()); err != nil {
+				return nil, err
+			}
+		}
+		if y, err = ops.Add(y, b); err != nil {
+			return nil, err
 		}
 	}
 	dims[len(dims)-1] = l.outFeatures
