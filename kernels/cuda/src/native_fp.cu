@@ -134,3 +134,18 @@ __device__ __forceinline__ void nf_st(__nv_bfloat16 *y, long long i, float v) { 
   }
 NF_DEQUANT_FP4(nf_dequant_fp4_f32, float)
 NF_DEQUANT_FP4(nf_dequant_fp4_bf16, __nv_bfloat16)
+
+// Block scales from row order, in (rows, blocks), to the order cuBLASLt reads
+// them in (VEC16_UE4M3; its header does not say, a probe with one bit of the
+// index a GEMM did): tiles of 128 rows by 4 blocks, 512 bytes each, along the
+// rows first, and in a tile row r at 16 (r % 32) + 4 (r / 32). out holds whole
+// tiles. A thread moves the up to 4 blocks of one row of a tile.
+extern "C" __global__ void nf_swizzle(const unsigned char *in, unsigned char *out, int rows, int blocks) {
+  const int tiles = (blocks + 3) / 4;
+  const long long j = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (j >= (long long)rows * tiles) return;
+  const int row = (int)(j / tiles), tile = (int)(j % tiles), r = row % 128;
+  const long long to = ((long long)(row / 128) * tiles + tile) * 512 + (r % 32) * 16 + (r / 32) * 4;
+  const long long from = (long long)row * blocks + tile * 4;
+  for (int i = 0; i < 4 && tile * 4 + i < blocks; i++) out[to + i] = in[from + i];
+}
