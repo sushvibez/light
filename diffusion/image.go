@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"path/filepath"
 
 	"light/device"
 	"light/tensor"
@@ -49,6 +50,9 @@ func (im Image) RGBA() (*image.NRGBA, error) {
 func (im Image) SavePNG(path string) error {
 	rgba, err := im.RGBA()
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	f, err := os.Create(path)

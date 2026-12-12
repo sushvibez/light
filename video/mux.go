@@ -3,7 +3,9 @@ package video
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -14,6 +16,9 @@ func MuxAudio(videoPath, audioPath, out string) error {
 	bin, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return fmt.Errorf("video: muxing audio needs ffmpeg on PATH: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
 	}
 	var stderr bytes.Buffer
 	cmd := exec.Command(bin, "-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-i", audioPath,

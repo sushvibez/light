@@ -214,7 +214,7 @@ func (s *imageSession) output() string {
 	for {
 		s.n++
 		p := fmt.Sprintf("%s_%03d%s", stem, s.n, ext)
-		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(p); err != nil { // missing, or unusable: saving says why
 			return p
 		}
 	}
