@@ -109,7 +109,8 @@ shipped PTX.
 
 FP8 weights used to be widened to BF16 before every GEMM, so the FP8 and FP4
 tensor cores sat idle. `-native-fp` rounds the activations too and multiplies
-the codes. Step 1 passes on the RTX 5060 Ti (2026-12-12); 2 and 3 are to run.
+the codes. Step 1 passes on the RTX 5060 Ti (2026-12-12); 2 is to run; 3 ran on
+an RTX PRO 6000 (below), not on the desktop.
 
 1. The CUDA kernels against the CPU ones (seconds, < 1 GB):
 ```
@@ -135,3 +136,25 @@ done
 ```
 **Send back:** the per-step times, `dev-peak`, and whether the four clips look
 alike.
+
+**RTX PRO 6000, 96 GB (2026-12-14)**, 124 frames, 4-step Turbo LoRA, seed 7.
+Seconds; `dev-peak` in GB; PSNR of the frames against the BF16 clip. The FP8
+and NVFP4 rows use the FP8 text encoder too, so PSNR includes its effect.
+
+| flags with `-bf16` | step, 672x384 | step, 1344x768 | encode + load | whole run | peak | PSNR, person | PSNR, product |
+|---|---|---|---|---|---|---|---|
+| (none) | 1.9 | 11.9 | 12.9 to 14.3 | 85 to 87 | 80.8 | | |
+| `-fp8` | 1.9 | 11.9 | 8.9 | 81 | 63.1 | 17.1 | not run |
+| `-fp8 -native-fp` | 1.5 | 10.4 | 10.0 to 10.1 | 76 | 64.5 | 16.9 | 22.1 |
+| `-nvfp4` | 2.1 | 12.0 | 8.6 | 81 | 56.0 | 15.3 | not run |
+| `-nvfp4 -native-fp` | 1.3 | 9.5 | 8.6 | 70 to 71 | 57.2 | 15.0 | 15.7 |
+
+(The BF16 runs shared the CPU with `light convert`, so their load and whole-run
+times are upper bounds; the steps are not affected visibly.) Video decoding, 15 s,
+is the same in every row. PSNR this low means another picture of the same scene,
+not noise, and rounding the activations moves it by 0.3 dB or less beyond the
+8- or 4-bit weights (the person prompt). The person clips are equally good with
+other extras, clothes and lights. In the product clip FP8 native put a malformed
+extra letter on the label; NVFP4 native changed the bottle (its lower half grey
+instead of amber) and blurred the smallest line of text. One seed a prompt, so
+this does not say how often it happens.
