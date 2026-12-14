@@ -53,7 +53,7 @@ VV = C + 8  # vision vocabulary
 H, W = 64, 96
 PROMPT = 'a sign that says "OK 7" on a wall'
 EDIT = "make the first image look like the second"
-GLYPHS = ["a red cube", PROMPT, "a poster with 'GLM' and “图像”"]
+GLYPHS = ["a red cube", PROMPT, "a poster with 'GLM' and \u201c\u56fe\u50cf\u201d"]
 GRIDS = ["2 3", "13 19", "16 16", "32 32", "36 24"]
 DIT = "<|dit_token_%d|>"
 
