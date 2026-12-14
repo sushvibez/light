@@ -97,11 +97,37 @@ func newConv2dImpl(cin, cout, kH, kW int, stride, padding [2]int, bias bool, wdt
 }
 
 func (c *Conv2d) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
-	y, err := autograd.Conv2d(x, c.Weight, c.Bias, c.stride, c.padding)
+	var y *tensor.Tensor
+	var err error
+	if x.DType() == dtype.F32 && c.Weight.DType() == dtype.BF16 && device.IsCUDA(x.Device()) && (c.Bias == nil || c.Bias.DType() == dtype.F32) {
+		y, err = c.forward16(x)
+	} else {
+		y, err = autograd.Conv2d(x, c.Weight, c.Bias, c.stride, c.padding)
+	}
 	if err != nil || c.LoRA == nil {
 		return y, err
 	}
 	return c.AddLoRAOutput(x, y)
+}
+
+// forward16 is the convolution in BF16 between F32 tensors, the F32 bias added
+// in F32 (inference only).
+func (c *Conv2d) forward16(x *tensor.Tensor) (*tensor.Tensor, error) {
+	h, err := ops.Cast(x, dtype.BF16)
+	if err != nil {
+		return nil, err
+	}
+	if h, err = ops.Conv2d(h, c.Weight, nil, c.stride, c.padding); err != nil {
+		return nil, err
+	}
+	if h, err = ops.Cast(h, dtype.F32); err != nil || c.Bias == nil {
+		return h, err
+	}
+	b, err := c.Bias.Reshape(1, c.Bias.Dim(0), 1, 1)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Add(h, b)
 }
 
 func (c *Conv2d) Parameters() []*tensor.Tensor {

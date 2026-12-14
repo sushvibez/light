@@ -13,6 +13,7 @@ import (
 	"light/dtype"
 	"light/internal/cudart"
 	"light/internal/registry"
+	"light/tensor"
 )
 
 //go:embed ptx/sd.ptx
@@ -92,6 +93,28 @@ func init() {
 	}
 }
 
+// sdType is an operand type in a kernel's name (nil: F32).
+func sdType(t *tensor.Tensor) string {
+	if t != nil {
+		switch t.DType() {
+		case dtype.BF16:
+			return "b16"
+		case dtype.F16:
+			return "h16"
+		}
+	}
+	return "f32"
+}
+
+// sdName is the kernel op for operands of types a and b: "op_f32" for F32
+// alone, else "op_a_b".
+func sdName(op, a, b string) string {
+	if a == "f32" && b == "f32" {
+		return op + "_f32"
+	}
+	return op + "_" + a + "_" + b
+}
+
 func sdLaunch(name string, ord int, grid [3]uint32, block [3]uint32, args ...any) error {
 	if err := cudart.SetDevice(ord); err != nil {
 		return err
@@ -133,21 +156,21 @@ func sdGroupNormCUDA(ctx *registry.Context) error {
 	ord := out.Device().Ordinal()
 	xp, cbp, pp, sp := wanPtr(x), wanPtr(cb), wanPtr(part), wanPtr(stats)
 	NG := N * G
-	if err := sdLaunch("sd_gn_stats_f32", ord, [3]uint32{uint32(NG), uint32(split), 1}, [3]uint32{256, 1, 1},
+	if err := sdLaunch("sd_gn_stats_"+sdType(x), ord, [3]uint32{uint32(NG), uint32(split), 1}, [3]uint32{256, 1, 1},
 		xp, cbp, pp, int32(C), int32(G), int32(HW), int32(split)); err != nil {
 		return err
 	}
-	if err := sdLaunch("sd_gn_finalize_f32", ord, [3]uint32{uint32((NG + 127) / 128), 1, 1}, [3]uint32{128, 1, 1},
+	if err := sdLaunch("sd_gn_finalize_"+sdType(x), ord, [3]uint32{uint32((NG + 127) / 128), 1, 1}, [3]uint32{128, 1, 1},
 		xp, cbp, pp, sp, int32(NG), int32(C), int32(G), int32(HW), int32(split), eps); err != nil {
 		return err
 	}
 	gp, bp, op := wanPtr(gamma), wanPtr(beta), wanPtr(out)
 	if t, _ := ctx.Attrs["transposed"].(bool); t {
-		return sdLaunch("sd_gn_apply_t_f32", ord, [3]uint32{uint32((HW + 31) / 32), uint32((C + 31) / 32), uint32(N)}, [3]uint32{32, 8, 1},
+		return sdLaunch(sdName("sd_gn_apply_t", sdType(x), sdType(out)), ord, [3]uint32{uint32((HW + 31) / 32), uint32((C + 31) / 32), uint32(N)}, [3]uint32{32, 8, 1},
 			xp, cbp, sp, gp, bp, op, int32(C), int32(G), int32(HW), silu)
 	}
 	total4 := int64(N * C * HW / 4)
-	return sdLaunch("sd_gn_apply_f32", ord, [3]uint32{uint32((total4 + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
+	return sdLaunch(sdName("sd_gn_apply", sdType(x), sdType(out)), ord, [3]uint32{uint32((total4 + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
 		xp, cbp, sp, gp, bp, op, total4, int32(C), int32(G), int32(HW), silu)
 }
 
@@ -157,7 +180,7 @@ func sdBiasResCUDA(ctx *registry.Context) error {
 	a, out := ctx.Inputs[0], ctx.Output
 	N, C, HW := a.Dim(0), a.Dim(1), a.Dim(2)*a.Dim(3)
 	total4 := int64(N * C * HW / 4)
-	return sdLaunch("sd_bias_res_f32", out.Device().Ordinal(), [3]uint32{uint32((total4 + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
+	return sdLaunch(sdName("sd_bias_res", sdType(a), sdType(ctx.Inputs[3])), out.Device().Ordinal(), [3]uint32{uint32((total4 + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
 		wanPtr(a), wanPtr(ctx.Inputs[1]), wanPtr(ctx.Inputs[2]), wanPtr(ctx.Inputs[3]), wanPtr(out), total4, int32(C), int32(HW))
 }
 
@@ -166,7 +189,7 @@ func sdBiasResCUDA(ctx *registry.Context) error {
 func sdTokResCUDA(ctx *registry.Context) error {
 	h, out := ctx.Inputs[0], ctx.Output
 	N, C, HW := out.Dim(0), out.Dim(1), out.Dim(2)*out.Dim(3)
-	return sdLaunch("sd_tok_res_f32", out.Device().Ordinal(), [3]uint32{uint32((HW + 31) / 32), uint32((C + 31) / 32), uint32(N)}, [3]uint32{32, 8, 1},
+	return sdLaunch("sd_tok_res_"+sdType(h), out.Device().Ordinal(), [3]uint32{uint32((HW + 31) / 32), uint32((C + 31) / 32), uint32(N)}, [3]uint32{32, 8, 1},
 		wanPtr(h), wanPtr(ctx.Inputs[1]), wanPtr(ctx.Inputs[2]), wanPtr(out), int32(C), int32(HW))
 }
 
@@ -177,7 +200,11 @@ func sdResLNCUDA(ctx *registry.Context) error {
 	x := in[0]
 	C := x.Dim(x.Rank() - 1)
 	rows := x.NumElements() / C
-	return sdLaunch("sd_res_ln_f32", x.Device().Ordinal(), [3]uint32{uint32((rows + 7) / 8), 1, 1}, [3]uint32{256, 1, 1},
+	t := in[1]
+	if t == nil {
+		t = x
+	}
+	return sdLaunch(sdName("sd_res_ln", sdType(x), sdType(t)), x.Device().Ordinal(), [3]uint32{uint32((rows + 7) / 8), 1, 1}, [3]uint32{256, 1, 1},
 		wanPtr(x), wanPtr(in[1]), wanPtr(in[2]), wanPtr(in[3]), wanPtr(in[4]), wanPtr(in[5]), wanPtr(in[6]),
 		int32(rows), int32(C), float32(ctx.Attrs["eps"].(float64)))
 }
@@ -188,6 +215,6 @@ func sdGeGLUCUDA(ctx *registry.Context) error {
 	I := out.Dim(out.Rank() - 1)
 	rows := int64(out.NumElements() / I)
 	n := rows * int64(I/4)
-	return sdLaunch("sd_geglu_f32", out.Device().Ordinal(), [3]uint32{uint32((n + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
+	return sdLaunch("sd_geglu_"+sdType(y), out.Device().Ordinal(), [3]uint32{uint32((n + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
 		wanPtr(y), wanPtr(ctx.Inputs[1]), wanPtr(out), rows, int32(I))
 }

@@ -36,7 +36,8 @@ type CrossAttention struct {
 	headDim                    int
 	qDim                       int
 	kvDim                      int
-	scale                      *tensor.Tensor // (1,) F32 = 1/sqrt(HeadDim)
+	scale                      *tensor.Tensor // (1,) = 1/sqrt(HeadDim), in the weights' dtype
+	scale32                    *tensor.Tensor // the same in F32
 }
 
 // NewCrossAttention constructs the module with F32 weights. See
@@ -83,6 +84,7 @@ func NewCrossAttentionWithDType(qDim, kvDim, numHeads int, wdt dtype.DType, dev 
 	// `Mul(scores, scale)` later either errors on dtype mismatch or, worse,
 	// silently produces garbage. Cast eagerly so the runtime path is
 	// dtype-uniform.
+	scale32 := scaleT
 	if wdt != dtype.F32 {
 		scaleT, err = ops.Cast(scaleT, wdt)
 		if err != nil {
@@ -92,7 +94,7 @@ func NewCrossAttentionWithDType(qDim, kvDim, numHeads int, wdt dtype.DType, dev 
 	return &CrossAttention{
 		QProj: q, KProj: k, VProj: v, OProj: o,
 		numHeads: numHeads, headDim: headDim, qDim: qDim, kvDim: kvDim,
-		scale: scaleT,
+		scale: scaleT, scale32: scale32,
 	}, nil
 }
 
@@ -153,7 +155,11 @@ func (a *CrossAttention) Forward(x, ctx *tensor.Tensor) (*tensor.Tensor, error) 
 	if err != nil {
 		return nil, err
 	}
-	scaled, err := autograd.Mul(scores, a.scale)
+	scale := a.scale
+	if scores.DType() == dtype.F32 { // also under 16-bit projections
+		scale = a.scale32
+	}
+	scaled, err := autograd.Mul(scores, scale)
 	if err != nil {
 		return nil, err
 	}

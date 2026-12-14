@@ -105,11 +105,8 @@ func cmdRestyle(args []string) error {
 	class := pipelineClassOf(*model)
 	xl := strings.HasPrefix(class, "StableDiffusionXL")
 	wdt := dtype.F32
-	if !*f32 && d.Kind() != device.KindCPU {
-		wdt = dtype.F16
-		if xl {
-			wdt = dtype.BF16
-		}
+	if !*f32 && (device.IsCUDA(d) || xl && d.Kind() != device.KindCPU) {
+		wdt = dtype.BF16
 	}
 	t0 := time.Now()
 	o := models.RestyleOptions{Prompt: *prompt, Negative: *negative, Steps: *steps, Strength: float32(*strength),

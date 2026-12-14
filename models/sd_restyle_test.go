@@ -456,3 +456,122 @@ func TestSDSamplerSchedules(t *testing.T) {
 		}
 	}
 }
+
+// TestSDWeightDTypes: an SD model loads at the type asked for or not at all
+// (F16 once gave an F32 UNet without a word), and on CUDA BF16 is sdMixed's:
+// F32 streams around BF16 convolutions and GEMMs, whose pictures stay close to
+// diffusers' F32 ones with a ControlNet and live or merged LoRAs (the layers'
+// own path, which the fused one leaves to them).
+func TestSDWeightDTypes(t *testing.T) {
+	for _, load := range []func(dtype.DType) error{
+		func(dt dtype.DType) error {
+			_, err := LoadSD15FromHFWithDType("testdata/sd-tiny-pipe", dt, device.CPU())
+			return err
+		},
+		func(dt dtype.DType) error {
+			_, err := LoadSDXLFromHF("testdata/sdxl-tiny-pipe", dt, device.CPU())
+			return err
+		},
+		func(dt dtype.DType) error {
+			_, err := LoadSDControlNet("testdata/sd-tiny-pipe/controlnet", dt, device.CPU())
+			return err
+		},
+	} {
+		if err := load(dtype.F32); err != nil {
+			t.Error(err)
+		}
+		if err := load(dtype.F16); err == nil {
+			t.Error("F16 weights: no error")
+		}
+	}
+
+	if !device.CUDAAvailable() {
+		t.Skip("no CUDA: BF16 pictures not checked")
+	}
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := loadRestyleRef(t)
+	W, H := ref.Width, ref.Height
+	lat := []int{1, 4, H / 2, W / 2}
+	init, depth := restylePNG(t, "sd-edit-init.png"), restylePNG(t, "sd-restyle-depth.png")
+	for _, xl := range []bool{false, true} {
+		key, repo := "sd", "testdata/sd-tiny-pipe"
+		if xl {
+			key, repo = "sdxl", "testdata/sdxl-tiny-pipe"
+		}
+		for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
+			tol := 1e-4
+			if dt == dtype.BF16 {
+				tol = 0.03
+			}
+			cn, err := LoadSDControlNet(repo+"/controlnet", dt, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := RestyleOptions{Prompt: ref.Prompt, Steps: 4, Strength: 0.5, Control: cn, ControlScale: 0.8}
+			var rs *Restyler
+			var cfg SDSamplerConfig
+			var unet *SDUNet
+			var merge func() error
+			if xl {
+				sd, err := LoadSDXLFromHF(repo, dt, dev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg, unet, merge, rs = sd.Sampler, sd.UNet, sd.MergeLoRAs, NewRestylerXL(sd, o, dev)
+			} else {
+				sd, err := LoadSD15FromHFWithDType(repo, dt, dev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg, unet, merge, rs = sd.Sampler, sd.UNet, sd.MergeLoRAs, NewRestyler(sd, o, dev)
+			}
+			if s, c := unet.ConvIn.Weight.DType(), unet.Mid.R0.Conv1.Weight.DType(); s != dtype.F32 || c != dt {
+				t.Errorf("%s at %v: streams %v, convolutions %v", key, dt, s, c)
+			}
+			ea := cfg.With(SamplerEulerA)
+			ea.Spacing = "trailing"
+			rs.opts.Sampler = &ea
+			a, b := restyleLoRA(t, key+"_a"), restyleLoRA(t, key+"_b")
+			for _, l := range []*SDLoRA{a, b} {
+				if err := rs.AddLoRA(l, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			frame := func(name, what string, weights bool) {
+				t.Helper()
+				r := ref.Runs[name]
+				var zs []*tensor.Tensor
+				for _, z := range r.StepNoise {
+					zs = append(zs, restyleT(t, z, lat, dev))
+				}
+				f := RestyleFrame{Image: init, Control: depth, Noise: restyleT(t, r.Noise, lat, dev), StepNoise: zs}
+				if weights {
+					f.Weights = map[string]float64{key + "_a": r.W[0], key + "_b": r.W[1]}
+				}
+				img, err := rs.Frame(f)
+				if err != nil {
+					t.Fatalf("%s at %v: %v", name, dt, err)
+				}
+				got, d := tensor.MustSlice[float32](img), 0.0
+				for c := range 3 {
+					for i := range H * W {
+						d = math.Max(d, math.Abs(float64(got[i*3+c]-r.Image[c*H*W+i])))
+					}
+				}
+				t.Logf("%s at %v, %s: max diff %.3g", name, dt, what, d)
+				if d > tol {
+					t.Errorf("%s at %v, %s: max diff %.3g", name, dt, what, d)
+				}
+			}
+			frame(key+"_restyle_0", "live LoRAs", true)
+			frame(key+"_restyle_1", "live LoRAs", true)
+			if err := merge(); err != nil { // run 1's mix, the one set last
+				t.Fatal(err)
+			}
+			frame(key+"_restyle_1", "merged LoRAs", false)
+		}
+	}
+}

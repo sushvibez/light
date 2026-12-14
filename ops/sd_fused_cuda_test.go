@@ -329,3 +329,113 @@ func TestSDFusedKernelsCUDA(t *testing.T) {
 	}
 	check("geglu", down(o), wantG, 1e-5)
 }
+
+// The fused kernels' 16-bit forms against the F32 ones on the same values
+// (inputs a 16-bit type holds exactly): an F32 result is equal, a 16-bit one
+// is the F32 result rounded. And GroupNorm, which runs on them, against the
+// CPU's.
+func TestSDFusedKernels16CUDA(t *testing.T) {
+	gpu := gpuOrSkip(t)
+	rng := rand.New(rand.NewPCG(13, 14))
+	must := func(x *tensor.Tensor, err error) *tensor.Tensor {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	// both is a random tensor of 16-bit values, as F32 and as dt.
+	both := func(dt dtype.DType, dims ...int) (full, half *tensor.Tensor) {
+		x := must(randTensor(t, rng, dims, 1, device.CPU(), dtype.F32).To(gpu))
+		half = must(ops.Cast(x, dt))
+		return must(ops.Cast(half, dtype.F32)), half
+	}
+	full := func(dims ...int) *tensor.Tensor { x, _ := both(dtype.BF16, dims...); return x }
+	same := func(name string, got, want *tensor.Tensor, dt dtype.DType) {
+		t.Helper()
+		if got.DType() != dt {
+			t.Errorf("%s: result %v, want %v", name, got.DType(), dt)
+			return
+		}
+		want = must(ops.Cast(must(ops.Cast(want, dt)), dtype.F32))
+		g, w := f32(t, must(must(ops.Cast(got, dtype.F32)).To(device.CPU()))), f32(t, must(want.To(device.CPU())))
+		if len(g) != len(w) {
+			t.Fatalf("%s: %d values, want %d", name, len(g), len(w))
+		}
+		for i := range w {
+			if g[i] != w[i] {
+				t.Errorf("%s: value %d is %g, want %g", name, i, g[i], w[i])
+				return
+			}
+		}
+	}
+	const N, C, H, W, G = 2, 64, 24, 20, 32
+	const F, B = dtype.F32, dtype.BF16
+	cb, gam, bet := full(N, C), full(C), full(C)
+	for _, act := range []bool{false, true} {
+		for _, c := range []struct {
+			in, out dtype.DType
+			tr      bool
+		}{{F, B, false}, {F, B, true}, {B, B, false}, {dtype.F16, dtype.F16, false}} {
+			dt := c.in
+			if dt == F {
+				dt = B
+			}
+			x, in := both(dt, N, C, H, W)
+			if c.in == F {
+				in = x
+			}
+			want := must(ops.SDGroupNorm(x, cb, gam, bet, G, 1e-5, act, c.tr))
+			same("SDGroupNormTo "+c.in.String()+" to "+c.out.String(), must(ops.SDGroupNormTo(c.out, in, cb, gam, bet, G, 1e-5, act, c.tr)), want, c.out)
+		}
+	}
+	for _, dt := range []dtype.DType{F, B, dtype.F16} {
+		x, in := both(dt, N, C, H, W)
+		gi, bi := must(ops.Cast(gam, dt)), must(ops.Cast(bet, dt))
+		g32, b32 := must(ops.Cast(gi, F)), must(ops.Cast(bi, F))
+		got := must(ops.GroupNorm(in, gi, bi, G, 1e-5))
+		cpu := func(x *tensor.Tensor) *tensor.Tensor { return must(x.To(device.CPU())) }
+		want := f32(t, must(ops.GroupNorm(cpu(x), cpu(g32), cpu(b32), G, 1e-5)))
+		g := f32(t, cpu(must(ops.Cast(got, F))))
+		eps := map[dtype.DType]float64{F: 1e-6, B: 1.0 / 256, dtype.F16: 1.0 / 2048}[dt]
+		for i := range want {
+			if d := math.Abs(float64(g[i] - want[i])); got.DType() != dt || d > eps*(1+math.Abs(float64(want[i]))) {
+				t.Errorf("GroupNorm %v: value %d is %g (%v), want %g", dt, i, g[i], got.DType(), want[i])
+				break
+			}
+		}
+	}
+	a, a16 := both(B, N, C, H, W)
+	r, r16 := both(B, N, C, H, W)
+	b1, b2 := full(C), full(C)
+	want := must(ops.SDBiasRes(a, b1, b2, r))
+	same("SDBiasRes BF16, F32", must(ops.SDBiasRes(a16, b1, b2, r)), want, F)
+	same("SDBiasRes BF16, BF16", must(ops.SDBiasRes(a16, b1, b2, r16)), want, F)
+	same("SDBiasRes BF16", must(ops.SDBiasRes(a16, b1, nil, nil)), must(ops.SDBiasRes(a, b1, nil, nil)), F)
+	h, h16 := both(B, N, H*W, C)
+	same("SDTokRes BF16", must(ops.SDTokRes(h16, b1, r)), must(ops.SDTokRes(h, b1, r)), F)
+
+	x, x16 := both(B, N, H*W, C)
+	for _, c := range []struct {
+		name string
+		x, h *tensor.Tensor
+	}{{"F32, BF16", x, h16}, {"BF16, BF16", x16, h16}, {"BF16", x16, nil}} {
+		h32 := h
+		if c.h == nil {
+			h32 = nil
+		}
+		ws, wy, err := ops.SDResLN(x, h32, b1, gam, bet, 1e-5, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, y, err := ops.SDResLN(c.x, c.h, b1, gam, bet, 1e-5, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same("SDResLN "+c.name+" sum", s, ws, F)
+		same("SDResLN "+c.name+" norm", y, wy, B)
+	}
+	y, y16 := both(B, N, H*W, 2*C)
+	bias := full(2 * C)
+	same("SDGeGLU BF16", must(ops.SDGeGLU(y16, bias)), must(ops.SDGeGLU(y, bias)), B)
+}

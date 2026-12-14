@@ -21,7 +21,10 @@ func TestSDControlNetNoTransformerLayers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dev := range realtimeDevices() {
-		for _, wdt := range []dtype.DType{dtype.F32, dtype.F16} {
+		for _, wdt := range []dtype.DType{dtype.F32, dtype.BF16} {
+			if wdt != dtype.F32 && !device.IsCUDA(dev) {
+				continue
+			}
 			t.Run(dev.String()+"/"+wdt.String(), func(t *testing.T) {
 				c, err := LoadSDControlNet(repo, wdt, dev)
 				if err != nil {
@@ -46,7 +49,7 @@ func TestSDControlNetNoTransformerLayers(t *testing.T) {
 					t.Fatal(err)
 				}
 				tol := 1e-4
-				if c.DType() != dtype.F32 {
+				if wdt != dtype.F32 {
 					tol = 2e-2
 				}
 				if len(down) != 4 {

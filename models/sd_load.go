@@ -21,12 +21,16 @@ func LoadSD15FromHF(repo string, dev device.Device) (*StableDiffusion, error) {
 }
 
 // LoadSD15FromHFWithDType loads SD 1.x with UNet + VAE weights stored at
-// `wdt`. CLIP stays F32 regardless (it's small — ~492 MB at F32 — and the
+// `wdt`, F32 or BF16 (on CUDA the BF16 ones are the convolutions and GEMMs,
+// see sdMixed). CLIP stays F32 regardless (it's small — ~492 MB at F32 — and the
 // CLIP context is cast to `wdt` before the UNet forward). For Stable
 // Diffusion 1.5 on a 16 GB GPU, BF16 drops UNet from 3.4 GB → 1.7 GB and
 // VAE from 200 MB → 100 MB, giving plenty of headroom for the per-step
 // activations.
 func LoadSD15FromHFWithDType(repo string, wdt dtype.DType, dev device.Device) (*StableDiffusion, error) {
+	if err := sdWeightDType(wdt); err != nil {
+		return nil, err
+	}
 	// 1. Tokenizer.
 	tok, err := loadCLIPTokenizerDir(repo, "tokenizer")
 	if err != nil {
@@ -121,8 +125,12 @@ func loadSDVAEAt(repo, sub, variant string, defScale float32, wdt dtype.DType, d
 	if _, ok := weights["encoder.conv_in.weight"]; !ok {
 		return d, nil, info, nil
 	}
-	// The encoder runs once per edit: F32 (some backends lack 16-bit pad).
-	e, err := loadVAEEncoder(weights, cfg, quant, dtype.F32, dev)
+	// F32 but for the convolutions (some backends lack 16-bit pad).
+	edt := dtype.F32
+	if sdMixed(wdt, dev) {
+		edt = wdt
+	}
+	e, err := loadVAEEncoder(weights, cfg, quant, edt, dev)
 	return d, e, info, err
 }
 
@@ -432,6 +440,11 @@ func loadSDUNetWeights(cfg SDUNetConfig, weights map[string]*tensor.Tensor, dev 
 	if err != nil {
 		return nil, err
 	}
+	if sdMixed(cfg.WeightDType, dev) {
+		if err := m.f32Streams(dev); err != nil {
+			return nil, err
+		}
+	}
 	// conv_in
 	if err := copyExactCast(m.ConvIn.Weight, weights, "conv_in.weight"); err != nil {
 		return nil, err
@@ -598,6 +611,11 @@ func loadVAEDecoder(weights map[string]*tensor.Tensor, cfg VAEDecoderConfig, wdt
 	v, err := NewVAEDecoderWith(cfg, wdt, dev)
 	if err != nil {
 		return nil, err
+	}
+	if sdMixed(wdt, dev) {
+		if err := v.f32Streams(dev); err != nil {
+			return nil, err
+		}
 	}
 	if v.PostQuantConv != nil {
 		if err := copyExactCast(v.PostQuantConv.Weight, weights, "post_quant_conv.weight"); err != nil {
