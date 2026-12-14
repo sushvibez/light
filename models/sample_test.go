@@ -1,8 +1,10 @@
 package models
 
 import (
+	"cmp"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"testing"
 )
@@ -194,5 +196,37 @@ func BenchmarkSampleLogits(b *testing.B) {
 	for _, c := range cases {
 		b.Run("new/"+c.name, func(b *testing.B) { benchSample(b, SampleLogits, c.opts) })
 		b.Run("ref/"+c.name, func(b *testing.B) { benchSample(b, sampleLogitsRef, c.opts) })
+	}
+}
+
+// SampleTopLogits draws what SampleLogits draws, from the top k and the mass.
+func TestSampleTopLogitsMatchesSampleLogits(t *testing.T) {
+	logits := distinctLogits(5000, 20, 3)
+	order := make([]int64, len(logits))
+	for i := range order {
+		order[i] = int64(i)
+	}
+	slices.SortFunc(order, func(a, b int64) int { return cmp.Compare(logits[b], logits[a]) })
+	for _, temp := range []float32{0.3, 1, 2.5} {
+		for _, k := range []int{1, 3, 20, 64} {
+			for _, p := range []float32{0, 0.05, 0.5, 0.95, 1} {
+				top := make([]float32, k)
+				for i := range top {
+					top[i] = logits[order[i]]
+				}
+				var mass float32
+				for _, x := range logits {
+					mass += float32(math.Exp(float64((x - top[0]) * (1 / temp))))
+				}
+				a := SampleOpts{Temperature: temp, TopK: k, TopP: p, Rng: rand.New(rand.NewPCG(42, 7))}
+				b := a
+				b.Rng = rand.New(rand.NewPCG(42, 7))
+				for i := range 50 {
+					if want, got := SampleLogits(logits, a), SampleTopLogits(top, order[:k], mass, b); got != want {
+						t.Fatalf("T=%g k=%d p=%g draw %d: got %d, want %d", temp, k, p, i, got, want)
+					}
+				}
+			}
+		}
 	}
 }

@@ -731,12 +731,18 @@ func (m *Model) generate(ctx context.Context, ids []int32, msgs []Message, opts 
 // (to out and onToken), holding back a trailing partial UTF-8 sequence
 // unless final.
 func (m *Model) flusher(gen *[]int32, out *strings.Builder, onToken func(string)) func(final bool) {
-	emitted := 0
+	// The tokens from sent on have not been sent whole. They are decoded with
+	// the few before them (from base on), whose text comes off again: a
+	// tokenizer that treats the first token of a text specially then does not
+	// see one here, and a long reply is not decoded anew at every token.
+	base, sent := 0, 0
+	emitted := 0 // bytes of the text from base on that were sent
 	return func(final bool) {
-		text := m.Tok.Decode(*gen)
+		text := m.Tok.Decode((*gen)[base:])
 		// Hold back a trailing replacement char: the next token may complete
 		// the multi-byte sequence.
-		if !final && strings.HasSuffix(text, "�") {
+		whole := !strings.HasSuffix(text, "�")
+		if !final && !whole {
 			text = strings.TrimSuffix(text, "�")
 		}
 		if len(text) > emitted {
@@ -746,6 +752,10 @@ func (m *Model) flusher(gen *[]int32, out *strings.Builder, onToken func(string)
 			if onToken != nil {
 				onToken(delta)
 			}
+		}
+		if n := len(*gen); whole && n-sent >= 8 {
+			base, sent = sent, n
+			emitted = len(m.Tok.Decode((*gen)[base:]))
 		}
 	}
 }

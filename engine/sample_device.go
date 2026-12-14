@@ -37,9 +37,9 @@ func (m *Model) stepLast(tokens []int64, cache *models.KVCache) (*tensor.Tensor,
 }
 
 // sampleDevice draws the next token from logits (1, V) on the device when
-// the sampler's result does not depend on the whole row: greedy (argmax)
-// or top-k without top-p (the k best logits, softmax over them on the
-// host). Otherwise it reads the row back and uses models.SampleLogits,
+// the sampler's result needs little of the row: greedy (argmax), or top-k
+// (the k best logits, softmax over them on the host; with top-p also the
+// row's mass). Otherwise it reads the row back and uses models.SampleLogits,
 // which is also the CPU path. Equivalent to SampleLogits in all cases:
 // softmax over the top-k set then sampling within it is the same
 // distribution as normalising over the full vocabulary and keeping the
@@ -58,7 +58,7 @@ func (m *Model) sampleDevice(logits *tensor.Tensor, opts models.SampleOpts) (int
 			return 0, err
 		}
 		return int(tensor.MustSlice[int64](cpu)[0]), nil
-	case onCUDA && opts.TopK > 0 && opts.TopK < V && opts.TopK <= 64 && (opts.TopP <= 0 || opts.TopP >= 1):
+	case onCUDA && opts.TopK > 0 && opts.TopK < V && opts.TopK <= 64:
 		vals, idx, err := ops.TopK(logits, opts.TopK, true)
 		if err != nil {
 			return 0, err
@@ -72,6 +72,15 @@ func (m *Model) sampleDevice(logits *tensor.Tensor, opts models.SampleOpts) (int
 			return 0, err
 		}
 		v, ids := tensor.MustSlice[float32](vc), tensor.MustSlice[int64](ic)
+		if opts.TopP > 0 && opts.TopP < 1 {
+			// Top-p counts probabilities of the whole row: its mass relative to
+			// the largest entry is summed on the device too.
+			mass, err := rowMass(logits, v[0], opts.Temperature)
+			if err != nil {
+				return 0, err
+			}
+			return models.SampleTopLogits(v, ids, mass, opts), nil
+		}
 		rng := opts.Rng
 		if rng == nil {
 			rng = rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
@@ -100,6 +109,25 @@ func (m *Model) sampleDevice(logits *tensor.Tensor, opts models.SampleOpts) (int
 		return 0, err
 	}
 	return models.SampleLogits(tensor.MustSlice[float32](cpu), opts), nil
+}
+
+// rowMass is the sum over the row of exp((x - most) / temperature).
+func rowMass(logits *tensor.Tensor, most, temperature float32) (float32, error) {
+	inv := 1 / float64(temperature)
+	x, err := ops.Affine(logits, inv, -float64(most)*inv)
+	if err != nil {
+		return 0, err
+	}
+	if x, err = ops.Exp(x); err != nil {
+		return 0, err
+	}
+	if x, err = ops.Sum(x, ops.ReduceOptions{}); err != nil {
+		return 0, err
+	}
+	if x, err = x.To(device.CPU()); err != nil {
+		return 0, err
+	}
+	return tensor.MustSlice[float32](x)[0], nil
 }
 
 // sync waits for the device's queued work (a no-op on the CPU).

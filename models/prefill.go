@@ -134,6 +134,7 @@ func Prefill(m CausalLM, prompt []int64, cache *KVCache, dev device.Device) (*te
 		lp.setLastOnly(true)
 		defer lp.setLastOnly(false)
 	}
+	defer profilePrefill(len(prompt), cache, dev)()
 	var logits *tensor.Tensor
 	for off := 0; off < len(prompt); {
 		n := len(prompt) - off

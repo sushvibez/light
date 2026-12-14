@@ -128,6 +128,46 @@ func SampleLogits(logits []float32, opts SampleOpts) int {
 	return int(idx[len(idx)-1])
 }
 
+// SampleTopLogits is SampleLogits with TopK, given only the row's TopK largest
+// logits, descending, their ids, and the mass of the whole row:
+// the sum over it of exp((x - top[0]) / Temperature). It draws the same token
+// from the same Rng, up to the rounding of mass.
+func SampleTopLogits(top []float32, ids []int64, mass float32, opts SampleOpts) int {
+	rng := opts.Rng
+	if rng == nil {
+		rng = rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
+	}
+	if mass == 0 || math.IsNaN(float64(mass)) {
+		return int(ids[0])
+	}
+	invT := 1.0 / opts.Temperature
+	probs := make([]float32, len(top))
+	for i, x := range top {
+		probs[i] = float32(math.Exp(float64((x-top[0])*invT))) / mass
+	}
+	if opts.TopP > 0 && opts.TopP < 1 {
+		var cum float32
+		for i, p := range probs {
+			if cum += p; cum >= opts.TopP {
+				probs = probs[:i+1]
+				break
+			}
+		}
+	}
+	var renorm float32
+	for _, p := range probs {
+		renorm += p
+	}
+	r := rng.Float32() * renorm
+	var acc float32
+	for i, p := range probs {
+		if acc += p; r <= acc {
+			return int(ids[i])
+		}
+	}
+	return int(ids[len(probs)-1])
+}
+
 // selectTopK returns the k highest-ranked ids in rank order, using a size-k
 // heap whose root is the worst kept id (O(V log k), most ids rejected by one
 // comparison).

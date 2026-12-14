@@ -325,6 +325,11 @@ func (m *Qwen35) sparseStepDevice(cache *KVCache, layer, j int, q, query *tensor
 // cache's capacity, the history uploaded. tok is the step's token, or -1 when
 // capturing: the host records it, since the step writes it only on the device.
 func (m *Qwen35) decodeGraphPrepare(cache *KVCache, tok int64) error {
+	if tok < 0 {
+		if err := m.stepPrepare(cache); err != nil {
+			return err
+		}
+	}
 	st, _ := cache.State.(*qwen4State)
 	if m.Cfg.Qwen4 == nil || st == nil {
 		return nil
@@ -362,6 +367,9 @@ func (m *Qwen35) specGraphLaunched(cache *KVCache, T int) {
 // decodeGraphKey tells the steps apart whose launches differ: those past
 // Qwen4's indexer budget attend sparsely.
 func (m *Qwen35) decodeGraphKey(cache *KVCache) int {
+	if m.stepTakes(1, cache) {
+		return 0 // the fused step is the same at every position
+	}
 	if q := m.Cfg.Qwen4; q != nil && q.sparse(cache.Len+1) {
 		return 1
 	}
@@ -371,6 +379,9 @@ func (m *Qwen35) decodeGraphKey(cache *KVCache) int {
 // specGraphKey is decodeGraphKey for a speculative pass over T tokens.
 func (m *Qwen35) specGraphKey(cache *KVCache, T int) int {
 	key := T
+	if m.stepTakes(T, cache) {
+		return key
+	}
 	if q := m.Cfg.Qwen4; q != nil {
 		for j := range T {
 			if q.sparse(cache.Len + j + 1) {

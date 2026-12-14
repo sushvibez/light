@@ -56,6 +56,16 @@ func profileEager(count *int, dev device.Device, cache *KVCache) func() {
 	return func() { printRegions(fmt.Sprintf("eager step %d, position %d", n, pos)) }
 }
 
+// profilePrefill times the parts of a prompt's forwards when
+// LIGHT_PROFILE_PREFILL is set; the returned function prints them.
+func profilePrefill(tokens int, cache *KVCache, dev device.Device) func() {
+	if os.Getenv("LIGHT_PROFILE_PREFILL") == "" || !device.IsCUDA(dev) {
+		return func() {}
+	}
+	cudart.StartGPURegions()
+	return func() { printRegions(fmt.Sprintf("prompt of %d tokens", tokens)) }
+}
+
 // regionOut gets the reports (a variable for the tests).
 var regionOut io.Writer = os.Stderr
 

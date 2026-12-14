@@ -80,6 +80,7 @@ func StopGPUTrace() (map[string]GPUTime, error) {
 // event node of the graph, which a replay records: a plain cudaEventRecord
 // there only orders the capture's streams, and the event is never recorded.
 func recordEvent(ev C.cudaEvent_t) {
+	tally(&events)
 	s := C.cudaStream_t(unsafe.Pointer(current.Load()))
 	if capturing.Load() {
 		C.cudaEventRecordWithFlags(ev, s, C.cudaEventRecordExternal)

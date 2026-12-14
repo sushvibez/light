@@ -157,6 +157,14 @@ type Qwen35 struct {
 
 	eagerSteps int  // single-token steps run eagerly on CUDA (LIGHT_PROFILE_DECODE)
 	hcUnfused  bool // Qwen4: the hyper-connections as separate ops (tests)
+
+	// The fused decode step (qwen_step.go): off for tests, whether the model
+	// can take it, and its norms' weights in F32.
+	noStep, stepChecked bool
+	stepErr             error
+	stepNorms           map[*tensor.Tensor]*tensor.Tensor
+	stepInt8            bool // LIGHT_DECODE_INT8 (tests)
+	step8               map[*nn.Linear]stepWeight
 }
 
 // newLinear is an uninitialised projection at the activation dtype, or a
@@ -457,6 +465,24 @@ func (m *Qwen35) ForwardWithCache(tokens *tensor.Tensor, cache *KVCache) (*tenso
 			}
 		}
 		defer func() { m.q4 = nil }()
+	}
+	if B == 1 && T == 1 && m.spec == nil && (m.q4 == nil || m.q4.device) && m.stepTakes(T, cache) {
+		endEmbed()
+		pos, err := cache.position(dev)
+		if err != nil {
+			return nil, err
+		}
+		h, logits, _, err := m.stepForward(tokens, pos, cache, false)
+		if err != nil {
+			return nil, err
+		}
+		if m.onHidden != nil {
+			m.onHidden(h)
+		}
+		if err := cache.stepAdvance(T); err != nil {
+			return nil, err
+		}
+		return logits, cache.advance(T)
 	}
 	h, err := m.TokenEmb.Forward(tokens)
 	if err != nil {
@@ -775,6 +801,8 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 		}
 		if flash {
 			ctx, err = flashAttend(q, k, v)
+		} else if index != nil && m.Cfg.Qwen4.sparse(m.q4.prior+T) && fullMask == nil && m.sparseFlashOK() {
+			ctx, err = m.sparseFlash(cache, layer, q, index, pos)
 		} else {
 			var mask *tensor.Tensor
 			if T > 1 {
