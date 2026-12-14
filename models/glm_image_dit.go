@@ -494,3 +494,14 @@ func (m *GLMImageTransformer) rope(L, h, w int) error {
 	m.ropeKey, m.cos, m.sin = [3]int{L, h, w}, c, s
 	return nil
 }
+
+// FP8Weights counts the block's weights held at 8 bits.
+func (b *glmImageBlock) FP8Weights() int {
+	n := 0
+	for _, l := range []*nn.Linear{b.Mod, b.Q, b.K, b.V, b.Out, b.FF1, b.FF2} {
+		if l.W.DType() == dtype.F8E4M3 {
+			n++
+		}
+	}
+	return n
+}
