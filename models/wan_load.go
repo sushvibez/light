@@ -443,11 +443,16 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 	if err != nil {
 		return nil, err
 	}
-	// The Conv3d patch embedding (D, C, pt, ph, pw) is a matmul over patches.
-	if w, ok := hf["patch_embedding.weight"]; ok && w.Rank() > 2 {
-		if hf["patch_embedding.weight"], err = w.Reshape(w.Dim(0), w.NumElements()/w.Dim(0)); err != nil {
-			return nil, err
+	// The Conv3d patch embeddings (D, C, pt, ph, pw) are matmuls over patches.
+	for _, k := range []string{"patch_embedding.weight", "patch_short.weight", "patch_mid.weight", "patch_long.weight"} {
+		if w, ok := hf[k]; ok && w.Rank() > 2 {
+			if hf[k], err = w.Reshape(w.Dim(0), w.NumElements()/w.Dim(0)); err != nil {
+				return nil, err
+			}
 		}
+	}
+	if t, ok := hf["norm_out.scale_shift_table"]; ok { // Helios' name
+		hf["scale_shift_table"] = t
 	}
 	stream := o.Stream && resident < cfg.NumLayers
 	var lerr error
@@ -466,6 +471,11 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 		}
 	}
 	lin(m.PatchEmbed, "patch_embedding")
+	if cfg.HistoryPatches {
+		lin(m.PatchShort, "patch_short")
+		lin(m.PatchMid, "patch_mid")
+		lin(m.PatchLong, "patch_long")
+	}
 	lin(m.TimeL1, "condition_embedder.time_embedder.linear_1")
 	lin(m.TimeL2, "condition_embedder.time_embedder.linear_2")
 	lin(m.TimeProj, "condition_embedder.time_proj")

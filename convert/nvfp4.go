@@ -18,7 +18,7 @@ const (
 
 // nvfp4Class reports a transformer whose loader takes NVFP4 weights.
 func nvfp4Class(class string) bool {
-	return strings.HasPrefix(class, "MiniMaxH3") || class == "WanTransformer3DModel"
+	return strings.HasPrefix(class, "MiniMaxH3") || class == "WanTransformer3DModel" || class == "HeliosTransformer3DModel"
 }
 
 // e2m1 rounds a >= 0 to E2M1 (ties to the even code): its code and value.
