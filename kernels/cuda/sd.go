@@ -85,6 +85,7 @@ func init() {
 	for op, fn := range map[string]registry.Kernel{
 		"sd_group_norm": sdGroupNormCUDA,
 		"sd_bias_res":   sdBiasResCUDA,
+		"sd_bias_relu":  sdBiasReluCUDA,
 		"sd_tok_res":    sdTokResCUDA,
 		"sd_res_ln":     sdResLNCUDA,
 		"sd_geglu":      sdGeGLUCUDA,
@@ -182,6 +183,16 @@ func sdBiasResCUDA(ctx *registry.Context) error {
 	total4 := int64(N * C * HW / 4)
 	return sdLaunch(sdName("sd_bias_res", sdType(a), sdType(ctx.Inputs[3])), out.Device().Ordinal(), [3]uint32{uint32((total4 + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
 		wanPtr(a), wanPtr(ctx.Inputs[1]), wanPtr(ctx.Inputs[2]), wanPtr(ctx.Inputs[3]), wanPtr(out), total4, int32(C), int32(HW))
+}
+
+// sdBiasReluCUDA: Inputs a (N, C, H, W), b (C) or nil, res (as a) or nil;
+// Output (as a).
+func sdBiasReluCUDA(ctx *registry.Context) error {
+	a, out := ctx.Inputs[0], ctx.Output
+	N, C, HW := a.Dim(0), a.Dim(1), a.Dim(2)*a.Dim(3)
+	total4 := int64(N * C * HW / 4)
+	return sdLaunch("sd_bias_relu_"+sdType(a), out.Device().Ordinal(), [3]uint32{uint32((total4 + 255) / 256), 1, 1}, [3]uint32{256, 1, 1},
+		wanPtr(a), wanPtr(ctx.Inputs[1]), wanPtr(ctx.Inputs[2]), wanPtr(out), total4, int32(C), int32(HW))
 }
 
 // sdTokResCUDA: Inputs h (N, H·W, C), bias (C) or nil, res (N, C, H, W);

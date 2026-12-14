@@ -99,7 +99,7 @@ func newConv2dImpl(cin, cout, kH, kW int, stride, padding [2]int, bias bool, wdt
 func (c *Conv2d) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	var y *tensor.Tensor
 	var err error
-	if x.DType() == dtype.F32 && c.Weight.DType() == dtype.BF16 && device.IsCUDA(x.Device()) && (c.Bias == nil || c.Bias.DType() == dtype.F32) {
+	if x.DType() == dtype.F32 && (c.Weight.DType() == dtype.BF16 || c.Weight.DType() == dtype.F16) && device.IsCUDA(x.Device()) && (c.Bias == nil || c.Bias.DType() == dtype.F32) {
 		y, err = c.forward16(x)
 	} else {
 		y, err = autograd.Conv2d(x, c.Weight, c.Bias, c.stride, c.padding)
@@ -110,10 +110,10 @@ func (c *Conv2d) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	return c.AddLoRAOutput(x, y)
 }
 
-// forward16 is the convolution in BF16 between F32 tensors, the F32 bias added
+// forward16 is the convolution in BF16 or F16 between F32 tensors, the F32 bias added
 // in F32 (inference only).
 func (c *Conv2d) forward16(x *tensor.Tensor) (*tensor.Tensor, error) {
-	h, err := ops.Cast(x, dtype.BF16)
+	h, err := ops.Cast(x, c.Weight.DType())
 	if err != nil {
 		return nil, err
 	}

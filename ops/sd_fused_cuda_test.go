@@ -370,17 +370,15 @@ func TestSDFusedKernels16CUDA(t *testing.T) {
 		}
 	}
 	const N, C, H, W, G = 2, 64, 24, 20, 32
-	const F, B = dtype.F32, dtype.BF16
+	const F = dtype.F32
 	cb, gam, bet := full(N, C), full(C), full(C)
 	for _, act := range []bool{false, true} {
 		for _, c := range []struct {
 			in, out dtype.DType
 			tr      bool
-		}{{F, B, false}, {F, B, true}, {B, B, false}, {dtype.F16, dtype.F16, false}} {
-			dt := c.in
-			if dt == F {
-				dt = B
-			}
+		}{{F, dtype.BF16, false}, {F, dtype.BF16, true}, {dtype.BF16, dtype.BF16, false},
+			{F, dtype.F16, false}, {F, dtype.F16, true}, {dtype.F16, dtype.F16, false}} {
+			dt := c.out
 			x, in := both(dt, N, C, H, W)
 			if c.in == F {
 				in = x
@@ -389,7 +387,7 @@ func TestSDFusedKernels16CUDA(t *testing.T) {
 			same("SDGroupNormTo "+c.in.String()+" to "+c.out.String(), must(ops.SDGroupNormTo(c.out, in, cb, gam, bet, G, 1e-5, act, c.tr)), want, c.out)
 		}
 	}
-	for _, dt := range []dtype.DType{F, B, dtype.F16} {
+	for _, dt := range []dtype.DType{F, dtype.BF16, dtype.F16} {
 		x, in := both(dt, N, C, H, W)
 		gi, bi := must(ops.Cast(gam, dt)), must(ops.Cast(bet, dt))
 		g32, b32 := must(ops.Cast(gi, F)), must(ops.Cast(bi, F))
@@ -397,7 +395,7 @@ func TestSDFusedKernels16CUDA(t *testing.T) {
 		cpu := func(x *tensor.Tensor) *tensor.Tensor { return must(x.To(device.CPU())) }
 		want := f32(t, must(ops.GroupNorm(cpu(x), cpu(g32), cpu(b32), G, 1e-5)))
 		g := f32(t, cpu(must(ops.Cast(got, F))))
-		eps := map[dtype.DType]float64{F: 1e-6, B: 1.0 / 256, dtype.F16: 1.0 / 2048}[dt]
+		eps := map[dtype.DType]float64{F: 1e-6, dtype.BF16: 1.0 / 256, dtype.F16: 1.0 / 2048}[dt]
 		for i := range want {
 			if d := math.Abs(float64(g[i] - want[i])); got.DType() != dt || d > eps*(1+math.Abs(float64(want[i]))) {
 				t.Errorf("GroupNorm %v: value %d is %g (%v), want %g", dt, i, g[i], got.DType(), want[i])
@@ -405,37 +403,43 @@ func TestSDFusedKernels16CUDA(t *testing.T) {
 			}
 		}
 	}
-	a, a16 := both(B, N, C, H, W)
-	r, r16 := both(B, N, C, H, W)
-	b1, b2 := full(C), full(C)
-	want := must(ops.SDBiasRes(a, b1, b2, r))
-	same("SDBiasRes BF16, F32", must(ops.SDBiasRes(a16, b1, b2, r)), want, F)
-	same("SDBiasRes BF16, BF16", must(ops.SDBiasRes(a16, b1, b2, r16)), want, F)
-	same("SDBiasRes BF16", must(ops.SDBiasRes(a16, b1, nil, nil)), must(ops.SDBiasRes(a, b1, nil, nil)), F)
-	h, h16 := both(B, N, H*W, C)
-	same("SDTokRes BF16", must(ops.SDTokRes(h16, b1, r)), must(ops.SDTokRes(h, b1, r)), F)
+	for _, B := range []dtype.DType{dtype.BF16, dtype.F16} {
+		name := B.String() + " "
+		a, a16 := both(B, N, C, H, W)
+		r, r16 := both(B, N, C, H, W)
+		b1, b2 := full(C), full(C)
+		want := must(ops.SDBiasRes(a, b1, b2, r))
+		same(name+"SDBiasRes, F32", must(ops.SDBiasRes(a16, b1, b2, r)), want, F)
+		same(name+"SDBiasRes, 16", must(ops.SDBiasRes(a16, b1, b2, r16)), want, F)
+		same(name+"SDBiasRes", must(ops.SDBiasRes(a16, b1, nil, nil)), must(ops.SDBiasRes(a, b1, nil, nil)), F)
+		h, h16 := both(B, N, H*W, C)
+		same(name+"SDTokRes", must(ops.SDTokRes(h16, b1, r)), must(ops.SDTokRes(h, b1, r)), F)
 
-	x, x16 := both(B, N, H*W, C)
-	for _, c := range []struct {
-		name string
-		x, h *tensor.Tensor
-	}{{"F32, BF16", x, h16}, {"BF16, BF16", x16, h16}, {"BF16", x16, nil}} {
-		h32 := h
-		if c.h == nil {
-			h32 = nil
+		x, x16 := both(B, N, H*W, C)
+		for _, c := range []struct {
+			name string
+			x, h *tensor.Tensor
+		}{{"F32, 16", x, h16}, {"16, 16", x16, h16}, {"16", x16, nil}} {
+			h32 := h
+			if c.h == nil {
+				h32 = nil
+			}
+			ws, wy, err := ops.SDResLN(x, h32, b1, gam, bet, 1e-5, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, y, err := ops.SDResLN(c.x, c.h, b1, gam, bet, 1e-5, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			same(name+"SDResLN "+c.name+" sum", s, ws, F)
+			same(name+"SDResLN "+c.name+" norm", y, wy, B)
 		}
-		ws, wy, err := ops.SDResLN(x, h32, b1, gam, bet, 1e-5, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, y, err := ops.SDResLN(c.x, c.h, b1, gam, bet, 1e-5, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		same("SDResLN "+c.name+" sum", s, ws, F)
-		same("SDResLN "+c.name+" norm", y, wy, B)
+		y, y16 := both(B, N, H*W, 2*C)
+		bias := full(2 * C)
+		same(name+"SDGeGLU", must(ops.SDGeGLU(y16, bias)), must(ops.SDGeGLU(y, bias)), B)
+		relu := must(ops.Relu(want))
+		same(name+"SDBiasRelu", must(ops.SDBiasRelu(a16, b1, r16)), must(ops.Relu(must(ops.SDBiasRes(a, b1, nil, r)))), B)
+		same(name+"SDBiasRelu F32", must(ops.SDBiasRelu(want, nil, nil)), relu, F)
 	}
-	y, y16 := both(B, N, H*W, 2*C)
-	bias := full(2 * C)
-	same("SDGeGLU BF16", must(ops.SDGeGLU(y16, bias)), must(ops.SDGeGLU(y, bias)), B)
 }

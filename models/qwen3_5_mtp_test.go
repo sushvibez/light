@@ -241,8 +241,12 @@ func TestQwen35SpecCommit(t *testing.T) {
 								if !p.got.Shape().Equal(p.want.Shape()) {
 									t.Fatalf("layer %d %s: %v, want %v", i, p.what, p.got.Shape(), p.want.Shape())
 								}
-								if d := maxAbsDiff(hostF32s(t, p.got), hostF32s(t, p.want)); d > tol {
-									t.Errorf("%d of 4 kept, layer %d: %s differ by %.2e", n, i, p.what, d)
+								// Relative to the largest value: the states' sizes
+								// run from 0.01 (delta) to 6 (values).
+								want := hostF32s(t, p.want)
+								top := maxAbsDiff(want, make([]float32, len(want)))
+								if d := maxAbsDiff(hostF32s(t, p.got), want); d > tol*top {
+									t.Errorf("%d of 4 kept, layer %d: %s differ by %.2e of at most %.2e", n, i, p.what, d, top)
 								}
 							}
 						}

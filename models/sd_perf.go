@@ -251,11 +251,9 @@ func sdFusedOn(x *tensor.Tensor) bool {
 // padding: the resnet convolutions); the bias goes into the next fused pass.
 func sdConvNoBias(c *nn.Conv2d, x *tensor.Tensor) (*tensor.Tensor, error) {
 	k := c.Weight.Dim(2)
-	if x.DType() == dtype.F32 && c.Weight.DType() == dtype.BF16 {
-		var err error
-		if x, err = ops.Cast(x, dtype.BF16); err != nil {
-			return nil, err
-		}
+	x, err := castNil(x, c.Weight.DType())
+	if err != nil {
+		return nil, err
 	}
 	y, err := ops.Conv2d(x, c.Weight, nil, [2]int{1, 1}, [2]int{k / 2, k / 2})
 	if err != nil || c.LoRA == nil {
@@ -289,7 +287,7 @@ func sdLinNoBias(l *nn.Linear, x *tensor.Tensor) (*tensor.Tensor, error) {
 // pass each, conv1's bias and the time embedding's projection folded into
 // GroupNorm 2's input, conv2's bias (and the shortcut's) and the residual
 // in one pass. tembAct is SiLU(temb) (nil without a time embedding). With
-// BF16 convolutions the passes hand them BF16 and take BF16 back; x, the
+// 16-bit convolutions the passes hand them 16 bits and take them back; x, the
 // sums and the result are F32.
 func (r *resnetBlock2D) forwardFused(x, tembAct *tensor.Tensor) (*tensor.Tensor, error) {
 	dt := r.Conv1.Weight.DType()
@@ -394,7 +392,7 @@ func (t *transformer2DModel) forwardFused(x, ctx *tensor.Tensor) (*tensor.Tensor
 // sdAttnOut is the attention core of a block on the flash path: the fused
 // projections and flash attention, then to_out without its bias.
 func sdAttnOut(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor, fused *sdFused) (*tensor.Tensor, error) {
-	if y.DType() == dtype.BF16 {
+	if y.DType() != dtype.F32 {
 		return sdAttnOut16(a, heads, y, ctx)
 	}
 	C := a.QProj.OutFeatures()
@@ -449,15 +447,15 @@ func sdAttnOut(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor, fused *sd
 	return sdLinNoBias(a.OProj, o)
 }
 
-// sdAttnOut16 is sdAttnOut for BF16 projections and y: the BF16 flash kernel
-// for head dims 64 and 128, the F32 one for the others. The result, before
-// to_out's bias, is BF16.
+// sdAttnOut16 is sdAttnOut for BF16 or F16 projections and y: the 16-bit
+// flash kernel for head dim 64 (BF16: and 128), the F32 one for the others.
+// The result, before to_out's bias, is in y's type.
 func sdAttnOut16(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor) (*tensor.Tensor, error) {
 	if ctx == nil {
 		ctx = y
 	}
 	B, S, C := y.Dim(0), y.Dim(1), a.QProj.OutFeatures()
-	D := C / heads
+	D, dt := C/heads, y.DType()
 	var qkv [3]*tensor.Tensor
 	for i, l := range []*nn.Linear{a.QProj, a.KProj, a.VProj} {
 		x := ctx
@@ -470,14 +468,18 @@ func sdAttnOut16(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor) (*tenso
 		}
 	}
 	var o *tensor.Tensor
-	if D == 64 || D == 128 {
+	if D == 64 || (D == 128 && dt == dtype.BF16) {
 		for i, t := range qkv {
 			var err error
 			if qkv[i], err = t.Reshape(t.Dim(0), t.Dim(1), heads, D); err != nil {
 				return nil, err
 			}
 		}
-		h, err := ops.FlashAttentionBF16SeqMajor(qkv[0], qkv[1], qkv[2], false)
+		flash := ops.FlashAttentionBF16SeqMajor // F32 out
+		if dt == dtype.F16 {
+			flash = ops.FlashAttentionF16SeqMajor // F16 out
+		}
+		h, err := flash(qkv[0], qkv[1], qkv[2], false)
 		if err != nil {
 			return nil, err
 		}
@@ -496,7 +498,7 @@ func sdAttnOut16(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor) (*tenso
 			return nil, err
 		}
 	}
-	o, err := ops.Cast(o, dtype.BF16)
+	o, err := castNil(o, dt)
 	if err != nil {
 		return nil, err
 	}
@@ -564,11 +566,11 @@ func (t *transformer2DModel) fusedOK(x, ctx *tensor.Tensor) bool {
 	return true
 }
 
-// sdPlain reports whether each Linear is a plain weight of type dt, F32 or
-// BF16 (no LoRA, no quantized storage), with an F32 bias if any, as the fused
+// sdPlain reports whether each Linear is a plain weight of type dt, F32, BF16
+// or F16 (no LoRA, no quantized storage), with an F32 bias if any, as the fused
 // path's bias-free GEMMs need.
 func sdPlain(dt dtype.DType, ls ...*nn.Linear) bool {
-	if dt != dtype.F32 && dt != dtype.BF16 {
+	if dt != dtype.F32 && dt != dtype.BF16 && dt != dtype.F16 {
 		return false
 	}
 	for _, l := range ls {
@@ -585,8 +587,8 @@ func (r *resnetBlock2D) fusedOK(x, temb *tensor.Tensor) bool {
 		r.N1.Groups > 0 && r.in%r.N1.Groups == 0 && r.out%r.N2.Groups == 0 && r.convsOK()
 }
 
-// convsOK reports whether the convolutions are all F32, or all BF16 with F32
-// biases and no LoRA.
+// convsOK reports whether the convolutions are all F32, or all BF16 or all F16
+// with F32 biases and no LoRA.
 func (r *resnetBlock2D) convsOK() bool {
 	dt := r.Conv1.Weight.DType()
 	for _, c := range []*nn.Conv2d{r.Conv1, r.Conv2, r.ConvShortcut} {
@@ -597,5 +599,5 @@ func (r *resnetBlock2D) convsOK() bool {
 			return false
 		}
 	}
-	return dt == dtype.F32 || dt == dtype.BF16
+	return dt == dtype.F32 || dt == dtype.BF16 || dt == dtype.F16
 }

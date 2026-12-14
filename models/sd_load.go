@@ -21,14 +21,14 @@ func LoadSD15FromHF(repo string, dev device.Device) (*StableDiffusion, error) {
 }
 
 // LoadSD15FromHFWithDType loads SD 1.x with UNet + VAE weights stored at
-// `wdt`, F32 or BF16 (on CUDA the BF16 ones are the convolutions and GEMMs,
-// see sdMixed). CLIP stays F32 regardless (it's small — ~492 MB at F32 — and the
+// `wdt`: F32, BF16 or, on CUDA, F16 (on CUDA the 16-bit ones are the
+// convolutions and GEMMs, see sdMixed). CLIP stays F32 regardless (it's small — ~492 MB at F32 — and the
 // CLIP context is cast to `wdt` before the UNet forward). For Stable
 // Diffusion 1.5 on a 16 GB GPU, BF16 drops UNet from 3.4 GB → 1.7 GB and
 // VAE from 200 MB → 100 MB, giving plenty of headroom for the per-step
 // activations.
 func LoadSD15FromHFWithDType(repo string, wdt dtype.DType, dev device.Device) (*StableDiffusion, error) {
-	if err := sdWeightDType(wdt); err != nil {
+	if err := sdWeightDType(wdt, dev); err != nil {
 		return nil, err
 	}
 	// 1. Tokenizer.
@@ -92,7 +92,7 @@ func loadSDUNetRepo(repo, subdir, variant string, def SDUNetConfig, wdt dtype.DT
 	if err != nil {
 		return nil, err
 	}
-	cfg.WeightDType = wdt
+	cfg.setWeights(wdt)
 	return loadSDUNetWeights(cfg, weights, dev)
 }
 
@@ -436,12 +436,16 @@ func loadSDUNetSD15(repo string, wdt dtype.DType, dev device.Device) (*SDUNet, e
 // loadSDUNetWeights builds a UNet for cfg and fills it from a diffusers
 // UNet2DConditionModel checkpoint (SD 1.x and SDXL share the key layout).
 func loadSDUNetWeights(cfg SDUNetConfig, weights map[string]*tensor.Tensor, dev device.Device) (*SDUNet, error) {
+	wdt := cfg.WeightDType
+	if cfg.F16Weights {
+		wdt, cfg.WeightDType = dtype.F16, sdBuildDType(dtype.F16, dev)
+	}
 	m, err := NewSDUNet(cfg, dev)
 	if err != nil {
 		return nil, err
 	}
-	if sdMixed(cfg.WeightDType, dev) {
-		if err := m.f32Streams(dev); err != nil {
+	if (wdt != dtype.F16 || cfg.F16Weights) && sdMixed(wdt, dev) {
+		if err := m.f32Streams(wdt, dev); err != nil {
 			return nil, err
 		}
 	}
@@ -608,12 +612,12 @@ func loadSDVAEVariant(repo, variant string, wdt dtype.DType, dev device.Device) 
 // loadVAEDecoder builds a decoder for cfg and fills it from an
 // AutoencoderKL state dict (diffusers naming).
 func loadVAEDecoder(weights map[string]*tensor.Tensor, cfg VAEDecoderConfig, wdt dtype.DType, dev device.Device) (*VAEDecoder, error) {
-	v, err := NewVAEDecoderWith(cfg, wdt, dev)
+	v, err := NewVAEDecoderWith(cfg, sdBuildDType(wdt, dev), dev)
 	if err != nil {
 		return nil, err
 	}
 	if sdMixed(wdt, dev) {
-		if err := v.f32Streams(dev); err != nil {
+		if err := v.f32Streams(wdt, dev); err != nil {
 			return nil, err
 		}
 	}

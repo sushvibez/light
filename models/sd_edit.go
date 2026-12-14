@@ -401,9 +401,9 @@ func sdLatentMask(m []float32, w, h, f int, dev device.Device) (*tensor.Tensor, 
 	return tensor.New(out, []int{1, 1, lh, lw}, dev)
 }
 
-// vaeEncodeScaled is the VAE encoder's mean of pixels (3, h, w) in [-1, 1]
-// times the scaling factor, (1, C, h/f, w/f) at F32.
-func vaeEncodeScaled(enc *VAEEncoder, px []float32, w, h int, scale float32, dev device.Device) (*tensor.Tensor, error) {
+// encodePixels is the encoder's mean of pixels (3, h, w) in [-1, 1] times the
+// scaling factor, (1, C, h/f, w/f) at F32.
+func (enc *VAEEncoder) encodePixels(px []float32, w, h int, scale float32, dev device.Device) (*tensor.Tensor, error) {
 	x, err := tensor.New(px, []int{1, 3, h, w}, dev)
 	if err != nil {
 		return nil, err
@@ -435,7 +435,7 @@ type sdEdit struct {
 // sdPrepare builds the initial latents and the editing inputs for opts
 // (sizes already resolved): pure noise (text-to-image, or inpainting at
 // strength 1), or the init image's latents noised to the strength point.
-func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched sdSampler, scale float32, f int, dev device.Device) (*sdEdit, error) {
+func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc sdImageEncoder, sched sdSampler, scale float32, f int, dev device.Device) (*sdEdit, error) {
 	W, H := opts.Width, opts.Height
 	h, w := H/f, W/f
 	C := unet.Cfg.OutChannels
@@ -490,7 +490,7 @@ func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched sdSampl
 	}
 	px := sdPixels(opts.InitImage, W, H, -1, 2)
 	noisedImage := func() error {
-		x0, err := vaeEncodeScaled(enc, px, W, H, scale, dev)
+		x0, err := enc.encodePixels(px, W, H, scale, dev)
 		if err != nil {
 			return err
 		}
@@ -535,7 +535,7 @@ func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc *VAEEncoder, sched sdSampl
 			mp[i] = px[i]
 		}
 	}
-	if e.loop.maskedLat, err = vaeEncodeScaled(enc, mp, W, H, scale, dev); err != nil {
+	if e.loop.maskedLat, err = enc.encodePixels(mp, W, H, scale, dev); err != nil {
 		return nil, err
 	}
 	return e, nil
