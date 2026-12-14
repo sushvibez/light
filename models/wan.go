@@ -29,6 +29,14 @@ type WanConfig struct {
 	ImageDim      *int    `json:"image_dim"`
 	AddedKVDim    *int    `json:"added_kv_proj_dim"`
 	RopeMaxSeqLen int     `json:"rope_max_seq_len"`
+
+	// HeliosTransformer3DModel, the same DiT with a memory of earlier
+	// latent frames in front of the tokens (helios.go).
+	RopeDim           []int `json:"rope_dim"`                    // the RoPE axes (default: ropeAxes' split)
+	HistoryPatches    bool  `json:"has_multi_term_memory_patch"` // patch_short / patch_mid / patch_long
+	GuidanceCrossAttn bool  `json:"guidance_cross_attn"`         // no cross-attention for the history tokens
+	ZeroHistoryTime   bool  `json:"zero_history_timestep"`       // the history tokens are modulated for timestep 0
+	AmplifyHistory    bool  `json:"is_amplify_history"`
 }
 
 func (c WanConfig) inner() int { return c.NumHeads * c.HeadDim }
@@ -36,6 +44,9 @@ func (c WanConfig) inner() int { return c.NumHeads * c.HeadDim }
 // ropeAxes is WanRotaryPosEmbed's split of the head dim: height and width
 // take 2·(Dh/6) each, the frame axis the rest.
 func (c WanConfig) ropeAxes() []int {
+	if len(c.RopeDim) > 0 {
+		return c.RopeDim
+	}
 	hw := 2 * (c.HeadDim / 6)
 	return []int{c.HeadDim - 2*hw, hw, hw}
 }
@@ -71,6 +82,11 @@ type WanTransformer struct {
 	OutTable       *tensor.Tensor // (1, 2, D): shift, scale
 	ProjOut        *nn.Linear
 	ones, zeros    *tensor.Tensor
+
+	// Helios' history patch embeddings (nil for Wan): matmuls over patches
+	// of 1x, 2x and 4x the patch size.
+	PatchShort, PatchMid, PatchLong *nn.Linear
+	histRope                        map[string][2]*tensor.Tensor // RoPE tables per grid and frame indices
 
 	stream   *wanBlockStream                   // nil: every block is in Blocks
 	rope     *wanRoPE                          // the last grid's tables (the same every step)
@@ -111,6 +127,9 @@ func wanDefaults(cfg *WanConfig) error {
 	}
 	if cfg.QKNorm == nil || *cfg.QKNorm != "rms_norm_across_heads" {
 		return fmt.Errorf("wan: qk_norm %v not supported (rms_norm_across_heads)", cfg.QKNorm)
+	}
+	if err := heliosDefaults(cfg); err != nil {
+		return err
 	}
 	if cfg.FreqDim%2 != 0 || cfg.HeadDim%2 != 0 || cfg.ropeAxes()[0] <= 0 {
 		return fmt.Errorf("wan: freq_dim %d / head dim %d not supported", cfg.FreqDim, cfg.HeadDim)
@@ -186,6 +205,9 @@ func newWanTransformer(cfg WanConfig, dev device.Device, alloc bool, layers int)
 		TimeL1: lin(cfg.FreqDim, D), TimeL2: lin(D, D), TimeProj: lin(D, 6*D),
 		TextL1: lin(cfg.TextDim, D), TextL2: lin(D, D),
 		OutTable: zeros(1, 2, D), ProjOut: lin(D, cfg.OutChannels*P)}
+	if cfg.HistoryPatches {
+		m.PatchShort, m.PatchMid, m.PatchLong = lin(cfg.InChannels*P, D), lin(cfg.InChannels*P*8, D), lin(cfg.InChannels*P*64, D)
+	}
 	if layers < 0 || layers > cfg.NumLayers {
 		layers = cfg.NumLayers
 	}
@@ -552,33 +574,12 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 	if err != nil {
 		return nil, err
 	}
-	p, err := wanTimestepEmbedding(timesteps, cfg.FreqDim, dev)
+	temb, tproj, err := m.timeStates(timesteps, dev)
 	if err != nil {
 		return nil, err
 	}
-	temb, err := mlpSiLU(m.TimeL1, m.TimeL2, p) // (B, D)
+	ctx, err := m.textStates(text)
 	if err != nil {
-		return nil, err
-	}
-	act, err := ops.SiLU(temb)
-	if err != nil {
-		return nil, err
-	}
-	tproj, err := m.TimeProj.Forward(act)
-	if err != nil {
-		return nil, err
-	}
-	if tproj, err = tproj.Reshape(B*G, 6, D); err != nil {
-		return nil, err
-	}
-	ctx, err := m.TextL1.Forward(text)
-	if err != nil {
-		return nil, err
-	}
-	if ctx, err = ops.Gelu(ctx); err != nil {
-		return nil, err
-	}
-	if ctx, err = m.TextL2.Forward(ctx); err != nil {
 		return nil, err
 	}
 	if dt, ok := m.fusedDType(x); ok {
@@ -619,6 +620,39 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 		return nil, err
 	}
 	return m.unpatchify(x, F, h, w)
+}
+
+// timeStates embeds timesteps (n): (n, D) for the output norm and (n, 6, D),
+// the blocks' modulations.
+func (m *WanTransformer) timeStates(timesteps []float32, dev device.Device) (temb, tproj *tensor.Tensor, err error) {
+	p, err := wanTimestepEmbedding(timesteps, m.Cfg.FreqDim, dev)
+	if err != nil {
+		return nil, nil, err
+	}
+	if temb, err = mlpSiLU(m.TimeL1, m.TimeL2, p); err != nil {
+		return nil, nil, err
+	}
+	act, err := ops.SiLU(temb)
+	if err != nil {
+		return nil, nil, err
+	}
+	if tproj, err = m.TimeProj.Forward(act); err != nil {
+		return nil, nil, err
+	}
+	tproj, err = tproj.Reshape(len(timesteps), 6, m.Cfg.inner())
+	return temb, tproj, err
+}
+
+// textStates projects the text encoder's states to the DiT's width.
+func (m *WanTransformer) textStates(text *tensor.Tensor) (*tensor.Tensor, error) {
+	ctx, err := m.TextL1.Forward(text)
+	if err != nil {
+		return nil, err
+	}
+	if ctx, err = ops.Gelu(ctx); err != nil {
+		return nil, err
+	}
+	return m.TextL2.Forward(ctx)
 }
 
 // LoadWanTransformer loads a diffusers WanTransformer3DModel folder
