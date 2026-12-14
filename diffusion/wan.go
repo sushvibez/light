@@ -117,6 +117,12 @@ type WanLoadOptions struct {
 // LoadWan loads a WanPipeline folder (or Hub repo) such as
 // Wan-AI/Wan2.1-T2V-1.3B-Diffusers.
 func LoadWan(repo string, dev device.Device, o WanLoadOptions) (*Wan, error) {
+	return loadWan(repo, dev, o, "WanPipeline", "WanImageToVideoPipeline", "WanDMDPipeline")
+}
+
+// loadWan loads a pipeline folder of one of the given classes: Wan's, or
+// Helios', which has the same parts but its own scheduler (helios.go).
+func loadWan(repo string, dev device.Device, o WanLoadOptions, classes ...string) (*Wan, error) {
 	// Overridden experts' weights are not downloaded (their configs are).
 	dir, err := snapshotExcept(repo, map[string]string{"transformer": o.Transformer, "transformer_2": o.Transformer2})
 	if err != nil {
@@ -138,8 +144,8 @@ func LoadWan(repo string, dev device.Device, o WanLoadOptions) (*Wan, error) {
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return nil, err
 	}
-	if idx.Class != "WanPipeline" && idx.Class != "WanImageToVideoPipeline" && idx.Class != "WanDMDPipeline" {
-		return nil, fmt.Errorf("wan: %s is a %s, not a WanPipeline, WanImageToVideoPipeline or WanDMDPipeline", repo, idx.Class)
+	if !slices.Contains(classes, idx.Class) {
+		return nil, fmt.Errorf("wan: %s is a %s, not a %s", repo, idx.Class, strings.Join(classes, ", "))
 	}
 	if len(idx.ImageEncoder) > 0 && idx.ImageEncoder[0] != nil {
 		return nil, fmt.Errorf("wan: %s has a CLIP image encoder (Wan2.1 image-to-video), which is not supported", repo)
@@ -204,6 +210,9 @@ func LoadWan(repo string, dev device.Device, o WanLoadOptions) (*Wan, error) {
 	}
 	if o.VAEConv16 {
 		p.VAE.SetConv16(dtype.BF16)
+	}
+	if strings.HasPrefix(idx.Class, "Helios") {
+		return p, nil
 	}
 	if p.Scheduler, err = LoadFlowUniPC(sub("scheduler")); err != nil {
 		return nil, fmt.Errorf("wan scheduler: %w", err)
@@ -522,6 +531,50 @@ func (p *Wan) EncodeIDs(ids []int64, maxLen int) (*tensor.Tensor, error) {
 	return ops.Concat([]*tensor.Tensor{h, pad}, 1)
 }
 
+// promptStates encodes the prompt (ids, or its text) and, with cfg, the
+// negative prompt, reusing the last call's states for the same ids; the text
+// encoder is loaded when needed and, loading in turn, freed.
+func (p *Wan) promptStates(prompt, negative string, ids, neg []int64, maxLen int, cfg bool, pt *phaseTimer) (embeds, negEmbeds *tensor.Tensor, _ []int64, err error) {
+	if ids == nil {
+		if ids, err = p.tokenize(prompt, maxLen); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if cfg && neg == nil {
+		if neg, err = p.tokenize(negative, maxLen); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	key := fmt.Sprint(ids, "|", neg, "|", maxLen)
+	if c, ok := p.reuse(key, cfg); ok {
+		embeds, negEmbeds = c.embeds, c.neg
+	} else {
+		if p.TextEncoder == nil {
+			if err := p.loadEncoder(); err != nil {
+				return nil, nil, nil, err
+			}
+			pt.mark("load encoder", nil)
+		}
+		if embeds, err = p.EncodeIDs(ids, maxLen); err != nil {
+			return nil, nil, nil, err
+		}
+		p.encodes++
+		if cfg {
+			if negEmbeds, err = p.EncodeIDs(neg, maxLen); err != nil {
+				return nil, nil, nil, err
+			}
+			p.encodes++
+		}
+		pt.mark("encode", embeds)
+		p.prompt = promptCache{key: key, embeds: embeds, neg: negEmbeds, ids: ids}
+	}
+	if p.opts.Sequential && p.TextEncoder != nil {
+		p.TextEncoder = nil
+		releaseMemory()
+	}
+	return embeds, negEmbeds, ids, nil
+}
+
 // Generate runs text-to-video.
 func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	if o.Steps == 0 {
@@ -577,46 +630,9 @@ func (p *Wan) Generate(o WanOptions) (*WanResult, error) {
 	}
 	cfg := o.Guidance > 1 || (p.Boundary > 0 && o.Guidance2 > 1)
 	pt := newPhaseTimer()
-	ids := o.PromptIDs
-	var err error
-	if ids == nil {
-		if ids, err = p.tokenize(o.Prompt, o.MaxSequenceLength); err != nil {
-			return nil, err
-		}
-	}
-	neg := o.NegativeIDs
-	if cfg && neg == nil {
-		if neg, err = p.tokenize(o.NegativePrompt, o.MaxSequenceLength); err != nil {
-			return nil, err
-		}
-	}
-	key := fmt.Sprint(ids, "|", neg, "|", o.MaxSequenceLength)
-	var embeds, negEmbeds *tensor.Tensor
-	if c, ok := p.reuse(key, cfg); ok {
-		embeds, negEmbeds = c.embeds, c.neg
-	} else {
-		if p.TextEncoder == nil {
-			if err := p.loadEncoder(); err != nil {
-				return nil, err
-			}
-			pt.mark("load encoder", nil)
-		}
-		if embeds, err = p.EncodeIDs(ids, o.MaxSequenceLength); err != nil {
-			return nil, err
-		}
-		p.encodes++
-		if cfg {
-			if negEmbeds, err = p.EncodeIDs(neg, o.MaxSequenceLength); err != nil {
-				return nil, err
-			}
-			p.encodes++
-		}
-		pt.mark("encode", embeds)
-		p.prompt = promptCache{key: key, embeds: embeds, neg: negEmbeds, ids: ids}
-	}
-	if p.opts.Sequential && p.TextEncoder != nil {
-		p.TextEncoder = nil
-		releaseMemory()
+	embeds, negEmbeds, ids, err := p.promptStates(o.Prompt, o.NegativePrompt, o.PromptIDs, o.NegativeIDs, o.MaxSequenceLength, cfg, pt)
+	if err != nil {
+		return nil, err
 	}
 	C, F, h, w := p.inC, (o.Frames-1)/ts+1, o.Height/ss, o.Width/ss
 	if p.ImageConcat {
