@@ -29,6 +29,7 @@ func TestQwen4FusedHyperConnections(t *testing.T) {
 		for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
 			t.Run(fmt.Sprintf("%s/%v", dir, dt), func(t *testing.T) {
 				m := loadQwen4(t, dir, dev, dt)
+				m.noStep = true // the fused decode step replaces both
 				var toks []int64
 				run := func(unfused bool) (rows [][]float32, launches uint64) {
 					m.hcUnfused = unfused
