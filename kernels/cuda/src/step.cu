@@ -147,17 +147,23 @@ __device__ __forceinline__ float st_post(float v, int op, float c) {
   return v;
 }
 
-// A warp computes R output rows; the grid covers sum(n) / (R * warps a block).
-// y BF16, or F32 (the logits, rounded to BF16 all the same).
-template <int WF, int NT, int R>
+// A group of P warps computes R output rows, each warp a P-th of the columns;
+// the grid covers sum(n) / (R * groups a block). Rows of 8192 columns are split
+// so that no warp waits for memory more than once or twice. A lane has U pieces
+// of every row in flight. y BF16, or F32: the logits, not rounded (BF16 has
+// steps of 0.125 at 16 to 32, where the largest ones tie).
+template <int WF, int NT, int R, int P, int U>
 __device__ __forceinline__ void st_gemv(const bf16 *x, const StSegs &segs, int nseg, int K, int T, int total, int stride,
                                         void *y, int outF32, float c) {
   typedef StFmt<WF> F;
-  const int warp = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5), lane = threadIdx.x & 31;
-  const int row0 = warp * R, nc = K / F::C;
+  enum { XC = F::C / 8 };
+  __shared__ float parts[P > 1 ? 8 * NT * R : 1];
+  const int wb = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
+  const int group = wb / P, part = wb % P;
+  const int row0 = (blockIdx.x * (nw / P) + group) * R, nc = K / F::C / P;
   const uint4 *wr[R];
   int at[R], seg[R];
-  uint4 wv[R];
+  uint4 wv[U][R], xv[U][NT][XC];
 #pragma unroll
   for (int r = 0; r < R; r++) {
     int row = row0 + r, s = 0;
@@ -171,8 +177,10 @@ __device__ __forceinline__ void st_gemv(const bf16 *x, const StSegs &segs, int n
       }
       at[r] = row;
       seg[r] = s;
-      wr[r] = reinterpret_cast<const uint4 *>(segs.s[s].w) + (long long)row * nc;
-      if (lane < nc) wv[r] = __ldg(wr[r] + lane);
+      wr[r] = reinterpret_cast<const uint4 *>(segs.s[s].w) + ((long long)row * P + part) * nc;
+#pragma unroll
+      for (int u = 0; u < U; u++)
+        if (lane + 32 * u < nc) wv[u][r] = __ldg(wr[r] + lane + 32 * u);
     }
   }
   STEP_NEXT();
@@ -182,65 +190,102 @@ __device__ __forceinline__ void st_gemv(const bf16 *x, const StSegs &segs, int n
   for (int t = 0; t < NT; t++)
 #pragma unroll
     for (int r = 0; r < R; r++) acc[t][r] = 0.f;
-  for (int i = lane; i < nc; i += 32) {
+  x += part * nc * F::C;
+  for (int i = lane; i < nc; i += 32 * U) {
     if (i != lane) {
 #pragma unroll
-      for (int r = 0; r < R; r++)
-        if (wr[r]) wv[r] = __ldg(wr[r] + i);
+      for (int u = 0; u < U; u++)
+        if (i + 32 * u < nc) {
+#pragma unroll
+          for (int r = 0; r < R; r++)
+            if (wr[r]) wv[u][r] = __ldg(wr[r] + i + 32 * u);
+        }
     }
 #pragma unroll
-    for (int t = 0; t < NT; t++) {
-      if (NT > 1 && t >= T) break;
-      float xf[F::C];
-      F::act(x + (long long)t * K + i * F::C, xf);
+    for (int u = 0; u < U; u++)
+      if (i + 32 * u < nc) {
 #pragma unroll
-      for (int r = 0; r < R; r++)
-        if (wr[r]) acc[t][r] += F::dot(wv[r], xf);
-    }
+        for (int t = 0; t < NT; t++)
+          if (NT == 1 || t < T) {
+            const uint4 *xp = reinterpret_cast<const uint4 *>(x + (long long)t * K) + (i + 32 * u) * XC;
+#pragma unroll
+            for (int q = 0; q < XC; q++) xv[u][t][q] = xp[q];
+          }
+      }
+#pragma unroll
+    for (int u = 0; u < U; u++)
+      if (i + 32 * u < nc) {
+#pragma unroll
+        for (int t = 0; t < NT; t++)
+          if (NT == 1 || t < T) {
+            float xf[F::C];
+#pragma unroll
+            for (int q = 0; q < XC; q++) st_un8(xv[u][t][q], xf + 8 * q);
+#pragma unroll
+            for (int r = 0; r < R; r++)
+              if (wr[r]) acc[t][r] += F::dot(wv[u][r], xf);
+          }
+      }
   }
+#pragma unroll
+  for (int t = 0; t < NT; t++)
+    if (NT == 1 || t < T) {
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        acc[t][r] = st_wsum(acc[t][r]);
+        if (P > 1 && lane == 0) parts[(wb * NT + t) * R + r] = acc[t][r];
+      }
+    }
+  if (P > 1) __syncthreads();
+  if (lane != 0 || part != 0) return;
 #pragma unroll
   for (int t = 0; t < NT; t++) {
     if (NT > 1 && t >= T) break;
 #pragma unroll
     for (int r = 0; r < R; r++) {
-      float v = st_wsum(acc[t][r]);
-      if (lane == 0 && wr[r]) {
+      if (wr[r]) {
+        float v = acc[t][r];
+#pragma unroll
+        for (int p = 1; p < P; p++) v += parts[((wb + p) * NT + t) * R + r];
         const StSeg &s = segs.s[seg[r]];
         if (WF == 1) v *= s.scale[at[r]];
-        v = st_post(v, s.op, c);
         const long long o = (long long)t * stride + row0 + r;
         if (outF32) reinterpret_cast<float *>(y)[o] = v;
-        else reinterpret_cast<bf16 *>(y)[o] = st_b(v);
+        else reinterpret_cast<bf16 *>(y)[o] = st_b(st_post(v, s.op, c));
       }
     }
   }
 }
 
-#define ST_GEMV(NT, R, WF, fmt)                                                                                        \
-  extern "C" __global__ void step_gemv_##fmt##_r##R##_t##NT(                                              \
-      const bf16 *x, StSegs segs, int nseg, int K, int T, int total, int stride, void *y, int outF32, float c) {      \
-    st_gemv<WF, NT, R>(x, segs, nseg, K, T, total, stride, y, outF32, c);                                                    \
+// _r1: one row a warp; _r4: four; _wide: one row for eight warps.
+#define ST_GEMV(NT, name, R, P, U, WF, fmt)                                                                            \
+  extern "C" __global__ void step_gemv_##fmt##_##name##_t##NT(const bf16 *x, StSegs segs, int nseg, int K, int T,       \
+                                                              int total, int stride, void *y, int outF32, float c) {   \
+    st_gemv<WF, NT, R, P, U>(x, segs, nseg, K, T, total, stride, y, outF32, c);                                        \
   }
-#define ST_GEMVS(NT)                                                                                                   \
-  ST_GEMV(NT, 1, 0, bf16)                                                                                              \
-  ST_GEMV(NT, 4, 0, bf16)                                                                                              \
-  ST_GEMV(NT, 1, 1, i8)                                                                                                \
-  ST_GEMV(NT, 4, 1, i8)
-ST_GEMVS(1)
-ST_GEMVS(2)
-ST_GEMVS(8)
+#define ST_GEMVS(NT, U4)                                                                                               \
+  ST_GEMV(NT, r1, 1, 1, 4, 0, bf16)                                                                                    \
+  ST_GEMV(NT, r4, 4, 1, U4, 0, bf16)                                                                                   \
+  ST_GEMV(NT, wide, 1, 8, 4, 0, bf16)                                                                                  \
+  ST_GEMV(NT, r1, 1, 1, 4, 1, i8)                                                                                      \
+  ST_GEMV(NT, r4, 4, 1, U4, 1, i8)                                                                                     \
+  ST_GEMV(NT, wide, 1, 8, 2, 1, i8)
+ST_GEMVS(1, 2)
+ST_GEMVS(2, 2)
+ST_GEMVS(8, 1)
 
 // ---------------------------------------------------------------------------
-// The streams of the hyper-connections (S = 1: a plain residual stream).
+// The streams of the hyper-connections (S = 1: a plain residual stream), in
+// F32: 80 sums a token would each round them to BF16 again.
 
 // The embedding rows of T ids, in every stream: h (T, S, D). A block a token.
-extern "C" __global__ void step_embed(const long long *ids, const bf16 *table, bf16 *h, int S, int D) {
+extern "C" __global__ void step_embed(const long long *ids, const bf16 *table, float *h, int S, int D) {
   STEP_NEXT();
   STEP_WAIT();
   const int t = blockIdx.x;
   const bf16 *row = table + ids[t] * D;
   for (int d = threadIdx.x; d < D; d += blockDim.x) {
-    const bf16 v = row[d];
+    const float v = st_f(row[d]);
     for (int s = 0; s < S; s++) h[((long long)t * S + s) * D + d] = v;
   }
 }
@@ -248,42 +293,47 @@ extern "C" __global__ void step_embed(const long long *ids, const bf16 *table, b
 #define ST_NORM_VALUES 12 // a thread's values of a stream: D <= 12 * 256
 // One block per token and stream (256 threads): the output x (T, D) of the
 // block before is added to the stream h (T, S, D) in place, times the stream's
-// weight w (T, at nw values a token; null: 1), the product rounded; x null:
-// nothing to add. Then the stream's RMSNorm times its weight, in F32 (n; may
+// weight w (T, at nw values a token; null: 1); x null: nothing to add. Then the stream's RMSNorm times its weight, in F32 (n; may
 // be null) and BF16 (flat).
-extern "C" __global__ void step_norm(bf16 *h, const bf16 *x, const bf16 *w, int nw, const float *weight, float *n,
+extern "C" __global__ void step_norm(float *h, const bf16 *x, const bf16 *w, int nw, const float *weight, float *n,
                                                 bf16 *flat, int S, int D, float eps) {
   __shared__ float red[32];
   STEP_NEXT();
   STEP_WAIT();
   const int b = blockIdx.x, t = b / S, s = b % S;
-  const float *ws = weight + (long long)s * D;
-  bf16 *hs = h + (long long)b * D;
+  const float *wr = weight + (long long)s * D;
+  float *hs = h + (long long)b * D;
   const float iw = x && w ? st_f(w[t * nw + s]) : 1.0f;
-  float v[ST_NORM_VALUES], ss = 0.f;
+  float v[ST_NORM_VALUES], p[ST_NORM_VALUES], ws[ST_NORM_VALUES], ss = 0.f;
+  // Every load is under way before the first store.
 #pragma unroll
   for (int k = 0; k < ST_NORM_VALUES; k++) {
     const int d = threadIdx.x + k * blockDim.x;
-    v[k] = 0.f;
+    v[k] = p[k] = ws[k] = 0.f;
     if (d < D) {
-      float a = st_f(hs[d]);
-      if (x) {
-        float p = st_f(x[(long long)t * D + d]);
-        if (w) p = st_r(p * iw);
-        const bf16 q = st_b(a + p);
-        hs[d] = q;
-        a = st_f(q);
-      }
-      v[k] = a;
-      ss += a * a;
+      v[k] = hs[d];
+      ws[k] = wr[d];
+      if (x) p[k] = st_f(x[(long long)t * D + d]);
     }
   }
+  if (x) {
+#pragma unroll
+    for (int k = 0; k < ST_NORM_VALUES; k++) {
+      const int d = threadIdx.x + k * blockDim.x;
+      if (d < D) {
+        v[k] += p[k] * iw;
+        hs[d] = v[k];
+      }
+    }
+  }
+#pragma unroll
+  for (int k = 0; k < ST_NORM_VALUES; k++) ss += v[k] * v[k];
   const float r = rsqrtf(st_bsum(ss, red) / (float)D + eps);
 #pragma unroll
   for (int k = 0; k < ST_NORM_VALUES; k++) {
     const int d = threadIdx.x + k * blockDim.x;
     if (d < D) {
-      const float y = v[k] * r * 1.0f * ws[d];
+      const float y = v[k] * r * 1.0f * ws[k];
       if (n) n[(long long)b * D + d] = y;
       flat[(long long)b * D + d] = st_b(y);
     }
@@ -393,53 +443,86 @@ struct StDelta {
 extern "C" __global__ void __launch_bounds__(256) step_delta(StDelta a) {
   extern __shared__ float sh[]; // (T, 2, dk)
   __shared__ float red[8];
-  STEP_NEXT();
   const int kh = blockIdx.x, tid = threadIdx.x, dk = a.dk, dv = a.dv, T = a.T;
   const int G = a.Hv / a.Hk, per = max(1, min(G, (int)blockDim.x / dv));
-  const int C = 2 * a.Hk * dk + a.Hv * dv, lag = a.taps - 1;
-  STEP_WAIT();
-  // q and k: the convolution, SiLU.
-  for (int i = tid; i < 2 * dk; i += blockDim.x) {
-    const int c = (i < dk ? 0 : a.Hk * dk) + kh * dk + i % dk;
-    float st[ST_MAX_TAPS - 1], w[ST_MAX_TAPS];
+  const int C = 2 * a.Hk * dk + a.Hv * dv, lag = a.taps - 1, j = tid % dv;
+  // q and k of channel i of 2 dk, and the value column of group g.
+  #define ST_QK(i) ((i < dk ? 0 : a.Hk * dk) + kh * dk + i % dk)
+  #define ST_HEAD(g) (a.tiled ? kh + (g) * a.Hk : kh * G + (g))
+  // The weights are read while the launch before may still run.
+  float qw[2][ST_MAX_TAPS], w[ST_MAX_TAPS], dtb = 0.f, nega = 0.f, nw = 0.f;
 #pragma unroll
-    for (int j = 0; j < ST_MAX_TAPS; j++) w[j] = j < a.taps ? a.convW[c * a.taps + j] : 0.f;
+  for (int z = 0; z < 2; z++)
 #pragma unroll
-    for (int j = 0; j < ST_MAX_TAPS - 1; j++) st[j] = j < lag ? a.conv[c * lag + j] : 0.f;
-    for (int t = 0; t < T; t++) {
-      const float x = st_f(a.p[(long long)t * a.cols + c]);
-      float y = 0.f;
-#pragma unroll
-      for (int j = 0; j < ST_MAX_TAPS - 1; j++)
-        if (j < lag) y += w[j] * st[j];
-      y += w[lag] * x;
-      sh[(2 * t + (i >= dk)) * dk + i % dk] = st_silu(y);
-#pragma unroll
-      for (int j = 0; j < ST_MAX_TAPS - 2; j++) st[j] = j + 1 < lag ? st[j + 1] : st[j];
-      if (lag > 0) st[lag - 1] = x;
+    for (int q = 0; q < ST_MAX_TAPS; q++) {
+      const int i = tid + z * blockDim.x;
+      qw[z][q] = i < 2 * dk && q < a.taps ? __ldg(a.convW + ST_QK(i) * a.taps + q) : 0.f;
     }
-    if (!a.save)
+  const bool one = per >= G; // the value heads of the block in one go
+  if (one && tid / dv < G) {
+    const int h = ST_HEAD(tid / dv);
 #pragma unroll
-      for (int j = 0; j < ST_MAX_TAPS - 1; j++)
-        if (j < lag) a.conv[c * lag + j] = st[j];
+    for (int q = 0; q < ST_MAX_TAPS; q++) w[q] = q < a.taps ? __ldg(a.convW + (2 * a.Hk * dk + h * dv + j) * a.taps + q) : 0.f;
+    dtb = __ldg(a.dtBias + h);
+    nega = __ldg(a.negA + h);
+    nw = __ldg(a.norm + j);
+  }
+  STEP_NEXT();
+  STEP_WAIT();
+  float s[ST_MAX_DK], st[ST_MAX_TAPS - 1];
+  if (one && tid / dv < G) { // the state, ahead of the work on q and k
+    const int h = ST_HEAD(tid / dv), c = 2 * a.Hk * dk + h * dv + j;
+#pragma unroll
+    for ST_DIMS(i) s[i] = a.rec[((long long)h * dk + i) * dv + j];
+#pragma unroll
+    for (int q = 0; q < ST_MAX_TAPS - 1; q++) st[q] = q < lag ? a.conv[c * lag + q] : 0.f;
+  }
+  // q and k: the convolution, SiLU. dk <= 128: at most two channels a thread
+  // of 256, and fewer threads than that only run in tests.
+#pragma unroll
+  for (int z = 0; z < 2; z++) {
+    const int i = tid + z * blockDim.x;
+    if (i < 2 * dk) {
+      const int c = ST_QK(i);
+      float sq[ST_MAX_TAPS - 1];
+#pragma unroll
+      for (int q = 0; q < ST_MAX_TAPS - 1; q++) sq[q] = q < lag ? a.conv[c * lag + q] : 0.f;
+      for (int t = 0; t < T; t++) {
+        const float x = st_f(a.p[(long long)t * a.cols + c]);
+        float y = 0.f;
+#pragma unroll
+        for (int q = 0; q < ST_MAX_TAPS - 1; q++)
+          if (q < lag) y += qw[z][q] * sq[q];
+        y += (lag == 3 ? qw[z][3] : lag == 2 ? qw[z][2] : qw[z][1]) * x;
+        sh[(2 * t + (i >= dk)) * dk + i % dk] = st_silu(y);
+#pragma unroll
+        for (int q = 0; q < ST_MAX_TAPS - 1; q++) sq[q] = q == lag - 1 ? x : q + 1 < ST_MAX_TAPS - 1 ? sq[q + 1] : 0.f;
+      }
+      if (!a.save)
+#pragma unroll
+        for (int q = 0; q < ST_MAX_TAPS - 1; q++)
+          if (q < lag) a.conv[c * lag + q] = sq[q];
+    }
   }
   __syncthreads();
   const float invSqrt = rsqrtf((float)dk);
   const int saved = a.Hk * dk + a.Hv * dv + a.Hv;
   for (int g0 = 0; g0 < G; g0 += per) {
-    const int g = g0 + tid / dv, j = tid % dv;
+    const int g = g0 + tid / dv;
     const bool on = tid / dv < per && g < G;
-    const int h = a.tiled ? kh + g * a.Hk : kh * G + g;
+    const int h = ST_HEAD(g);
     const int c = 2 * a.Hk * dk + h * dv + j;
     const long long sbase = (long long)h * dk * dv + j;
-    float s[ST_MAX_DK], st[ST_MAX_TAPS - 1], w[ST_MAX_TAPS];
-    if (on) {
+    if (on && !one) {
 #pragma unroll
       for ST_DIMS(i) s[i] = a.rec[sbase + (long long)i * dv];
 #pragma unroll
       for (int q = 0; q < ST_MAX_TAPS; q++) w[q] = q < a.taps ? a.convW[c * a.taps + q] : 0.f;
 #pragma unroll
       for (int q = 0; q < ST_MAX_TAPS - 1; q++) st[q] = q < lag ? a.conv[c * lag + q] : 0.f;
+      dtb = a.dtBias[h];
+      nega = a.negA[h];
+      nw = a.norm[j];
     }
     for (int t = 0; t < T; t++) {
       const bf16 *row = a.p + (long long)t * a.cols;
@@ -447,6 +530,8 @@ extern "C" __global__ void __launch_bounds__(256) step_delta(StDelta a) {
       float o = 0.f, z = 0.f;
       if (on) {
         const float x = st_f(row[c]);
+        const float bv = st_f(row[C + a.Hv * dv + h]), av = st_f(row[C + a.Hv * dv + a.Hv + h]);
+        z = st_f(row[C + h * dv + j]);
         float v = 0.f;
 #pragma unroll
         for (int q = 0; q < ST_MAX_TAPS - 1; q++)
@@ -462,10 +547,9 @@ extern "C" __global__ void __launch_bounds__(256) step_delta(StDelta a) {
           kk += ks[i] * ks[i];
         }
         const float qscale = invSqrt * rsqrtf(qq + 1e-6f), kscale = rsqrtf(kk + 1e-6f);
-        const float bv = st_f(row[C + a.Hv * dv + h]), av = st_f(row[C + a.Hv * dv + a.Hv + h]);
-        const float u = av + a.dtBias[h];
+        const float u = av + dtb;
         const float sp = u > 20.f ? u : log1pf(expf(u));
-        const float decay = expf(a.negA[h] * sp), beta = st_sigmoid(bv);
+        const float decay = expf(nega * sp), beta = st_sigmoid(bv);
         float mem = 0.f;
 #pragma unroll
         for ST_DIMS(i) {
@@ -479,7 +563,6 @@ extern "C" __global__ void __launch_bounds__(256) step_delta(StDelta a) {
           o += s[i] * qs[i];
         }
         o *= qscale;
-        z = st_f(row[C + h * dv + j]);
         if (a.save) {
           float *sv = a.save + (long long)t * saved;
           if (g == 0)
@@ -508,7 +591,7 @@ extern "C" __global__ void __launch_bounds__(256) step_delta(StDelta a) {
         }
       }
       if (on) {
-        const float y = o * rsqrtf(sum / (float)dv + a.eps) * a.norm[j];
+        const float y = o * rsqrtf(sum / (float)dv + a.eps) * nw;
         a.out[(long long)t * a.Hv * dv + h * dv + j] = st_b(y * (a.silu ? st_silu(z) : st_sigmoid(z)));
       }
     }
@@ -1089,12 +1172,21 @@ extern "C" __global__ void __launch_bounds__(256) step_moe_up(StMoE a) {
   const int n0 = (blockIdx.x * 8 + (threadIdx.x >> 5)) * 4, I = a.I, nc = a.H / 32;
   if (n0 >= I) return;
   const long long e = a.ids[pair], base = e * 2 * I + n0;
-  float g[4], u[4];
+  float g[4], u[4], gr[4], ur[4];
 #pragma unroll
-  for (int r = 0; r < 4; r++) g[r] = u[r] = 0.f;
+  for (int r = 0; r < 4; r++) {
+    g[r] = u[r] = 0.f;
+    if (n0 + r < I) {
+      gr[r] = __ldg(a.guRow + base + r);
+      ur[r] = __ldg(a.guRow + base + I + r);
+    }
+  }
   for (int c = lane; c < nc; c += 32) {
-    uint4 w[8];
+    uint4 w[8], xr[4];
     unsigned short sc[8];
+    const uint4 *xp = reinterpret_cast<const uint4 *>(a.x + (long long)t * a.H + 32 * c);
+#pragma unroll
+    for (int q = 0; q < 4; q++) xr[q] = xp[q];
 #pragma unroll
     for (int r = 0; r < 8; r++) {
       const long long at = (base + (r & 3) + (r >> 2) * (long long)I) * nc + c;
@@ -1104,9 +1196,8 @@ extern "C" __global__ void __launch_bounds__(256) step_moe_up(StMoE a) {
       }
     }
     float xv[32];
-    const uint4 *xp = reinterpret_cast<const uint4 *>(a.x + (long long)t * a.H + 32 * c);
 #pragma unroll
-    for (int q = 0; q < 4; q++) st_un8(xp[q], xv + 8 * q);
+    for (int q = 0; q < 4; q++) st_un8(xr[q], xv + 8 * q);
 #pragma unroll
     for (int r = 0; r < 8; r++) {
       if (n0 + (r & 3) < I) {
@@ -1121,7 +1212,7 @@ extern "C" __global__ void __launch_bounds__(256) step_moe_up(StMoE a) {
   for (int r = 0; r < 4; r++) {
     const float gs = st_wsum(g[r]), us = st_wsum(u[r]);
     if (lane == 0 && n0 + r < I) {
-      const float gv = st_r(gs * a.guRow[base + r]), uv = st_r(us * a.guRow[base + I + r]);
+      const float gv = st_r(gs * gr[r]), uv = st_r(us * ur[r]);
       a.h[(long long)pair * I + n0 + r] = st_b(st_r(st_silu(gv)) * uv);
     }
   }
@@ -1130,6 +1221,7 @@ extern "C" __global__ void __launch_bounds__(256) step_moe_up(StMoE a) {
 // out[t, n] = sum over the token's experts of weight * (down row n . h), plus
 // the shared expert's row times its gate: grid (H / 16, T), 256 threads, 2
 // rows a warp; a lane takes 16 values of a row.
+#define ST_MOE_K 8 // experts whose rows are in flight together
 extern "C" __global__ void __launch_bounds__(256) step_moe_down(StMoE a) {
   __shared__ float2 lut[256];
   st_lut(lut);
@@ -1141,82 +1233,92 @@ extern "C" __global__ void __launch_bounds__(256) step_moe_down(StMoE a) {
   uint4 first[2];
 #pragma unroll
   for (int r = 0; r < 2; r++)
-    if (n0 + r < a.H && lane < sc0) first[r] = __ldg(sd + (long long)(n0 + r) * sc0 + lane);
+    if (n0 < a.H && lane < sc0) first[r] = __ldg(sd + (long long)(n0 + r) * sc0 + lane);
   STEP_NEXT();
   STEP_WAIT();
   if (n0 >= a.H) return;
-  float y[2] = {0.f, 0.f};
-  // The shared expert.
-  {
-    const bf16 *hs = a.hs + (long long)t * a.Is;
-    float acc[2] = {0.f, 0.f};
-    for (int c = lane; c < sc0; c += 32) {
-      float xv[16];
-      if (a.sdownI8) StFmt<1>::act(hs + 16 * c, xv);
-      else StFmt<0>::act(hs + 8 * c, xv);
+  // What the whole token needs, and the first rows' pieces, all in flight at
+  // once. H is a multiple of 2.
+  const bf16 *hs = a.hs + (long long)t * a.Is;
+  const float sg = a.sg[t];
+  float ss[2];
 #pragma unroll
-      for (int r = 0; r < 2; r++) {
-        if (n0 + r < a.H) {
-          const uint4 w = c == lane ? first[r] : __ldg(sd + (long long)(n0 + r) * sc0 + c);
-          acc[r] += a.sdownI8 ? StFmt<1>::dot(w, xv) : StFmt<0>::dot(w, xv);
-        }
-      }
+  for (int r = 0; r < 2; r++) ss[r] = a.sdownI8 ? a.sdownScale[n0 + r] : 1.f;
+  int ids[ST_MOE_K];
+  float wt[ST_MOE_K];
+  uint4 hv[ST_MOE_K][2];
+#pragma unroll
+  for (int k = 0; k < ST_MOE_K; k++)
+    if (k < a.topk) {
+      ids[k] = a.ids[t * a.topk + k];
+      wt[k] = a.w[t * a.topk + k];
     }
-    const float sg = a.sg[t];
+  float acc[2] = {0.f, 0.f};
+  for (int c = lane; c < sc0; c += 32) {
+    float xv[16];
+    if (a.sdownI8) StFmt<1>::act(hs + 16 * c, xv);
+    else StFmt<0>::act(hs + 8 * c, xv);
 #pragma unroll
     for (int r = 0; r < 2; r++) {
-      float v = st_wsum(acc[r]);
-      if (lane == 0 && n0 + r < a.H) {
-        if (a.sdownI8) v *= a.sdownScale[n0 + r];
-        y[r] = st_r(st_r(v) * sg);
-      }
+      const uint4 w = c == lane ? first[r] : __ldg(sd + (long long)(n0 + r) * sc0 + c);
+      acc[r] += a.sdownI8 ? StFmt<1>::dot(w, xv) : StFmt<0>::dot(w, xv);
     }
   }
-  // Eight experts at a time, so that their rows are all in flight.
   float tot[2] = {0.f, 0.f};
-  for (int k0 = 0; k0 < a.topk; k0 += 8) {
-    long long base[8];
-    float acc[8][2];
+  for (int k0 = 0; k0 < a.topk; k0 += ST_MOE_K) {
+    float row[ST_MOE_K][2], ac[ST_MOE_K][2];
+    long long base[ST_MOE_K];
 #pragma unroll
-    for (int k = 0; k < 8; k++) {
-      base[k] = k0 + k < a.topk ? (long long)a.ids[t * a.topk + k0 + k] * a.H + n0 : 0;
-      acc[k][0] = acc[k][1] = 0.f;
-    }
+    for (int k = 0; k < ST_MOE_K; k++)
+      if (k0 + k < a.topk) {
+        if (k0 > 0) {
+          ids[k] = a.ids[t * a.topk + k0 + k];
+          wt[k] = a.w[t * a.topk + k0 + k];
+        }
+        base[k] = (long long)ids[k] * a.H + n0;
+#pragma unroll
+        for (int r = 0; r < 2; r++) {
+          row[k][r] = __ldg(a.dnRow + base[k] + r);
+          ac[k][r] = 0.f;
+        }
+      }
     for (int c = lane; c < nc; c += 32) {
-      uint2 cw[8][2];
-      unsigned char sc[8][2];
+      uint2 cw[ST_MOE_K][2];
+      unsigned char sc[ST_MOE_K][2];
 #pragma unroll
-      for (int k = 0; k < 8; k++)
+      for (int k = 0; k < ST_MOE_K; k++)
+        if (k0 + k < a.topk) {
+          const uint4 *hp = reinterpret_cast<const uint4 *>(a.h + (long long)(t * a.topk + k0 + k) * I + 16 * c);
+          hv[k][0] = hp[0];
+          hv[k][1] = hp[1];
 #pragma unroll
-        for (int r = 0; r < 2; r++)
-          if (k0 + k < a.topk && n0 + r < a.H) {
+          for (int r = 0; r < 2; r++) {
             cw[k][r] = __ldg(a.dnCodes + (base[k] + r) * nc + c);
             sc[k][r] = __ldg(a.dnScales + (base[k] + r) * nc + c);
           }
+        }
 #pragma unroll
-      for (int k = 0; k < 8; k++)
+      for (int k = 0; k < ST_MOE_K; k++)
         if (k0 + k < a.topk) {
           float xv[16];
-          StFmt<1>::act(a.h + (long long)(t * a.topk + k0 + k) * I + 16 * c, xv);
+          st_un8(hv[k][0], xv);
+          st_un8(hv[k][1], xv + 8);
 #pragma unroll
           for (int r = 0; r < 2; r++)
-            if (n0 + r < a.H)
-              acc[k][r] += (st_dot8(cw[k][r].x, lut, xv) + st_dot8(cw[k][r].y, lut, xv + 8)) * st_ue4m3(sc[k][r]);
+            ac[k][r] += (st_dot8(cw[k][r].x, lut, xv) + st_dot8(cw[k][r].y, lut, xv + 8)) * st_ue4m3(sc[k][r]);
         }
     }
 #pragma unroll
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < ST_MOE_K; k++)
       if (k0 + k < a.topk) {
-        const float w = a.w[t * a.topk + k0 + k];
 #pragma unroll
-        for (int r = 0; r < 2; r++)
-          if (n0 + r < a.H) tot[r] += acc[k][r] * a.dnRow[base[k] + r] * w;
+        for (int r = 0; r < 2; r++) tot[r] += ac[k][r] * row[k][r] * wt[k];
       }
   }
 #pragma unroll
   for (int r = 0; r < 2; r++) {
-    const float v = st_wsum(tot[r]);
-    if (lane == 0 && n0 + r < a.H) a.out[(long long)t * a.H + n0 + r] = st_b(st_r(v) + y[r]);
+    const float v = st_wsum(tot[r]), u = st_wsum(acc[r]);
+    if (lane == 0) a.out[(long long)t * a.H + n0 + r] = st_b(st_r(v) + st_r(st_r(u * ss[r]) * sg));
   }
 }
 
@@ -1225,7 +1327,7 @@ extern "C" __global__ void __launch_bounds__(256) step_moe_down(StMoE a) {
 // n-gram rows (ngram_embed) and their key and value projections p (T, S D + D).
 struct StPLE {
   const bf16 *p;
-  bf16 *h;                                   // (T, S D), the result added in place
+  float *h;                                  // (T, S D), the result added in place
   const float *nKey, *nQuery, *nConv;        // (S, D)
   float *v, *in;                             // (T, S D)
   const float *taps[4];                      // (S D) each, oldest first
@@ -1241,17 +1343,18 @@ extern "C" __global__ void step_ple_gate(StPLE a) {
   STEP_NEXT();
   STEP_WAIT();
   const int b = blockIdx.x, t = b / a.S, s = b % a.S, D = a.D, tid = threadIdx.x;
-  const bf16 *p = a.p + (long long)t * (a.S + 1) * D, *h = a.h + (long long)b * D;
+  const bf16 *p = a.p + (long long)t * (a.S + 1) * D;
+  const float *h = a.h + (long long)b * D;
   const float *wk = a.nKey + s * D, *wq = a.nQuery + s * D, *wc = a.nConv + s * D;
   float kk = 0.f, qq = 0.f;
   for (int d = tid; d < D; d += blockDim.x) {
-    const float k = st_f(p[s * D + d]), q = st_f(h[d]);
+    const float k = st_f(p[s * D + d]), q = h[d];
     kk += k * k;
     qq += q * q;
   }
   const float kr = rsqrtf(st_bsum(kk, red) / (float)D + a.eps), qr = rsqrtf(st_bsum(qq, red) / (float)D + a.eps);
   float g = 0.f;
-  for (int d = tid; d < D; d += blockDim.x) g += (st_f(p[s * D + d]) * kr * wk[d]) * (st_f(h[d]) * qr * wq[d]);
+  for (int d = tid; d < D; d += blockDim.x) g += (st_f(p[s * D + d]) * kr * wk[d]) * (h[d] * qr * wq[d]);
   g = st_bsum(g, red) * rsqrtf((float)D);
   const float m = sqrtf(fmaxf(fabsf(g), 1e-6f));
   const float gate = st_sigmoid(g > 0.f ? m : g < 0.f ? -m : 0.f);
@@ -1280,7 +1383,7 @@ extern "C" __global__ void step_ple_conv(StPLE a) {
       sum += (at < a.held ? a.state[(long long)at * W + c] : a.in[(long long)(at - a.held) * W + c]) * a.taps[j][c];
     }
     const long long o = (long long)t * W + c;
-    a.h[o] = st_b(st_f(a.h[o]) + st_r(a.v[o] + st_silu(sum)));
+    a.h[o] += a.v[o] + st_silu(sum);
   }
   if (a.advance) {
     float s[ST_MAX_HELD];
