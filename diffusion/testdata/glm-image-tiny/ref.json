@@ -1,0 +1,13 @@
+{
+ "prompt": "a sign that says \"OK 7\" on a wall",
+ "edit_prompt": "make the first image look like the second",
+ "glyph_prompts": [
+  "a red cube",
+  "a sign that says \"OK 7\" on a wall",
+  "a poster with 'GLM' and \u201c\u56fe\u50cf\u201d"
+ ],
+ "height": 64,
+ "width": 96,
+ "codes": 64,
+ "fp8_weights": 14
+}

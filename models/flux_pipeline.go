@@ -26,6 +26,9 @@ type FluxVAE struct {
 	// patchified latents (running mean, sqrt(running var + eps)); nil
 	// otherwise.
 	BNMean, BNStd []float32
+	// GLM-Image: the latents' statistics per channel (latents_mean,
+	// latents_std) in place of the two factors; nil when the config has none.
+	LatentsMean, LatentsStd []float32
 }
 
 type autoencoderKLConfig struct {
@@ -37,6 +40,10 @@ type autoencoderKLConfig struct {
 	ScalingFactor    float32 `json:"scaling_factor"`
 	ShiftFactor      float32 `json:"shift_factor"`
 	BatchNormEps     float64 `json:"batch_norm_eps"`
+
+	MidAttention *bool     `json:"mid_block_add_attention"`
+	LatentsMean  []float32 `json:"latents_mean"`
+	LatentsStd   []float32 `json:"latents_std"`
 }
 
 // LoadFluxVAE loads the decoder of an AutoencoderKL from a directory with
@@ -54,6 +61,7 @@ func LoadFluxVAE(dir string, dev device.Device) (*FluxVAE, error) {
 	if c.UsePostQuantConv != nil {
 		cfg.PostQuantConv = *c.UsePostQuantConv
 	}
+	cfg.NoMidAttention = c.MidAttention != nil && !*c.MidAttention
 	w, err := loadCheckpointTensors(dir)
 	if err != nil {
 		return nil, err
@@ -62,7 +70,7 @@ func LoadFluxVAE(dir string, dev device.Device) (*FluxVAE, error) {
 	if err != nil {
 		return nil, fmt.Errorf("LoadFluxVAE: %w", err)
 	}
-	v := &FluxVAE{Decoder: d, ScalingFactor: c.ScalingFactor, ShiftFactor: c.ShiftFactor}
+	v := &FluxVAE{Decoder: d, ScalingFactor: c.ScalingFactor, ShiftFactor: c.ShiftFactor, LatentsMean: c.LatentsMean, LatentsStd: c.LatentsStd}
 	if _, ok := w["encoder.conv_in.weight"]; ok {
 		qc := c.UseQuantConv == nil || *c.UseQuantConv
 		if v.Encoder, err = loadVAEEncoder(w, cfg, qc, dtype.F32, dev); err != nil {

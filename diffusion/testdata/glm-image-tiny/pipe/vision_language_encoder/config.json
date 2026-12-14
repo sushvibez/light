@@ -1,0 +1,65 @@
+{
+  "architectures": [
+    "GlmImageForConditionalGeneration"
+  ],
+  "dtype": "float32",
+  "image_end_token_id": 65,
+  "image_start_token_id": 64,
+  "image_token_id": 388,
+  "model_type": "glm_image",
+  "text_config": {
+    "attention_bias": true,
+    "attention_dropout": 0.0,
+    "eos_token_id": 65,
+    "hidden_act": "silu",
+    "hidden_size": 64,
+    "initializer_range": 0.02,
+    "intermediate_size": 96,
+    "max_position_embeddings": 4096,
+    "model_type": "glm_image_text",
+    "num_attention_heads": 4,
+    "num_hidden_layers": 2,
+    "num_key_value_heads": 2,
+    "pad_token_id": 388,
+    "rms_norm_eps": 1e-05,
+    "rope_parameters": {
+      "mrope_section": [
+        1,
+        1,
+        2
+      ],
+      "partial_rotary_factor": 0.5,
+      "rope_theta": 10000,
+      "rope_type": "default"
+    },
+    "use_cache": true,
+    "vision_vocab_size": 72,
+    "vocab_size": 389
+  },
+  "tie_word_embeddings": false,
+  "transformers_version": "5.21.0",
+  "vision_config": {
+    "attention_bias": true,
+    "attention_dropout": 0.0,
+    "depth": 2,
+    "hidden_act": "gelu",
+    "hidden_size": 32,
+    "image_size": 64,
+    "in_channels": 3,
+    "initializer_range": 0.02,
+    "intermediate_size": 48,
+    "layer_norm_eps": 1e-06,
+    "model_type": "glm_image_vision",
+    "num_heads": 4,
+    "patch_size": 16,
+    "spatial_merge_size": 1
+  },
+  "vq_config": {
+    "embed_dim": 24,
+    "in_channels": 3,
+    "initializer_range": 0.02,
+    "latent_channels": 32,
+    "model_type": "glm_image_vqmodel",
+    "num_embeddings": 64
+  }
+}

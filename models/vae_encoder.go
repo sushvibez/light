@@ -65,7 +65,7 @@ func NewVAEEncoderWith(cfg VAEDecoderConfig, quantConv bool, wdt dtype.DType, de
 		prev = c
 	}
 	top := cfg.BlockOut[n-1]
-	if e.Mid, err = newVAEMidBlock(top, wdt, dev); err != nil {
+	if e.Mid, err = newVAEMidBlock(top, !cfg.NoMidAttention, wdt, dev); err != nil {
 		return nil, err
 	}
 	if e.NormOut, err = nn.NewGroupNormWithDType(top, 32, 1e-6, wdt, dev); err != nil {
@@ -184,7 +184,7 @@ func loadVAEEncoder(w map[string]*tensor.Tensor, cfg VAEDecoderConfig, quantConv
 	if lerr == nil {
 		lerr = loadResnetBlock2D(e.Mid.R0, w, "encoder.mid_block.resnets.0.")
 	}
-	if lerr == nil {
+	if lerr == nil && e.Mid.Attn != nil {
 		lerr = loadVAEAttention(e.Mid.Attn, w, "encoder.mid_block.attentions.0.")
 	}
 	if lerr == nil {

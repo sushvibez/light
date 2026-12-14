@@ -1,0 +1,13 @@
+{
+  "_from_model_config": true,
+  "do_sample": true,
+  "eos_token_id": 65,
+  "output_attentions": false,
+  "output_hidden_states": false,
+  "pad_token_id": 388,
+  "temperature": 0.9,
+  "top_k": 72,
+  "top_p": 0.75,
+  "transformers_version": "5.21.0",
+  "use_cache": true
+}

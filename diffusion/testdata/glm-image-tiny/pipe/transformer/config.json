@@ -1,0 +1,14 @@
+{
+  "_class_name": "GlmImageTransformer2DModel",
+  "_diffusers_version": "0.42.1",
+  "attention_head_dim": 16,
+  "condition_dim": 16,
+  "in_channels": 16,
+  "num_attention_heads": 4,
+  "num_layers": 2,
+  "out_channels": 16,
+  "patch_size": 2,
+  "prior_vq_quantizer_codebook_size": 64,
+  "text_embed_dim": 48,
+  "time_embed_dim": 32
+}
