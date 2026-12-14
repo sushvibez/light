@@ -109,8 +109,8 @@ shipped PTX.
 
 FP8 weights used to be widened to BF16 before every GEMM, so the FP8 and FP4
 tensor cores sat idle. `-native-fp` rounds the activations too and multiplies
-the codes. Step 1 passes on the RTX 5060 Ti (2026-12-12); 2 is to run; 3 ran on
-an RTX PRO 6000 (below), not on the desktop.
+the codes. Steps 1 and 2 are done on the RTX 5060 Ti; 3 ran on an RTX PRO 6000
+(below), not on the desktop.
 
 1. The CUDA kernels against the CPU ones (seconds, < 1 GB):
 ```
@@ -124,6 +124,15 @@ LIGHT_NATIVE_FP_BENCH=1 go test -count=1 -run NativeFPBench -v ./ops
 ```
 `-native-fp` is worth it where rounding + native gemm is below `widened`;
 q / k / v share one rounding, the two halves of the gated up projection too.
+
+Result (ms, 2026-12-14); rounding + native GEMM is below widened everywhere:
+
+| Layer | BF16 | FP8 widened | FP8 rounding + native | NVFP4 widened | NVFP4 rounding + native |
+|---|---|---|---|---|---|
+| q / k / v | 15.71 | 16.10 | 0.65 + 4.28 | 17.29 | 0.58 + 2.67 |
+| attention out | 15.71 | 16.16 | 0.87 + 4.69 | 17.32 | 0.78 + 2.67 |
+| ff up, a slice | 7.83 | 8.41 | 0.12 + 2.35 | 10.83 | 0.05 + 1.59 |
+| ff down, a slice | 7.80 | 8.46 | 0.43 + 2.30 | 10.72 | 0.38 + 1.48 |
 
 3. One MiniMax-H3 clip, the same seed four ways. The NVFP4 folder is made once
 from the original transformer (a ~66 GB download if it is not cached):

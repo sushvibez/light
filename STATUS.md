@@ -46,15 +46,15 @@ behind each row are in its commits.
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. |
 | Phi-4 (14B) | Done | Same code as Phi-4-mini. 4-bit: GPTQ and AWQ (the fused qkv_proj / gate_up_proj split at load, kept in 4 bits) and phi3-architecture GGUFs (also Phi-4-mini's LongRoPE and partial rotary); tiny ones match transformers on CPU and WebGPU. Real Phi-3-mini-4k GPTQ (kaitchup) matches ref_int4.py's dequantized F32 model (greedy up to <|end|>, CPU and CUDA); Phi-4 itself not run. |
-| Phi-1, Phi-1.5, Phi-2 | ✅ Verified | Llama path with LayerNorm, parallel block and biases; phi-2's greedy text matches transformers on the CPU (F32), and on CUDA (F32 and BF16) it gives the CPU's 32 greedy tokens; the decode step runs eagerly (no decode graph at head dim 80). |
+| Phi-1, Phi-1.5, Phi-2 | ✅ Verified | Llama path with LayerNorm, parallel block and biases; phi-1.5's greedy text matches transformers on CPU and CUDA (F32 and 16-bit weights), phi-2's on the CPU (F32), and on CUDA (F32 and BF16) phi-2 gives the CPU's 32 greedy tokens; the decode step runs eagerly (no decode graph at head dim 80). |
 | Gemma (v1) | ✅ Verified | GeGLU, √D embedding scale, (1 + w) norms; gemma-1.1-2b-it's greedy text matches transformers on CPU and CUDA. |
 | StarCoder2 | ✅ Verified | LayerNorm, GELU MLP, biases, sliding window; starcoder2-3b's greedy text matches transformers on CPU and CUDA. |
 | StableLM 2 | ✅ Verified | Partial rotary, LayerNorm, per-head qk norm, parallel residual; stablelm-2-1_6b's greedy text matches transformers on CUDA. |
 | OLMo 2 | ✅ Verified | Post-norm blocks, q / k norm over the whole projection; OLMo-2-0425-1B-Instruct's greedy text matches transformers on CUDA. |
 | SmolLM3 | ✅ Verified | NoPE layers; SmolLM3-3B's greedy text matches transformers on CUDA. |
 | MPT | Done | ALiBi, bias-free LayerNorm, clip_qkv; matches transformers on tiny weights. |
-| Mamba | ✅ Verified | Selective scan on CPU and WebGPU; mamba-130m's greedy text matches transformers on the CPU. CUDA kernel (mamba_scan) matches the CPU (TestMambaScan). |
-| RWKV v5 (Eagle), v6 (Finch) | Done | WKV state op on CPU and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; v6-Finch-1B6-HF's greedy text matches BlinkDL's own code (pip rwkv, fp32) on the CPU. CUDA kernel (rwkv_wkv) matches the CPU (TestWKV). |
+| Mamba | ✅ Verified | Selective scan on CPU, CUDA and WebGPU; mamba-130m's greedy text matches transformers on the CPU, mamba-370m's on CPU and CUDA (F32 and 16-bit weights). On CUDA it decodes eagerly (no decode graph). |
+| RWKV v5 (Eagle), v6 (Finch) | Done | WKV state op on CPU, CUDA and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; v6-Finch-1B6-HF's greedy text matches BlinkDL's own code (pip rwkv, fp32) on the CPU. Tiny v5 and v6 match the reference on CUDA too. |
 | Gemma 2 | ✅ Verified | 2B matches transformers. |
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
@@ -76,7 +76,7 @@ behind each row are in its commits.
 | Jais 3 (0.9B, 3.7B, 7B, 32B) | ✅ Verified | Dense K2-Horizon (grouped RMSNorm, YaRN); real Jais-3-0.9B (F32) and -7B (16-bit weights) give the remote code's greedy text on CUDA for an English and an Arabic prompt (32 tokens); tokenizer and chat template match. 3.7B and 32B not run; MoVA and 375B MoE not ported. |
 | Apertus, Apertus 1.5 (text) | Done | xIELU MLP and Q/K norm match transformers on tiny weights; 1.5 loads text-only with its pruned head; tokenizer and chat template match. |
 | MiMo-7B | ✅ Verified | Matches transformers, with speculative decoding through its MTP head. |
-| MiniMax-Text-01 | Done | Matches transformers on tiny weights. |
+| MiniMax-Text-01 | Done | Matches transformers on tiny weights, CPU and CUDA. |
 | Spark-X 2.5, 2.6 | ✅ Verified | 2.6-4B matches a PyTorch port of the remote code. |
 | LFM3 | ✅ Verified | 1.7B matches a PyTorch port of the model code. |
 | Falcon | ✅ Verified | falcon-rw-1b and 7b match transformers. |
@@ -153,7 +153,7 @@ behind each row are in its commits.
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
 | LTX-2 two-stage (spatial and temporal latent upsamplers) | Done | Half size or half frame rate, the x2 upsampler, then a short refinement (`-upscale`, `-temporal-upscale`); matches diffusers on tiny weights. |
 | LTX-2.3 | ✅ Verified | Gated attention, prompt modulation, STG, the 48 kHz vocoder, the distilled 8-step recipe. Real weights, same arithmetic on both sides: with F32 attention the 8-step run is 0.065 from diffusers' F32-activation run, with exact F32 0.033 from diffusers' exact-F32 run (bar 0.08); per step within 1.8 %. Two diffusers runs that differ only in input rounding end 0.36 apart, so the drift against the BF16 reference is precision, not code. 0.90 s / step vs diffusers 0.31 s on an H200 (BF16). |
-| LTX-2.5 | Done | Gemma 4 Unified text encoder, the duration head (clip length from the prompt), the NATTEN diffusion decoder, keyframes and motion speed (`-keyframe`, `-motion-speed`); matches diffusers on tiny weights, CPU and WebGPU. |
+| LTX-2.5 | Done | Gemma 4 Unified text encoder, the duration head (clip length from the prompt), the NATTEN diffusion decoder, keyframes and motion speed (`-keyframe`, `-motion-speed`); matches diffusers on tiny weights, CPU, CUDA and WebGPU. |
 | MiniMax-H3 (video with sound) | ✅ Verified | Matches the reference. |
 | MiniMax-H3 AnyFlow 2.0 (4 steps) | ✅ Verified | NVIDIA's 4-step adapters match AnyFlow's own pipeline on the real weights (text to video); Ref2VA runs too. |
 | Steppe-H3-Video (latent upscaler) | ✅ Verified | Doubles H3's resolution and / or frame rate before decoding; matches Steppe's own code on the real weights. |
@@ -261,7 +261,7 @@ behind each row are in its commits.
 - [x] **FP8 MatMul** (`ops.MatMulF8`: E4M3 × E4M3 with per-tensor scales → F32/BF16/F16; CUDA via cuBLASLt TN GEMM on tensor cores, K % 16 == 0, skipped with an explanation below compute capability 8.9; CPU reference; `ops.QuantizeF8` amax/448 quantiser; `nn.Linear` runs F8 weights with `WScale`)
 - [x] **FP8 block-scaled weights** (`ops.DequantizeF8Block`, `ops.MatMulF8Block`; fused CUDA `fp8_block_gemv` for M ≤ 8 and one-pass `fp8_block_dequant` for prefill, decoding E4M3 without FP8 hardware (sm_80); `nn.Linear.WBlockScale`; weights stay 1 byte / param, expansion into a reused scratch buffer)
 - [x] **FP8 weights widened inside the matmul** (`ops.MatMulF8W` / `MatMulF8PerTensor`: CPU `matmul_w8` (F16C row decode, ≈ BF16 W16 speed, 9-12x the dequantize + GEMM path at M = 1), WebGPU `gemv8` / `matmul8`, CUDA fused GEMV or reused scratch; `nn.Linear` weight-only FP8 no longer casts the whole weight per call; routed FP8 experts via `ops.MoEF8`, DeepSeek-V4.1 engram rows via the same row decoder)
-- [x] **Native FP8 and NVFP4 GEMMs** (`ops.QuantAct`, `nn.SetNativeFP`, `light video / image -native-fp`, off by default): activations rounded on the device to E4M3 or NVFP4, cuBLASLt on the codes with cached plans, F32 out; `light convert -format nvfp4` and `light video -nvfp4` for MiniMax-H3 and Wan transformers. CUDA matches the CPU reference kernels on an RTX 5060 Ti. Real MiniMax-H3 clips on an RTX PRO 6000 (1344x768, 5 s, 4-step Turbo LoRA): 11.9 s a step in BF16, 10.4 FP8 native, 9.5 NVFP4 native; same-seed clips are sound but not the same pictures, and small label text can break (`docs/desktop-checks.md`, 8)
+- [x] **Native FP8 and NVFP4 GEMMs** (`ops.QuantAct`, `nn.SetNativeFP`, `light video / image -native-fp`, off by default): activations rounded on the device to E4M3 or NVFP4, cuBLASLt on the codes with cached plans, F32 out; `light convert -format nvfp4` and `light video -nvfp4` for MiniMax-H3 and Wan transformers. CUDA matches the CPU reference kernels on an RTX 5060 Ti; there rounding and the native GEMM together are 2.9 to 3.4x as fast as the widened GEMM for FP8 and 5.0 to 6.6x for NVFP4. Real MiniMax-H3 clips on an RTX PRO 6000 (1344x768, 5 s, 4-step Turbo LoRA): 11.9 s a step in BF16, 10.4 FP8 native, 9.5 NVFP4 native; same-seed clips are sound but not the same pictures, and small label text can break (`docs/desktop-checks.md`, 8)
 - [x] Int8 weight MatMul (`ops.MatMulInt8`, per-column scales; CPU + CUDA F32 activations)
 - [x] Einsum (`ops.Einsum`, general CPU; CUDA F32 fully on-device: diagonals via `tensor.AsStrided`, N-ary pairwise contraction, batched matmul; F64 on CUDA falls back to host)
 
@@ -365,7 +365,7 @@ behind each row are in its commits.
 - [x] Unigram / SentencePiece (Viterbi, byte fallback); raw SentencePiece `.model` protobuf (`tokenizer.LoadSentencePieceModel`, verified vs the sentencepiece package)
 - [x] Marian tokenizer (`tokenizer.LoadMarian`: source / target .spm through vocab.json, `>>xx<<` codes) and the RWKV World vocabulary (`tokenizer.LoadRWKVWorld`: greedy longest byte match, as TRIE_TOKENIZER)
 - [x] `tokenizer.Load` / `tokenizer.Parse` dispatch on `tokenizer.json` model type
-- [x] **GGUF-metadata tokenizer** (`tokenizer.LoadGGUF` / `FromGGUFMeta`): `llama` (SentencePiece: score-ranked merges, `▁` prefix, byte fallback) and `gpt2` (byte-level BPE with llama.cpp's per-family pre-tokenizer regex chains for `tokenizer.ggml.pre` = default / llama-bpe / qwen2 / qwen35 / llama4 / gpt-2 / deepseek-llm / deepseek-coder / falcon / starcoder-family / chatglm / poro …, `ignore_merges`), control + user-defined tokens as specials, BOS/EOS/EOT/add_bos; identical ids to llama.cpp on all 46 cases of its 10 vocab fixtures
+- [x] **GGUF-metadata tokenizer** (`tokenizer.LoadGGUF` / `FromGGUFMeta`): `llama` (SentencePiece: score-ranked merges, `▁` prefix, byte fallback) and `gpt2` (byte-level BPE with llama.cpp's per-family pre-tokenizer regex chains for `tokenizer.ggml.pre` = default / llama-bpe / qwen2 / qwen35 / gpt-4o / llama4 / gpt-2 / deepseek-llm / deepseek-coder / falcon / starcoder-family / chatglm / poro …, `ignore_merges`), control + user-defined tokens as specials, BOS/EOS/EOT/add_bos; identical ids to llama.cpp on all 46 cases of its 10 vocab fixtures
 - [x] `models.BOSTokenID` from `tokenizer.json` post_processor; `models.EOSTokenIDs` from generation_config / config
 - [x] **Chat templates (Jinja2 subset)**: pure-Go Jinja engine (`internal/jinja`: whitespace control incl. trim_blocks/lstrip_blocks, if/for/set/namespace/macro/filter/with, loop.*, break/continue, Python-semantics values, str/dict/list methods, builtin filters/tests, transformers' `tojson`) + `chattemplate` (HF `chat_template.jinja` / `tokenizer_config.json` / GGUF `tokenizer.chat_template`, `raise_exception`, `strftime_now`, special tokens). The engine renders prompts with the model's own template and falls back to the hand-ported family template. Byte-identical to transformers 5.21 `apply_chat_template` on 242 renders of 11 templates (Qwen2.5, Qwen3, Llama-3.2, Phi-3.5, Phi-4-mini, Gemma 2/3, Mistral v0.3, SmolLM2/3, DeepSeek-R1-Distill) and to jinja2 3.1.6 on 98 engine cases (`scripts/verify/ref_chat_templates.py`, `ref_jinja_cases.py`)
 
@@ -619,7 +619,7 @@ Legend: ✅ have · ⚠️ partial · ❌ missing · — not applicable.
 | DTypes | U8 U32 I16 I32 I64 BF16 F16 F32 F64 F8E4M3 (+ storage-only F6/F4/F8E8M0) | F16 BF16 F32 F64 F8E4M3 U8 I8 I16 U16 U32 I32 U64 I64 (CPU); CUDA compute F32/F64 broad, BF16 + F16 GEMM/elementwise, F8E4M3 cast + GEMM | none: F8E4M3 landed with a cuBLASLt FP8 GEMM, which Candle lacks |
 | Core ops | ~45 op families, all three backends | 113 registered ops (§3); the few without a CUDA kernel are lowered (einsum F64, lpnorm, topk) | small |
 | Fused attention | FA2 + FA3 (CUDA), Metal SDPA, CPU flash-attn, paged | FlashAttention CUDA tiled (D≤256) + CPU; split-K decode attention over ring caches | ⚠️ no paged, no varlen |
-| Linear attention / scans | (mamba, rwkv modules) | Gated delta rule (CPU + CUDA chunked), lightning attention, Mamba selective scan and RWKV v5 / v6 WKV (CPU, WebGPU) | no CUDA kernel for the Mamba scan or WKV |
+| Linear attention / scans | (mamba, rwkv modules) | Gated delta rule (CPU + CUDA chunked), lightning attention, Mamba selective scan and RWKV v5 / v6 WKV (CPU, CUDA, WebGPU) | — |
 | **Quantized inference** | GGUF Q4_0…Q8_K matmul on CPU/CUDA/Metal, MMVQ/MMQ fast kernels, quantized MoE, quantized embeddings | GGUF dequant for all 12 types; fused dequant-matmul Q4_0/Q5_0/Q8_0/Q4_K/Q5_K/Q6_K on CUDA (v1 kernels), AVX2 CPU kernels, WebGPU GEMV; quantized MoE and embeddings; GPTQ / AWQ 4-bit; FP8 per-tensor and blockwise; int8 per-column | ⚠️ CUDA kernel speed (MMVQ/MMQ); Light ahead on GPTQ / AWQ / FP8 |
 | MoE | fused `moe_gemm` (f16/bf16/GGUF, CUDA) | ✅ `ops.MoEGemm` F32/BF16/F16 + `ops.MoEGemmQ` GGUF + `ops.MoEInt4`, `MoERoute` / `MoERouteFromIDs`, `nn.SparseMoE` with custom routers (DeepSeek V2 / V3) | WMMA tensor-core tiles are a perf item |
 | Models | ~110 modules (see §4.4) | see §1 | large, by design |
@@ -677,7 +677,7 @@ Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model
 | Group | Light ✅ | Partial ⚠️ | Missing ❌ |
 |-------|---------|------------|-----------|
 | LLMs (dense) | llama, mistral, phi3 (+ Phi-4-mini), phi-1/2, gemma v1 / 2 / 3 / 4, qwen2, qwen3, deepseek2, falcon, glm4, granite, starcoder2, mpt, stable_lm, olmo 2, smol (SmolLM3) | — | chatglm, codegeex4, persimmon, olmo (v1), helium, lfm2, llama2_c |
-| LLMs (MoE / recurrent) | qwen3_moe, mamba, rwkv v5 / v6 (CPU, WebGPU) | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers), mamba2 (Nemotron-H only) | rwkv v7, based, recurrent_gemma |
+| LLMs (MoE / recurrent) | qwen3_moe, mamba, rwkv v5 / v6 | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers), mamba2 (Nemotron-H only) | rwkv v7, based, recurrent_gemma |
 | GGUF | llama / qwen2 / qwen3 / mistral / qwen3moe, qwen35, muse-glimmer, moshi | — | the other Candle quantized modules |
 | Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder), marian (encoder-decoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali |
 | Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |

@@ -20,8 +20,7 @@ import (
 // video from the reference's decoder noise and (reported only) the
 // waveform. Bars as TestLTX23RealMatchesDiffusers; LIGHT_PORT_TOL_SCALE
 // scales them. With LIGHT_REAL_VRAM_GB the transformer streams its blocks
-// and the text encoder runs on the CPU. The neighbourhood attention has no
-// CUDA kernel yet: the decoder's attention runs on the CPU.
+// and the text encoder runs on the CPU.
 //
 //	LIGHT_LTX25_REF=<out>/ltx25 [LIGHT_LTX25_PIPE=<folder or repo>] \
 //	  go test ./diffusion -run TestLTX25RealMatchesDiffusers -v -timeout 180m
