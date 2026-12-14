@@ -19,16 +19,17 @@ type stepCase struct {
 	name string
 	load func(dt dtype.DType) *Qwen35
 	ids  []int64
+	dir  string
 }
 
 func stepCases(t *testing.T, dev device.Device) []stepCase {
 	nvDir, _ := writeQwen4NVFP4(t, t.TempDir())
 	ids := tensor.MustSlice[int64](qwen4Ref(t)["bf16.ids"])
 	return []stepCase{
-		{"qwen4 nvfp4", func(dt dtype.DType) *Qwen35 { return loadQwen4(t, nvDir, dev, dt) }, ids[:14]},
+		{"qwen4 nvfp4", func(dt dtype.DType) *Qwen35 { return loadQwen4(t, nvDir, dev, dt) }, ids[:14], nvDir},
 		{"qwen3.5", func(dt dtype.DType) *Qwen35 {
 			return loadQwen35MTPTiny(t, filepath.Join("testdata", "qwen35", "tiny-mtp"), dev, dt)
-		}, ids[:14]},
+		}, ids[:14], filepath.Join("testdata", "qwen35", "tiny-mtp")},
 	}
 }
 
@@ -258,5 +259,108 @@ func roundInt8(t *testing.T, m *Qwen35) {
 		if l.W, err = ops.Cast(w, l.W.DType()); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// On CUDA: the fused draft head, eager and as a graph, gives the hidden states
+// and tokens of the separate ops, both against the head in F32.
+func TestQwenStepDraftMatchesOps(t *testing.T) {
+	if !device.CUDAAvailable() {
+		t.Skip("no CUDA")
+	}
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Runs of pairs after the first 10: each length eagerly, then as a graph.
+	pieces := []int{1, 2, 1, 2, 4, 1, 4, 2}
+	for _, c := range stepCases(t, dev) {
+		t.Run(c.name, func(t *testing.T) {
+			ids := c.ids
+			for len(ids) < 28 {
+				ids = append(ids, ids...)
+			}
+			var hidden []float32 // the F32 model's, for every head
+			run := func(dt dtype.DType, fused bool) (out []float32, toks []int64) {
+				m := c.load(dt)
+				if err := m.LoadMTP(c.dir); err != nil {
+					t.Fatal(err)
+				}
+				if hidden == nil {
+					m.onHidden = func(h *tensor.Tensor) { hidden = hostF32s(t, h) }
+					qwen4Forward(t, m, ids, nil, dev)
+					m.onHidden = nil
+				}
+				W, cache := len(hidden)/len(ids), NewKVCache(1)
+				cache.MinCapacity = 64
+				part := func(a, n int) *tensor.Tensor {
+					h, err := tensor.New(hidden[a*W:(a+n)*W], []int{1, n, W}, dev)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if h, err = ops.Cast(h, dt); err != nil {
+						t.Fatal(err)
+					}
+					return h
+				}
+				if _, err := m.mtpForward(part(0, 10), ids[1:11], cache); err != nil {
+					t.Fatal(err)
+				}
+				if cudart.Stream() == 0 {
+					st, err := cudart.StreamCreate()
+					if err != nil {
+						t.Fatal(err)
+					}
+					cudart.SetStream(st)
+				}
+				step, at := &mtpStepper{m: m, cache: cache, graphs: map[int]*mtpGraph{}}, 10
+				defer step.close()
+				for _, n := range pieces {
+					next := ids[at+1 : at+1+n]
+					var h *tensor.Tensor
+					var tok int64
+					if fused {
+						if !m.mtpStepOK(cache) {
+							t.Fatal("the fused head is not used")
+						}
+						if tok, h, err = step.run(part(at, n), next); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						if h, err = m.mtpForward(part(at, n), next, cache); err == nil {
+							h, err = lastPosition(h)
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+						l, err := m.LMHead.Forward(h)
+						if err == nil {
+							l, err = ops.Cast(l, dtype.F32)
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+						tk, err := argmaxTokens(l)
+						if err != nil {
+							t.Fatal(err)
+						}
+						tok = tk[0]
+					}
+					out, toks, at = append(out, hostF32s(t, h)...), append(toks, tok), at+n
+				}
+				if fused && (step.eager || len(step.graphs) != 3) {
+					t.Errorf("no graphs: eager %v, %d lengths", step.eager, len(step.graphs))
+				}
+				return out, toks
+			}
+			want, wantT := run(dtype.F32, false)
+			sep, sepT := run(dtype.BF16, false)
+			got, gotT := run(dtype.BF16, true)
+			es, eg := rms(sep, want), rms(got, want)
+			t.Logf("hidden states: error %.4g, the separate ops' %.4g; drafts %v, the separate ops' %v, F32 %v", eg, es, gotT, sepT, wantT)
+			if eg > 1.3*es {
+				t.Errorf("hidden states: error %.4g, the separate ops' %.4g", eg, es)
+			}
+		})
 	}
 }

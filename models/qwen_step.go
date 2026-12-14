@@ -93,6 +93,18 @@ func (m *Qwen35) stepTakes(T int, cache *KVCache) bool {
 	return m.Cfg.Qwen4 == nil || m.qwen4OnDevice(m.device(), cache)
 }
 
+// stepPlain reports why the kernels cannot take a projection (nil: they can).
+func (m *Qwen35) stepPlain(l *nn.Linear) error {
+	if l == nil || l.W == nil || l.B != nil || l.W4 != nil || l.WFP4 != nil || l.WBlockScale != nil || l.LoRA != nil {
+		return errors.New("a projection that is not a plain weight")
+	}
+	w := l.W
+	if w.DType() != dtype.BF16 || !w.IsContiguous() || !w.Device().SameAs(m.device()) || w.Rank() != 2 || w.Dim(1)%8 != 0 {
+		return fmt.Errorf("a projection weight %v %v", w.DType(), w.Shape())
+	}
+	return nil
+}
+
 func (m *Qwen35) checkStep() error {
 	c, dev := m.Cfg, m.device()
 	if c.activationDType() != dtype.BF16 {
@@ -107,16 +119,7 @@ func (m *Qwen35) checkStep() error {
 	case c.LinearKDim > 128 || c.LinearVDim > 256 || 256%c.LinearVDim != 0 || c.ConvKernel < 2 || c.ConvKernel > 4:
 		return fmt.Errorf("DeltaNet heads of %d / %d, %d taps", c.LinearKDim, c.LinearVDim, c.ConvKernel)
 	}
-	plain := func(l *nn.Linear) error {
-		if l == nil || l.W == nil || l.B != nil || l.W4 != nil || l.WFP4 != nil || l.WBlockScale != nil || l.LoRA != nil {
-			return errors.New("a projection that is not a plain weight")
-		}
-		w := l.W
-		if w.DType() != dtype.BF16 || !w.IsContiguous() || !w.Device().SameAs(dev) || w.Rank() != 2 || w.Dim(1)%8 != 0 {
-			return fmt.Errorf("a projection weight %v %v", w.DType(), w.Shape())
-		}
-		return nil
-	}
+	plain := m.stepPlain
 	if e := m.TokenEmb; e.Packed != nil || e.Weight == nil || e.Weight.DType() != dtype.BF16 || !e.Weight.Device().SameAs(dev) {
 		return errors.New("the embedding table is packed")
 	}
@@ -266,6 +269,7 @@ type stepPass struct {
 	deltas []qstep.Delta
 	ples   []qstep.PLE
 	table  *tensor.Tensor // deltas on the device
+	top    *tensor.Tensor // (T,) I64, the largest logit after each token
 	keep   []*tensor.Tensor
 }
 
@@ -340,12 +344,14 @@ func (s *qwenStep) gemv(x uintptr, ws []stepSeg, y *tensor.Tensor, stride int, c
 		total += w.l.W.Dim(0)
 	}
 	K := ws[0].l.W.Dim(1)
-	// The shape of the work: rows a group of warps computes, warps a group.
+	// The shape of the work: rows a group of warps computes, warps a group. One
+	// row a warp reads the weights at the memory's speed; more tokens are held
+	// back by the arithmetic, and four rows then share what they load of x.
 	shape, rows, group := "r1", 1, 1
-	if total >= 4*stepBlocks {
-		shape, rows = "r4", 4
-	} else if K >= 2048 && K%1024 == 0 {
+	if total < 4*stepBlocks && K >= 2048 && K%1024 == 0 {
 		shape, group = "wide", 8
+	} else if s.T > 2 && total >= 4*stepBlocks {
+		shape, rows = "r4", 4
 	}
 	groups := (total + rows - 1) / rows
 	per := 8 / group // groups a block
@@ -685,6 +691,9 @@ func (m *Qwen35) stepForward(tokens, pos *tensor.Tensor, cache *KVCache, save bo
 	logits = s.buf(dtype.F32, 1, T, c.VocabSize)
 	if s.err == nil {
 		s.gemv(in, segs(m.LMHead), logits, c.VocabSize, 0)
+	}
+	if save {
+		s.pass.top = s.argmax(logits, T, c.VocabSize)
 	}
 	hidden = s.h
 	if m.Mixer == nil {

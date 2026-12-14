@@ -35,7 +35,7 @@ behind each row are in its commits.
 | Qwen3 (dense) | ✅ Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
 | Qwen3-MoE | Done | Matches transformers on tiny weights, both expert layouts. |
 | Qwen3.5, 3.6, 3.8 text | ✅ Verified | 0.8B, 9B and 27B match transformers, with image input. |
-| Qwen4-35B-A3B | ✅ Verified | Real NVFP4 Qwen4-35B-A3B (4-bit experts, BF16 dense) on CUDA matches transformers: same top-1, last logits within 1.06 of 19.5, 12 of 24 greedy tokens (bar 8); the first split is a 0.125 near-tie in the cached decode. RTX 5090: decode 82 tok/s (87 with MTP), prefill 16K 1,713 tok/s, 64K completes. |
+| Qwen4-35B-A3B | ✅ Verified | Real NVFP4 Qwen4-35B-A3B (4-bit experts, BF16 dense) on CUDA matches transformers: same top-1, last logits within 1.06 of 19.5, 21 of 24 greedy tokens (bar 8). RTX 5090, decode step in fused kernels: 174 tok/s, 247 with MTP (206 and 280 with `LIGHT_DECODE_INT8=1`, a little less exact), prefill 4,800 tok/s at 16K and 5,000 at 64K. |
 | Qwen3.8-Flash-Next | Done | Matches the reference on tiny weights. |
 | Qwen3-VL (dense, MoE) | ✅ Verified | Text and image input match transformers. |
 | Llama 3, 3.1, 3.2 | ✅ Verified | Llama-3.2-1B matches transformers, including GGUF and GPTQ. |

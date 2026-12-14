@@ -384,6 +384,7 @@ type specDrafter struct {
 	cache  *KVCache
 	hidden []*tensor.Tensor
 	next   [][]int64
+	step   *mtpStepper // the fused head; nil: never
 }
 
 func (d *specDrafter) add(hidden *tensor.Tensor, next []int64) {
@@ -393,7 +394,16 @@ func (d *specDrafter) add(hidden *tensor.Tensor, next []int64) {
 func (d *specDrafter) draft(k int) ([]int64, error) {
 	var h *tensor.Tensor
 	var err error
+	tok := int64(-1) // what the fused head drafts after h
 	for i := range d.hidden {
+		tok = -1
+		if n := len(d.next[i]); d.step != nil && n <= mtpStepMax && d.m.mtpStepOK(d.cache) {
+			if tok, h, err = d.step.run(d.hidden[i], d.next[i]); err != nil {
+				return nil, err
+			}
+			d.hidden[i] = nil
+			continue
+		}
 		if h, err = d.m.mtpForward(d.hidden[i], d.next[i], d.cache); err != nil {
 			return nil, err
 		}
@@ -405,6 +415,14 @@ func (d *specDrafter) draft(k int) ([]int64, error) {
 	}
 	known := d.cache.Len
 	var out []int64
+	for tok >= 0 {
+		if out = append(out, tok); len(out) == k {
+			return out, d.cache.Truncate(known)
+		}
+		if tok, h, err = d.step.run(h, out[len(out)-1:]); err != nil {
+			return nil, err
+		}
+	}
 	for {
 		if h, err = lastPosition(h); err != nil {
 			return nil, err
@@ -459,6 +477,15 @@ func argmaxTokens(logits *tensor.Tensor) ([]int64, error) {
 		return nil, err
 	}
 	return tensor.ToSlice[int64](am)
+}
+
+// deviceTokens reads token ids back.
+func deviceTokens(t *tensor.Tensor) ([]int64, error) {
+	t, err := t.To(device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	return tensor.ToSlice[int64](t)
 }
 
 // MaxSpecDrafts is the most tokens one round drafts.
@@ -525,6 +552,10 @@ func (m *Qwen35) Speculate(prompt []int64, o SpecOptions) (SpecStats, error) {
 		cache.MinCapacity, drafter.cache.MinCapacity = length, length
 	}
 	defer func() { cache.Reset(); drafter.cache.Reset() }()
+	if cuda && !decodeGraphsOff() {
+		drafter.step = &mtpStepper{m: m, cache: drafter.cache, graphs: map[int]*mtpGraph{}}
+		defer drafter.step.close()
+	}
 
 	var hidden []*tensor.Tensor // of the forwards that go through ForwardWithCache
 	m.onHidden = func(h *tensor.Tensor) { hidden = append(hidden, h) }
@@ -640,7 +671,7 @@ func (m *Qwen35) Speculate(prompt []int64, o SpecOptions) (SpecStats, error) {
 			if err != nil {
 				return st, err
 			}
-			got, err := specAccept(logits, drafts, o.Sample)
+			got, err := specAccept(logits, pass, drafts, o.Sample)
 			if err != nil {
 				return st, err
 			}
@@ -667,8 +698,11 @@ func (m *Qwen35) Speculate(prompt []int64, o SpecOptions) (SpecStats, error) {
 			x = got[n-1]
 			pol.round(k, n-1, tDraft, time.Since(t0), steady)
 		}
-		if step%8 == 7 && !(pol.off && plain.graph != nil) || step%64 == 63 {
-			runtime.GC() // release device buffers of finished steps
+		// Release the device buffers of finished steps. Rounds from graphs leave
+		// next to none, and a collection costs a millisecond and more.
+		graphs := pol.off && plain.graph != nil || !ver.eager && drafter.step != nil && !drafter.step.eager && m.mtpStepOK(drafter.cache)
+		if step%8 == 7 && !graphs || step%64 == 63 {
+			runtime.GC()
 		}
 	}
 }
@@ -676,11 +710,15 @@ func (m *Qwen35) Speculate(prompt []int64, o SpecOptions) (SpecStats, error) {
 // specAccept picks the next token from each row of the verify pass's logits
 // (1, k+1, V) for as long as it equals the draft, and returns those tokens
 // and the first that differs (or follows the last draft).
-func specAccept(logits *tensor.Tensor, drafts []int64, sample func(*tensor.Tensor) (int64, error)) ([]int64, error) {
+func specAccept(logits *tensor.Tensor, pass *specPass, drafts []int64, sample func(*tensor.Tensor) (int64, error)) ([]int64, error) {
 	var all []int64
 	var flat *tensor.Tensor
 	var err error
-	if sample == nil {
+	if sample == nil && pass.step != nil {
+		if all, err = deviceTokens(pass.step.top); err != nil {
+			return nil, err
+		}
+	} else if sample == nil {
 		if all, err = argmaxTokens(logits); err != nil {
 			return nil, err
 		}

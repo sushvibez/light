@@ -11,6 +11,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/cudart"
+	"light/ops"
 	"light/tensor"
 )
 
@@ -171,4 +172,97 @@ func klDiv(p, q []float32) float64 {
 		kl += math.Exp(a) * (a - float64(q[i]) + lq)
 	}
 	return kl
+}
+
+// TestQwenDraftProfile times the parts of a speculative round on real weights
+// (LIGHT_STEP_MODEL).
+func TestQwenDraftProfile(t *testing.T) {
+	dir := os.Getenv("LIGHT_STEP_MODEL")
+	if dir == "" {
+		t.Skip("LIGHT_STEP_MODEL not set")
+	}
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadQwen35FromHF(dir, dev, dtype.BF16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.LoadMTP(dir); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]int64, 300)
+	for i := range ids {
+		ids[i] = int64(1000 + i*37%5000)
+	}
+	cache, dr := NewKVCache(m.NumLayers()), NewKVCache(1)
+	cache.MinCapacity, dr.MinCapacity = 16384, 16384
+	var hidden *tensor.Tensor
+	m.onHidden = func(h *tensor.Tensor) { hidden = h }
+	if _, err := Prefill(m, ids, cache, dev); err != nil {
+		t.Fatal(err)
+	}
+	m.onHidden = nil
+	part, err := narrowContig(hidden, 1, 0, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.mtpForward(part, ids[1:201], dr); err != nil {
+		t.Fatal(err)
+	}
+	ver := &specVerifier{m: m, cache: cache, dev: dev, graphs: map[int]*specGraph{}, ran: map[int]bool{}}
+	defer ver.close()
+	step := &mtpStepper{m: m, cache: dr, graphs: map[int]*mtpGraph{}}
+	defer step.close()
+	var at [5]time.Duration
+	names := []string{"draft", "verify queued", "verify done", "commit", "hidden"}
+	const warm, n = 4, 100
+	for i := range warm + n {
+		if i == warm {
+			at = [5]time.Duration{}
+		}
+		if hidden, err = narrowContig(hidden, 1, 0, 2); err != nil {
+			t.Fatal(err)
+		}
+		t0 := time.Now()
+		lap := func(k int) { now := time.Now(); at[k] += now.Sub(t0); t0 = now }
+		if _, _, err := step.run(hidden, ids[:2]); err != nil {
+			t.Fatal(err)
+		}
+		lap(0)
+		h, logits, pass, _, err := ver.run(ids[:2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		lap(1)
+		if _, err := specAccept(logits, pass, ids[1:2], nil); err != nil {
+			t.Fatal(err)
+		}
+		lap(2)
+		if err := m.specCommit(pass, 2, cache); err != nil {
+			t.Fatal(err)
+		}
+		_ = cudart.DeviceSynchronize()
+		lap(3)
+		hidden = h
+		lap(4)
+	}
+	for k, d := range at {
+		t.Logf("%-14s %.3f ms", names[k], d.Seconds()*1e3/n)
+	}
+	t.Logf("draft graphs %d, eager %v", len(step.graphs), step.eager)
+	x, _ := tensor.New(ids[:2], []int{1, 2}, dev)
+	pos, _ := positions(dr.Len, 2, dev)
+	h32, err := ops.Cast(hidden, dtype.F32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cudart.StartGPUTrace()
+	_, _, err = m.mtpStep(h32, x, pos, dr)
+	tr, terr := cudart.StopGPUTrace()
+	if err != nil || terr != nil {
+		t.Fatal(err, terr)
+	}
+	t.Logf("kernels of a draft\n%s", cudart.GPUTraceTop(tr, 30))
 }
