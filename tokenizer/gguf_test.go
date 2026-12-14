@@ -3,6 +3,7 @@ package tokenizer
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -135,6 +136,45 @@ func TestGGUFQwen2MatchesHFTokenizer(t *testing.T) {
 		}
 		if d := g.Decode(got); d != text {
 			t.Errorf("decode mismatch: %q", d)
+		}
+	}
+}
+
+// The gpt-4o family's split (GPT-4o, Phi-4-mini, Llama 4 GGUFs). The pieces
+// are those of Python's regex module on the pattern of Phi-4-mini's
+// tokenizer.json.
+func TestGGUFPreTokenizerGPT4o(t *testing.T) {
+	split, err := newRegexChain(ggufPreFamilies["gpt-4o"].regexes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string][]string{
+		"Hello WORLD it's I'LL don't":     {"Hello", " WORLD", " it's", " I'LL", " don't"},
+		"camelCase HTTPServer caf\u00c9t": {"camel", "Case", " HTTPServer", " caf", "\u00c9t"},
+		"a  b\n\n  c 12345 x//\n":         {"a", " ", " b", "\n\n", " ", " c", " ", "123", "45", " x", "//\n"},
+	} {
+		if got := split(text); !slices.Equal(got, want) {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+}
+
+// The tokenizer inside a Phi-4-mini GGUF (LIGHT_PHI4_MINI_GGUF=<file>)
+// against transformers' ids.
+func TestGGUFPhi4MiniMatchesHF(t *testing.T) {
+	path := os.Getenv("LIGHT_PHI4_MINI_GGUF")
+	if path == "" {
+		t.Skip("LIGHT_PHI4_MINI_GGUF not set")
+	}
+	tok, _, err := LoadGGUF(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range phi4TokRef {
+		if got := tok.Encode(text); !equalIDs(got, want) {
+			t.Errorf("%q:\n got  %v\n want %v", text, got, want)
+		} else if d := tok.Decode(got); d != text {
+			t.Errorf("decode %q != %q", d, text)
 		}
 	}
 }
