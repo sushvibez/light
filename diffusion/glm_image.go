@@ -42,7 +42,7 @@ type GLMImage struct {
 	encDev device.Device // the decoder's, vision tower's and glyph encoder's
 	dir    string
 	opts   GLMImageLoadOptions
-	teach  *teacherForcing // tests: the latents each step starts from
+	teach  *teacherForcing // tests: the glyph states ("states", "neg") and the latents each step starts from
 }
 
 // GLMImageClass is the pipeline's _class_name.
@@ -193,6 +193,7 @@ type GLMImageResult struct {
 	ImageTokens  []int64        // of the image, H/32 x W/32
 	SourceTokens [][]int64
 	Glyphs       *tensor.Tensor // (L, D) glyph encoder states
+	NoGlyphs     *tensor.Tensor // of the unconditional pass
 	Timesteps    []float32
 	Sigmas       []float32
 }
@@ -273,6 +274,33 @@ func glmImagePrompt(prompt string, srcs []*glmImageSource, h, w int) (string, []
 	return b.String(), grids
 }
 
+// arInput is the decoder's prompt, with the source images' codes in their
+// place (in) and as the tokenizer gives it (ids), and its grids.
+func (p *GLMImage) arInput(prompt string, srcs []*glmImageSource, h, w int) (in []int64, grids [][2]int, ids []int64, err error) {
+	text, grids := glmImagePrompt(prompt, srcs, h, w)
+	for _, id := range p.Tok.Encode(text) {
+		ids = append(ids, int64(id))
+	}
+	if ids[len(ids)-1] != p.AR.Cfg.ImageStart {
+		return nil, nil, nil, fmt.Errorf("glm-image: the tokenizer has no %s", glmImageStart)
+	}
+	var codes []int64
+	for _, s := range srcs {
+		codes = append(codes, s.tokens...)
+	}
+	in = append(in, ids...)
+	for i, id := range in {
+		if id != p.AR.Cfg.ImageToken {
+			continue
+		}
+		if len(codes) == 0 {
+			return nil, nil, nil, fmt.Errorf("glm-image: %s in the prompt", glmImagePad)
+		}
+		in[i], codes = codes[0], codes[1:]
+	}
+	return in, grids, ids, nil
+}
+
 // imageTokens runs the decoder: its prompt, and the tokens of the image.
 func (p *GLMImage) imageTokens(o GLMImageOptions, srcs []*glmImageSource, h, w int, pt *phaseTimer) (ids, tokens []int64, err error) {
 	if p.AR == nil {
@@ -281,26 +309,9 @@ func (p *GLMImage) imageTokens(o GLMImageOptions, srcs []*glmImageSource, h, w i
 		}
 		pt.mark("load image-token decoder", nil)
 	}
-	text, grids := glmImagePrompt(o.Prompt, srcs, h, w)
-	for _, id := range p.Tok.Encode(text) {
-		ids = append(ids, int64(id))
-	}
-	if ids[len(ids)-1] != p.AR.Cfg.ImageStart {
-		return nil, nil, fmt.Errorf("glm-image: the tokenizer has no %s", glmImageStart)
-	}
-	var codes []int64
-	for _, s := range srcs {
-		codes = append(codes, s.tokens...)
-	}
-	in := append([]int64(nil), ids...)
-	for i, id := range in {
-		if id != p.AR.Cfg.ImageToken {
-			continue
-		}
-		if len(codes) == 0 {
-			return nil, nil, fmt.Errorf("glm-image: %s in the prompt", glmImagePad)
-		}
-		in[i], codes = codes[0], codes[1:]
+	in, grids, ids, err := p.arInput(o.Prompt, srcs, h, w)
+	if err != nil {
+		return nil, nil, err
 	}
 	g := models.GLMImageGenerate{}
 	if !o.Greedy {
@@ -526,11 +537,13 @@ func (p *GLMImage) Generate(o GLMImageOptions) (*GLMImageResult, error) {
 
 	// The conditions.
 	cfg := o.Guidance > 1
-	states, err := p.glyphs(o.Prompt, "")
-	if err != nil {
-		return nil, err
+	states := []*tensor.Tensor{p.teach.given("states"), p.teach.given("neg")}
+	if !p.teach.forced() {
+		if states, err = p.glyphs(o.Prompt, ""); err != nil {
+			return nil, err
+		}
 	}
-	res.Glyphs = states[0]
+	res.Glyphs, res.NoGlyphs = states[0], states[1]
 	p.free()
 	pt.mark("glyph encoder", states[0])
 	mean, err := tensor.New(p.VAE.LatentsMean, []int{1, C, 1, 1}, p.Dev)
