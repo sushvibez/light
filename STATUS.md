@@ -44,7 +44,7 @@ behind each row are in its commits.
 | Ministral 3 (text) | ✅ Verified | The 3B FP8 checkpoint matches transformers. |
 | Mixtral | ✅ Verified | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter. Real Isotonic/TinyMixtral-4x248M-MoE matches transformers per layer (relative 2e-6, despite near-tied routings) and over 32 greedy tokens, on CPU and CUDA. |
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
-| Phi-4-mini | ✅ Verified | Matches transformers. |
+| Phi-4-mini | ✅ Verified | Matches transformers. The Q4_K_M GGUF gives llama.cpp's greedy text on CUDA but for one near-tie in each of two prompts (top two 0.07 and 0.03 apart), and all the tokens after it. |
 | Phi-4 (14B) | Done | Same code as Phi-4-mini. 4-bit: GPTQ and AWQ (the fused qkv_proj / gate_up_proj split at load, kept in 4 bits) and phi3-architecture GGUFs (also Phi-4-mini's LongRoPE and partial rotary); tiny ones match transformers on CPU and WebGPU. Real Phi-3-mini-4k GPTQ (kaitchup) matches ref_int4.py's dequantized F32 model (greedy up to <|end|>, CPU and CUDA); Phi-4 itself not run. |
 | Phi-1, Phi-1.5, Phi-2 | ✅ Verified | Llama path with LayerNorm, parallel block and biases; phi-1.5's greedy text matches transformers on CPU and CUDA (F32 and 16-bit weights), phi-2's on the CPU (F32), and on CUDA (F32 and BF16) phi-2 gives the CPU's 32 greedy tokens; the decode step runs eagerly (no decode graph at head dim 80). |
 | Gemma (v1) | ✅ Verified | GeGLU, √D embedding scale, (1 + w) norms; gemma-1.1-2b-it's greedy text matches transformers on CPU and CUDA. |
@@ -351,7 +351,7 @@ behind each row are in its commits.
 - [x] GGUF (read + minimal write; all 12 GGML dtypes); llama / qwen2 / qwen3 / mistral / qwen3moe via `LoadLlamaGGUF`, `qwen35`, `muse-glimmer`, Moshi; `LoadChatModelGGUF` dispatch on `general.architecture`
 - [x] NumPy `.npy` / `.npz` read + write (`light/npy`: all NumPy numeric dtypes, Fortran order, stored or deflated members, lazy `Npz.Get`)
 - [x] PyTorch `.pth` / `.pt` / `.bin` (`light/pth`: pickle VM for protocols 2–5, `_rebuild_tensor_v2` / `_rebuild_parameter` / `_rebuild_from_type_v2`, strided and offset views gathered contiguous, state dicts, checkpoint dicts by key, pickled `nn.Module` trees flattened to dotted names)
-- [x] GPTQ (gptq / gptq_v2, ordered groups and act-order `desc_act`) and AWQ (GEMM) 4-bit checkpoints, converted once at load to Light's `quant.Int4` layout; all-zero exporter biases dropped
+- [x] GPTQ (gptq / gptq_v2, ordered groups and act-order `desc_act`) and AWQ (GEMM) 4-bit checkpoints, converted once at load to Light's `quant.Int4` layout; real Qwen2.5-0.5B (GPTQ, AWQ) and TinyLlama (act-order GPTQ) match their dequantized weights on CPU and CUDA (F32, BF16); all-zero exporter biases dropped
 - [x] Fine-grained FP8 checkpoints (`quantization_config.quant_method: fp8`, 128 × 128 `weight_scale_inv`)
 - [x] HF Hub downloader (`hub.Download`, `hub.DownloadModelSafetensors`, `hub.ListFiles`, `DownloadWithProgress` / `DownloadTo`; `.part` resume with Range; local checkpoint directories; `HF_TOKEN` / `HF_ENDPOINT`)
 - [x] MNIST, CIFAR-10 (`light/data`) + augmentation (`RandomCropPad`, `RandomHorizontalFlip`, `NormalizeCIFAR10`)
