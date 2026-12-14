@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Real-weight checks of six image models against their references, on one
+# Real-weight checks of seven image models against their references, on one
 # CUDA card (96 GB for the references; MiniMax-H3-Image needs it):
 # Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2, Ming-Image-0.2-Design,
-# Ideogram 4 and MiniMax-H3-Image.
+# Ideogram 4, GLM-Image and MiniMax-H3-Image.
 #
 #   bash scripts/verify/run_real_image_checks.sh <weights cache dir> <out dir> [model ...]
 #
-# models: qwenimage21 flux3 krea2 ming_image ideogram4 minimax_h3_image (default: all
+# models: qwenimage21 flux3 krea2 ming_image ideogram4 glm_image minimax_h3_image (default: all
 # but minimax_h3_image, which runs only with H3_LICENCE_OK=1: the H3 licence
 # limits where its weights may be used).
 #
@@ -68,7 +68,8 @@
 # The weights cache is HF_HOME for both (diffusers and Light read
 # <cache>/hub): a reference downloads a model once and Light reads the same
 # files. Downloads: Qwen-Image 2.1 33 GB, Klein 20 GB, Krea-2-Turbo 36 GB,
-# Ming-Image 53 GB, Ideogram 4 (FP8) 27.5 GB, MiniMax-H3-Image 135 GB. PRUNE=1 deletes a model's
+# Ming-Image 53 GB, Ideogram 4 (FP8) 27.5 GB,
+# GLM-Image 36 GB, MiniMax-H3-Image 135 GB. PRUNE=1 deletes a model's
 # cache after its checks (the disk then needs only the largest).
 #
 # Environment:
@@ -97,7 +98,7 @@
 set -u
 
 if [ $# -lt 2 ]; then
-	sed -n '2,96p' "$0"
+	sed -n '2,97p' "$0"
 	exit 2
 fi
 CACHE=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -114,7 +115,7 @@ mkdir -p "$LOGS" "$OUT/_src"
 
 MODELS=("$@")
 if [ ${#MODELS[@]} -eq 0 ]; then
-	MODELS=(qwenimage21 flux3 krea2 ming_image ideogram4)
+	MODELS=(qwenimage21 flux3 krea2 ming_image ideogram4 glm_image)
 	[ "${H3_LICENCE_OK:-}" = 1 ] && MODELS+=(minimax_h3_image)
 fi
 
@@ -127,6 +128,7 @@ declare -A TEST=(
 	[krea2]=TestKrea2RealMatchesDiffusers
 	[ming_image]=TestMingImageRealMatchesReference
 	[ideogram4]=TestIdeogram4RealMatchesDiffusers
+	[glm_image]='TestGLMImageReal(Edit)?MatchesDiffusers' # the edit's numbers are in glm_image/edit
 	[minimax_h3_image]=TestMiniMaxH3ImageRealMatchesDiffusers
 )
 declare -A REFVAR=(
@@ -135,6 +137,7 @@ declare -A REFVAR=(
 	[krea2]=LIGHT_KREA2_REF
 	[ming_image]=LIGHT_MING_REF
 	[ideogram4]=LIGHT_IDEOGRAM4_REF
+	[glm_image]=LIGHT_GLM_IMAGE_REF
 	[minimax_h3_image]=LIGHT_H3IMAGE_REF
 )
 declare -A REPO=(
@@ -143,6 +146,7 @@ declare -A REPO=(
 	[krea2]=krea/Krea-2-Turbo
 	[ming_image]=inclusionAI/Ming-Image-0.2-Design
 	[ideogram4]=ideogram-ai/ideogram-4-fp8
+	[glm_image]=zai-org/GLM-Image
 	[minimax_h3_image]=MiniMaxAI/MiniMax-H3-Image
 )
 
