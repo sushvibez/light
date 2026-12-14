@@ -616,8 +616,10 @@ func loadVAEDecoder(weights map[string]*tensor.Tensor, cfg VAEDecoderConfig, wdt
 	if err := loadResnetBlock2D(v.Mid.R0, weights, "decoder.mid_block.resnets.0."); err != nil {
 		return nil, err
 	}
-	if err := loadVAEAttention(v.Mid.Attn, weights, "decoder.mid_block.attentions.0."); err != nil {
-		return nil, err
+	if v.Mid.Attn != nil {
+		if err := loadVAEAttention(v.Mid.Attn, weights, "decoder.mid_block.attentions.0."); err != nil {
+			return nil, err
+		}
 	}
 	if err := loadResnetBlock2D(v.Mid.R1, weights, "decoder.mid_block.resnets.1."); err != nil {
 		return nil, err
