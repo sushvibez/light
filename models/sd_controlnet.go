@@ -37,6 +37,9 @@ func LoadSDControlNet(repo string, wdt dtype.DType, dev device.Device) (*SDContr
 }
 
 func loadSDControlNetDir(repo, subdir string, wdt dtype.DType, dev device.Device) (*SDControlNet, error) {
+	if err := sdWeightDType(wdt); err != nil {
+		return nil, err
+	}
 	file := "config.json"
 	if subdir != "" {
 		file = subdir + "/config.json"
@@ -71,9 +74,8 @@ func loadSDControlNetDir(repo, subdir string, wdt dtype.DType, dev device.Device
 	c := &SDControlNet{Cfg: cfg, base: base}
 	// The control-image embedding and the zero convolutions take the
 	// encoder copy's dtype, which is what DType reports and what callers
-	// cast the inputs to: NewSDUNet builds F16 requests at F32 (F16 is the
-	// dtype zero value there), so wdt itself would leave these convs at F16
-	// behind an F32 encoder ("light restyle -depth": Conv2d F32 vs F16).
+	// cast the inputs to: F32 at BF16 too where only its blocks'
+	// convolutions and GEMMs are BF16 (sdMixed).
 	cdt := c.DType()
 	var lerr error
 	conv := func(name string, in, out, k, stride, pad int) *nn.Conv2d {

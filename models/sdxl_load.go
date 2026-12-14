@@ -15,6 +15,9 @@ import (
 // text encoders at F32, the UNet at wdt (BF16 recommended: 5.2 GB), the VAE
 // decoder at F32. ~9 GB on the card at BF16 with the 1024² activations.
 func LoadSDXLFromHF(repo string, wdt dtype.DType, dev device.Device) (*StableDiffusionXL, error) {
+	if err := sdWeightDType(wdt); err != nil {
+		return nil, err
+	}
 	if repo == "" {
 		repo = SDXLRepo
 	}

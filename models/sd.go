@@ -245,20 +245,21 @@ func sdImageFromDecoded(decoded *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, fmt.Errorf("SD.Generate: VAE returned %d channels, expected 3", C)
 	}
 	out := make([]float32, H*W*3)
-	for c := 0; c < 3; c++ {
-		for y := 0; y < H; y++ {
-			for x := 0; x < W; x++ {
-				v := (flat[c*H*W+y*W+x] + 1) * 0.5
+	overRows(W, H, func(y0, y1 int) {
+		for c := range 3 {
+			src := flat[c*H*W : (c+1)*H*W]
+			for i := y0 * W; i < y1*W; i++ {
+				v := (src[i] + 1) * 0.5
 				if v < 0 {
 					v = 0
 				}
 				if v > 1 {
 					v = 1
 				}
-				out[(y*W+x)*3+c] = v
+				out[i*3+c] = v
 			}
 		}
-	}
+	})
 	return tensor.New(out, []int{H, W, 3}, device.CPU())
 }
 

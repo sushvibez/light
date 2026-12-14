@@ -3,6 +3,8 @@ package ops
 import (
 	"fmt"
 
+	"light/device"
+	"light/dtype"
 	"light/internal/registry"
 	"light/tensor"
 )
@@ -47,6 +49,9 @@ func GroupNorm(x, gamma, beta *tensor.Tensor, groups int, eps float64) (*tensor.
 	beta, err = ensureContig(beta)
 	if err != nil {
 		return nil, err
+	}
+	if y, err := groupNormFast(x, gamma, beta, groups, eps); y != nil || err != nil {
+		return y, err
 	}
 	out, err := tensor.Empty(x.DType(), x.Shape().Dims(), x.Device())
 	if err != nil {
@@ -157,4 +162,30 @@ func ensureContig(t *tensor.Tensor) (*tensor.Tensor, error) {
 		return t, nil
 	}
 	return t.Contiguous()
+}
+
+// groupNormFast is GroupNorm on SDGroupNorm's kernels, which spread each group
+// over many blocks (the groupnorm kernels run one block a group: 5 to 10 times
+// as long on a large image); nil where those do not apply.
+func groupNormFast(x, gamma, beta *tensor.Tensor, groups int, eps float64) (*tensor.Tensor, error) {
+	dt := x.DType()
+	if !device.IsCUDA(x.Device()) || (dt != dtype.F32 && dt != dtype.BF16 && dt != dtype.F16) || x.NumElements() == 0 ||
+		(x.Dim(2)*x.Dim(3))%4 != 0 || x.Offset()%4 != 0 || x.Dim(0)*groups > 65535 {
+		return nil, nil
+	}
+	if _, err := sdKernel("sd_group_norm", x.Device()); err != nil {
+		return nil, nil
+	}
+	var err error
+	if dt != dtype.F32 {
+		if gamma, err = Cast(gamma, dtype.F32); err != nil {
+			return nil, err
+		}
+		if beta, err = Cast(beta, dtype.F32); err != nil {
+			return nil, err
+		}
+	} else if gamma.Offset()%4 != 0 || beta.Offset()%4 != 0 {
+		return nil, nil
+	}
+	return SDGroupNorm(x, nil, gamma, beta, groups, eps, false, false)
 }

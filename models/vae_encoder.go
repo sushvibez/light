@@ -159,6 +159,11 @@ func loadVAEEncoder(w map[string]*tensor.Tensor, cfg VAEDecoderConfig, quantConv
 	if err != nil {
 		return nil, err
 	}
+	if sdMixed(wdt, dev) {
+		if err := e.f32Streams(dev); err != nil {
+			return nil, err
+		}
+	}
 	var lerr error
 	cp := func(dst *tensor.Tensor, name string) {
 		if lerr == nil {

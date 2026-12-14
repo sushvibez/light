@@ -47,21 +47,6 @@ func qwenSmartResize(h, w, factor, minPixels, maxPixels int) (int, int, error) {
 	return hb, wb, nil
 }
 
-// rgbBytes is img as row-major RGB bytes.
-func rgbBytes(img image.Image) ([]uint8, int, int) {
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	out := make([]uint8, w*h*3)
-	for y := range h {
-		for x := range w {
-			r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
-			i := (y*w + x) * 3
-			out[i], out[i+1], out[i+2] = uint8(r>>8), uint8(g>>8), uint8(bl>>8)
-		}
-	}
-	return out, w, h
-}
-
 // Pillow's 8-bit resampling: bicubic (a = −0.5) with support scaled for
 // downsampling (antialias), coefficients in 22-bit fixed point, each pass
 // rounded and clipped to uint8 (Resample.c; torchvision's antialiased uint8

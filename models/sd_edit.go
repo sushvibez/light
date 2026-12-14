@@ -343,11 +343,14 @@ func sdPixels(img image.Image, w, h int, lo, span float32) []float32 {
 		rgb = ResizeRGB(rgb, iw, ih, w, h)
 	}
 	px := make([]float32, 3*h*w)
-	for c := range 3 {
-		for i := range h * w {
-			px[c*h*w+i] = float32(rgb[i*3+c])/255*span + lo
+	overRows(w, h, func(y0, y1 int) {
+		for c := range 3 {
+			dst := px[c*h*w : (c+1)*h*w]
+			for i := y0 * w; i < y1*w; i++ {
+				dst[i] = float32(rgb[i*3+c])/255*span + lo
+			}
 		}
-	}
+	})
 	return px
 }
 
