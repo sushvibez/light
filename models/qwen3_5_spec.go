@@ -46,6 +46,7 @@ type specPass struct {
 	pos   []*tensor.Tensor // the T positions, one element each
 	delta []specDelta      // per layer
 	q4    *qwen4Pass       // Qwen4
+	step  *stepPass        // the fused step ran it: none of the above but q4
 }
 
 func newSpecPass(pos *tensor.Tensor, layers int) (*specPass, error) {
@@ -125,6 +126,15 @@ func (m *Qwen35) specForward(tokens, pos *tensor.Tensor, cache *KVCache) (hidden
 	}
 	m.spec = pass
 	defer func() { m.spec, m.q4 = nil, nil }()
+	if m.stepTakes(T, cache) {
+		if m.Cfg.Qwen4 != nil {
+			if err := m.beginQwen4Device(tokens, pos, pass.pos, cache); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		hidden, logits, pass.step, err = m.stepForward(tokens, pos, cache, true)
+		return hidden, logits, pass, err
+	}
 	h, err := m.TokenEmb.Forward(tokens)
 	if err != nil {
 		return nil, nil, nil, err
@@ -176,6 +186,12 @@ func (m *Qwen35) specForward(tokens, pos *tensor.Tensor, cache *KVCache) (hidden
 
 // specCommit advances the cache over the first n of the T tokens pass ran.
 func (m *Qwen35) specCommit(pass *specPass, n int, cache *KVCache) error {
+	if pass.step != nil {
+		if err := pass.step.commit(n); err != nil {
+			return err
+		}
+		return cache.extend(n)
+	}
 	cfg := m.Cfg
 	for i, blk := range m.Blocks {
 		if !blk.linear {

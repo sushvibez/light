@@ -5,6 +5,36 @@ package cudart
 /*
 #include <cuda.h>
 #include <cuda_runtime.h>
+
+// A launch that may start before the one queued just before it has finished
+// (programmatic dependent launch, CUDA 12.3): the kernel waits for it itself.
+#if CUDA_VERSION >= 12030
+static const int lightDependentLaunch = 1;
+static CUresult lightLaunchDependent(CUfunction f, unsigned gx, unsigned gy, unsigned gz, unsigned bx, unsigned by,
+                                     unsigned bz, unsigned shared, CUstream s, void **params) {
+  CUlaunchAttribute attr;
+  attr.id = CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
+  attr.value.programmaticStreamSerializationAllowed = 1;
+  CUlaunchConfig cfg = {0};
+  cfg.gridDimX = gx;
+  cfg.gridDimY = gy;
+  cfg.gridDimZ = gz;
+  cfg.blockDimX = bx;
+  cfg.blockDimY = by;
+  cfg.blockDimZ = bz;
+  cfg.sharedMemBytes = shared;
+  cfg.hStream = s;
+  cfg.attrs = &attr;
+  cfg.numAttrs = 1;
+  return cuLaunchKernelEx(&cfg, f, params, NULL);
+}
+#else
+static const int lightDependentLaunch = 0;
+static CUresult lightLaunchDependent(CUfunction f, unsigned gx, unsigned gy, unsigned gz, unsigned bx, unsigned by,
+                                     unsigned bz, unsigned shared, CUstream s, void **params) {
+  return cuLaunchKernel(f, gx, gy, gz, bx, by, bz, shared, s, params, NULL);
+}
+#endif
 */
 import "C"
 
@@ -146,6 +176,40 @@ func LaunchKernel(
 	stream uintptr,
 	args []unsafe.Pointer,
 ) error {
+	return launchKernel(fn, gridX, gridY, gridZ, blockX, blockY, blockZ, sharedBytes, stream, args, false)
+}
+
+// DependentLaunchOK reports whether this build can make dependent launches.
+func DependentLaunchOK() bool { return C.lightDependentLaunch != 0 }
+
+// LaunchKernelDependent is LaunchKernel for a kernel that executes
+// griddepcontrol.wait before it reads or writes anything that earlier work
+// touches. Directly after another such launch it may start before that one has
+// finished; after anything else it is an ordinary launch.
+func LaunchKernelDependent(
+	fn *Function,
+	gridX, gridY, gridZ uint32,
+	blockX, blockY, blockZ uint32,
+	sharedBytes uint32,
+	stream uintptr,
+	args []unsafe.Pointer,
+) error {
+	err := launchKernel(fn, gridX, gridY, gridZ, blockX, blockY, blockZ, sharedBytes, stream, args, streamUntouched() && !gpuTracing.Load())
+	if err == nil {
+		markDependent()
+	}
+	return err
+}
+
+func launchKernel(
+	fn *Function,
+	gridX, gridY, gridZ uint32,
+	blockX, blockY, blockZ uint32,
+	sharedBytes uint32,
+	stream uintptr,
+	args []unsafe.Pointer,
+	dependent bool,
+) error {
 	tally(&counters.Launches)
 	if tracing.Load() {
 		traceEvent("launch " + fn.name)
@@ -174,6 +238,11 @@ func LaunchKernel(
 		argsPtr = unsafe.Pointer(&args[0])
 	}
 	launch := func() C.CUresult {
+		if dependent {
+			return C.lightLaunchDependent(fn.handle, C.uint(gridX), C.uint(gridY), C.uint(gridZ),
+				C.uint(blockX), C.uint(blockY), C.uint(blockZ), C.uint(sharedBytes),
+				C.CUstream(unsafe.Pointer(stream)), (*unsafe.Pointer)(argsPtr))
+		}
 		return C.cuLaunchKernel(
 			fn.handle,
 			C.uint(gridX), C.uint(gridY), C.uint(gridZ),

@@ -1,6 +1,9 @@
 package cudart
 
-import "sync/atomic"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // Counters are process-wide tallies of the driver / runtime calls Light makes,
 // for finding launch-bound hot paths (one decode step of a small model is a
@@ -53,3 +56,29 @@ func (c Counters) Sub(o Counters) Counters {
 
 // TallyCastCopy records a same-dtype cast served by a device copy.
 func TallyCastCopy() { tally(&counters.CastCopies) }
+
+// events counts event records and the starts and ends of captures: work on
+// the stream that the tallies leave out.
+var events uint64
+
+// lastDependent is what the tallies were after the latest dependent launch.
+var lastDependent struct {
+	sync.Mutex
+	set bool
+	c   Counters
+	ev  uint64
+}
+
+// streamUntouched reports whether the latest work queued was a dependent
+// launch.
+func streamUntouched() bool {
+	lastDependent.Lock()
+	defer lastDependent.Unlock()
+	return lastDependent.set && lastDependent.c == ReadCounters() && lastDependent.ev == atomic.LoadUint64(&events)
+}
+
+func markDependent() {
+	lastDependent.Lock()
+	lastDependent.set, lastDependent.c, lastDependent.ev = true, ReadCounters(), atomic.LoadUint64(&events)
+	lastDependent.Unlock()
+}

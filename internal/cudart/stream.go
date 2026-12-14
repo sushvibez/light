@@ -65,6 +65,7 @@ func StreamBeginCapture(s uintptr) error {
 		return runtimeError(rc, "cudaStreamBeginCapture")
 	}
 	capturing.Store(true)
+	tally(&events)
 	return nil
 }
 
@@ -78,6 +79,7 @@ func StreamEndCapture(s uintptr) (uintptr, error) {
 		C.cudaGetLastError() // clear the sticky capture error
 	}
 	capturing.Store(false)
+	tally(&events)
 	runCaptureEndHooks()
 	if rc != C.cudaSuccess {
 		return 0, runtimeError(rc, "cudaStreamEndCapture")
