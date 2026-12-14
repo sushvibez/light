@@ -54,9 +54,9 @@ func TestDescribe(t *testing.T) {
 	if a := by["image"].Args; len(a) != 2 || a[0].Kind != "repo" || a[1].Kind != "prompt" || !a[1].Optional {
 		t.Errorf("light image arguments: %+v", a)
 	}
-	// light video: the Wan, LTX-2, MiniMax-H3, Kandinsky 6 and Vidu S3 flag sets, by variant; a
+	// light video: the Wan, LTX-2, MiniMax-H3, Kandinsky 6, Vidu S3 and Helios flag sets, by variant; a
 	// flag shared verbatim is listed once, one that differs once per variant.
-	if v := by["video"].Variants; !slices.Equal(v, []string{"wan", "ltx2", "minimax-h3", "kandinsky6", "vidu-s3"}) {
+	if v := by["video"].Variants; !slices.Equal(v, []string{"wan", "ltx2", "minimax-h3", "kandinsky6", "vidu-s3", "helios"}) {
 		t.Errorf("light video variants %v", v)
 	}
 	variantFlag := func(cmd, name, variant string) *FlagInfo {
@@ -95,8 +95,8 @@ func TestDescribe(t *testing.T) {
 			t.Errorf("light video (%s) -%s: %s default %q, want %s %q", c.variant, c.name, f.Type, f.Default, c.typ, c.def)
 		}
 	}
-	if f := variantFlag("video", "seed", "wan"); f == nil || len(f.Variants) != 3 {
-		t.Errorf("light video -seed (the same everywhere) should be listed once for all variants: %+v", f)
+	if f := variantFlag("video", "seed", "wan"); f == nil || len(f.Variants) != 4 {
+		t.Errorf("light video -seed (the same for Wan, LTX-2, MiniMax-H3 and Helios) should be listed once for them: %+v", f)
 	}
 	if f := variantFlag("video", "last-image", "minimax-h3"); f != nil && f.Hint != "image" {
 		t.Errorf("light video -last-image: hint %q, want image", f.Hint)

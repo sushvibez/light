@@ -40,6 +40,9 @@ func cmdVideo(args []string) error {
 	if isKandinsky6Video(args) { // a Kandinsky 6 pipeline: cli/video_kandinsky6.go
 		return cmdVideoKandinsky6(args)
 	}
+	if isHeliosVideo(args) { // a Helios pipeline: cli/video_helios.go
+		return cmdVideoHelios(args)
+	}
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")
@@ -76,7 +79,7 @@ func cmdVideo(args []string) error {
 		fs.PrintDefaults()
 	}
 	if describing != nil { // every pipeline's flags, by variant
-		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs})
+		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs}, flagVariant{"helios", newHeliosFlags().fs})
 	}
 	if err := h3OnlyFlags(args); err != nil {
 		return err
@@ -98,21 +101,11 @@ func cmdVideo(args []string) error {
 	if err != nil {
 		return err
 	}
-	conv16 := false
-	switch strings.ToLower(*vae) {
-	case "auto":
-		conv16 = device.IsCUDA(d)
-	case "bf16":
-		conv16 = true
-	case "f32":
-	default:
-		return fmt.Errorf("-vae %q: f32, bf16 or auto", *vae)
+	conv16, err := vaeConv16(*vae, d)
+	if err != nil {
+		return err
 	}
-	path := *out
-	if e := strings.ToLower(filepath.Ext(path)); (e == ".mp4" || e == ".mkv" || e == ".mov") && !video.HaveFFmpeg() {
-		path = strings.TrimSuffix(path, filepath.Ext(path)) + ".avi"
-		fmt.Fprintf(os.Stderr, "ffmpeg not found: writing %s instead\n", path)
-	}
+	path := playablePath(*out)
 	t0 := time.Now()
 	lo := diffusion.WanLoadOptions{TokenizerJSON: *tok, Storage16: *bf16, EncoderDevice: ed, Sequential: true, VAEConv16: conv16,
 		Transformer: *tr1, Transformer2: *tr2, KeepFP8: true, StreamSlots: *slots, Notes: os.Stderr}
@@ -270,6 +263,29 @@ func cmdVideo(args []string) error {
 	abs, _ := filepath.Abs(path)
 	fmt.Fprintln(os.Stderr, "wrote", abs)
 	return nil
+}
+
+// vaeConv16 is -vae: whether the Wan VAE's convolutions run at BF16 on d.
+func vaeConv16(mode string, d device.Device) (bool, error) {
+	switch strings.ToLower(mode) {
+	case "auto":
+		return device.IsCUDA(d), nil
+	case "bf16":
+		return true, nil
+	case "f32":
+		return false, nil
+	}
+	return false, fmt.Errorf("-vae %q: f32, bf16 or auto", mode)
+}
+
+// playablePath is path, or an .avi beside it when its container needs ffmpeg
+// and there is none.
+func playablePath(path string) string {
+	if e := strings.ToLower(filepath.Ext(path)); (e == ".mp4" || e == ".mkv" || e == ".mov") && !video.HaveFFmpeg() {
+		path = strings.TrimSuffix(path, filepath.Ext(path)) + ".avi"
+		fmt.Fprintf(os.Stderr, "ffmpeg not found: writing %s instead\n", path)
+	}
+	return path
 }
 
 // planWanStream sets the block streaming of lo from -stream: off, a
