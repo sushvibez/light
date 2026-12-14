@@ -147,6 +147,7 @@ behind each row are in its commits.
 | Wan 2.1, 2.2 TI2V-5B, A14B | ✅ Verified | Text and image to video match diffusers. |
 | StreamDiffusionV2 (streaming video restyle) | Done | The causal Wan2.1 with its rolling KV cache, sink refresh, RoPE rewind, stream batch and motion-aware noise matches the official code on tiny weights across 24 chunks (CPU and WebGPU); `light restyle -model streamdiffusionv2`. |
 | Wan 2.2 A14B Lightning (4 steps) | Done | Sampling matches on tiny weights; real weights pending. |
+| Helios 14B (Base, Mid, Distilled) | Done | Long videos from text, a picture or a video, 33 frames at a time; matches diffusers on tiny weights (CPU and WebGPU). |
 | FastWan 2.2 TI2V-5B | Done | The 3-step sampler matches FastVideo's on tiny weights. |
 | LTX-2 | ✅ Verified | Video with sound matches diffusers, one model load for many clips. |
 | LTX-2 two-stage (spatial and temporal latent upsamplers) | Done | Half size or half frame rate, the x2 upsampler, then a short refinement (`-upscale`, `-temporal-upscale`); matches diffusers on tiny weights. |
