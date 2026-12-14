@@ -263,16 +263,16 @@ __device__ __forceinline__ void st_gemv(const bf16 *x, const StSegs &segs, int n
                                                               int total, int stride, void *y, int outF32, float c) {   \
     st_gemv<WF, NT, R, P, U>(x, segs, nseg, K, T, total, stride, y, outF32, c);                                        \
   }
-#define ST_GEMVS(NT, U4)                                                                                               \
+#define ST_GEMVS(NT)                                                                                                   \
   ST_GEMV(NT, r1, 1, 1, 4, 0, bf16)                                                                                    \
-  ST_GEMV(NT, r4, 4, 1, U4, 0, bf16)                                                                                   \
   ST_GEMV(NT, wide, 1, 8, 4, 0, bf16)                                                                                  \
   ST_GEMV(NT, r1, 1, 1, 4, 1, i8)                                                                                      \
-  ST_GEMV(NT, r4, 4, 1, U4, 1, i8)                                                                                     \
   ST_GEMV(NT, wide, 1, 8, 2, 1, i8)
-ST_GEMVS(1, 2)
-ST_GEMVS(2, 2)
-ST_GEMVS(8, 1)
+ST_GEMVS(1)
+ST_GEMVS(2)
+ST_GEMVS(8)
+ST_GEMV(8, r4, 4, 1, 1, 0, bf16)
+ST_GEMV(8, r4, 4, 1, 1, 1, i8)
 
 // ---------------------------------------------------------------------------
 // The streams of the hyper-connections (S = 1: a plain residual stream), in
