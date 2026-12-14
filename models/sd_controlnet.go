@@ -37,7 +37,7 @@ func LoadSDControlNet(repo string, wdt dtype.DType, dev device.Device) (*SDContr
 }
 
 func loadSDControlNetDir(repo, subdir string, wdt dtype.DType, dev device.Device) (*SDControlNet, error) {
-	if err := sdWeightDType(wdt); err != nil {
+	if err := sdWeightDType(wdt, dev); err != nil {
 		return nil, err
 	}
 	file := "config.json"
@@ -62,7 +62,7 @@ func loadSDControlNetDir(repo, subdir string, wdt dtype.DType, dev device.Device
 	if cfg.InChannels == 0 {
 		cfg.InChannels = 4
 	}
-	cfg.WeightDType = wdt
+	cfg.setWeights(wdt)
 	w, err := loadComponentSafetensors(repo, subdir, dev)
 	if err != nil {
 		return nil, err
@@ -74,8 +74,8 @@ func loadSDControlNetDir(repo, subdir string, wdt dtype.DType, dev device.Device
 	c := &SDControlNet{Cfg: cfg, base: base}
 	// The control-image embedding and the zero convolutions take the
 	// encoder copy's dtype, which is what DType reports and what callers
-	// cast the inputs to: F32 at BF16 too where only its blocks'
-	// convolutions and GEMMs are BF16 (sdMixed).
+	// cast the inputs to: F32 in 16 bits too where only its blocks'
+	// convolutions and GEMMs are 16-bit (sdMixed).
 	cdt := c.DType()
 	var lerr error
 	conv := func(name string, in, out, k, stride, pad int) *nn.Conv2d {

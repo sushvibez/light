@@ -15,7 +15,8 @@ import (
 )
 
 // TestSDRestyleProfile times the parts of a 512 x 512 restyle frame and lists
-// each part's kernels, at F32 and BF16, and compares the two pictures (LIGHT_RESTYLE_PROFILE=<repo>,
+// each part's kernels, at F32, BF16 and F16, and with the tiny VAE, and
+// compares the pictures (LIGHT_RESTYLE_PROFILE=<repo>,
 // such as stabilityai/sd-turbo; CUDA).
 func TestSDRestyleProfile(t *testing.T) {
 	repo := os.Getenv("LIGHT_RESTYLE_PROFILE")
@@ -37,12 +38,19 @@ func TestSDRestyleProfile(t *testing.T) {
 	}
 	frame := t.TempDir() + "/frame.png"
 	savePNGHWC(t, frame, hwc)
-	if _, err := LoadSD15FromHFWithDType(repo, dtype.F16, dev); err == nil {
-		t.Error("F16 weights were not refused")
-	}
 	var ref []float32
-	for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
-		t.Run(dt.String(), func(t *testing.T) {
+	for _, c := range []struct {
+		dt   dtype.DType
+		tiny bool
+	}{{dtype.F32, false}, {dtype.BF16, false}, {dtype.F16, false}, {dtype.F32, true}, {dtype.BF16, true}, {dtype.F16, true}} {
+		dt, name := c.dt, c.dt.String()
+		if c.tiny {
+			name += " tiny VAE"
+		}
+		t.Run(name, func(t *testing.T) {
+			if c.tiny && dt == dtype.F32 {
+				ref = nil // the 16-bit ones compare with this
+			}
 			releaseModelMemory(t)
 			sd, err := LoadSD15FromHFWithDType(repo, dt, dev)
 			if err != nil {
@@ -51,6 +59,15 @@ func TestSDRestyleProfile(t *testing.T) {
 			t.Logf("asked for %v: streams of UNet, decoder, encoder %v %v %v, their convolutions %v %v %v", dt,
 				sd.UNet.ConvIn.Weight.DType(), sd.VAE.ConvIn.Weight.DType(), sd.Encoder.ConvIn.Weight.DType(),
 				sd.UNet.Mid.R0.Conv1.Weight.DType(), sd.VAE.Mid.R0.Conv1.Weight.DType(), sd.Encoder.Mid.R0.Conv1.Weight.DType())
+			if c.tiny {
+				v, err := LoadTinyVAE(TinyVAERepoSD, dt, dev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := sd.SetTinyVAE(v); err != nil {
+					t.Fatal(err)
+				}
+			}
 			o := DefaultSDGenerateOpts("a video game frame, oil painting style")
 			o.Width, o.Height, o.NumInference, o.GuidanceScale, o.Strength = W, H, 2, 0, 0.5
 			o.Seed = 1 // the same noise for both

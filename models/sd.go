@@ -38,6 +38,7 @@ type StableDiffusion struct {
 	PadSet bool
 	// loras are the live LoRAs attached (AttachLoRA).
 	loras []*SDLoRA
+	tiny  *TinyVAE // replaces VAE and Encoder (SetTinyVAE)
 }
 
 // SDGenerateOpts controls a single text-to-image run.
@@ -172,7 +173,7 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 	if opts.InitImage != nil {
 		phase("encode image")
 	}
-	e, err := sdPrepare(opts, s.UNet, s.Encoder, sched, scale, f, dev)
+	e, err := sdPrepare(opts, s.UNet, sdEncoder(s.tiny, s.Encoder), sched, scale, f, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -195,11 +196,7 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 
 	// 5. Decode through VAE (1, 3, H, W) in [-1, 1] roughly.
 	phase("vae decode")
-	latentForVAE, err := castNil(latent, s.VAE.ConvIn.Weight.DType())
-	if err != nil {
-		return nil, err
-	}
-	decoded, err := s.VAE.DecodeWithScaling(latentForVAE, scale)
+	decoded, err := sdDecode(s.tiny, s.VAE, latent, scale)
 	if err != nil {
 		return nil, fmt.Errorf("vae decode: %w", err)
 	}

@@ -155,12 +155,12 @@ func (e *VAEEncoder) Moments(x *tensor.Tensor) (mean, logvar *tensor.Tensor, err
 // loadVAEEncoder builds an encoder for cfg and fills it from an
 // AutoencoderKL state dict.
 func loadVAEEncoder(w map[string]*tensor.Tensor, cfg VAEDecoderConfig, quantConv bool, wdt dtype.DType, dev device.Device) (*VAEEncoder, error) {
-	e, err := NewVAEEncoderWith(cfg, quantConv, wdt, dev)
+	e, err := NewVAEEncoderWith(cfg, quantConv, sdBuildDType(wdt, dev), dev)
 	if err != nil {
 		return nil, err
 	}
 	if sdMixed(wdt, dev) {
-		if err := e.f32Streams(dev); err != nil {
+		if err := e.f32Streams(wdt, dev); err != nil {
 			return nil, err
 		}
 	}

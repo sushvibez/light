@@ -99,12 +99,14 @@ func sdF32(op string, ts ...*tensor.Tensor) error {
 	return nil
 }
 
-// sdTensors is sdF32 for operands that may also be BF16 (a convolution's or a
-// GEMM's input or output under F32 streams).
+func is16(dt dtype.DType) bool { return dt == dtype.BF16 || dt == dtype.F16 }
+
+// sdTensors is sdF32 for operands that may also be BF16 or F16 (a
+// convolution's or a GEMM's input or output under F32 streams).
 func sdTensors(op string, ts ...*tensor.Tensor) error {
 	for i, t := range ts {
-		if t != nil && ((t.DType() != dtype.F32 && t.DType() != dtype.BF16) || !t.IsContiguous() || t.Offset()%4 != 0) {
-			return fmt.Errorf("%s: operand %d is %v (contiguous %v, offset %d), want contiguous aligned F32 or BF16", op, i, t.DType(), t.IsContiguous(), t.Offset())
+		if t != nil && ((t.DType() != dtype.F32 && !is16(t.DType())) || !t.IsContiguous() || t.Offset()%4 != 0) {
+			return fmt.Errorf("%s: operand %d is %v (contiguous %v, offset %d), want contiguous aligned F32, BF16 or F16", op, i, t.DType(), t.IsContiguous(), t.Offset())
 		}
 	}
 	return nil
@@ -130,8 +132,8 @@ func SDGroupNorm(x, cb, gamma, beta *tensor.Tensor, groups int, eps float64, sil
 	return SDGroupNormTo(x.DType(), x, cb, gamma, beta, groups, eps, silu, transposed)
 }
 
-// SDGroupNormTo is SDGroupNorm with a result of type dt: F32 or BF16 from F32,
-// and from 16 bits (not transposed) x's own type. cb, gamma and beta are F32
+// SDGroupNormTo is SDGroupNorm with a result of type dt: F32, BF16 or F16 from
+// F32, and from 16 bits (not transposed) x's own type. cb, gamma and beta are F32
 // in all of them, and so is the arithmetic.
 func SDGroupNormTo(dt dtype.DType, x, cb, gamma, beta *tensor.Tensor, groups int, eps float64, silu, transposed bool) (*tensor.Tensor, error) {
 	if x.Rank() != 4 || groups <= 0 || x.Dim(1)%groups != 0 || (x.Dim(2)*x.Dim(3))%4 != 0 ||
@@ -141,8 +143,8 @@ func SDGroupNormTo(dt dtype.DType, x, cb, gamma, beta *tensor.Tensor, groups int
 	if err := sdF32("SDGroupNorm", cb, gamma, beta); err != nil {
 		return nil, err
 	}
-	if xt := x.DType(); !x.IsContiguous() || x.Offset()%4 != 0 || !(xt == dtype.F32 && (dt == dtype.F32 || dt == dtype.BF16) ||
-		(xt == dtype.BF16 || xt == dtype.F16) && dt == xt && !transposed) {
+	if xt := x.DType(); !x.IsContiguous() || x.Offset()%4 != 0 || !(xt == dtype.F32 && (dt == dtype.F32 || is16(dt)) ||
+		is16(xt) && dt == xt && !transposed) {
 		return nil, fmt.Errorf("SDGroupNorm: x %v (contiguous %v, offset %d) to %v, transposed %v", xt, x.IsContiguous(), x.Offset(), dt, transposed)
 	}
 	N, C, H, W := x.Dim(0), x.Dim(1), x.Dim(2), x.Dim(3)
@@ -174,7 +176,7 @@ func SDGroupNormTo(dt dtype.DType, x, cb, gamma, beta *tensor.Tensor, groups int
 
 // SDBiasRes is a + b1 + b2 + res for a (N, C, H, W), per-channel biases b1,
 // b2 (C) and a residual res shaped as a; any of b1, b2, res may be nil. The
-// sum is F32; a may be BF16 (with a res), and then res too.
+// sum is F32; a may be in 16 bits, and then res F32 or a's type.
 func SDBiasRes(a, b1, b2, res *tensor.Tensor) (*tensor.Tensor, error) {
 	if a.Rank() != 4 || (a.Dim(2)*a.Dim(3))%4 != 0 || (res != nil && !res.Shape().Equal(a.Shape())) {
 		return nil, fmt.Errorf("SDBiasRes: a %v, res %v", a.Shape(), res)
@@ -185,8 +187,8 @@ func SDBiasRes(a, b1, b2, res *tensor.Tensor) (*tensor.Tensor, error) {
 	if err := sdTensors("SDBiasRes", a, res); err != nil {
 		return nil, err
 	}
-	if a.DType() == dtype.F32 && res != nil && res.DType() != dtype.F32 {
-		return nil, fmt.Errorf("SDBiasRes: F32 a with a %v residual", res.DType())
+	if res != nil && res.DType() != dtype.F32 && res.DType() != a.DType() {
+		return nil, fmt.Errorf("SDBiasRes: %v a with a %v residual", a.DType(), res.DType())
 	}
 	out, err := tensor.Empty(dtype.F32, a.Shape().Dims(), a.Device())
 	if err != nil {
@@ -199,9 +201,33 @@ func SDBiasRes(a, b1, b2, res *tensor.Tensor) (*tensor.Tensor, error) {
 	return out, k(&registry.Context{Inputs: []*tensor.Tensor{a, b1, b2, res}, Output: out})
 }
 
+// SDBiasRelu is ReLU(a + b + res) for a (N, C, H, W) in F32, BF16 or F16, an
+// F32 per-channel bias b (C) or nil, and res as a or nil, in a's type.
+func SDBiasRelu(a, b, res *tensor.Tensor) (*tensor.Tensor, error) {
+	if a.Rank() != 4 || (a.Dim(2)*a.Dim(3))%4 != 0 || (b != nil && b.NumElements() != a.Dim(1)) ||
+		(res != nil && (!res.Shape().Equal(a.Shape()) || res.DType() != a.DType())) {
+		return nil, fmt.Errorf("SDBiasRelu: a %v, b %v, res %v", a.Shape(), b, res)
+	}
+	if err := sdF32("SDBiasRelu", b); err != nil {
+		return nil, err
+	}
+	if err := sdTensors("SDBiasRelu", a, res); err != nil {
+		return nil, err
+	}
+	out, err := tensor.Empty(a.DType(), a.Shape().Dims(), a.Device())
+	if err != nil {
+		return nil, err
+	}
+	k, err := sdKernel("sd_bias_relu", a.Device())
+	if err != nil {
+		return nil, err
+	}
+	return out, k(&registry.Context{Inputs: []*tensor.Tensor{a, b, res}, Output: out})
+}
+
 // SDTokRes is the token stream h (N, H·W, C) back in the image layout plus
 // a per-channel bias (or nil) and the residual res (N, C, H, W), in F32; h
-// may be BF16.
+// may be in 16 bits.
 func SDTokRes(h, bias, res *tensor.Tensor) (*tensor.Tensor, error) {
 	if h.Rank() != 3 || res.Rank() != 4 || h.Dim(0) != res.Dim(0) || h.Dim(2) != res.Dim(1) || h.Dim(1) != res.Dim(2)*res.Dim(3) {
 		return nil, fmt.Errorf("SDTokRes: h %v, res %v", h.Shape(), res.Shape())
@@ -227,7 +253,7 @@ func SDTokRes(h, bias, res *tensor.Tensor) (*tensor.Tensor, error) {
 // its LayerNorm with weight w, bias b over the last dim (C <= 1280), in one
 // pass. With inPlace the sum is written into x and x returned; without w
 // the LayerNorm is skipped (y nil). The sum is F32. y has h's type (x's
-// without h): BF16 for a GEMM in 16 bits; a BF16 x is not written to.
+// without h): 16 bits for a 16-bit GEMM; a 16-bit x is not written to.
 func SDResLN(x, h, hb, w, b *tensor.Tensor, eps float64, inPlace bool) (sum, y *tensor.Tensor, err error) {
 	C := x.Dim(x.Rank() - 1)
 	if C > 1280 || (h != nil && !h.Shape().Equal(x.Shape())) || (w != nil && b == nil) {
@@ -241,8 +267,8 @@ func SDResLN(x, h, hb, w, b *tensor.Tensor, eps float64, inPlace bool) (sum, y *
 	}
 	yt := x.DType()
 	if h != nil {
-		if yt = h.DType(); yt == dtype.F32 && x.DType() != dtype.F32 {
-			return nil, nil, fmt.Errorf("SDResLN: %v x with F32 h", x.DType())
+		if yt = h.DType(); x.DType() != dtype.F32 && x.DType() != yt {
+			return nil, nil, fmt.Errorf("SDResLN: %v x with %v h", x.DType(), yt)
 		}
 	}
 	sum = x
@@ -265,7 +291,7 @@ func SDResLN(x, h, hb, w, b *tensor.Tensor, eps float64, inPlace bool) (sum, y *
 
 // SDGeGLU is diffusers' GEGLU on a bias-free projection y (..., 2I) with
 // its bias (2I): (y[..., :I] + bias[:I]) · GELU_erf(y[..., I:] + bias[I:]),
-// in y's type (F32 or BF16).
+// in y's type (F32, BF16 or F16).
 func SDGeGLU(y, bias *tensor.Tensor) (*tensor.Tensor, error) {
 	I2 := y.Dim(y.Rank() - 1)
 	if I2%8 != 0 || bias == nil || bias.NumElements() != I2 {

@@ -71,6 +71,7 @@ type StableDiffusionXL struct {
 	Sampler SDSamplerConfig
 	// loras are the live LoRAs attached (AttachLoRA).
 	loras []*SDLoRA
+	tiny  *TinyVAE // replaces VAE and Encoder (SetTinyVAE)
 }
 
 // DefaultSDXLGenerateOpts returns SDXL's canonical defaults: 1024², 30 DDIM
@@ -208,7 +209,7 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 	if err != nil {
 		return nil, err
 	}
-	e, err := sdPrepare(opts, s.UNet, s.Encoder, sched, scale, f, dev)
+	e, err := sdPrepare(opts, s.UNet, sdEncoder(s.tiny, s.Encoder), sched, scale, f, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -230,11 +231,7 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 
 	phase("vae decode")
 	runtime.GC()
-	lat, err := castNil(latent, s.VAE.ConvIn.Weight.DType())
-	if err != nil {
-		return nil, err
-	}
-	decoded, err := s.VAE.DecodeWithScaling(lat, scale)
+	decoded, err := sdDecode(s.tiny, s.VAE, latent, scale)
 	if err != nil {
 		return nil, err
 	}

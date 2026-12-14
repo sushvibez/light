@@ -312,6 +312,7 @@ __device__ __forceinline__ void sd_gn_apply_body(const X *x, const float *cb, co
   }
 SD_GN_APPLY(f32, float, float)
 SD_GN_APPLY(f32_b16, float, sd_b16)
+SD_GN_APPLY(f32_h16, float, sd_h16)
 SD_GN_APPLY(b16_b16, sd_b16, sd_b16)
 SD_GN_APPLY(h16_h16, sd_h16, sd_h16)
 
@@ -349,6 +350,7 @@ __device__ __forceinline__ void sd_gn_apply_t_body(const float *x, const float *
   }
 SD_GN_APPLY_T(f32, float)
 SD_GN_APPLY_T(f32_b16, sd_b16)
+SD_GN_APPLY_T(f32_h16, sd_h16)
 
 // out = a + b1[c] (+ b2[c]) (+ res), all (N, C, HW); float4s.
 template <class A, class R>
@@ -377,6 +379,26 @@ __device__ __forceinline__ void sd_bias_res_body(const A *a, const float *b1, co
 SD_BIAS_RES(f32, float, float)
 SD_BIAS_RES(b16_f32, sd_b16, float)
 SD_BIAS_RES(b16_b16, sd_b16, sd_b16)
+SD_BIAS_RES(h16_f32, sd_h16, float)
+SD_BIAS_RES(h16_h16, sd_h16, sd_h16)
+
+// out = ReLU(a + b[c] (+ res)), all of one type (N, C, HW): the end of a tiny
+// autoencoder's convolution. Launched as sd_bias_res.
+#define SD_BIAS_RELU(NAME, T)                                                                                        \
+  extern "C" __global__ void sd_bias_relu_##NAME(const T *a, const float *b, const T *res, T *out, long total4,      \
+                                                 int C, int HW) {                                                    \
+    const long i4 = (long)blockIdx.x * blockDim.x + threadIdx.x;                                                     \
+    if (i4 >= total4) return;                                                                                        \
+    const long e = i4 * 4;                                                                                           \
+    const float bc = b ? b[(int)((e / HW) % C)] : 0.f;                                                               \
+    float4 v = sd_ld4(a, e);                                                                                         \
+    float4 r = res ? sd_ld4(res, e) : make_float4(0.f, 0.f, 0.f, 0.f);                                               \
+    sd_st4(out, e, make_float4(fmaxf(v.x + bc + r.x, 0.f), fmaxf(v.y + bc + r.y, 0.f), fmaxf(v.z + bc + r.z, 0.f),   \
+                               fmaxf(v.w + bc + r.w, 0.f)));                                                         \
+  }
+SD_BIAS_RELU(f32, float)
+SD_BIAS_RELU(b16, sd_b16)
+SD_BIAS_RELU(h16, sd_h16)
 
 // out (N, C, HW) = h (N, HW, C)ᵀ + bias[c] + res (N, C, HW). Block (32, 8),
 // grid (ceil(HW / 32), ceil(C / 32), N).
@@ -405,6 +427,7 @@ __device__ __forceinline__ void sd_tok_res_body(const T *h, const float *bias, c
   }
 SD_TOK_RES(f32, float)
 SD_TOK_RES(b16, sd_b16)
+SD_TOK_RES(h16, sd_h16)
 
 // Residual + LayerNorm over rows of C <= 1280 (one warp per row, the row in
 // registers, exact two-pass variance): xo = x (+ h) (+ hb), y = LN(xo)·w + b
@@ -461,6 +484,8 @@ __device__ __forceinline__ void sd_res_ln_body(const X *x, const T *h, const flo
 SD_RES_LN(f32, float, float)
 SD_RES_LN(f32_b16, float, sd_b16)
 SD_RES_LN(b16_b16, sd_b16, sd_b16)
+SD_RES_LN(f32_h16, float, sd_h16)
+SD_RES_LN(h16_h16, sd_h16, sd_h16)
 
 // GEGLU with the projection's bias: out (rows, I) = (y[:, :I] + b[:I]) ·
 // GELU(y[:, I:] + b[I:]) with the exact (erf) GELU, as diffusers' GEGLU.
@@ -487,3 +512,4 @@ __device__ __forceinline__ void sd_geglu_body(const T *yv, const float *bias, T 
   }
 SD_GEGLU(f32, float)
 SD_GEGLU(b16, sd_b16)
+SD_GEGLU(h16, sd_h16)

@@ -458,8 +458,8 @@ func TestSDSamplerSchedules(t *testing.T) {
 }
 
 // TestSDWeightDTypes: an SD model loads at the type asked for or not at all
-// (F16 once gave an F32 UNet without a word), and on CUDA BF16 is sdMixed's:
-// F32 streams around BF16 convolutions and GEMMs, whose pictures stay close to
+// (F16 once gave an F32 UNet without a word), and on CUDA BF16 and F16 are
+// sdMixed's: F32 streams around 16-bit convolutions and GEMMs, whose pictures stay close to
 // diffusers' F32 ones with a ControlNet and live or merged LoRAs (the layers'
 // own path, which the fused one leaves to them).
 func TestSDWeightDTypes(t *testing.T) {
@@ -481,12 +481,12 @@ func TestSDWeightDTypes(t *testing.T) {
 			t.Error(err)
 		}
 		if err := load(dtype.F16); err == nil {
-			t.Error("F16 weights: no error")
+			t.Error("F16 weights on the CPU: no error")
 		}
 	}
 
 	if !device.CUDAAvailable() {
-		t.Skip("no CUDA: BF16 pictures not checked")
+		t.Skip("no CUDA: 16-bit pictures not checked")
 	}
 	dev, err := device.CUDA(0)
 	if err != nil {
@@ -501,11 +501,8 @@ func TestSDWeightDTypes(t *testing.T) {
 		if xl {
 			key, repo = "sdxl", "testdata/sdxl-tiny-pipe"
 		}
-		for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
-			tol := 1e-4
-			if dt == dtype.BF16 {
-				tol = 0.03
-			}
+		for _, dt := range []dtype.DType{dtype.F32, dtype.BF16, dtype.F16} {
+			tol := map[dtype.DType]float64{dtype.F32: 1e-4, dtype.BF16: 0.03, dtype.F16: 5e-3}[dt]
 			cn, err := LoadSDControlNet(repo+"/controlnet", dt, dev)
 			if err != nil {
 				t.Fatal(err)

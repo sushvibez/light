@@ -49,7 +49,10 @@ func cmdRestyle(args []string) error {
 	seed := fs.Uint64("seed", 0, "noise seed (the same noise every frame)")
 	bench := fs.Int("bench", 0, "time this many 512 x 512 frames (after one warm-up) and report ms per frame")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	f32 := fs.Bool("f32", false, "F32 weights on a GPU (default: 16-bit there; the CPU is always F32)")
+	f32 := fs.Bool("f32", false, "the same as -dtype f32")
+	dt := fs.String("dtype", "", "f32, bf16 or f16 (CUDA): the type of the convolutions and matrix products (default: f16 on CUDA, f32 on the CPU)")
+	tinyVAE := fs.Bool("tiny-vae", false, "encode and decode the frames with the tiny autoencoder (TAESD / TAESDXL, 10 MB): much faster, a little less detail")
+	tinyRepo := fs.String("tiny-vae-repo", "", "another AutoencoderTiny repo or folder for -tiny-vae")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light restyle [flags] <in.png> [out.png]\n\nRestyles a frame (or, with -bench, times N frames) through few-step image-to-image\nwith live style LoRAs, e.g.\n  light restyle -model stabilityai/sdxl-turbo -lora neon.safetensors=0.8 -lora night.safetensors=0.2 -depth depth.png -strength 0.5 in.png out.png\n\nflags:")
 		fs.PrintDefaults()
@@ -106,7 +109,21 @@ func cmdRestyle(args []string) error {
 	xl := strings.HasPrefix(class, "StableDiffusionXL")
 	wdt := dtype.F32
 	if !*f32 && (device.IsCUDA(d) || xl && d.Kind() != device.KindCPU) {
+		wdt = dtype.F16 // as fast as BF16, and closer to F32
+	}
+	switch strings.ToLower(*dt) {
+	case "":
+	case "f32":
+		wdt = dtype.F32
+	case "bf16":
 		wdt = dtype.BF16
+	case "f16":
+		wdt = dtype.F16
+	default:
+		return fmt.Errorf("-dtype %s: want f32, bf16 or f16", *dt)
+	}
+	if *f32 && wdt != dtype.F32 {
+		return fmt.Errorf("-f32 and -dtype %s contradict each other", *dt)
 	}
 	t0 := time.Now()
 	o := models.RestyleOptions{Prompt: *prompt, Negative: *negative, Steps: *steps, Strength: float32(*strength),
@@ -127,6 +144,24 @@ func cmdRestyle(args []string) error {
 		}
 		base = sd.Sampler
 		rs = models.NewRestyler(sd, o, d)
+	}
+	vae := "its VAE"
+	if *tinyVAE || *tinyRepo != "" {
+		if vae = *tinyRepo; vae == "" {
+			vae = models.TinyVAERepoSD
+			if xl {
+				vae = models.TinyVAERepoSDXL
+			}
+		}
+		// In F32 whatever -dtype says: cuDNN has a faster algorithm for these
+		// convolutions there, so 16 bits gain nothing.
+		tv, err := models.LoadTinyVAE(vae, dtype.F32, d)
+		if err != nil {
+			return fmt.Errorf("-tiny-vae: %w", err)
+		}
+		if err := rs.SetTinyVAE(tv); err != nil {
+			return fmt.Errorf("-tiny-vae %s: %w", vae, err)
+		}
 	}
 	name := *sampler
 	if name == "" && lcm {
@@ -182,7 +217,7 @@ func cmdRestyle(args []string) error {
 		}
 		rs.SetPrompt(p, *negative)
 	}
-	fmt.Fprintf(os.Stderr, "loaded %s (%s, %s) with %d LoRAs in %.1f s\n", *model, devName(d), wdt, len(specs), time.Since(t0).Seconds())
+	fmt.Fprintf(os.Stderr, "loaded %s (%s, %s) with %s and %d LoRAs in %.1f s\n", *model, devName(d), wdt, vae, len(specs), time.Since(t0).Seconds())
 
 	if *bench > 0 {
 		f512 := resizeNearest(frame, 512, 512)

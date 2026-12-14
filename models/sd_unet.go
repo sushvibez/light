@@ -689,6 +689,9 @@ type SDUNetConfig struct {
 	TimeEmbDim        int         // 1280 = 4 * BlockOutChannels[0]
 	NormGroups        int         // 32
 	WeightDType       dtype.DType // BF16 for half-memory inference; defaults to F32
+	// F16Weights asks for F16 convolutions and GEMMs under F32 streams
+	// (sdMixed; CUDA). WeightDType cannot: F16 is its zero value, "not set".
+	F16Weights bool
 	// CrossAttn says which levels carry Transformer2D blocks (down_block_types
 	// / up_block_types; nil = every level but the last, SD 1.5).
 	CrossAttn []bool
