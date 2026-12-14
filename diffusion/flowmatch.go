@@ -26,6 +26,9 @@ type FlowMatchEuler struct {
 	// ShiftTerminal, when set, stretches the shifted schedule so its last
 	// non-zero sigma is this value (stretch_shift_to_terminal).
 	ShiftTerminal *float64 `json:"shift_terminal"`
+	// TimeShiftType is how dynamic shifting applies mu: "exponential" (or "")
+	// shifts by e^mu, "linear" (GLM-Image) by mu itself.
+	TimeShiftType string `json:"time_shift_type"`
 }
 
 // LoadFlowMatchEuler reads a scheduler_config.json.
@@ -52,13 +55,22 @@ func LoadFlowMatchEuler(dir string) (*FlowMatchEuler, error) {
 		return nil, fmt.Errorf("scheduler %q is not FlowMatchEulerDiscreteScheduler", probe.Class)
 	}
 	if probe.Karras || probe.Exponential || probe.Beta || probe.Invert || probe.Stochastic ||
-		(probe.TimeShiftType != "" && probe.TimeShiftType != "exponential") {
+		(probe.TimeShiftType != "" && probe.TimeShiftType != "exponential" && probe.TimeShiftType != "linear") {
 		return nil, fmt.Errorf("FlowMatchEuler: only the plain (optionally shifted) schedule is supported")
 	}
 	if err := json.Unmarshal(raw, s); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// timeShift is time_shift (with its sigma argument 1), in F32.
+func (s *FlowMatchEuler) timeShift(mu float64, sg float32) float32 {
+	e := float32(mu)
+	if s.TimeShiftType != "linear" {
+		e = float32(math.Exp(mu))
+	}
+	return e / (e + (1/sg - 1))
 }
 
 // stretch is stretch_shift_to_terminal on the first n sigmas (F32). A single
@@ -84,8 +96,7 @@ func (s *FlowMatchEuler) SigmasMu(n int, mu float64) []float32 {
 		}
 		sg := float32(lin)
 		if s.UseDynamicShifting {
-			e := float32(math.Exp(mu))
-			sg = e / (e + (1/sg - 1))
+			sg = s.timeShift(mu, sg)
 		} else {
 			sh := float32(s.Shift)
 			sg = sh * sg / (1 + (sh-1)*sg)
@@ -124,8 +135,7 @@ func (s *FlowMatchEuler) SigmasFrom(sigmas []float64, imageSeqLen int) []float32
 	for i, v := range sigmas {
 		sg := float32(v) // np.array(sigmas).astype(np.float32)
 		if s.UseDynamicShifting {
-			e := float32(math.Exp(mu))
-			sg = e / (e + (1/sg - 1))
+			sg = s.timeShift(mu, sg)
 		} else {
 			sh := float32(s.Shift)
 			sg = sh * sg / (1 + (sh-1)*sg)

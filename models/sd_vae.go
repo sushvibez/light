@@ -17,14 +17,17 @@ type vaeMidBlock struct {
 	R1   *resnetBlock2D
 }
 
-func newVAEMidBlock(channels int, wdt dtype.DType, dev device.Device) (*vaeMidBlock, error) {
+// attention false leaves Attn nil (mid_block_add_attention false: GLM-Image).
+func newVAEMidBlock(channels int, attention bool, wdt dtype.DType, dev device.Device) (*vaeMidBlock, error) {
 	r0, err := newResnetBlock2D(channels, channels, 0, sdResnetEpsVAE, wdt, dev)
 	if err != nil {
 		return nil, err
 	}
-	a, err := newVAEAttention(channels, wdt, dev)
-	if err != nil {
-		return nil, err
+	var a *vaeAttention
+	if attention {
+		if a, err = newVAEAttention(channels, wdt, dev); err != nil {
+			return nil, err
+		}
 	}
 	r1, err := newResnetBlock2D(channels, channels, 0, sdResnetEpsVAE, wdt, dev)
 	if err != nil {
@@ -38,9 +41,10 @@ func (m *vaeMidBlock) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	h, err = m.Attn.forward(h)
-	if err != nil {
-		return nil, err
+	if m.Attn != nil {
+		if h, err = m.Attn.forward(h); err != nil {
+			return nil, err
+		}
 	}
 	return m.R1.forward(h, nil)
 }
@@ -48,7 +52,9 @@ func (m *vaeMidBlock) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 func (m *vaeMidBlock) parameters() []*tensor.Tensor {
 	var ps []*tensor.Tensor
 	ps = append(ps, m.R0.parameters()...)
-	ps = append(ps, m.Attn.parameters()...)
+	if m.Attn != nil {
+		ps = append(ps, m.Attn.parameters()...)
+	}
 	ps = append(ps, m.R1.parameters()...)
 	return ps
 }
@@ -140,6 +146,7 @@ type VAEDecoderConfig struct {
 	BlockOut       []int // block_out_channels in encoder order, e.g. 128, 256, 512, 512
 	LayersPerBlock int   // the decoder runs LayersPerBlock+1 resnets per block
 	PostQuantConv  bool  // use_post_quant_conv (false for Flux / SD3)
+	NoMidAttention bool  // mid_block_add_attention false (GLM-Image)
 }
 
 // VAEDecoderSD15 is the SD 1.x decoder (also SD 2.x and SDXL's layout).
@@ -170,7 +177,7 @@ func NewVAEDecoderWith(cfg VAEDecoderConfig, wdt dtype.DType, dev device.Device)
 	if err != nil {
 		return nil, err
 	}
-	mid, err := newVAEMidBlock(top, wdt, dev)
+	mid, err := newVAEMidBlock(top, !cfg.NoMidAttention, wdt, dev)
 	if err != nil {
 		return nil, err
 	}

@@ -314,7 +314,12 @@ func (s *fluxStream) blockBuilders(headDim int, err *error) (func(in, out int) *
 // timestepEmbedding is diffusers' get_timestep_embedding(t, 256,
 // flip_sin_to_cos=True, downscale_freq_shift=0) in F32: [cos | sin].
 func timestepEmbedding(ts []float32, dev device.Device) (*tensor.Tensor, error) {
-	const half = 128
+	return timestepEmbeddingN(ts, 256, dev)
+}
+
+// timestepEmbeddingN is timestepEmbedding with dim (even) channels.
+func timestepEmbeddingN(ts []float32, dim int, dev device.Device) (*tensor.Tensor, error) {
+	half := dim / 2
 	out := make([]float32, len(ts)*2*half)
 	for b, t := range ts {
 		for i := range half {
