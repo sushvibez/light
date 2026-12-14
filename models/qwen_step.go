@@ -243,7 +243,7 @@ type qwenStep struct {
 	err   error
 
 	S, D, W int
-	h       *tensor.Tensor // (T, S, D) the streams
+	h       *tensor.Tensor // (T, S, D) the streams, F32
 	x       *tensor.Tensor // (T, D) the last block's output, not added yet
 	inject  uintptr        // its weights by stream (0: 1), at injStep values a token
 	injStep int
@@ -340,13 +340,16 @@ func (s *qwenStep) gemv(x uintptr, ws []stepSeg, y *tensor.Tensor, stride int, c
 		total += w.l.W.Dim(0)
 	}
 	K := ws[0].l.W.Dim(1)
-	rows := 1
+	// The shape of the work: rows a group of warps computes, warps a group.
+	shape, rows, group := "r1", 1, 1
 	if total >= 4*stepBlocks {
-		rows = 4
+		shape, rows = "r4", 4
+	} else if K >= 2048 && K%1024 == 0 {
+		shape, group = "wide", 8
 	}
-	warps := (total + rows - 1) / rows
-	per := 8
-	for per > 1 && warps/per < stepBlocks {
+	groups := (total + rows - 1) / rows
+	per := 8 / group // groups a block
+	for per > 1 && groups/per < stepBlocks {
 		per /= 2
 	}
 	f32 := int32(0)
@@ -354,7 +357,7 @@ func (s *qwenStep) gemv(x uintptr, ws []stepSeg, y *tensor.Tensor, stride int, c
 		f32 = 1
 	}
 	xP, n, k, t, tot, st, yP := x, int32(len(ws)), int32(K), int32(s.T), int32(total), int32(stride), dptr(y)
-	s.launch(fmt.Sprintf("step_gemv_%s_r%d%s", format, rows, windowName(s.T)), [3]int{(warps + per - 1) / per, 1, 1}, 32*per, 0,
+	s.launch(fmt.Sprintf("step_gemv_%s_%s%s", format, shape, windowName(s.T)), [3]int{(groups + per - 1) / per, 1, 1}, 32*per*group, 0,
 		ptrTo(&xP), ptrTo(&sg), ptrTo(&n), ptrTo(&k), ptrTo(&t), ptrTo(&tot), ptrTo(&st), ptrTo(&yP), ptrTo(&f32), ptrTo(&c))
 }
 
@@ -390,7 +393,7 @@ func (s *qwenStep) mix(g *gatedResidual, w *nn.RMSNorm) uintptr {
 	if g.Inject != nil {
 		ws = append(ws, stepSeg{l: g.Inject, op: qstep.OpInject})
 	}
-	stride := rank + s.S
+	stride := gateStride(rank, s.S)
 	s.gemv(s.ptr(s.flat), ws, s.g, stride, 1/float32(s.S))
 	if s.err != nil {
 		return 0
@@ -406,6 +409,10 @@ func (s *qwenStep) mix(g *gatedResidual, w *nn.RMSNorm) uintptr {
 	s.inject, s.injStep = gP+uintptr(2*rank), stride
 	return out
 }
+
+// gateStride is a token's values in a mixer's low-rank gate and injection
+// weights: a multiple of the 8 that the kernels load at once.
+func gateStride(rank, streams int) int { return (rank + streams + 7) &^ 7 }
 
 func (s *qwenStep) deltaNet(b *qwen35Block, layer int, in uintptr) {
 	c := s.m.Cfg
@@ -627,10 +634,10 @@ func (m *Qwen35) stepForward(tokens, pos *tensor.Tensor, cache *KVCache, save bo
 			return nil, nil, nil, fmt.Errorf("the fused step over tokens %v at %v", tokens.Shape(), pos.Shape())
 		}
 	}
-	s.h, s.flat = s.buf(dtype.BF16, 1, T, s.W), s.buf(dtype.BF16, 1, T, s.W)
+	s.h, s.flat = s.buf(dtype.F32, 1, T, s.W), s.buf(dtype.BF16, 1, T, s.W)
 	s.in, s.out = s.buf(dtype.BF16, T, s.D), s.buf(dtype.BF16, T, s.D)
 	if c.Qwen4 != nil {
-		s.n, s.g = s.buf(dtype.F32, T, s.W), s.buf(dtype.BF16, T, c.Qwen4.Rank+s.S)
+		s.n, s.g = s.buf(dtype.F32, T, s.W), s.buf(dtype.BF16, T, gateStride(c.Qwen4.Rank, s.S))
 	}
 	if s.err != nil {
 		return nil, nil, nil, s.err

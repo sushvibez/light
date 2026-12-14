@@ -20,6 +20,7 @@ type Counters struct {
 	Syncs         uint64 // cudaDeviceSynchronize
 	CastCopies    uint64 // same-dtype casts served by a DtoD copy
 	GraphLaunches uint64 // cudaGraphLaunch
+	Dependent     uint64 // the launches that need not wait for the one before
 }
 
 var counters Counters
@@ -40,6 +41,7 @@ func ReadCounters() Counters {
 		Syncs:         atomic.LoadUint64(&counters.Syncs),
 		CastCopies:    atomic.LoadUint64(&counters.CastCopies),
 		GraphLaunches: atomic.LoadUint64(&counters.GraphLaunches),
+		Dependent:     atomic.LoadUint64(&counters.Dependent),
 	}
 }
 
@@ -50,7 +52,7 @@ func (c Counters) Sub(o Counters) Counters {
 		Mallocs: c.Mallocs - o.Mallocs, Frees: c.Frees - o.Frees,
 		HtoD: c.HtoD - o.HtoD, DtoH: c.DtoH - o.DtoH, DtoD: c.DtoD - o.DtoD,
 		Memsets: c.Memsets - o.Memsets, Syncs: c.Syncs - o.Syncs, CastCopies: c.CastCopies - o.CastCopies,
-		GraphLaunches: c.GraphLaunches - o.GraphLaunches,
+		GraphLaunches: c.GraphLaunches - o.GraphLaunches, Dependent: c.Dependent - o.Dependent,
 	}
 }
 
@@ -69,16 +71,23 @@ var lastDependent struct {
 	ev  uint64
 }
 
+// queued is the tallies of the work that goes on a stream.
+func queued() Counters {
+	c := ReadCounters()
+	c.Mallocs, c.Frees, c.Syncs, c.CastCopies, c.Dependent = 0, 0, 0, 0, 0
+	return c
+}
+
 // streamUntouched reports whether the latest work queued was a dependent
 // launch.
 func streamUntouched() bool {
 	lastDependent.Lock()
 	defer lastDependent.Unlock()
-	return lastDependent.set && lastDependent.c == ReadCounters() && lastDependent.ev == atomic.LoadUint64(&events)
+	return lastDependent.set && lastDependent.c == queued() && lastDependent.ev == atomic.LoadUint64(&events)
 }
 
 func markDependent() {
 	lastDependent.Lock()
-	lastDependent.set, lastDependent.c, lastDependent.ev = true, ReadCounters(), atomic.LoadUint64(&events)
+	lastDependent.set, lastDependent.c, lastDependent.ev = true, queued(), atomic.LoadUint64(&events)
 	lastDependent.Unlock()
 }

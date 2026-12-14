@@ -9,6 +9,8 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/cudart"
+	"light/nn"
+	"light/ops"
 	"light/tensor"
 )
 
@@ -147,7 +149,7 @@ func TestQwenStepMatchesOps(t *testing.T) {
 
 // On CUDA: a prompt whose sparse attention runs in the step's kernels gives
 // the logits of the masked scores, whole and after cached tokens, and the int8
-// projections stay near them.
+// projections give those of separate ops over weights rounded the same way.
 func TestQwen4SparsePromptMatchesMask(t *testing.T) {
 	if !device.CUDAAvailable() {
 		t.Skip("no CUDA")
@@ -182,22 +184,79 @@ func TestQwen4SparsePromptMatchesMask(t *testing.T) {
 			t.Errorf("%d + %d tokens: error %.4g, with masked scores %.4g", first, len(ids)-first, eg, es)
 		}
 	}
-	steps := func(int8 bool) []float32 {
-		m.stepInt8, m.stepChecked, m.step8 = int8, false, nil
+	// The int8 projections: the same tokens through the F32 model whose weights
+	// were rounded to int8 rows here, by the separate ops.
+	steps := func(m *Qwen35) []float32 {
 		cache := NewKVCache(m.NumLayers())
-		rows := qwen4Forward(t, m, ids[:30], cache, dev)
+		rows := qwen4Forward(t, m, ids[:30], cache, dev)[:0]
 		for i := 30; i < len(ids); i++ {
 			rows = append(rows, qwen4Forward(t, m, ids[i:i+1], cache, dev)...)
 		}
-		if err := m.stepOK(); err != nil || (len(m.step8) > 0) != int8 {
-			t.Fatalf("int8 %v: %v, %d weights", int8, err, len(m.step8))
-		}
 		return rows
 	}
-	want, got := steps(false), steps(true)
-	if e, size := rms(got, want), rms(want, make([]float32, len(want))); e > 0.05*size {
-		t.Errorf("int8 projections: error %.4g of %.4g", e, size)
-	} else {
-		t.Logf("int8 projections: error %.4g of %.4g", e, size)
+	// The prompt runs in BF16 weights on one side and int8 on the other, so the
+	// prompt of both takes the rounded weights.
+	rounded, plain := loadQwen4(t, nvDir, dev, dtype.F32), steps(exact)
+	roundInt8(t, rounded)
+	want := steps(rounded)
+	m16 := loadQwen4(t, nvDir, dev, dtype.BF16)
+	roundInt8(t, m16)
+	m16.noStep = true
+	sep := steps(m16)
+	m16.noStep, m16.stepInt8, m16.stepChecked = false, true, false
+	got := steps(m16)
+	if err := m16.stepOK(); err != nil || len(m16.step8) == 0 {
+		t.Fatalf("int8 step: %v, %d weights", err, len(m16.step8))
+	}
+	eg, es, rounding := rms(got, want), rms(sep, want), rms(want, plain)
+	t.Logf("int8 projections: error %.4g, the separate ops' with the same rounded weights %.4g, the rounding itself %.4g", eg, es, rounding)
+	if eg > 1.3*es {
+		t.Errorf("int8 projections: error %.4g, the separate ops' %.4g", eg, es)
+	}
+}
+
+// roundInt8 rounds the model's projections to int8 rows, the scale a row's
+// largest value over 127.
+func roundInt8(t *testing.T, m *Qwen35) {
+	t.Helper()
+	ls := []*nn.Linear{m.LMHead, m.Mixer.Down, m.Mixer.Up}
+	for _, b := range m.Blocks {
+		ls = append(ls, b.Gate, b.Up, b.Down, b.InQKV, b.InZ, b.InB, b.InA, b.OutProj, b.QProj, b.KProj, b.VProj, b.OProj)
+		ls = append(ls, b.q4.linears()...)
+		if b.MoE != nil {
+			ls = append(ls, b.SharedGate, b.MoE.Gate)
+		}
+	}
+	for _, l := range ls {
+		if l == nil || l.W == nil {
+			continue
+		}
+		f, err := ops.Cast(l.W, dtype.F32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f, err = f.To(device.CPU()); err != nil {
+			t.Fatal(err)
+		}
+		v, K := slices.Clone(tensor.MustSlice[float32](f)), f.Dim(1)
+		for r := 0; r < len(v); r += K {
+			row, top := v[r:r+K], 0.0
+			for _, x := range row {
+				top = math.Max(top, math.Abs(float64(x)))
+			}
+			if top == 0 {
+				continue
+			}
+			for i, x := range row {
+				row[i] = float32(math.RoundToEven(float64(x)/(top/127)) * (top / 127))
+			}
+		}
+		w, err := tensor.New(v, []int{len(v) / K, K}, l.W.Device())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.W, err = ops.Cast(w, l.W.DType()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

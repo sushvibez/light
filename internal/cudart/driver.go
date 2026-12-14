@@ -9,7 +9,7 @@ package cudart
 // A launch that may start before the one queued just before it has finished
 // (programmatic dependent launch, CUDA 12.3): the kernel waits for it itself.
 #if CUDA_VERSION >= 12030
-static const int lightDependentLaunch = 1;
+enum { lightDependentLaunch = 1 };
 static CUresult lightLaunchDependent(CUfunction f, unsigned gx, unsigned gy, unsigned gz, unsigned bx, unsigned by,
                                      unsigned bz, unsigned shared, CUstream s, void **params) {
   CUlaunchAttribute attr;
@@ -29,7 +29,7 @@ static CUresult lightLaunchDependent(CUfunction f, unsigned gx, unsigned gy, uns
   return cuLaunchKernelEx(&cfg, f, params, NULL);
 }
 #else
-static const int lightDependentLaunch = 0;
+enum { lightDependentLaunch = 0 };
 static CUresult lightLaunchDependent(CUfunction f, unsigned gx, unsigned gy, unsigned gz, unsigned bx, unsigned by,
                                      unsigned bz, unsigned shared, CUstream s, void **params) {
   return cuLaunchKernel(f, gx, gy, gz, bx, by, bz, shared, s, params, NULL);
@@ -239,6 +239,7 @@ func launchKernel(
 	}
 	launch := func() C.CUresult {
 		if dependent {
+			tally(&counters.Dependent)
 			return C.lightLaunchDependent(fn.handle, C.uint(gridX), C.uint(gridY), C.uint(gridZ),
 				C.uint(blockX), C.uint(blockY), C.uint(blockZ), C.uint(sharedBytes),
 				C.CUstream(unsafe.Pointer(stream)), (*unsafe.Pointer)(argsPtr))
