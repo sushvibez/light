@@ -16,8 +16,10 @@
 #   ltx2_23       diffusers/LTX-2.3-Distilled-Diffusers                  95 GB
 #   ltx2_23_up    the same, two stages with the spatial x2 upsampler    +1 GB
 #   ltx2_23_tup   the same, two stages with the temporal x2 upsampler   +0.3 GB
-#   ltx25         Lightricks/LTX-2.5-Diffusers (gated; distilled DiT,    72 GB
-#                 duration head, diffusion decoder)
+#   ltx25         Lightricks/LTX-2.5-Diffusers (gated; distilled DiT,   116 GB
+#                 duration head, diffusion decoder; torch 2.11 or 2.12
+#                 for the NATTEN kernels; LTX_REF_DIAG=1 for the F32
+#                 yardstick, LIGHT_LTX2_F32_ACT=exact for its exact run)
 #   trellis2      microsoft/TRELLIS.2-4B + DINOv3 ViT-L (gated)         18 GB
 #   ootd          levihsu/OOTDiffusion hd and dc                         17 GB
 #   stableviton   rlawjdghek/StableVITON (needs SV_* inputs)             12 GB
