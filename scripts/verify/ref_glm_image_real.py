@@ -97,6 +97,28 @@ compat()
 ar.generate = both
 
 
+def codes_f32(prompt, image):
+    """The source image's codes with the vision tower and the quantizer in
+    F32: in BF16 a quarter of them differ (the nearest code of 16384 moves),
+    so Light's F32 tower is held to these."""
+    keep = last.get("codes")
+    m = ar.model
+    m.visual.float()
+    m.vqmodel.float()
+    try:
+        msgs = [[{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": prompt}]}]]
+        inp = pipe.processor.apply_chat_template(msgs, tokenize=True, target_h=H, target_w=W, return_dict=True, return_tensors="pt")
+        grids = inp["image_grid_thw"][:1].to(DEV)
+        with torch.no_grad():
+            feats = ar.get_image_features(inp["pixel_values"].to(DEV), grids).pooler_output
+            out = ar.get_image_tokens(torch.cat(feats, 0), grids).clone()
+    finally:
+        m.visual.to(torch.bfloat16)
+        m.vqmodel.to(torch.bfloat16)
+        last["codes"] = keep
+    return out
+
+
 def run(dst, prompt, image=None):
     extra = {}
     with torch.no_grad():
@@ -107,6 +129,8 @@ def run(dst, prompt, image=None):
     if image:
         import numpy as np
         extra = dict(img0=torch.from_numpy(np.asarray(image).copy()), codes=last["codes"])
+        extra["codes_f32"] = codes_f32(prompt, image)
+        print(f"source codes: BF16 and F32 towers agree on {int((extra['codes_f32'].cpu() == extra['codes'].cpu()).sum())} of {extra['codes'].numel()}", flush=True)
     noise = c.noise(1, pipe.transformer.config.in_channels, H // 8, W // 8)
     rec = c.Steps(pipe.scheduler)
     t0 = time.time()
