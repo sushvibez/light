@@ -22,8 +22,10 @@ import (
 // (HiDream-O1-Image-Dev's own pipeline, F32 on a GPU) with Light in F32 on
 // CUDA: LIGHT_HIDREAM_MODEL is the checkpoint folder, LIGHT_HIDREAM_REF the
 // script's output folder and LIGHT_HIDREAM_IMAGE the reference image of its
-// edit case. It compares the prompt ids, the first conditional x
-// prediction and the final pixels after 3 steps from the same noise.
+// edit case. It compares the prompt ids, the first x prediction and the
+// final pixels after 3 steps from the same noise. The cases are the Dev
+// model's (t2i_dev, edit_dev) or, with the script's HIDREAM_FULL=1, the
+// full model's (t2i, edit: UniPC, shift 3, CFG).
 func TestHiDreamO1RealMatchesReference(t *testing.T) {
 	modelDir, refDir := os.Getenv("LIGHT_HIDREAM_MODEL"), os.Getenv("LIGHT_HIDREAM_REF")
 	if modelDir == "" || refDir == "" {
@@ -43,6 +45,9 @@ func TestHiDreamO1RealMatchesReference(t *testing.T) {
 	var cases map[string]struct {
 		Prompt     string    `json:"prompt"`
 		Scheduler  string    `json:"scheduler_name"`
+		Steps      int       `json:"num_inference_steps"`
+		Guidance   float64   `json:"guidance_scale"`
+		Shift      float64   `json:"shift"`
 		NoiseScale float64   `json:"noise_scale"`
 		NoiseClip  float64   `json:"noise_clip_std"`
 		Refs       int       `json:"refs"`
@@ -69,9 +74,14 @@ func TestHiDreamO1RealMatchesReference(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			o := HiDreamO1Options{Prompt: c.Prompt, Width: c.Size, Height: c.Size, Exact: true, Steps: 3,
-				Guidance: 0, Shift: 1, Timesteps: c.Timesteps}
+			if c.Steps == 0 { // a reference from before the full-model cases
+				c.Steps, c.Shift = 3, 1
+			}
+			o := HiDreamO1Options{Prompt: c.Prompt, Width: c.Size, Height: c.Size, Exact: true, Steps: c.Steps,
+				Guidance: c.Guidance, Shift: c.Shift, Timesteps: c.Timesteps}
 			switch c.Scheduler {
+			case "default":
+				o.Sampler, o.Timesteps = "unipc", nil
 			case "flash":
 				o.Sampler, o.NoiseScale, o.NoiseClip = "flash", c.NoiseScale, c.NoiseClip
 				o.Draws = func(i int) (*tensor.Tensor, error) {

@@ -15,7 +15,7 @@ Analysis open-weights arena where listed (Qwen-Image 911, FLUX.1 dev 808).
 
 | # | Model | Family | Quality | What is needed | Licence |
 |---|-------|--------|---------|----------------|---------|
-| 1 | HiDream-O1-Image (8B, + Dev) | Unified pixel-space flow transformer, no VAE, no text encoder | Arena 978, editing, 2048 px | Done: Dev verified on real weights; the full model's real run remains | MIT |
+| 1 | HiDream-O1-Image (8B, + Dev) | Unified pixel-space flow transformer, no VAE, no text encoder | Arena 978, editing, 2048 px | Done, verified on real weights (full and Dev) | MIT |
 | 2 | GLM-Image | Autoregressive (GLM-4 9B over VQ tokens) + DiT decoder | Arena 888, best text rendering, editing | Done, verified on real weights | MIT |
 | 3 | BitDance-14B | Autoregressive with binary tokens and a small diffusion head | GenEval 0.86, DPG 88.3 (about Qwen-Image) | Qwen3-14B (in Light), binary tokenizer, binary diffusion head | Apache 2.0 |
 | 4 | Lumina-DiMOO | Masked discrete diffusion on LLaDA | GenEval 0.88, editing and understanding | LLaDA (in Light), its VQ tokenizer | Apache 2.0 |
@@ -151,6 +151,7 @@ Code done and tiny-verified; a real run against the reference is left.
 - DeepSeek-V3 MTP layer; Muse Glimmer DFlash drafter.
 - Nemotron-Mini-4B from `pytorch_model.bin`.
 - SAM mask prompts, SigLIP 2.
+- JPEG inputs: Go's decoder differs from Pillow's (libjpeg) on about a quarter of the pixels, up to 43 levels (HiDream-O1-Image's assets/IP_2.jpg); a model fed a JPEG photo sees slightly other pixels than its reference code. PNG inputs match.
 - AniGen texture baking, TRELLIS GLB export with baked textures.
 
 ## 4. Backends
