@@ -7,7 +7,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"runtime"
 	"time"
 
 	"light/device"
@@ -59,6 +58,8 @@ type sdLoop struct {
 	noise        *tensor.Tensor // the initial noise (blending)
 	controls     []sdControlIn
 	onStep       func(step, total, t int, elapsed time.Duration)
+	graphs       *sdGraphs // nil: every step eager
+	loras        []*SDLoRA // the UNet's live ones
 	unetDT       dtype.DType
 	// separate runs CFG as two batch-1 forwards (SDGenerateOpts.SeparateCFG,
 	// or LIGHT_SD_CFG=separate) instead of one batch-2 forward.
@@ -105,8 +106,8 @@ func castNil(t *tensor.Tensor, dt dtype.DType) (*tensor.Tensor, error) {
 	return ops.Cast(t, dt)
 }
 
-// predict is one guided noise prediction.
-func (r *sdLoop) predict(xin, temb *tensor.Tensor, c sdCond) (*tensor.Tensor, error) {
+// predictEager is one noise prediction.
+func (r *sdLoop) predictEager(xin, temb *tensor.Tensor, c sdCond) (*tensor.Tensor, error) {
 	var down []*tensor.Tensor
 	var mid *tensor.Tensor
 	for _, ctl := range r.controls {
@@ -237,7 +238,7 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 		if r.guidance > 1 && !batched {
 			// Uncond and cond as two batch-1 forwards (half the attention
 			// memory of one batch-2 forward).
-			runtime.GC()
+			r.graphs.collect()
 			u, err := r.predict(xin, temb, r.uncond)
 			if err != nil {
 				return nil, fmt.Errorf("unet step %d (uncond): %w", step, err)
@@ -275,7 +276,7 @@ func (r *sdLoop) run(latent *tensor.Tensor, dev device.Device) (*tensor.Tensor, 
 				return nil, err
 			}
 		}
-		runtime.GC()
+		r.graphs.collect()
 		traced()
 		if r.onStep != nil {
 			r.onStep(step, n, int(t), time.Since(start))
@@ -401,14 +402,11 @@ func sdLatentMask(m []float32, w, h, f int, dev device.Device) (*tensor.Tensor, 
 	return tensor.New(out, []int{1, 1, lh, lw}, dev)
 }
 
-// encodePixels is the encoder's mean of pixels (3, h, w) in [-1, 1] times the
+// encodeImage is the encoder's mean of x (1, 3, h, w) in [-1, 1] times the
 // scaling factor, (1, C, h/f, w/f) at F32.
-func (enc *VAEEncoder) encodePixels(px []float32, w, h int, scale float32, dev device.Device) (*tensor.Tensor, error) {
-	x, err := tensor.New(px, []int{1, 3, h, w}, dev)
+func (enc *VAEEncoder) encodeImage(x *tensor.Tensor, scale float32) (*tensor.Tensor, error) {
+	x, err := castNil(x, enc.ConvIn.Weight.DType())
 	if err != nil {
-		return nil, err
-	}
-	if x, err = castNil(x, enc.ConvIn.Weight.DType()); err != nil {
 		return nil, err
 	}
 	z, err := enc.Mode(x)
@@ -418,11 +416,7 @@ func (enc *VAEEncoder) encodePixels(px []float32, w, h int, scale float32, dev d
 	if z, err = castNil(z, dtype.F32); err != nil {
 		return nil, err
 	}
-	sc, err := tensor.New([]float32{scale}, []int{1}, dev)
-	if err != nil {
-		return nil, err
-	}
-	return ops.Mul(z, sc)
+	return ops.Affine(z, float64(scale), 0)
 }
 
 // sdEdit is the image-conditioned part of a run.
@@ -489,8 +483,17 @@ func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc sdImageEncoder, sched sdSa
 		return nil, fmt.Errorf("SD: strength %g leaves no steps", opts.Strength)
 	}
 	px := sdPixels(opts.InitImage, W, H, -1, 2)
+	encode := func(px []float32) (*tensor.Tensor, error) {
+		x, err := tensor.New(px, []int{1, 3, H, W}, dev)
+		if err != nil {
+			return nil, err
+		}
+		return opts.graphs.run("encode", sdState(enc.Parameters(), scale), func(in []*tensor.Tensor) (*tensor.Tensor, error) {
+			return enc.encodeImage(in[0], scale)
+		}, x)
+	}
 	noisedImage := func() error {
-		x0, err := enc.encodePixels(px, W, H, scale, dev)
+		x0, err := encode(px)
 		if err != nil {
 			return err
 		}
@@ -535,7 +538,7 @@ func sdPrepare(opts SDGenerateOpts, unet *SDUNet, enc sdImageEncoder, sched sdSa
 			mp[i] = px[i]
 		}
 	}
-	if e.loop.maskedLat, err = enc.encodePixels(mp, W, H, scale, dev); err != nil {
+	if e.loop.maskedLat, err = encode(mp); err != nil {
 		return nil, err
 	}
 	return e, nil

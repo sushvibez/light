@@ -137,8 +137,9 @@ type cudaCachingPool struct {
 	free   map[poolKey][]uintptr
 	cached int // bytes held in free lists
 	order  []poolKey
-	fresh  atomic.Int64 // bytes of cudaMalloc since the last forced GC
-	handed atomic.Int64 // bytes handed out (cache hits too) since the last forced GC
+	arenas map[uintptr]*arenaSegment // captured graphs' buffers
+	fresh  atomic.Int64              // bytes of cudaMalloc since the last forced GC
+	handed atomic.Int64              // bytes handed out (cache hits too) since the last forced GC
 }
 
 // PoolCapBytes is the most device memory the allocator keeps cached; 0
@@ -192,6 +193,13 @@ func (p *cudaCachingPool) alloc(ord, bytes int) (uintptr, int, error) {
 	if bytes == 0 {
 		return 0, 0, nil
 	}
+	if a := openArena.Load(); a != nil {
+		return a.alloc(ord, bytes)
+	}
+	return p.allocShared(ord, bytes)
+}
+
+func (p *cudaCachingPool) allocShared(ord, bytes int) (uintptr, int, error) {
 	class := sizeClass(bytes)
 	key := poolKey{ord, class}
 	// Dead tensors come back only through GC cleanups. Collecting after every
@@ -280,6 +288,16 @@ func (p *cudaCachingPool) release(ord int, ptr uintptr, class int) {
 		return
 	}
 	p.mu.Lock()
+	if s := p.arenas[ptr]; s != nil {
+		delete(p.arenas, ptr)
+		s.put(ptr, class)
+		done := s.arena == nil && s.live == 0
+		p.mu.Unlock()
+		if done {
+			p.release(s.ord, s.base, s.class)
+		}
+		return
+	}
 	key := poolKey{ord, class}
 	p.free[key] = append(p.free[key], ptr)
 	p.order = append(p.order, key)

@@ -11,6 +11,7 @@ import (
 	"light/device"
 	"light/dtype"
 	"light/internal/cudart"
+	"light/storage"
 	"light/tensor"
 )
 
@@ -40,12 +41,16 @@ func TestSDRestyleProfile(t *testing.T) {
 	savePNGHWC(t, frame, hwc)
 	var ref []float32
 	for _, c := range []struct {
-		dt   dtype.DType
-		tiny bool
-	}{{dtype.F32, false}, {dtype.BF16, false}, {dtype.F16, false}, {dtype.F32, true}, {dtype.BF16, true}, {dtype.F16, true}} {
+		dt           dtype.DType
+		tiny, graphs bool
+	}{{dtype.F32, false, false}, {dtype.BF16, false, false}, {dtype.F16, false, false}, {dtype.F16, false, true},
+		{dtype.F32, true, false}, {dtype.F16, true, false}, {dtype.F16, true, true}} {
 		dt, name := c.dt, c.dt.String()
 		if c.tiny {
 			name += " tiny VAE"
+		}
+		if c.graphs {
+			name += " graphs"
 		}
 		t.Run(name, func(t *testing.T) {
 			if c.tiny && dt == dtype.F32 {
@@ -60,7 +65,7 @@ func TestSDRestyleProfile(t *testing.T) {
 				sd.UNet.ConvIn.Weight.DType(), sd.VAE.ConvIn.Weight.DType(), sd.Encoder.ConvIn.Weight.DType(),
 				sd.UNet.Mid.R0.Conv1.Weight.DType(), sd.VAE.Mid.R0.Conv1.Weight.DType(), sd.Encoder.Mid.R0.Conv1.Weight.DType())
 			if c.tiny {
-				v, err := LoadTinyVAE(TinyVAERepoSD, dt, dev)
+				v, err := LoadTinyVAE(TinyVAERepoSD, dtype.F32, dev)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -77,7 +82,12 @@ func TestSDRestyleProfile(t *testing.T) {
 				t.Fatal(err)
 			}
 			o.conds = &conds
+			if c.graphs {
+				o.graphs = newSDGraphs(dev)
+				defer o.graphs.close()
+			}
 			run := func() time.Duration {
+				o.graphs.nextFrame()
 				t0 := time.Now()
 				if _, err := sd.Generate(o, dev); err != nil {
 					t.Fatal(err)
@@ -85,6 +95,7 @@ func TestSDRestyleProfile(t *testing.T) {
 				return time.Since(t0)
 			}
 			run()
+			o.graphs.nextFrame()
 			img, err := sd.Generate(o, dev)
 			if err != nil {
 				t.Fatal(err)
@@ -107,6 +118,13 @@ func TestSDRestyleProfile(t *testing.T) {
 			}
 			slices.Sort(total)
 			t.Logf("frame: median %.1f ms, fastest %.1f, slowest %.1f; counters of %d frames %+v", total[n/2], total[0], total[n-1], n, cudart.ReadCounters().Sub(c0))
+			if free, total, err := cudart.MemInfo(); err == nil {
+				mem := 0
+				if c.graphs {
+					mem = o.graphs.arena.Bytes()
+				}
+				t.Logf("device memory in use %d MB, of it cached %d, graphs' %d", (int64(total)-int64(free))>>20, storage.CUDAPoolCachedBytes()>>20, mem>>20)
+			}
 			t0 := time.Now()
 			runtime.GC()
 			t.Logf("one runtime.GC %.1f ms", float64(time.Since(t0).Microseconds())/1000)

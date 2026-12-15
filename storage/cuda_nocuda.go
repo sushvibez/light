@@ -9,6 +9,14 @@ func DrainCUDAPool() {}
 // allocated); it returns nil.
 func SetCUDAAllocObserver(fn func(*Storage)) func(*Storage) { return nil }
 
+// CUDAArena does nothing without CUDA.
+type CUDAArena struct{}
+
+func (a *CUDAArena) Open()      {}
+func (a *CUDAArena) Seal()      {}
+func (a *CUDAArena) Bytes() int { return 0 }
+func (a *CUDAArena) Close()     {}
+
 // CUDAPtr panics without CUDA: no storage lives on a CUDA device.
 func (s *Storage) CUDAPtr() uintptr { panic("storage.CUDAPtr: CUDA support not compiled in") }
 

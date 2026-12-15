@@ -225,13 +225,25 @@ func captureGraph(stream uintptr, forward func() error) (exec uintptr, keep []*s
 		s.Acquire()
 		keep = append(keep, s)
 	})
-	if err := cudart.StreamBeginCapture(stream); err != nil {
-		storage.SetCUDAAllocObserver(prev)
+	exec, nodes, err = recordGraph(stream, forward)
+	storage.SetCUDAAllocObserver(prev)
+	if err != nil {
+		for _, s := range keep {
+			s.Release()
+		}
 		return 0, nil, 0, err
+	}
+	return exec, keep, nodes, nil
+}
+
+// recordGraph is captureGraph for a caller that keeps the buffers itself (a
+// storage.CUDAArena).
+func recordGraph(stream uintptr, forward func() error) (exec uintptr, nodes int, err error) {
+	if err := cudart.StreamBeginCapture(stream); err != nil {
+		return 0, 0, err
 	}
 	ferr := forward()
 	graph, err := cudart.StreamEndCapture(stream)
-	storage.SetCUDAAllocObserver(prev)
 	if err == nil {
 		if ferr == nil {
 			nodes, _ = cudart.GraphNodeCount(graph)
@@ -243,12 +255,9 @@ func captureGraph(stream uintptr, forward func() error) (exec uintptr, keep []*s
 		err = ferr
 	}
 	if err != nil {
-		for _, s := range keep {
-			s.Release()
-		}
-		return 0, nil, 0, fmt.Errorf("%w: %v", ErrNoGraph, err)
+		return 0, 0, fmt.Errorf("%w: %v", ErrNoGraph, err)
 	}
-	return exec, keep, nodes, nil
+	return exec, nodes, nil
 }
 
 // decodeGraphsOff is LIGHT_CUDA_GRAPHS=0.
