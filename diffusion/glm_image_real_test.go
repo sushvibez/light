@@ -69,17 +69,31 @@ func glmImageReal(t *testing.T, refEnv string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, want := 0, ints("codes")
-		for i, id := range srcs[0].tokens {
-			if id == want[i] {
-				n++
+		equal := func(key string) (n int, want []int64) {
+			want = ints(key)
+			if len(srcs[0].tokens) != len(want) {
+				t.Fatalf("%d source image tokens, the reference %d", len(srcs[0].tokens), len(want))
 			}
+			for i, id := range srcs[0].tokens {
+				if id == want[i] {
+					n++
+				}
+			}
+			return n, want
 		}
-		// The nearest code to a feature: the reference's tower rounds to
-		// BF16 and Light's does not, so some may differ; the bar is a guess.
-		t.Logf("source image tokens: %d of %d equal", n, len(want))
-		if len(srcs[0].tokens) != len(want) || n*4 < len(want)*3 {
-			t.Errorf("only %d of %d source image tokens equal the reference's", n, len(want))
+		// The nearest of 16384 codes moves with the tower's rounding: on the
+		// real weights the reference's BF16 tower and its F32 one agree on
+		// 766 of 1024, Light's F32 tower and the F32 one on 1022.
+		n, want := equal("codes")
+		t.Logf("source image tokens: %d of %d equal the reference's BF16 tower's (information)", n, len(want))
+		if r.ref["codes_f32"] != nil {
+			n32, _ := equal("codes_f32")
+			t.Logf("source image tokens: %d of %d equal its F32 tower's (bar 99%%)", n32, len(want))
+			if n32*100 < len(want)*99 {
+				t.Errorf("only %d of %d source image tokens equal the reference's F32 tower's", n32, len(want))
+			}
+		} else {
+			t.Log("no codes_f32 in the reference (made before it had them): the source tokens are not checked")
 		}
 		opts.SourceTokens = [][]int64{want}
 		p.free()
