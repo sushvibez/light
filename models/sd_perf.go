@@ -45,12 +45,13 @@ type sdFused struct {
 
 // get returns the fused Linear over ls, building it on first use (or after
 // any of ls got a new weight); nil when the Linears cannot be fused (bias,
-// LoRA, quantized or mismatched weights).
+// quantized or mismatched weights). It holds the base weights only: the
+// caller adds each Linear's live LoRAs to its slice (sdSlice).
 func (f *sdFused) get(ls ...*nn.Linear) (*nn.Linear, error) {
 	if f.lin != nil {
 		same := true
 		for i, l := range ls {
-			same = same && l.W == f.ws[i] && l.LoRA == nil // a LoRA attached since: unfused
+			same = same && l.W == f.ws[i]
 		}
 		if same {
 			return f.lin, nil
@@ -59,7 +60,7 @@ func (f *sdFused) get(ls ...*nn.Linear) (*nn.Linear, error) {
 	f.lin, f.ws = nil, nil
 	ws := make([]*tensor.Tensor, len(ls))
 	for i, l := range ls {
-		if l.W == nil || l.B != nil || l.LoRA != nil || l.W4 != nil || l.W.DType() != ls[0].W.DType() || l.W.DType().IsQuantized() ||
+		if l.W == nil || l.B != nil || l.W4 != nil || l.W.DType() != ls[0].W.DType() || l.W.DType().IsQuantized() ||
 			l.W.Dim(1) != ls[0].W.Dim(1) || !l.W.IsContiguous() {
 			return nil, nil
 		}
@@ -91,6 +92,16 @@ func (f *sdFused) get(ls ...*nn.Linear) (*nn.Linear, error) {
 	return lin, nil
 }
 
+// sdSlice is the fused projection out's columns [off, off+n) for l: a view,
+// or with l's live LoRAs added for its input x, a new tensor.
+func sdSlice(l *nn.Linear, x, out *tensor.Tensor, off int) (*tensor.Tensor, error) {
+	v, err := out.Narrow(2, off, l.OutFeatures())
+	if err != nil || l.LoRA == nil {
+		return v, err
+	}
+	return l.AddLoRAOutput(x, v)
+}
+
 // sdFlashOn reports whether the SD UNet's attention runs on the F32 flash
 // kernel for x (LIGHT_SD_ATTN=gemm keeps the unfused path).
 func sdFlashOn(x *tensor.Tensor, headDim int) bool {
@@ -119,13 +130,13 @@ func sdAttention(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fused *
 		if err != nil {
 			return nil, false, err
 		}
-		if q, err = qkv.Narrow(2, 0, C); err != nil {
+		if q, err = sdSlice(a.QProj, x, qkv, 0); err != nil {
 			return nil, false, err
 		}
-		if k, err = qkv.Narrow(2, C, C); err != nil {
+		if k, err = sdSlice(a.KProj, x, qkv, C); err != nil {
 			return nil, false, err
 		}
-		if v, err = qkv.Narrow(2, 2*C, C); err != nil {
+		if v, err = sdSlice(a.VProj, x, qkv, 2*C); err != nil {
 			return nil, false, err
 		}
 	} else {
@@ -143,10 +154,10 @@ func sdAttention(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fused *
 		if err != nil {
 			return nil, false, err
 		}
-		if k, err = kv.Narrow(2, 0, C); err != nil {
+		if k, err = sdSlice(a.KProj, ctx, kv, 0); err != nil {
 			return nil, false, err
 		}
-		if v, err = kv.Narrow(2, C, C); err != nil {
+		if v, err = sdSlice(a.VProj, ctx, kv, C); err != nil {
 			return nil, false, err
 		}
 	}
@@ -172,8 +183,16 @@ func sdAttentionBF16(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fus
 	}
 	B, S, D := x.Dim(0), x.Dim(1), C/heads
 	var q, k, v *tensor.Tensor
-	split := func(t *tensor.Tensor, off int) (*tensor.Tensor, error) {
-		n, err := t.Narrow(2, off, C)
+	// split is t's columns [off, off+C) as (B, S, heads, D), with l's live
+	// LoRAs for its input in added (l nil: t has them already).
+	split := func(t *tensor.Tensor, off int, l *nn.Linear, in *tensor.Tensor) (*tensor.Tensor, error) {
+		var n *tensor.Tensor
+		var err error
+		if l == nil {
+			n, err = t.Narrow(2, off, C)
+		} else {
+			n, err = sdSlice(l, in, t, off)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -192,13 +211,13 @@ func sdAttentionBF16(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fus
 		if err != nil {
 			return nil, false, err
 		}
-		if q, err = split(qkv, 0); err != nil {
+		if q, err = split(qkv, 0, a.QProj, x); err != nil {
 			return nil, false, err
 		}
-		if k, err = split(qkv, C); err != nil {
+		if k, err = split(qkv, C, a.KProj, x); err != nil {
 			return nil, false, err
 		}
-		if v, err = split(qkv, 2*C); err != nil {
+		if v, err = split(qkv, 2*C, a.VProj, x); err != nil {
 			return nil, false, err
 		}
 	} else {
@@ -210,17 +229,17 @@ func sdAttentionBF16(a *nn.CrossAttention, heads int, x, ctx *tensor.Tensor, fus
 		if err != nil {
 			return nil, false, err
 		}
-		if q, err = split(qf, 0); err != nil {
+		if q, err = split(qf, 0, nil, nil); err != nil {
 			return nil, false, err
 		}
 		kv, err := lin.Forward(ctx)
 		if err != nil {
 			return nil, false, err
 		}
-		if k, err = split(kv, 0); err != nil {
+		if k, err = split(kv, 0, a.KProj, ctx); err != nil {
 			return nil, false, err
 		}
-		if v, err = split(kv, C); err != nil {
+		if v, err = split(kv, C, a.VProj, ctx); err != nil {
 			return nil, false, err
 		}
 	}
@@ -262,7 +281,8 @@ func sdConvNoBias(c *nn.Conv2d, x *tensor.Tensor) (*tensor.Tensor, error) {
 	return c.AddLoRAOutput(x, y) // live LoRA side branches
 }
 
-// sdLinNoBias is x·Wᵀ for x (..., in), without l's bias.
+// sdLinNoBias is x·Wᵀ for x (..., in), without l's bias, with l's live
+// LoRAs.
 func sdLinNoBias(l *nn.Linear, x *tensor.Tensor) (*tensor.Tensor, error) {
 	dims := x.Shape().Dims()
 	in := dims[len(dims)-1]
@@ -280,7 +300,10 @@ func sdLinNoBias(l *nn.Linear, x *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	out := append([]int(nil), dims...)
 	out[len(out)-1] = l.W.Dim(0)
-	return y.Reshape(out...)
+	if y, err = y.Reshape(out...); err != nil || l.LoRA == nil {
+		return y, err
+	}
+	return l.AddLoRAOutput(x, y)
 }
 
 // forwardFused is forward on the fused kernels: GroupNorm + SiLU in one
@@ -409,13 +432,13 @@ func sdAttnOut(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor, fused *sd
 		if err != nil {
 			return nil, err
 		}
-		if q, err = qkv.Narrow(2, 0, C); err != nil {
+		if q, err = sdSlice(a.QProj, y, qkv, 0); err != nil {
 			return nil, err
 		}
-		if k, err = qkv.Narrow(2, C, C); err != nil {
+		if k, err = sdSlice(a.KProj, y, qkv, C); err != nil {
 			return nil, err
 		}
-		if v, err = qkv.Narrow(2, 2*C, C); err != nil {
+		if v, err = sdSlice(a.VProj, y, qkv, 2*C); err != nil {
 			return nil, err
 		}
 	} else {
@@ -433,10 +456,10 @@ func sdAttnOut(a *nn.CrossAttention, heads int, y, ctx *tensor.Tensor, fused *sd
 		if err != nil {
 			return nil, err
 		}
-		if k, err = kv.Narrow(2, 0, C); err != nil {
+		if k, err = sdSlice(a.KProj, ctx, kv, 0); err != nil {
 			return nil, err
 		}
-		if v, err = kv.Narrow(2, C, C); err != nil {
+		if v, err = sdSlice(a.VProj, ctx, kv, C); err != nil {
 			return nil, err
 		}
 	}
@@ -567,14 +590,14 @@ func (t *transformer2DModel) fusedOK(x, ctx *tensor.Tensor) bool {
 }
 
 // sdPlain reports whether each Linear is a plain weight of type dt, F32, BF16
-// or F16 (no LoRA, no quantized storage), with an F32 bias if any, as the fused
-// path's bias-free GEMMs need.
+// or F16 (no quantized storage; live LoRAs run beside it), with an F32 bias
+// if any, as the fused path's bias-free GEMMs need.
 func sdPlain(dt dtype.DType, ls ...*nn.Linear) bool {
 	if dt != dtype.F32 && dt != dtype.BF16 && dt != dtype.F16 {
 		return false
 	}
 	for _, l := range ls {
-		if l.W == nil || l.W.DType() != dt || l.LoRA != nil || l.W4 != nil || (l.B != nil && l.B.DType() != dtype.F32) {
+		if l.W == nil || l.W.DType() != dt || l.W4 != nil || (l.B != nil && l.B.DType() != dtype.F32) {
 			return false
 		}
 	}
@@ -588,14 +611,14 @@ func (r *resnetBlock2D) fusedOK(x, temb *tensor.Tensor) bool {
 }
 
 // convsOK reports whether the convolutions are all F32, or all BF16 or all F16
-// with F32 biases and no LoRA.
+// with F32 biases (live LoRAs run beside them).
 func (r *resnetBlock2D) convsOK() bool {
 	dt := r.Conv1.Weight.DType()
 	for _, c := range []*nn.Conv2d{r.Conv1, r.Conv2, r.ConvShortcut} {
 		if c == nil {
 			continue
 		}
-		if c.Weight.DType() != dt || (c.Bias != nil && c.Bias.DType() != dtype.F32) || (dt != dtype.F32 && c.LoRA != nil) {
+		if c.Weight.DType() != dt || (c.Bias != nil && c.Bias.DType() != dtype.F32) {
 			return false
 		}
 	}
