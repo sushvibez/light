@@ -229,7 +229,11 @@ func conv2dDil(input, weight, bias *tensor.Tensor, stride, padding, dilation [2]
 		inputs = append(inputs, bC)
 	}
 
-	out, err := tensor.Zeros(input.DType(), []int{N, Cout, Hout, Wout}, input.Device())
+	alloc := tensor.Zeros
+	if input.Device().Kind() == device.KindCUDA {
+		alloc = tensor.Empty // cuDNN writes all of it
+	}
+	out, err := alloc(input.DType(), []int{N, Cout, Hout, Wout}, input.Device())
 	if err != nil {
 		return nil, err
 	}

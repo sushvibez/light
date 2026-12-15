@@ -2,7 +2,6 @@ package models
 
 import (
 	"fmt"
-	"runtime"
 
 	"light/device"
 	"light/dtype"
@@ -202,7 +201,7 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 	if err != nil {
 		return nil, err
 	}
-	runtime.GC()
+	opts.graphs.collect()
 
 	phase("init noise")
 	sched, vpred, err := sdPickSampler(opts, s.Sampler, &s.Scheduler)
@@ -222,6 +221,7 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 	phase("diffuse")
 	loop := e.loop
 	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, sched, conds[0], conds[1]
+	loop.graphs, loop.loras = opts.graphs, s.loras
 	loop.vpred, loop.stepNoise = vpred, sdStepNoise(opts, e.latent.Shape().Dims(), dev)
 	loop.guidance, loop.first, loop.onStep, loop.separate = opts.GuidanceScale, e.first, opts.OnStep, opts.SeparateCFG
 	latent, err := loop.run(e.latent, dev)
@@ -230,8 +230,8 @@ func (s *StableDiffusionXL) Generate(opts SDGenerateOpts, dev device.Device) (*t
 	}
 
 	phase("vae decode")
-	runtime.GC()
-	decoded, err := sdDecode(s.tiny, s.VAE, latent, scale)
+	opts.graphs.collect()
+	decoded, err := sdDecode(opts.graphs, s.tiny, s.VAE, latent, scale)
 	if err != nil {
 		return nil, err
 	}

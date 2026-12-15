@@ -82,6 +82,26 @@ func NewVAEEncoderWith(cfg VAEDecoderConfig, quantConv bool, wdt dtype.DType, de
 	return e, nil
 }
 
+// Parameters returns the weights.
+func (e *VAEEncoder) Parameters() []*tensor.Tensor {
+	ps := e.ConvIn.Parameters()
+	for _, b := range e.Down {
+		for _, r := range b.Resnets {
+			ps = append(ps, r.parameters()...)
+		}
+		if b.Down != nil {
+			ps = append(ps, b.Down.Parameters()...)
+		}
+	}
+	ps = append(ps, e.Mid.parameters()...)
+	ps = append(ps, e.NormOut.Parameters()...)
+	ps = append(ps, e.ConvOut.Parameters()...)
+	if e.QuantConv != nil {
+		ps = append(ps, e.QuantConv.Parameters()...)
+	}
+	return ps
+}
+
 // Mode encodes images (B, 3, H, W) in [-1, 1] to the latent mean
 // (B, latent, H / 2^(blocks−1), W / 2^(blocks−1)).
 func (e *VAEEncoder) Mode(x *tensor.Tensor) (*tensor.Tensor, error) {

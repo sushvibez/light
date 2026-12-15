@@ -7,6 +7,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -219,14 +220,21 @@ func cmdRestyle(args []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "loaded %s (%s, %s) with %s and %d LoRAs in %.1f s\n", *model, devName(d), wdt, vae, len(specs), time.Since(t0).Seconds())
 
+	// The CLI collects at 25 % growth, for the loads' sake; a frame's buffers
+	// would then mean a collection every frame or two.
+	if os.Getenv("GOGC") == "" {
+		defer debug.SetGCPercent(debug.SetGCPercent(400))
+	}
 	if *bench > 0 {
 		f512 := resizeNearest(frame, 512, 512)
 		var d512 image.Image
 		if depthImg != nil {
 			d512 = resizeNearest(depthImg, 512, 512)
 		}
-		if _, err := rs.Frame(models.RestyleFrame{Image: f512, Control: d512}); err != nil { // warm-up: kernels, prompt
-			return err
+		for range 4 {
+			if _, err := rs.Frame(models.RestyleFrame{Image: f512, Control: d512}); err != nil { // warm-up: kernels, prompt, then the frame's graphs
+				return err
+			}
 		}
 		t1 := time.Now()
 		for range *bench {

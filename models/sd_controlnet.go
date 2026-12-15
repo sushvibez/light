@@ -182,14 +182,16 @@ func (c *SDControlNet) Forward(latent, timestepEmb, ctx, addEmb, cond *tensor.Te
 	if len(skips) != len(c.down) {
 		return nil, nil, fmt.Errorf("controlnet: %d skips for %d projections", len(skips), len(c.down))
 	}
-	s, err := tensor.New([]float32{scale}, []int{1}, h.Device())
-	if err != nil {
-		return nil, nil, err
-	}
+	times := func(y *tensor.Tensor) (*tensor.Tensor, error) { return ops.Affine(y, float64(scale), 0) }
 	if h.DType() != dtype.F32 {
+		s, err := tensor.New([]float32{scale}, []int{1}, h.Device())
+		if err != nil {
+			return nil, nil, err
+		}
 		if s, err = ops.Cast(s, h.DType()); err != nil {
 			return nil, nil, err
 		}
+		times = func(y *tensor.Tensor) (*tensor.Tensor, error) { return autograd.Mul(y, s) }
 	}
 	out := make([]*tensor.Tensor, len(skips))
 	for i, x := range skips {
@@ -197,7 +199,7 @@ func (c *SDControlNet) Forward(latent, timestepEmb, ctx, addEmb, cond *tensor.Te
 		if err != nil {
 			return nil, nil, err
 		}
-		if out[i], err = autograd.Mul(y, s); err != nil {
+		if out[i], err = times(y); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -205,7 +207,7 @@ func (c *SDControlNet) Forward(latent, timestepEmb, ctx, addEmb, cond *tensor.Te
 	if err != nil {
 		return nil, nil, err
 	}
-	if mid, err = autograd.Mul(mid, s); err != nil {
+	if mid, err = times(mid); err != nil {
 		return nil, nil, err
 	}
 	return out, mid, nil

@@ -30,6 +30,7 @@ type Restyler struct {
 	conds   [2]sdCond
 	noise   map[string]*tensor.Tensor   // by latent shape
 	steps   map[string][]*tensor.Tensor // per-step noise by latent shape
+	graphs  *sdGraphs                   // on CUDA: the passes as graphs
 }
 
 // RestyleOptions are the per-session settings.
@@ -67,13 +68,17 @@ type RestyleFrame struct {
 
 // NewRestyler wraps a loaded SD 1.x / 2.x pipeline.
 func NewRestyler(sd *StableDiffusion, o RestyleOptions, dev device.Device) *Restyler {
-	return &Restyler{sd: sd, dev: dev, opts: o.defaults()}
+	return &Restyler{sd: sd, dev: dev, opts: o.defaults(), graphs: newSDGraphs(dev)}
 }
 
 // NewRestylerXL wraps a loaded SDXL pipeline (SDXL-Turbo).
 func NewRestylerXL(sd *StableDiffusionXL, o RestyleOptions, dev device.Device) *Restyler {
-	return &Restyler{sdxl: sd, dev: dev, opts: o.defaults()}
+	return &Restyler{sdxl: sd, dev: dev, opts: o.defaults(), graphs: newSDGraphs(dev)}
 }
+
+// Close frees the session's captured graphs and their device memory. The
+// Restyler stays usable (it captures again).
+func (r *Restyler) Close() { r.graphs.close() }
 
 func (o RestyleOptions) defaults() RestyleOptions {
 	if o.Steps == 0 {
@@ -160,6 +165,9 @@ func (r *Restyler) Freeze() error {
 func (r *Restyler) condKeyFor(w, h int) string {
 	var b strings.Builder
 	b.WriteString(r.opts.Prompt + "\x00" + r.opts.Negative + "\x00" + strconv.Itoa(w) + "x" + strconv.Itoa(h))
+	if r.opts.Guidance > 1 { // the negative prompt is encoded only then
+		b.WriteString("\x00cfg")
+	}
 	ls := append([]*SDLoRA(nil), r.LoRAs()...)
 	sort.Slice(ls, func(i, j int) bool { return ls[i].Name < ls[j].Name })
 	for _, l := range ls {
@@ -213,7 +221,8 @@ func (r *Restyler) Frame(fr RestyleFrame) (*tensor.Tensor, error) {
 		r.condKey = key
 	}
 	conds := r.conds
-	o.conds = &conds
+	o.conds, o.graphs = &conds, r.graphs
+	r.graphs.nextFrame()
 	// The session's fixed noise for this latent size.
 	C := 4
 	if r.sdxl != nil {

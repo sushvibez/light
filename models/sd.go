@@ -85,6 +85,8 @@ type SDGenerateOpts struct {
 	// conds is the prompts' conditioning when the caller has it already
 	// (Restyler: encoded once for many frames).
 	conds *[2]sdCond
+	// graphs replays the UNet's and the VAE's passes (Restyler).
+	graphs *sdGraphs
 	// SeparateCFG runs classifier-free guidance as two batch-1 UNet
 	// forwards (half the activation memory) instead of one batch-2 forward.
 	SeparateCFG bool
@@ -187,6 +189,7 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 	phase("diffuse")
 	loop := e.loop
 	loop.unet, loop.sched, loop.uncond, loop.cond = s.UNet, sched, conds[0], conds[1]
+	loop.graphs, loop.loras = opts.graphs, s.loras
 	loop.vpred, loop.stepNoise = vpred, sdStepNoise(opts, e.latent.Shape().Dims(), dev)
 	loop.guidance, loop.first, loop.onStep, loop.separate = opts.GuidanceScale, e.first, opts.OnStep, opts.SeparateCFG
 	latent, err := loop.run(e.latent, dev)
@@ -196,7 +199,7 @@ func (s *StableDiffusion) Generate(opts SDGenerateOpts, dev device.Device) (*ten
 
 	// 5. Decode through VAE (1, 3, H, W) in [-1, 1] roughly.
 	phase("vae decode")
-	decoded, err := sdDecode(s.tiny, s.VAE, latent, scale)
+	decoded, err := sdDecode(opts.graphs, s.tiny, s.VAE, latent, scale)
 	if err != nil {
 		return nil, fmt.Errorf("vae decode: %w", err)
 	}

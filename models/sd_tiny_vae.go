@@ -172,23 +172,12 @@ func (v *TinyVAE) Decode(z *tensor.Tensor) (*tensor.Tensor, error) {
 }
 
 // tinyAffine is x·a + b in F32.
-func tinyAffine(x *tensor.Tensor, a, b float32) (*tensor.Tensor, error) {
+func tinyAffine(x *tensor.Tensor, a, b float64) (*tensor.Tensor, error) {
 	x, err := castNil(x, dtype.F32)
 	if err != nil {
 		return nil, err
 	}
-	at, err := tensor.New([]float32{a}, []int{1}, x.Device())
-	if err != nil {
-		return nil, err
-	}
-	if x, err = ops.Mul(x, at); err != nil || b == 0 {
-		return x, err
-	}
-	bt, err := tensor.New([]float32{b}, []int{1}, x.Device())
-	if err != nil {
-		return nil, err
-	}
-	return ops.Add(x, bt)
+	return ops.Affine(x, a, b)
 }
 
 func (v *TinyVAE) run(ls []tinyVAELayer, x *tensor.Tensor) (*tensor.Tensor, error) {
@@ -263,18 +252,31 @@ func tinyConvRelu(c *nn.Conv2d, x, res *tensor.Tensor) (*tensor.Tensor, error) {
 
 // sdImageEncoder makes an edit's latents: the VAE's encoder or a TinyVAE.
 type sdImageEncoder interface {
-	// encodePixels is the latents of pixels (3, h, w) in [-1, 1], as the
-	// UNet takes them (1, C, h / f, w / f), in F32; scale is the VAE's
-	// scaling factor.
-	encodePixels(px []float32, w, h int, scale float32, dev device.Device) (*tensor.Tensor, error)
+	// encodeImage is the latents of x (1, 3, h, w) in [-1, 1], as the UNet
+	// takes them (1, C, h / f, w / f), in F32; scale is the VAE's scaling
+	// factor.
+	encodeImage(x *tensor.Tensor, scale float32) (*tensor.Tensor, error)
+	Parameters() []*tensor.Tensor
 }
 
-func (v *TinyVAE) encodePixels(px []float32, w, h int, _ float32, dev device.Device) (*tensor.Tensor, error) {
-	x, err := tensor.New(px, []int{1, 3, h, w}, dev)
-	if err != nil {
-		return nil, err
-	}
+func (v *TinyVAE) encodeImage(x *tensor.Tensor, _ float32) (*tensor.Tensor, error) {
 	return v.Encode(x)
+}
+
+// Parameters are the weights of both halves.
+func (v *TinyVAE) Parameters() []*tensor.Tensor {
+	var ps []*tensor.Tensor
+	for _, l := range append(v.enc[:len(v.enc):len(v.enc)], v.dec...) {
+		if l.conv != nil {
+			ps = append(ps, l.conv.Parameters()...)
+		}
+		if l.block != nil {
+			for _, c := range l.block {
+				ps = append(ps, c.Parameters()...)
+			}
+		}
+	}
+	return ps
 }
 
 // sdEncoder is the encoder of a pipeline with an optional tiny VAE (nil
@@ -290,15 +292,24 @@ func sdEncoder(tiny *TinyVAE, enc *VAEEncoder) sdImageEncoder {
 }
 
 // sdDecode is the picture (1, 3, H, W) of a UNet's latents.
-func sdDecode(tiny *TinyVAE, vae *VAEDecoder, latent *tensor.Tensor, scale float32) (*tensor.Tensor, error) {
+func sdDecode(gs *sdGraphs, tiny *TinyVAE, vae *VAEDecoder, latent *tensor.Tensor, scale float32) (*tensor.Tensor, error) {
 	if tiny != nil {
-		return tiny.Decode(latent)
+		return gs.run("decode", sdState(tiny.Parameters()), func(in []*tensor.Tensor) (*tensor.Tensor, error) { return tiny.Decode(in[0]) }, latent)
 	}
 	latent, err := castNil(latent, vae.ConvIn.Weight.DType())
 	if err != nil {
 		return nil, err
 	}
-	return vae.DecodeWithScaling(latent, scale)
+	if gs == nil || latent.DType() != dtype.F32 || scale == 0 {
+		return vae.DecodeWithScaling(latent, scale)
+	}
+	return gs.run("decode", sdState(vae.Parameters(), scale), func(in []*tensor.Tensor) (*tensor.Tensor, error) {
+		z, err := ops.Affine(in[0], 1/float64(scale), 0)
+		if err != nil {
+			return nil, err
+		}
+		return vae.Decode(z)
+	}, latent)
 }
 
 // checkTinyVAE checks v against a pipeline's UNet and pixels per latent.
