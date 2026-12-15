@@ -9,7 +9,10 @@ scripts/verify/ref_hidream_o1.py: F32, no autocast, no flash attention, no
 resolution snapping, the final pixels kept) on the real checkpoint at
 1024 x 1024 for 3 steps on the Dev schedule's 999 / 600 / 200: text to
 image with the Flash sampler (noise 7.5 clipped at 2.5 std) and, given a
-reference image, editing with flow-match Euler. <out_dir>/ref.json holds
+reference image, editing with flow-match Euler. HIDREAM_FULL=1 runs the
+full model's recipe instead (its default UniPC, 3 steps, shift 3, CFG 5;
+editing CFG 3), as scripts/verify/ref_hidream_o1.py's t2i / edit cases.
+<out_dir>/ref.json holds
 the settings and the conditional sample's ids and positions,
 ref.safetensors each case's starting noise, Flash draws, first
 conditional x prediction (target patches) and final pixels.
@@ -79,28 +82,34 @@ def randn_rec(*a, **k):
 fs.hack_randn_tensor = randn_rec
 
 S = 1024
-cases = {"t2i_dev": dict(ref_image_paths=[], prompt="a red fox standing in fresh snow at golden hour, "
-                         "soft rim light, shallow depth of field, a wooden sign reading WINTER FOX behind it",
-                         scheduler_name="flash", seed=8, noise_scale_start=7.5, noise_scale_end=7.5,
-                         noise_clip_std=2.5)}
-if ref_img:
-    cases["edit_dev"] = dict(ref_image_paths=[ref_img], prompt="change the background to a sunlit beach at sunset, "
-                             "keep the subject exactly the same", scheduler_name="flow_match", seed=10)
+T2I = ("a red fox standing in fresh snow at golden hour, soft rim light, shallow depth of field, "
+       "a wooden sign reading WINTER FOX behind it")
+EDIT = "change the background to a sunlit beach at sunset, keep the subject exactly the same"
+DEV = dict(num_inference_steps=3, guidance_scale=0.0, shift=1.0, timesteps_list=[999, 600, 200])
+FULL = dict(num_inference_steps=3, shift=3.0, timesteps_list=None, scheduler_name="default")
+if os.environ.get("HIDREAM_FULL") == "1":
+    cases = {"t2i": dict(FULL, ref_image_paths=[], prompt=T2I, guidance_scale=5.0, seed=7)}
+    if ref_img:
+        cases["edit"] = dict(FULL, ref_image_paths=[ref_img], prompt=EDIT, guidance_scale=3.0, seed=9)
+else:
+    cases = {"t2i_dev": dict(DEV, ref_image_paths=[], prompt=T2I, scheduler_name="flash", seed=8,
+                             noise_scale_start=7.5, noise_scale_end=7.5, noise_clip_std=2.5)}
+    if ref_img:
+        cases["edit_dev"] = dict(DEV, ref_image_paths=[ref_img], prompt=EDIT, scheduler_name="flow_match", seed=10)
 meta, tens = {}, {}
 for name, kw in cases.items():
     calls.clear()
     draws.clear()
     scale = kw.get("noise_scale_start", pipe.NOISE_SCALE)
     with torch.no_grad():
-        pipe.generate_image(model=model, processor=proc, height=S, width=S, num_inference_steps=3,
-                            guidance_scale=0.0, shift=1.0, timesteps_list=[999, 600, 200], **kw)
+        pipe.generate_image(model=model, processor=proc, height=S, width=S, **kw)
     noise = scale * torch.randn((1, 3, S, S), generator=torch.Generator("cpu").manual_seed(kw["seed"] + 1))
     c0 = calls[0]
     txt = len(c0["input_ids"])
     n = (S // 32) ** 2
     meta[name] = {k: v for k, v in kw.items() if k != "ref_image_paths"}
     meta[name].update(refs=len(kw["ref_image_paths"]), noise_scale=scale, width=S, height=S,
-                      timesteps_list=[999, 600, 200], input_ids=c0["input_ids"], position_ids=c0["position_ids"])
+                      input_ids=c0["input_ids"], position_ids=c0["position_ids"])
     tens[name + ".noise"] = noise.float().contiguous()
     tens[name + ".z"] = pipe.LAST["z"].float().cpu().contiguous()
     tens[name + ".x_pred0"] = c0["x_pred"][txt:txt + n].contiguous()
