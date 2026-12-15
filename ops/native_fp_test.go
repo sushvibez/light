@@ -271,11 +271,21 @@ func TestNativeFPOKRules(t *testing.T) {
 }
 
 // CUDA against the CPU: the same codes, so the same rounded values bit for
-// bit, the widened weight bit for bit, and GEMMs within F32 accumulation.
+// bit, the widened weight bit for bit, and GEMMs within the GPU's
+// accumulation.
 func TestNativeFPCUDAParity(t *testing.T) {
 	dev, err := device.CUDA(0)
 	if err != nil {
 		t.Skip("no CUDA")
+	}
+	// Ada's FP8 tensor cores keep their sums at about 2e-4 relative error
+	// (an RTX 4090: 1.6e-4 to 2.5e-4 for K from 64 to 8192, with every
+	// cuBLASLt algorithm and the fast-accumulation flag off; 7e-4 with it on);
+	// Hopper's are reported to do the same. Blackwell's (an RTX 5060 Ti) and
+	// the CPU's are within 3e-7 of the exact sum.
+	gemmTol := map[bool]float64{false: 1e-4, true: 1e-4}
+	if major, minor, err := device.CUDAComputeCapability(dev.Ordinal()); err == nil && (major == 8 && minor == 9 || major == 9) {
+		gemmTol[false] = 1e-3
 	}
 	for _, nvfp4 := range []bool{false, true} {
 		if !ops.NativeFPOK(dev, nvfp4, 64, 64, 64) {
@@ -331,8 +341,8 @@ func TestNativeFPCUDAParity(t *testing.T) {
 						ee += math.Pow(float64(a[i]-b[i]), 2)
 						vv += math.Pow(float64(b[i]), 2)
 					}
-					if r := math.Sqrt(ee / vv); r > 1e-4 {
-						t.Errorf("GEMM: relative L2 %.3g from the CPU's", r)
+					if r := math.Sqrt(ee / vv); r > gemmTol[nvfp4] {
+						t.Errorf("GEMM: relative L2 %.3g from the CPU's (at most %.3g)", r, gemmTol[nvfp4])
 					}
 				})
 			}
