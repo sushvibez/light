@@ -124,6 +124,7 @@ func eachTensor(dir string, f func(name, dtype string, elems int64, rank int)) e
 	if err != nil {
 		return err
 	}
+	files = models.IndexedFiles(dir, files)
 	if st, serr := os.Stat(dir); serr == nil && !st.IsDir() {
 		files = []string{dir}
 	}
