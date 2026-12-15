@@ -1533,9 +1533,20 @@ func (m *LTX2Transformer) Forward(in LTX2Inputs) (*tensor.Tensor, *tensor.Tensor
 			return nil, nil, err
 		}
 	}
+	var fz *ltx2Fused // the fused blocks' tables (ltx2_fused.go), built at the first
 	err = m.eachBlock(func(i int, b *ltx2Block) error {
 		var err error
-		if x, ax, err = m.block(i, b, x, ax, st); err != nil {
+		if m.fusedOK(i, b, x, ax, st) {
+			if fz == nil {
+				if fz, err = newLTX2Fused(B, S, G, A, x.Dim(2), ax.Dim(2), dev); err != nil {
+					return fmt.Errorf("ltx2 block %d: %w", i, err)
+				}
+			}
+			x, ax, err = m.blockFused(b, x, ax, st, fz)
+		} else {
+			x, ax, err = m.block(i, b, x, ax, st)
+		}
+		if err != nil {
 			return fmt.Errorf("ltx2 block %d: %w", i, err)
 		}
 		if m.OnBlock != nil {
