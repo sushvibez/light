@@ -20,7 +20,11 @@ default 768x512), FPS (24), MIN_SECONDS (1), MAX_SECONDS (default 2, to
 keep the run small and the untiled decode in memory),
 MOTION_SPEED (1), MAX_SEQ (1024), LTX_OFFLOAD=1 (model CPU offload),
 LTX_DECODER_PROC (natten, default: LTX2VideoVaeNeighborhoodNattenProcessor,
-which fetches NATTEN's kernels from the Hub; flex: diffusers' default).
+which fetches NATTEN's kernels from the Hub; flex: diffusers' default),
+LTX_REF_DIAG=1 (not with LTX_OFFLOAD: scripts/verify/ltx2_23_diag.py's
+second pass, ref_diag.safetensors: every step's transformer call again with
+F32 activations, and the whole run again with F32 activations from the same
+draws, the free run's yardstick; see that file).
 
 Writes <out_dir>/ref.safetensors and ref.json:
   noise, audio_noise    the pipeline's draws, (1, 128, f, h, w) and
@@ -113,18 +117,31 @@ def main(out_dir, repo):
     pipe.connectors.register_forward_hook(lambda m, i, o: conn.append((o[0].float().cpu(), o[1].float().cpu())))
     pipe.duration_head.register_forward_hook(lambda m, i, o: secs.append(float(o.float().flatten()[0])))
 
-    rec = c.Steps(FlowMatchEulerDiscreteScheduler)  # the video step, then the audio scheduler's, every iteration
-    c.sync()
-    t0 = time.time()
-    with torch.no_grad():
+    diag = os.environ.get("LTX_REF_DIAG") == "1" and os.environ.get("LTX_OFFLOAD") != "1"
+    if diag:
+        import ltx2_23_diag
+        calls, diag_hook = ltx2_23_diag.capture(pipe)
+
+    def generate():  # the reference run; the diag's free runs repeat it from the same seeds
         lat, alat = pipe(prompt=c.PROMPT, height=H, width=W, num_frames=None, min_seconds=MIN_S, max_seconds=MAX_S,
                          frame_rate=FPS, motion_speed=MOTION, num_inference_steps=len(DISTILLED), sigmas=DISTILLED,
                          max_sequence_length=L, generator=torch.Generator().manual_seed(c.SEED),
                          output_type="latent", return_dict=False, **NO_GUIDANCE)
-        rec.restore()
+        return lat, alat
+
+    def decode(lat, alat):
         vid = dpipe(latents=lat, generator=torch.Generator().manual_seed(c.SEED + 1), output_type="pt",
                     return_dict=False, denormalize=False)[0]
         wav = pipe.vocoder(pipe.audio_vae.decode(alat.to(pipe.audio_vae.dtype), return_dict=False)[0])
+        return vid, wav
+
+    rec = c.Steps(FlowMatchEulerDiscreteScheduler)  # the video step, then the audio scheduler's, every iteration
+    c.sync()
+    t0 = time.time()
+    with torch.no_grad():
+        lat, alat = generate()
+        rec.restore()
+        vid, wav = decode(lat, alat)
     c.sync()
     gen_s = time.time() - t0
     pl.randn_tensor, ddm.randn_tensor = orig_randn, orig_drandn
@@ -147,7 +164,13 @@ def main(out_dir, repo):
                 steps=len(rec.xs), max_seq=L, seed=c.SEED, sigmas=DISTILLED, load_s=load_s, generate_s=gen_s)
     print("frames", frames, "seconds", meta["seconds"], "steps recorded", len(rec.xs), "video",
           tuple(out["video"].shape), "wav", tuple(out["wav"].shape))
+    pres = list(rec.pres)
     c.save(out_dir, out, meta, rec, t0)
+    if diag:
+        def run_again():
+            v, w = decode(*generate())
+            return v.float().permute(0, 2, 1, 3, 4).contiguous().cpu(), w.float().cpu()
+        ltx2_23_diag.run(pipe, calls, diag_hook, out_dir, pres, run_again)
 
 
 if __name__ == "__main__":

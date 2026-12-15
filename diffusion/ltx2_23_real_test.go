@@ -318,9 +318,14 @@ func ltx23ActEnv(t *testing.T, r *imageReal, mode string) (act string, freeRef b
 // and the video realTolLatents / realTolImage); every other run is logged
 // with the same numbers as information bars. Light's default arithmetic
 // (BF16 flash attention) has no free-run yardstick of its own, so then
-// only step 1 against f32_* is held. Per step it then logs one line per
-// run, and the references' own distances (BF16 vs F32, F32 vs exact), so a
-// step where Light leaves a trajectory the references keep shows.
+// only step 1 against f32_* is held. Against f32_* (LIGHT_LTX2_F32_ACT=1)
+// a step or the video is held only where f32_* and x32_* agree within its
+// bar: the two differ by the linears' input rounding alone, and where that
+// moves diffusers' own trajectory past the bar (LTX-2.5's last steps: 10 %)
+// the bar cannot tell a bug from rounding; exact against x32_* holds it
+// instead. Per step it then logs one line per run, and the references' own
+// distances (BF16 vs F32, F32 vs exact), so a step where Light leaves a
+// trajectory the references keep shows.
 func ltx23FreeRun(t *testing.T, r *imageReal, mode, act string, res *LTX2Result, audio map[int][]float32) {
 	n := len(r.marks)
 	stepTol := func(i int) float64 {
@@ -362,6 +367,23 @@ func ltx23FreeRun(t *testing.T, r *imageReal, mode, act string, res *LTX2Result,
 	if diag {
 		t.Logf("free run: bars against %s*; the other references' numbers are information", yard)
 	}
+	// chaotic reports, for the f32_* yardstick, whether rounding alone
+	// (f32_* vs x32_*) already moves the reference past bar at key.
+	chaotic := func(key string, bar float64) bool {
+		if yard != "f32_" || act != "f32" || !hasX32 || bar <= 0 {
+			return false
+		}
+		a, b := r.refF32("f32_"+key), r.refF32("x32_"+key)
+		if len(a) == 0 || len(a) != len(b) {
+			return false
+		}
+		d, _, _ := relRMS(a, b)
+		if d > bar {
+			t.Logf("free run: %s not held to f32_*: diffusers' own F32-activation and exact runs already differ by %.3g there (bar %.3g)", key, d, bar)
+			return true
+		}
+		return false
+	}
 	for _, rn := range runs {
 		enforce := (!diag && rn.prefix == "") || (diag && rn.prefix == yard)
 		holdAll := enforce && (act != "" || !diag)
@@ -374,21 +396,24 @@ func ltx23FreeRun(t *testing.T, r *imageReal, mode, act string, res *LTX2Result,
 			vs[i], as[i] = math.NaN(), math.NaN()
 			bar := portTol(stepTol(i))
 			hold := enforce && (holdAll || i == 0)
+			holdV := hold && !chaotic(fmt.Sprintf("step%d", i), bar)
+			holdA := hold && !chaotic(fmt.Sprintf("audio_step%d", i), bar)
 			if v, ok := r.steps[i]; ok {
 				if e, ok := r.compare(fmt.Sprintf("%slatents after step %d", what, i+1), v, nil, fmt.Sprintf("%sstep%d", rn.prefix, i),
-					fmt.Sprintf("%sstep%d", rn.prefix, i), bar, hold); ok {
+					fmt.Sprintf("%sstep%d", rn.prefix, i), bar, holdV); ok {
 					vs[i] = e
 				}
 			}
 			if a, ok := audio[i]; ok {
 				if e, ok := r.compare(fmt.Sprintf("%saudio latents after step %d", what, i+1), a, nil, fmt.Sprintf("%saudio_step%d", rn.prefix, i),
-					fmt.Sprintf("%saudio_step%d", rn.prefix, i), bar, hold); ok {
+					fmt.Sprintf("%saudio_step%d", rn.prefix, i), bar, holdA); ok {
 					as[i] = e
 				}
 			}
 		}
 		if g, err := hostF32(res.Video); err == nil {
-			r.compare(what+"video", g, res.Video.Shape().Dims(), rn.prefix+"video", rn.prefix+"video", portTol(realTolImage), holdAll)
+			holdVideo := holdAll && !(enforce && chaotic("video", portTol(realTolImage)))
+			r.compare(what+"video", g, res.Video.Shape().Dims(), rn.prefix+"video", rn.prefix+"video", portTol(realTolImage), holdVideo)
 		} else {
 			t.Fatal(err)
 		}

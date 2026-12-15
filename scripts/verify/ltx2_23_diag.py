@@ -139,7 +139,12 @@ def free_run(pipe, run_pipe, out, prefix="f32_"):
     def step(this, model_output, timestep, sample, *a, **k):
         r = orig_step(this, model_output, timestep, sample, *a, **k)
         x = r[0] if isinstance(r, (tuple, list)) else r.prev_sample
-        kind = "v" if sample.shape == state["v"].shape else "a"
+        if sample.shape == state["v"].shape:
+            kind = "v"
+        elif sample.shape == state["a"].shape:
+            kind = "a"
+        else:  # another pipeline's step on the same scheduler class (LTX-2.5's diffusion decoder)
+            return r
         state[kind] = x
         xs[kind].append(x.detach().float().cpu().contiguous())
         return r
