@@ -95,7 +95,7 @@ func fetchFalconConfig(repo string) (FalconConfig, error) {
 func loadCheckpointTensors(repo string) (map[string]*tensor.Tensor, error) {
 	if st, err := os.Stat(repo); err == nil && st.IsDir() {
 		if sts, _ := filepath.Glob(filepath.Join(repo, "*.safetensors")); len(sts) > 0 {
-			t, _, err := safetensors.LoadFiles(dropVariantFiles(sts), device.CPU())
+			t, _, err := safetensors.LoadFiles(IndexedFiles(repo, dropVariantFiles(sts)), device.CPU())
 			return t, err
 		}
 		return pth.Load(filepath.Join(repo, "pytorch_model.bin"), "", device.CPU())
@@ -109,6 +109,42 @@ func loadCheckpointTensors(repo string) (map[string]*tensor.Tensor, error) {
 		return nil, fmt.Errorf("falcon: no safetensors and no pytorch_model.bin: %w", err)
 	}
 	return pth.Load(p, "", device.CPU())
+}
+
+// IndexedFiles keeps, of a folder's safetensors files, those its shard
+// indexes (*.safetensors.index.json) name, when it has any: a repo may keep
+// a single-file copy or a second shard layout beside the indexed shards
+// (Lightricks/LTX-2.5-Diffusers' transformer/ and connectors/), and loading
+// all of them duplicates every tensor. Without an index, or when the index
+// names none of them, paths as given.
+func IndexedFiles(dir string, paths []string) []string {
+	idx, _ := filepath.Glob(filepath.Join(dir, "*.safetensors.index.json"))
+	named := map[string]bool{}
+	for _, f := range idx {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var ix struct {
+			WeightMap map[string]string `json:"weight_map"`
+		}
+		if json.Unmarshal(raw, &ix) != nil {
+			continue
+		}
+		for _, s := range ix.WeightMap {
+			named[s] = true
+		}
+	}
+	var keep []string
+	for _, p := range paths {
+		if named[filepath.Base(p)] {
+			keep = append(keep, p)
+		}
+	}
+	if len(keep) == 0 {
+		return paths
+	}
+	return keep
 }
 
 // variantFile matches diffusers' variant checkpoints beside the plain ones

@@ -10,8 +10,8 @@ then the latents are decoded by the diffusion decoder
 (LTX2VideoDiffusionDecodePipeline, one step, untiled, NATTEN's kernels
 as the card's diffusion-decode example sets: the default FlexAttention
 processor materialises the full score matrix).
-Downloads about 72 GB (the repo without transformer_full/ and
-latent_upsampler/).
+Downloads about 116 GB (the repo without transformer_full/,
+prompt_enhancer/ and the upsamplers).
 
     python -I scripts/verify/ref_ltx25_real.py <out_dir> [repo or folder]
 
@@ -63,12 +63,15 @@ def main(out_dir, repo):
     L = int(os.environ.get("MAX_SEQ", "1024"))
     os.makedirs(out_dir, exist_ok=True)
 
-    c.fetch(repo, ["model_index.json", "scheduler/*", "text_encoder/*", "tokenizer/*", "connectors/*", "transformer/*",
-                   "vae/*", "audio_vae/*", "vocoder/*", "duration_head/*", "diffusion_decoder/*"])
+    # From the snapshot of only these files: given the repo id, from_pretrained
+    # fetches the whole repo (174 GB with transformer_full/, prompt_enhancer/
+    # and the upsamplers).
+    local = c.fetch(repo, ["model_index.json", "scheduler/*", "text_encoder/*", "tokenizer/*", "processor/*", "connectors/*",
+                           "transformer/*", "vae/*", "audio_vae/*", "vocoder/*", "duration_head/*", "diffusion_decoder/*"])
     t0 = time.time()
-    pipe = LTX2Pipeline.from_pretrained(repo, torch_dtype=torch.bfloat16)
+    pipe = LTX2Pipeline.from_pretrained(local, torch_dtype=torch.bfloat16, prompt_enhancer=None)
     assert getattr(pipe, "duration_head", None) is not None, "no duration_head in the pipeline"
-    dec = ddm.LTX2VideoDiffusionDecoderModel.from_pretrained(repo, subfolder="diffusion_decoder",
+    dec = ddm.LTX2VideoDiffusionDecoderModel.from_pretrained(local, subfolder="diffusion_decoder",
                                                             torch_dtype=torch.bfloat16)
     if os.environ.get("LTX_DECODER_PROC", "natten") == "natten":
         dec.set_attn_processor(ddm.LTX2VideoVaeNeighborhoodNattenProcessor())
