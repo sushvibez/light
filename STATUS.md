@@ -216,7 +216,7 @@ behind each row are in its commits.
 | AdaIN style transfer | ✅ Verified | Any style image, several blended (`light stylize -model adain -style s.png`); the released vgg_normalised.pth and decoder.pth match pytorch-AdaIN's style_transfer within one grey level (alpha 1 and 0.6, CPU and CUDA); 77 ms per 1080p frame on an RTX 4090. |
 | Florence-2 (base, large) | ✅ Verified | `light vision`: captions, object boxes as JSON, OCR, phrase grounding, region tasks and polygons; real base and large match transformers (logits 3e-6, boxes within 1 px), greedy decoding only. |
 | Mirage (Cactus-Compute/mirage, 54M) | Done | `light vision -model mirage`: scene, objects with boxes and masks, regions, OCR'd text lines, relations and events as JSON, or a filled `-form`; matches a numpy transcription of swedishembedded/brain's port on tiny weights (CPU and WebGPU), and the real weights give a sensible scene on CPU in 2 s. |
-| Moondream 2 | Done | `light vision -model moondream -task caption` (or query, detect, point) and `light run moondream -image x.png "question"`; tiny weights match the repo's own code on CPU and WebGPU. |
+| Moondream 2 | ✅ Verified | `light vision -model moondream -task caption` (or query, detect, point) and `light run moondream -image x.png "question"`; tiny weights match the repo's own code on CPU and WebGPU; the real vikhyatk/moondream2 gives the repo's own greedy captions (short, normal), query answer, boxes and points exactly, F32 on the CPU (`scripts/verify/ref_moondream_real.py`). |
 
 ### 1.5 Time series
 
