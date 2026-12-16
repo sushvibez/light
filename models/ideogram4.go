@@ -123,7 +123,8 @@ func (m *Ideogram4Transformer) Mixed16() bool { return m.InputProj.Mixed16 }
 
 // ideogram4FromComfy brings a checkpoint in the original / ComfyUI layout to
 // diffusers' names: an optional "model." / "diffusion_model." prefix,
-// attention.qkv fused (q, k, v rows; its FP8 scale is all three's),
+// attention.qkv fused (q, k, v rows; a per-tensor FP8 scale is all three's,
+// a per-row one splits with the rows),
 // attention.o for to_out.0, and a <layer>.comfy_quant beside every
 // quantized weight.
 func ideogram4FromComfy(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor, error) {
@@ -159,7 +160,8 @@ func ideogram4FromComfy(hf map[string]*tensor.Tensor) (map[string]*tensor.Tensor
 		}
 		for part, name := range []string{"to_q", "to_k", "to_v"} {
 			x := t
-			if t.Rank() == 2 && strings.HasSuffix(n, ".weight") {
+			perRowScale := (strings.HasSuffix(n, ".weight_scale") || strings.HasSuffix(n, ".scale_weight")) && t.NumElements() > 1
+			if (t.Rank() == 2 && strings.HasSuffix(n, ".weight")) || perRowScale {
 				if t.Dim(0)%3 != 0 {
 					return nil, fmt.Errorf("ideogram4: %s: %v does not split in three", k, t.Shape())
 				}

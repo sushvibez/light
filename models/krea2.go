@@ -121,7 +121,7 @@ func (m *Krea2Transformer) Streamed() bool { return m.stream != nil }
 type krea2Source struct {
 	model  string // in errors
 	hf     map[string]*tensor.Tensor
-	scales map[string]float32 // per-tensor FP8 scales by weight name
+	scales map[string]fp8Scale // FP8 scales by weight name (per tensor or per row)
 	keep   bool
 	wdt    dtype.DType // storage of a non-FP8 weight
 	mixed  bool
@@ -131,12 +131,12 @@ type krea2Source struct {
 
 // newKrea2Source reads the FP8 scales out of hf (they are removed from it).
 func newKrea2Source(model string, hf map[string]*tensor.Tensor, width int, eps float64, dev device.Device, keep bool) (*krea2Source, error) {
-	s := &krea2Source{model: model, hf: hf, scales: map[string]float32{}, keep: keep, dev: dev, eps: eps}
+	s := &krea2Source{model: model, hf: hf, scales: map[string]fp8Scale{}, keep: keep, dev: dev, eps: eps}
 	s.wdt, s.mixed = nn.WeightStorage(width)
 	for name, t := range hf {
-		if t.DType() == dtype.F8E4M3 && strings.HasSuffix(name, ".weight") {
+		if t.DType() == dtype.F8E4M3 && strings.HasSuffix(name, ".weight") && t.Rank() == 2 {
 			var err error
-			if s.scales[name], err = fp8WeightScale(hf, name); err != nil {
+			if s.scales[name], err = readFP8Scale(hf, name, t.Dim(0), false); err != nil {
 				return nil, err
 			}
 		}
@@ -173,7 +173,6 @@ func (s *krea2Source) linear(name string, in, out int, bias bool) (*nn.Linear, e
 	scale := s.scales[key]
 	if fp8 && s.keep {
 		dt = dtype.F8E4M3
-		l.F8WeightOnly, l.WScale = true, scale
 	}
 	w, err := tensor.Empty(dt, []int{out, in}, s.dev)
 	if err != nil {
@@ -182,8 +181,13 @@ func (s *krea2Source) linear(name string, in, out int, bias bool) (*nn.Linear, e
 	if err := l.SetWeight(w); err != nil {
 		return nil, err
 	}
+	if fp8 && s.keep {
+		if err := scale.set(l, s.dev); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+	}
 	l.Mixed16 = s.mixed && dt != dtype.F32
-	if fp8 && !s.keep && scale != 0 {
+	if fp8 && !s.keep {
 		// Dequantize on the host, then round to the storage dtype.
 		if !src.Shape().Equal(w.Shape()) {
 			return nil, fmt.Errorf("%s: shape mismatch (model %v, checkpoint %v)", key, w.Shape(), src.Shape())
@@ -196,7 +200,7 @@ func (s *krea2Source) linear(name string, in, out int, bias bool) (*nn.Linear, e
 		if err != nil {
 			return nil, err
 		}
-		if f, err = ops.Affine(f, float64(scale), 0); err != nil {
+		if f, err = dequantFP8(f, scale.s, scale.row); err != nil {
 			return nil, err
 		}
 		if err := copyExactCastKeep(w, map[string]*tensor.Tensor{key: f}, key); err != nil {

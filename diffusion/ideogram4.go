@@ -52,6 +52,7 @@ type Ideogram4 struct {
 	memoKey  string
 	memo     *tensor.Tensor
 	memoIDs  []int64
+	teach    *teacherForcing // tests: cond["features"] (the text features)
 }
 
 // Ideogram4LoadOptions adjust LoadIdeogram4.
@@ -312,6 +313,10 @@ func (p *Ideogram4) encode(prompt string, maxLen int) (*tensor.Tensor, []int64, 
 // the prompt is the same, else encoded (loading and, in turn, freeing the
 // text encoder).
 func (p *Ideogram4) conditioning(prompt string, maxLen int, pt *phaseTimer) (*tensor.Tensor, []int64, error) {
+	if p.teach.forced() {
+		f, err := p.teach.need("features")
+		return f, nil, err
+	}
 	key := fmt.Sprintf("%q %d", prompt, maxLen)
 	if p.memo != nil && p.memoKey == key {
 		if p.Notes != nil {
@@ -457,6 +462,9 @@ func (p *Ideogram4) Generate(o Ideogram4Options) (*Ideogram4Result, error) {
 	// CPU and WebGPU they compute in F32, so the time stays F32 too.
 	round16 := p.Transformer.Mixed16() && device.IsCUDA(p.Dev)
 	for i := range o.Steps {
+		if x, err = p.teach.start(i, x); err != nil {
+			return nil, err
+		}
 		ts := float32(sigmas[i] * float32(p.Scheduler.NumTrainTimesteps))
 		t := float32(1 - float32(ts/float32(p.Scheduler.NumTrainTimesteps))) // model time: 0 = noise
 		if round16 {

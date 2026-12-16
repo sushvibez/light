@@ -7,10 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"light/device"
 	"light/dtype"
+	"light/internal/testtmp"
+	"light/ops"
 	"light/safetensors"
 	"light/tensor"
 )
@@ -203,15 +206,114 @@ func TestIdeogram4PipelineTinyMatchesDiffusers(t *testing.T) {
 	}
 }
 
-// ComfyUI's scaled FP8 layout (Comfy-Org/Ideogram-4: attention.qkv fused,
-// attention.o, per-tensor weight_scale, comfy_quant) for both transformers,
-// kept at 8 bits (resident and streamed) and widened at load, against
-// diffusers on the dequantized weights.
+// makeIdeogram4ReleaseFP8 writes the ComfyUI-layout transformer folder src
+// in ideogram-ai/ideogram-4-fp8's own layout: no "diffusion_model." prefix,
+// no comfy_quant, and a per-row F32 weight_scale (rows) for every FP8
+// weight. The dequantized weights stay the same: in the first third of each
+// weight's rows (q of a fused qkv) every row whose codes fit doubles them
+// and halves its scale, exactly, so a scale applied to the wrong rows or
+// split wrongly shows.
+func makeIdeogram4ReleaseFP8(t *testing.T, src string) string {
+	t.Helper()
+	cpu := device.CPU()
+	hf, _, err := safetensors.LoadFiles([]string{filepath.Join(src, "diffusion_pytorch_model.safetensors")}, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]*tensor.Tensor{}
+	qkvDoubled := 0
+	for k, w := range hf {
+		n := strings.TrimPrefix(k, "diffusion_model.")
+		if strings.HasSuffix(n, ".comfy_quant") || strings.HasSuffix(n, ".weight_scale") || n == "scaled_fp8" {
+			continue
+		}
+		if w.DType() != dtype.F8E4M3 || w.Rank() != 2 {
+			if out[n], err = w.Contiguous(); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		s32, err := ops.Cast(hf[strings.TrimSuffix(k, ".weight")+".weight_scale"], dtype.F32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s32, err = s32.Contiguous(); err != nil {
+			t.Fatal(err)
+		}
+		s := tensor.MustSlice[float32](s32)[0]
+		c, err := w.Contiguous()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, cols := w.Dim(0), w.Dim(1)
+		codes := slices.Clone(c.Storage().CPUBytes()[:rows*cols])
+		scale := make([]float32, rows)
+		doubled := 0
+		for i := range rows {
+			scale[i] = s
+			row := codes[i*cols : (i+1)*cols]
+			fits := i < rows/3
+			for _, b := range row {
+				fits = fits && math.Abs(float64(dtype.Float8(b).ToF32())) <= 224
+			}
+			if !fits {
+				continue
+			}
+			for j, b := range row {
+				row[j] = byte(dtype.F8FromF32(2 * dtype.Float8(b).ToF32()))
+			}
+			scale[i], doubled = s/2, doubled+1
+		}
+		if strings.Contains(n, ".attention.qkv.") {
+			qkvDoubled += doubled
+		}
+		if out[n], err = tensor.FromBytes(codes, dtype.F8E4M3, []int{rows, cols}, cpu); err != nil {
+			t.Fatal(err)
+		}
+		if out[strings.TrimSuffix(n, ".weight")+".weight_scale"], err = tensor.New(scale, []int{rows}, cpu); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if qkvDoubled == 0 {
+		t.Fatalf("%s: no q row could take a second scale", src)
+	}
+	dir := testtmp.Dir(t)
+	f, err := os.Create(filepath.Join(dir, "diffusion_pytorch_model.safetensors"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := safetensors.Write(f, out, map[string]string{"format": "pt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(src, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The scaled FP8 layouts for both transformers, kept at 8 bits (resident
+// and streamed) and widened at load, against diffusers on the dequantized
+// weights: ComfyUI's (Comfy-Org/Ideogram-4: attention.qkv fused,
+// attention.o, per-tensor weight_scale, comfy_quant) and the release's
+// (ideogram-ai/ideogram-4-fp8: the same without the prefix and comfy_quant,
+// per-row scales).
 func TestIdeogram4PipelineTinyComfyFP8(t *testing.T) {
 	r := loadIdeogram4Ref(t)
-	comp := map[string]string{
-		"transformer":               filepath.Join(ideogram4Dir, "comfy-cond"),
-		"unconditional_transformer": filepath.Join(ideogram4Dir, "comfy-uncond"),
+	cond, uncond := filepath.Join(ideogram4Dir, "comfy-cond"), filepath.Join(ideogram4Dir, "comfy-uncond")
+	layouts := []struct {
+		name string
+		comp map[string]string
+	}{
+		{"comfy", map[string]string{"transformer": cond, "unconditional_transformer": uncond}},
+		{"release", map[string]string{"transformer": makeIdeogram4ReleaseFP8(t, cond),
+			"unconditional_transformer": makeIdeogram4ReleaseFP8(t, uncond)}},
 	}
 	for _, dev := range fp8PipeDevices() {
 		tol := 1e-4
@@ -226,19 +328,23 @@ func TestIdeogram4PipelineTinyComfyFP8(t *testing.T) {
 			{"kept, bf16 storage, streamed", Ideogram4LoadOptions{KeepFP8: true, Storage16: true, StreamBlocks: true}},
 			{"widened to f32", Ideogram4LoadOptions{}},
 		} {
-			t.Run(fmt.Sprintf("%v/%s", dev, c.name), func(t *testing.T) {
-				c.o.Components = comp
-				p, err := LoadIdeogram4(filepath.Join(ideogram4Dir, "pipe"), dev, c.o)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if c.o.KeepFP8 && !c.o.StreamBlocks {
-					if l := p.Transformer.Blocks[0].Q; l.W.DType() != dtype.F8E4M3 || l.WScale == 0 {
-						t.Errorf("block weight %v (scale %g), want F8E4M3 kept", l.W.DType(), l.WScale)
+			for _, lay := range layouts {
+				t.Run(fmt.Sprintf("%v/%s/%s", dev, lay.name, c.name), func(t *testing.T) {
+					c.o.Components = lay.comp
+					p, err := LoadIdeogram4(filepath.Join(ideogram4Dir, "pipe"), dev, c.o)
+					if err != nil {
+						t.Fatal(err)
 					}
-				}
-				r.run(t, p, "fp8", r.A, tol)
-			})
+					if c.o.KeepFP8 && !c.o.StreamBlocks {
+						l := p.Transformer.Blocks[0].Q
+						perRow := l.WBlockScale != nil
+						if l.W.DType() != dtype.F8E4M3 || (l.WScale == 0 && !perRow) || perRow != (lay.name == "release") {
+							t.Errorf("block weight %v (scale %g, per row %v), want F8E4M3 kept", l.W.DType(), l.WScale, perRow)
+						}
+					}
+					r.run(t, p, "fp8", r.A, tol)
+				})
+			}
 		}
 	}
 }

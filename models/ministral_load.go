@@ -81,12 +81,12 @@ func loadMinistral(repo string, dev device.Device, weightDT dtype.DType, o Causa
 // and drops the vision tower, projector and FP8 scale tensors. With keep
 // the FP8 weights stay F8E4M3 codes instead, their per-tensor scales
 // returned by (renamed) weight name.
-func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[string]*tensor.Tensor, map[string]float32, error) {
+func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[string]*tensor.Tensor, map[string]fp8Scale, error) {
 	// transformers dequantizes into the scale's dtype (BF16) whatever the
 	// model dtype; an F32 load then widens those BF16 weights exactly.
 	deqDT := dtype.BF16
 	out := make(map[string]*tensor.Tensor, len(raw))
-	scales := map[string]float32{}
+	scales := map[string]fp8Scale{}
 	rename := func(k string) (string, bool) {
 		if strings.HasSuffix(k, "image_newline") { // LLaVA-NeXT's row separator: vision side
 			return "", false
@@ -139,7 +139,7 @@ func ministralTextTensorsKeep(raw map[string]*tensor.Tensor, keep bool) (map[str
 				if s32, err = s32.Contiguous(); err != nil {
 					return nil, nil, err
 				}
-				scales[name] = tensor.MustSlice[float32](s32)[0]
+				scales[name] = fp8Scale{s: tensor.MustSlice[float32](s32)[0]}
 				out[name] = t
 				continue
 			}
