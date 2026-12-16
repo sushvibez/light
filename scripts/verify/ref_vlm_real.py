@@ -5,7 +5,9 @@ transformers, for models/vlm_real_test.go (TestVLMRealMatchesTransformers).
     python -I scripts/verify/ref_vlm_real.py <out dir> <repo> <photo> [prompt]
 
 repo: llava-hf/llava-1.5-7b-hf, llava-hf/llava-v1.6-mistral-7b-hf,
-google/paligemma2-3b-pt-224 (gated), google/paligemma-3b-pt-224 (gated).
+google/paligemma2-3b-pt-224 (gated), google/paligemma-3b-pt-224 (gated),
+mistral-community/pixtral-12b (a llava checkpoint with the Pixtral tower,
+which takes image_sizes; about 49 GB at F32).
 The prompt defaults to "Describe the image in one sentence." for LLaVA
 (through the processor's chat template) and "caption en" for PaliGemma.
 
@@ -82,9 +84,12 @@ with torch.no_grad():
                                                   vision_feature_select_strategy="default"))
         kw = dict(image_sizes=image_sizes.to(dev))
     else:
+        if image_sizes is not None:  # Pixtral: any size, the sizes passed along
+            kw = dict(image_sizes=image_sizes.to(dev))
         feats = unwrap(m.model.get_image_features(pixel_values=pv.to(dev),
                                                   vision_feature_layer=cfg.get("vision_feature_layer", -2),
-                                                  vision_feature_select_strategy="default"))
+                                                  vision_feature_select_strategy=cfg.get("vision_feature_select_strategy", "default"),
+                                                  **kw))
     input_ids = torch.tensor([ids], device=dev)
     emb = m.model.get_input_embeddings()(input_ids)  # as make_llava_tiny.py / make_paligemma_tiny.py
     mask = (input_ids == image_token).unsqueeze(-1).expand_as(emb)

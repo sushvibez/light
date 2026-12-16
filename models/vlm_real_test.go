@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"light/tokenizer"
 	"math"
 	"os"
 	"path/filepath"
@@ -132,7 +133,11 @@ func TestVLMRealMatchesTransformers(t *testing.T) {
 			if feats, err = vis.Features(im); err != nil {
 				t.Fatal(err)
 			}
-			lay = vis.ImageTokens(im, ref.ImageToken, -1, -1)
+			brk, end := int64(-1), int64(-1)
+			if vis.Pixtral != nil { // [IMG_BREAK] per row, [IMG_END] last
+				brk, end = vlmRealTokenID(t, ref.Repo, "[IMG_BREAK]"), vlmRealTokenID(t, ref.Repo, "[IMG_END]")
+			}
+			lay = vis.ImageTokens(im, ref.ImageToken, brk, end)
 			if at < 0 || at+len(lay) > len(ref.IDs) || !slices.Equal(ref.IDs[at:at+len(lay)], lay) {
 				t.Errorf("%v: image token run (%d tokens) differs from the processor's", dev, len(lay))
 			}
@@ -212,4 +217,27 @@ func TestVLMRealMatchesTransformers(t *testing.T) {
 			t.Errorf("%v: top-5 or greedy tokens differ", dev)
 		}
 	}
+}
+
+// vlmRealTokenID is the id of the special token tok in repo's tokenizer.json.
+func vlmRealTokenID(t *testing.T, repo, tok string) int64 {
+	t.Helper()
+	p, err := repoFile(repo, "tokenizer.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tk, err := tokenizer.LoadBPE(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tk.TokenToID(tok)
+	if id < 0 {
+		t.Fatalf("%s has no %s token", repo, tok)
+	}
+	return int64(id)
 }
