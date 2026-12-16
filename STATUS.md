@@ -30,7 +30,7 @@ behind each row are in its commits.
 | Model | Status | Notes |
 |-------|--------|-------|
 | GPT-2 (small, medium) | ✅ Verified | Greedy output matches PyTorch on CPU, CUDA and WebGPU. |
-| GPT-2 large, xl | ✅ Verified | The engine loads model_type gpt2 (KV cache, n_inner, activation and attention-scale options); gpt2-large's greedy text matches transformers on CUDA (F32, 32 tokens); xl not run. |
+| GPT-2 large, xl | ✅ Verified | The engine loads model_type gpt2 (KV cache, n_inner, activation and attention-scale options); greedy text matches transformers: gpt2-large on CUDA, gpt2-xl on CPU (F32, 32 tokens). |
 | Qwen2, Qwen2.5 | ✅ Verified | Matches transformers, including GGUF, GPTQ and AWQ weights. |
 | Qwen3 (dense) | ✅ Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
 | Qwen3-MoE | Done | Matches transformers on tiny weights, both expert layouts. |
@@ -59,10 +59,10 @@ behind each row are in its commits.
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
 | LLaVA 1.5 | ✅ Verified | CLIP tower at feature layer -2, GELU projector, Llama / Vicuna decoder; real llava-1.5-7b-hf matches transformers in F32 on CUDA (features 9e-5, prefill logits 8e-6 relative RMS, 24 greedy tokens equal; `light run -image` gives the same reply). |
-| LLaVA-NeXT (1.6) | Done | Anyres tiles with image_newline, Mistral decoder; pixel_values exact, logits match transformers on tiny weights. |
+| LLaVA-NeXT (1.6) | ✅ Verified | Anyres tiles with image_newline, Mistral decoder; real llava-v1.6-mistral-7b-hf matches transformers in F32 on CUDA (pixel_values exact, features 9e-6, prefill logits 1.6e-6 relative RMS, 24 greedy tokens equal). |
 | PaliGemma 2 | ✅ Verified | SigLIP tower, linear projector, prefix-LM Gemma 2 (image and prompt attend both ways); real paligemma2-3b-pt-224 matches transformers in F32 on CUDA (features 1.1e-4, prefill logits 1.6e-5 relative RMS, 24 greedy tokens equal; `light run -image` gives the same caption). |
-| PaliGemma 1 | Done | The same with Gemma 1; matches transformers on tiny weights (transformers applies no final logit softcap here). Text-only Gemma 1 runs on the same Gemma blocks. |
-| Pixtral 12B | Done | Pixtral tower (2D RoPE, any size), [IMG_BREAK] / [IMG_END] layout, LLaVA projector, Mistral decoder; matches transformers on tiny weights. |
+| PaliGemma 1 | ✅ Verified | The same with Gemma 1 (transformers applies no final logit softcap here); real paligemma-3b-pt-224 matches transformers in F32 on CUDA (features 1.8e-4, prefill logits 7e-5 relative RMS, 24 greedy tokens equal). Text-only Gemma 1 runs on the same Gemma blocks. |
+| Pixtral 12B | ✅ Verified | Pixtral tower (2D RoPE, any size), [IMG_BREAK] / [IMG_END] layout, LLaVA projector, Mistral decoder; real pixtral-12b matches transformers in F32 on CUDA (a 640 x 480 photo: the 1,230-token run as the processor's, features 4.5e-6, prefill logits 2.1e-5 relative RMS, 24 greedy tokens equal). |
 | Muse Glimmer 30B (text) | ✅ Verified | The 30B GGUF Q4 checkpoint matches the reference. |
 | Mellum 2.1 12B-A2.5B | ✅ Verified | Matches transformers. |
 | DeepSeek-V2, V3 | ✅ Verified | V2-Lite-Chat matches transformers; V3 routing checked on tiny weights. |
@@ -106,7 +106,7 @@ behind each row are in its commits.
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
 | Moshi (speech to speech) | ✅ Verified | Matches the reference and runs in real time on an L4. |
 | Qwen3-Omni (audio, image, video in; text and speech out) | Done | Thinker, talker and code2wav match transformers on tiny weights. |
-| Qwen2.5-Omni (7B, 3B) | ✅ Verified | Audio, image and video in; text and speech out. Real 3B in F32 on CUDA matches transformers for a speech clip and a photo (log-mel 1e-6, audio features 2e-6, image features 2e-5, last logits 5e-6 relative RMS; greedy tokens equal); video in and speech out checked on tiny weights only. |
+| Qwen2.5-Omni (7B, 3B) | ✅ Verified | Audio, image and video in; text and speech out. Real 3B and 7B in F32 on CUDA match transformers for a speech clip and a photo (log-mel 1e-6, audio features 2e-6, image features 2e-5, last logits 5e-6 relative RMS; all greedy tokens equal); video in and speech out checked on tiny weights only. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
 | SNAC 24 kHz (codec: encoder, multi-scale quantizer, decoder) | ✅ Verified | Codes and audio match snac on the real snac_24khz (CPU and WebGPU); the 32 and 44 kHz checkpoints (local attention) match too, on CPU and CUDA. |
@@ -206,7 +206,7 @@ behind each row are in its commits.
 | torchvision ImageNet presets | Done | Resize, crop and mean / std of each weights enum, tensor and PIL paths match torchvision transforms; ImageNet labels and top-k. |
 | torchvision FCN, DeepLab v3, LRASPP (ResNet-50 / 101, MobileNet v3 Large) | Done | `light segment -model deeplabv3_resnet50 -weights <file>`: class map, per-class mask PNGs and JSON (VOC labels); dilated backbones, aux heads ignored; real deeplabv3_resnet50, fcn_resnet50 and lraspp_mobilenet_v3_large logits match torchvision (8e-5 to 2.4e-4), argmax on every pixel. |
 | torchvision Faster R-CNN, Mask R-CNN (ResNet-50 FPN v1 / v2), RetinaNet (v1 / v2), FCOS | Done | `light detect -model maskrcnn_resnet50_fpn -weights <file>`: JSON with COCO names, mask PNGs; GeneralizedRCNNTransform and postprocess (pasted masks); old checkpoint key layouts; real fasterrcnn_resnet50_fpn, maskrcnn_resnet50_fpn_v2, retinanet_resnet50_fpn_v2 and fcos_resnet50_fpn find every torchvision detection scoring 0.3 or more (boxes within 0.5 px). |
-| torchvision SSD300 VGG16, SSDlite320 MobileNet v3, Keypoint R-CNN, Faster R-CNN MobileNet v3 FPN / 320 FPN | Done | `light detect -model ssd300_vgg16` etc.; DefaultBoxGenerator, L2Norm, fixed-size transform, bicubic heatmaps_to_keypoints (keypoints in the JSON), COCO_V1's FrozenBatchNorm eps 0; tiny weights match torchvision (exact detection sets, keypoints to 1e-6). |
+| torchvision SSD300 VGG16, SSDlite320 MobileNet v3, Keypoint R-CNN, Faster R-CNN MobileNet v3 FPN / 320 FPN | ✅ Verified | `light detect -model ssd300_vgg16` etc.; DefaultBoxGenerator, L2Norm, fixed-size transform, bicubic heatmaps_to_keypoints (keypoints in the JSON), COCO_V1's FrozenBatchNorm eps 0; tiny weights match torchvision (exact detection sets, keypoints to 1e-6); the released .pth files match torchvision on CPU (every detection over 0.3 found with boxes within 0.5 px and equal scores; Keypoint R-CNN's keypoints within 1.5 px on photos of people). |
 | torchvision detection ops | Done | Dilated / grouped Conv2d, RoI Align (aligned, sampling), MultiScaleRoIAlign, NMS and batched NMS (torchvision's tie order), BoxCoder, anchors: CPU and WebGPU, match torchvision.ops. |
 | YOLOv5 (n to x) | Done | Runs on CPU and CUDA, not checked on real weights. |
 | FSRCNN, ESPCN (x2, x3, x4) | ✅ Verified | `light upscale -model fsrcnn-x2`: luma through the net, chroma bicubic, as yjn870's scripts; `-bench` times 1080p frames. Released fsrcnn_x2 / x3 / x4 and espcn_x3 match yjn870's test.py within one grey level (CPU and CUDA). 1080p on an RTX 4090: FSRCNN x2 34 ms, ESPCN x3 7.7 ms (budget 2 ms). FSRCNN x2 1080p on an Intel iGPU (WebGPU): about 95 ms replayed with the tiled conv (was 1376), memory-bound. |
