@@ -16,31 +16,6 @@ import (
 // F32 <name>.weight_scale (W ≈ codes · scale; ComfyUI's "scaled fp8" calls
 // it scale_weight), everything else as the source checkpoint stored it.
 
-// fp8WeightScale returns the per-tensor scale of weight `name` in hf (0 when
-// it has none), removing the scale tensor.
-func fp8WeightScale(hf map[string]*tensor.Tensor, name string) (float32, error) {
-	base := strings.TrimSuffix(name, ".weight")
-	for _, k := range []string{base + ".weight_scale", base + ".scale_weight"} {
-		s, ok := hf[k]
-		if !ok {
-			continue
-		}
-		if s.NumElements() != 1 {
-			return 0, fmt.Errorf("%s has %d elements; only per-tensor FP8 scales are supported", k, s.NumElements())
-		}
-		s32, err := ops.Cast(s, dtype.F32)
-		if err != nil {
-			return 0, err
-		}
-		if s32, err = s32.Contiguous(); err != nil {
-			return 0, err
-		}
-		delete(hf, k)
-		return tensor.MustSlice[float32](s32)[0], nil
-	}
-	return 0, nil
-}
-
 // fp8ScaleKey is the key of weight `name`'s FP8 scale in hf: <base>.weight_scale
 // or ComfyUI's <base>.scale_weight ("" when it has none).
 func fp8ScaleKey(hf map[string]*tensor.Tensor, name string) string {
@@ -117,6 +92,26 @@ func dequantFP8(w *tensor.Tensor, scalar float32, row *tensor.Tensor) (*tensor.T
 	}
 	return w32, nil
 }
+
+// fp8Scale is an FP8 weight's scale as fp8Scales reads it: per tensor (s;
+// 0 or 1 for none) or per output row (row, F32 (rows, 1) on the host).
+type fp8Scale struct {
+	s   float32
+	row *tensor.Tensor
+}
+
+// readFP8Scale is fp8Scales as an fp8Scale, 1 when the weight has none.
+func readFP8Scale(hf map[string]*tensor.Tensor, name string, rows int, keep bool) (fp8Scale, error) {
+	s, row, err := fp8Scales(hf, name, rows, keep)
+	if s == 0 && row == nil {
+		s = 1
+	}
+	return fp8Scale{s, row}, err
+}
+
+// set makes the F8E4M3 Linear l weight-only FP8 with this scale
+// (setFP8Scale); l's weight must be set.
+func (s fp8Scale) set(l *nn.Linear, dev device.Device) error { return setFP8Scale(l, s.s, s.row, dev) }
 
 // setFP8Scale gives the F8E4M3 Linear l its scales (fp8Scales) and makes
 // it weight-only FP8: a per-tensor scale as WScale, a per-row one as a
@@ -204,8 +199,9 @@ func loadLinearKeepFP8(l *nn.Linear, hf map[string]*tensor.Tensor, name string, 
 }
 
 // prepareLlamaFP8 readies a Llama-family checkpoint whose linears are
-// weight-only FP8 (2-D F8E4M3 weights with an optional per-tensor
-// `weight_scale`, e.g. scripts/verify/make_flux2_encoder_fp8_real.py).
+// weight-only FP8 (2-D F8E4M3 weights with an optional per-tensor or
+// per-row `weight_scale`, e.g. scripts/verify/make_flux2_encoder_fp8_real.py,
+// ideogram-ai/ideogram-4-fp8's Qwen3-VL).
 // Under 16-bit weight storage (an F32 model loaded inside
 // nn.WithWeightStorage16, as LoadMinistralFromHF keeps FP8) the FP8
 // linears stay F8E4M3: it returns their scales by weight name and sets
@@ -213,7 +209,7 @@ func loadLinearKeepFP8(l *nn.Linear, hf map[string]*tensor.Tensor, name string, 
 // with installLlamaFP8 after NewLlama). Otherwise (F32 storage, BF16
 // models, MoE) the scaled weights are dequantized to F32 in hf, which the
 // regular mapping then casts; it returns nil.
-func prepareLlamaFP8(cfg *LlamaConfig, hf map[string]*tensor.Tensor, weightDT dtype.DType) (map[string]float32, error) {
+func prepareLlamaFP8(cfg *LlamaConfig, hf map[string]*tensor.Tensor, weightDT dtype.DType) (map[string]fp8Scale, error) {
 	fp8 := false
 	for name, t := range hf {
 		if t.DType() == dtype.F8E4M3 && t.Rank() == 2 && strings.HasSuffix(name, ".weight") {
@@ -232,17 +228,14 @@ func prepareLlamaFP8(cfg *LlamaConfig, hf map[string]*tensor.Tensor, weightDT dt
 	if !keep {
 		return nil, dequantFP8Scales(hf)
 	}
-	scales := map[string]float32{}
+	scales := map[string]fp8Scale{}
 	for name, t := range hf {
 		if t.DType() != dtype.F8E4M3 || t.Rank() != 2 || !strings.HasSuffix(name, ".weight") {
 			continue
 		}
-		sc, err := fp8WeightScale(hf, name)
+		sc, err := readFP8Scale(hf, name, t.Dim(0), false)
 		if err != nil {
 			return nil, err
-		}
-		if sc == 0 {
-			sc = 1
 		}
 		scales[name] = sc
 	}
@@ -252,10 +245,10 @@ func prepareLlamaFP8(cfg *LlamaConfig, hf map[string]*tensor.Tensor, weightDT dt
 
 // installLlamaFP8 installs the decoder linears (names under prefix) of a
 // lazily built (placeholder) Llama from hf: the FP8 ones as F8E4M3 weights
-// times their per-tensor scale (F8WeightOnly, removed from hf), any other
+// times their scale (F8WeightOnly, removed from hf), any other
 // at the 16-bit storage dtype (left in hf for mapHFToLlama, which copies
 // it in place).
-func installLlamaFP8(m *Llama, hf map[string]*tensor.Tensor, prefix string, scales map[string]float32, dev device.Device) error {
+func installLlamaFP8(m *Llama, hf map[string]*tensor.Tensor, prefix string, scales map[string]fp8Scale, dev device.Device) error {
 	for mod, l := range llamaLinears(m, prefix) {
 		name := mod + ".weight"
 		w, ok := hf[name]
@@ -282,7 +275,10 @@ func installLlamaFP8(m *Llama, hf map[string]*tensor.Tensor, prefix string, scal
 		}
 		l.Mixed16 = mixed
 		if fp8 {
-			l.F8WeightOnly, l.WScale, l.KeepWide = true, sc, true // an encoder: never rounds its activations
+			if err := sc.set(l, dev); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			l.KeepWide = true // an encoder: never rounds its activations
 			delete(hf, name)
 		}
 	}

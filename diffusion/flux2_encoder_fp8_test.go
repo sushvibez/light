@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,7 +24,12 @@ import (
 // weight (not the embedding or a vision tower's) as float8_e4m3fn codes of w / s with a
 // per-tensor F32 <name>.weight_scale s = amax / 448, the rest as stored,
 // the JSON files copied.
-func makeFP8Encoder(t *testing.T, src string) string {
+func makeFP8Encoder(t *testing.T, src string) string { return makeFP8EncoderScaled(t, src, false) }
+
+// makeFP8EncoderScaled is makeFP8Encoder with, when perRow, a scale per
+// output row (amax of the row / 448, F32 (rows)), as ideogram-ai/ideogram-4-fp8's
+// Qwen3-VL stores them.
+func makeFP8EncoderScaled(t *testing.T, src string, perRow bool) string {
 	t.Helper()
 	cpu := device.CPU()
 	hf, _, err := safetensors.LoadFiles([]string{filepath.Join(src, "model.safetensors")}, cpu)
@@ -46,19 +52,27 @@ func makeFP8Encoder(t *testing.T, src string) string {
 			t.Fatal(err)
 		}
 		v := tensor.MustSlice[float32](w32)
-		var amax float32
-		for _, x := range v {
-			amax = max(amax, float32(math.Abs(float64(x))))
+		rows, cols := w.Dim(0), w.Dim(1)
+		groups, size := 1, len(v)
+		if perRow {
+			groups, size = rows, cols
 		}
-		s := max(amax, 1e-12) / 448
+		scale := make([]float32, groups)
 		codes := make([]byte, len(v))
-		for i, x := range v {
-			codes[i] = byte(dtype.F8FromF32(x / s))
+		for g := range groups {
+			var amax float32
+			for _, x := range v[g*size : (g+1)*size] {
+				amax = max(amax, float32(math.Abs(float64(x))))
+			}
+			scale[g] = max(amax, 1e-12) / 448
+			for i := g * size; i < (g+1)*size; i++ {
+				codes[i] = byte(dtype.F8FromF32(v[i] / scale[g]))
+			}
 		}
 		if out[k], err = tensor.FromBytes(codes, dtype.F8E4M3, w.Shape().Dims(), cpu); err != nil {
 			t.Fatal(err)
 		}
-		if out[strings.TrimSuffix(k, ".weight")+".weight_scale"], err = tensor.New([]float32{s}, []int{1}, cpu); err != nil {
+		if out[strings.TrimSuffix(k, ".weight")+".weight_scale"], err = tensor.New(scale, []int{groups}, cpu); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -133,53 +147,56 @@ func relDiff(t *testing.T, a, b *tensor.Tensor) (float64, float64) {
 // keeps its linears F8E4M3 (no 16-bit copy) and gives the hidden states of
 // the same checkpoint dequantized to F32 at load, to F32 rounding, on the
 // CPU and the GPU.
+// Also with a scale per output row (ideogram-ai/ideogram-4-fp8's layout).
 func TestFlux2EncoderFP8TinyKeptMatchesDequantized(t *testing.T) {
-	dir := makeFP8Encoder(t, "testdata/flux2-tiny-pipe/text_encoder")
 	ids := []int64{151644, 872, 198, 64, 2518, 23739, 389, 264, 6303, 1965, 151645, 198, 151643, 151643}
 	layers := []int{1, 2, 3}
-	for _, dev := range testDevices() {
-		t.Run(dev.String(), func(t *testing.T) {
-			var kept *models.Llama
-			if err := nn.WithWeightStorage16(dtype.BF16, func() (err error) {
-				kept, err = models.LoadCausalLMFromHF(dir, dev, dtype.F32)
-				return
-			}); err != nil {
-				t.Fatal(err)
-			}
-			for i, b := range kept.Blocks {
-				for _, l := range []*nn.Linear{b.QProj, b.KProj, b.VProj, b.OProj, b.GateProj, b.UpProj, b.DownProj} {
-					if !l.F8WeightOnly || l.W.DType() != dtype.F8E4M3 || l.WScale == 0 {
-						t.Fatalf("layer %d: weight %v (weight-only FP8 %v, scale %v); want F8E4M3 kept", i, l.W.DType(), l.F8WeightOnly, l.WScale)
+	for _, perRow := range []bool{false, true} {
+		dir := makeFP8EncoderScaled(t, "testdata/flux2-tiny-pipe/text_encoder", perRow)
+		for _, dev := range testDevices() {
+			t.Run(fmt.Sprintf("%v/per-row=%v", dev, perRow), func(t *testing.T) {
+				var kept *models.Llama
+				if err := nn.WithWeightStorage16(dtype.BF16, func() (err error) {
+					kept, err = models.LoadCausalLMFromHF(dir, dev, dtype.F32)
+					return
+				}); err != nil {
+					t.Fatal(err)
+				}
+				for i, b := range kept.Blocks {
+					for _, l := range []*nn.Linear{b.QProj, b.KProj, b.VProj, b.OProj, b.GateProj, b.UpProj, b.DownProj} {
+						if !l.F8WeightOnly || l.W.DType() != dtype.F8E4M3 || (l.WScale == 0) != perRow || (l.WBlockScale != nil) != perRow {
+							t.Fatalf("layer %d: weight %v (weight-only FP8 %v, scale %v, per row %v); want F8E4M3 kept", i, l.W.DType(), l.F8WeightOnly, l.WScale, l.WBlockScale != nil)
+						}
 					}
 				}
-			}
-			deq, err := models.LoadCausalLMFromHF(dir, dev, dtype.F32)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dt := deq.Blocks[0].QProj.W.DType(); dt != dtype.F32 || deq.Blocks[0].QProj.F8WeightOnly {
-				t.Fatalf("dequantized q_proj %v", dt)
-			}
-			x, err := tensor.New(ids, []int{1, len(ids)}, dev)
-			if err != nil {
-				t.Fatal(err)
-			}
-			hk, err := kept.HiddenStates(x, layers, 12)
-			if err != nil {
-				t.Fatal(err)
-			}
-			hd, err := deq.HiddenStates(x, layers, 12)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for i := range layers {
-				md, rms := relDiff(t, hk[i], hd[i])
-				t.Logf("layer %d: kept vs dequantized max %.3g, RMS %.3g (relative)", layers[i], md, rms)
-				if md > 2e-5 {
-					t.Errorf("layer %d: kept FP8 differs from the dequantized weights by %.3g", layers[i], md)
+				deq, err := models.LoadCausalLMFromHF(dir, dev, dtype.F32)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-		})
+				if dt := deq.Blocks[0].QProj.W.DType(); dt != dtype.F32 || deq.Blocks[0].QProj.F8WeightOnly {
+					t.Fatalf("dequantized q_proj %v", dt)
+				}
+				x, err := tensor.New(ids, []int{1, len(ids)}, dev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hk, err := kept.HiddenStates(x, layers, 12)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hd, err := deq.HiddenStates(x, layers, 12)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i := range layers {
+					md, rms := relDiff(t, hk[i], hd[i])
+					t.Logf("layer %d: kept vs dequantized max %.3g, RMS %.3g (relative)", layers[i], md, rms)
+					if md > 2e-5 {
+						t.Errorf("layer %d: kept FP8 differs from the dequantized weights by %.3g", layers[i], md)
+					}
+				}
+			})
+		}
 	}
 }
 

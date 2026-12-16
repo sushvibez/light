@@ -173,7 +173,7 @@ func (p encoderPlan) beforeMap(m *Llama, hf map[string]*tensor.Tensor, prefix st
 
 // finish attaches the stream: hf keeps the kept layers' tensors (and the
 // scales of FP8 linears kept at 8 bits) for the per-call builds.
-func (p encoderPlan) finish(m *Llama, hf map[string]*tensor.Tensor, prefix string, fp8 map[string]float32, dev device.Device) {
+func (p encoderPlan) finish(m *Llama, hf map[string]*tensor.Tensor, prefix string, fp8 map[string]fp8Scale, dev device.Device) {
 	if !p.o.Stream {
 		return
 	}
@@ -273,7 +273,7 @@ func (m *Llama) StreamHostCopy() (int64, error) {
 type llamaStream struct {
 	hf     map[string]*tensor.Tensor
 	prefix string
-	fp8    map[string]float32 // FP8 linears kept at 8 bits: their scales
+	fp8    map[string]fp8Scale // FP8 linears kept at 8 bits: their scales
 	dev    device.Device
 	slots  int
 	dt16   dtype.DType // the 16-bit storage dtype recorded at load (F32: none)
@@ -341,7 +341,10 @@ func (s *llamaStream) build(m *Llama, i int) (*llamaBlock, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		if fp8 {
-			l.F8WeightOnly, l.WScale, l.KeepWide = true, sc, true
+			if err := sc.set(l, s.dev); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			l.KeepWide = true
 		} else {
 			l.Mixed16 = s.mixed && dt != dtype.F32
 		}
