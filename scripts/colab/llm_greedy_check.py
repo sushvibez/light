@@ -34,8 +34,15 @@ torch.backends.cuda.matmul.allow_tf32 = False
 dev = os.environ.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
 remote = os.environ.get("TRUST_REMOTE_CODE") == "1"
 tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=remote)
-model = AutoModelForCausalLM.from_pretrained(repo, dtype=torch.float32, attn_implementation="eager",
-                                             trust_remote_code=remote).to(dev).eval()
+kw = dict(dtype=torch.float32, attn_implementation="eager", trust_remote_code=remote)
+try:
+    model = AutoModelForCausalLM.from_pretrained(repo, **kw)
+except ValueError as e:  # a multimodal checkpoint (Apertus 1.5): its text path through the image-text class
+    if "Unrecognized configuration class" not in str(e):
+        raise
+    from transformers import AutoModelForImageTextToText
+    model = AutoModelForImageTextToText.from_pretrained(repo, **kw)
+model = model.to(dev).eval()
 ids = tok(prompt, return_tensors="pt").input_ids.to(dev)
 with torch.no_grad():
     last = model(ids).logits[0, -1].float()
