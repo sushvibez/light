@@ -54,7 +54,7 @@ behind each row are in its commits.
 | SmolLM3 | ✅ Verified | NoPE layers; SmolLM3-3B's greedy text matches transformers on CUDA. |
 | MPT | ✅ Verified | ALiBi, bias-free LayerNorm, clip_qkv, sharded pytorch_model.bin; matches transformers on tiny weights; MPT-7B gives transformers' 32 greedy tokens on CUDA and CPU. |
 | Mamba | ✅ Verified | Selective scan on CPU, CUDA and WebGPU; mamba-130m's greedy text matches transformers on the CPU, mamba-370m's on CPU and CUDA (F32 and 16-bit weights). On CUDA it decodes eagerly (no decode graph). |
-| RWKV v5 (Eagle), v6 (Finch) | Done | WKV state op on CPU, CUDA and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; v6-Finch-1B6-HF's greedy text matches BlinkDL's own code (pip rwkv, fp32) on the CPU. Tiny v5 and v6 match the reference on CUDA too. |
+| RWKV v5 (Eagle), v6 (Finch) | ✅ Verified | WKV state op on CPU, CUDA and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; v6-Finch-1B6-HF's greedy text matches BlinkDL's own code (pip rwkv, fp32) on the CPU and on CUDA. Tiny v5 and v6 match the reference on CUDA too. |
 | Gemma 2 | ✅ Verified | 2B matches transformers. |
 | Gemma 3 (text) | ✅ Verified | 1B matches transformers. |
 | Gemma 4 (text and image) | ✅ Verified | E2B matches transformers on CPU, CUDA and WebGPU. |
