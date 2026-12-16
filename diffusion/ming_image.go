@@ -55,8 +55,11 @@ type MingImage struct {
 	exactSize bool // tests: no size buckets, so that a tiny model runs at a tiny size
 	streamed  bool
 	promptMemo
-	direct *tensor.Tensor  // the remembered prompt's second condition
-	teach  *teacherForcing // tests: cond["cond"] and cond["direct"]
+	direct     *tensor.Tensor   // the remembered prompt's second condition
+	teach      *teacherForcing  // tests: cond["cond"] and cond["direct"]
+	states     []*tensor.Tensor // tests: the prompt's selected hidden states, kept when keepStates
+	keepStates bool
+	encoderF32 bool // tests: the language model at F32 whatever Storage16 says
 }
 
 // MingImageLoadOptions adjust LoadMingImage.
@@ -296,7 +299,7 @@ func (p *MingImage) loadEncoder() error {
 		}
 	}
 	p.streamed = !resident
-	if err := store16(p.opts.Storage16, true, func() (err error) {
+	if err := store16(p.opts.Storage16 && !p.encoderF32, true, func() (err error) {
 		p.Encoder, err = models.LoadMingEncoder(dir, p.encDev, models.MingEncoderOptions{KeepFP8: p.opts.KeepFP8, Resident: resident})
 		return err
 	}); err != nil {
@@ -391,6 +394,14 @@ func (p *MingImage) conditioning(prompt string, pt *phaseTimer) (cond, direct *t
 	states, query, err := p.Encoder.HiddenStates(ids, p.Projector.Query, p.proj.Layers)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if p.keepStates {
+		p.states = make([]*tensor.Tensor, len(states))
+		for i, s := range states {
+			if p.states[i], err = s.To(device.CPU()); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 	}
 	if p.opts.Sequential {
 		p.Encoder = nil
