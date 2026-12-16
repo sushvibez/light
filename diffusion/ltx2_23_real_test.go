@@ -254,8 +254,8 @@ func ltx23Teacher(t *testing.T, r *imageReal, o LTX2Options, run func(LTX2Option
 	}
 }
 
-// ltx23ActEnv reads the free run's arithmetic and text states (mode "one"
-// only; the two-stage checks always run the defaults):
+// ltx23ActEnv reads the free run's arithmetic and text states (the text
+// states only in mode "one": the two-stage checks always use Light's):
 //
 //	LIGHT_LTX2_F32_ACT=""     Light's default: 16-bit linears on BF16-rounded
 //	                          inputs (F32 accumulate), self-attention in the BF16
@@ -290,7 +290,7 @@ func ltx23ActEnv(t *testing.T, r *imageReal, mode string) (act string, freeRef b
 		t.Fatalf("LIGHT_LTX2_FREE_TEXT=%q: want ref or light", v)
 	}
 	if mode != "one" {
-		return "", false
+		freeRef = false // the reference's text states feed the one-pass run only
 	}
 	if act != "" {
 		r.suffix += "-" + act
@@ -337,7 +337,7 @@ func ltx23FreeRun(t *testing.T, r *imageReal, mode, act string, res *LTX2Result,
 		}
 		return 0
 	}
-	diag := mode == "one" && ltx23LoadDiag(t, r) > 0 && r.Ref("f32_step0") != nil
+	diag := ltx23LoadDiag(t, r) > 0 && r.Ref("f32_step0") != nil
 	hasX32 := diag && r.Ref("x32_step0") != nil
 	type run struct{ prefix, name string }
 	runs := []run{{"", "BF16 reference"}}

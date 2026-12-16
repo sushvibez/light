@@ -34,8 +34,9 @@ prompt's padded length, default 1024), LTX_OFFLOAD=1 (model CPU offload
 instead of the whole pipeline on the card: 64 GB at BF16),
 LTX_UPSAMPLER_REPO (default Lightricks/LTX-2.3), LTX_SPATIAL_FILE (default
 ltx-2.3-spatial-upscaler-x2-1.1.safetensors), LTX_TEMPORAL_FILE (default
-ltx-2.3-temporal-upscaler-x2-1.0.safetensors), LTX_REF_DIAG=1 (mode one, not
-with LTX_OFFLOAD: ltx2_23_diag.py's second pass, ref_diag.safetensors: every
+ltx-2.3-temporal-upscaler-x2-1.0.safetensors), LTX_REF_DIAG=1 (every mode,
+not with LTX_OFFLOAD; two-stage modes run both stages and the upsampler
+again: ltx2_23_diag.py's second pass, ref_diag.safetensors: every
 step's transformer call again with F32 activations, per-block hidden
 states of step LTX_DIAG_STEP, for the teacher pass's diagnosis, and the
 whole run again with F32 activations from the same draws: the free run's
@@ -172,7 +173,7 @@ def main(out_dir, repo, mode):
     pl.randn_tensor = randn
     pipe.connectors.register_forward_hook(lambda m, i, o: conn.append((o[0].float().cpu(), o[1].float().cpu())))
 
-    diag = mode == "one" and os.environ.get("LTX_REF_DIAG") == "1" and os.environ.get("LTX_OFFLOAD") != "1"
+    diag = os.environ.get("LTX_REF_DIAG") == "1" and os.environ.get("LTX_OFFLOAD") != "1"
     if diag:
         import ltx2_23_diag
         calls, diag_hook = ltx2_23_diag.capture(pipe)
@@ -233,9 +234,18 @@ def main(out_dir, repo, mode):
     pres = list(rec.pres)
     c.save(out_dir, out, meta, rec, t0)
     if diag:
-        def run_again():  # the "one" run, its draws again from the same seed
-            v, w = pipe(height=H, width=W, num_frames=NF, num_inference_steps=len(DISTILLED), sigmas=DISTILLED,
-                        generator=torch.Generator().manual_seed(c.SEED), output_type="pt", **common)
+        def run_again():  # the run again, its draws again from the same seeds
+            if mode == "one":
+                v, w = pipe(height=H, width=W, num_frames=NF, num_inference_steps=len(DISTILLED), sigmas=DISTILLED,
+                            generator=torch.Generator().manual_seed(c.SEED), output_type="pt", **common)
+            else:
+                lat, alat = pipe(num_inference_steps=len(DISTILLED), sigmas=DISTILLED, output_type="latent",
+                                 generator=torch.Generator().manual_seed(c.SEED), **s1, **c1)
+                up = LTX2LatentUpsamplePipeline(vae=pipe.vae, latent_upsampler=upsampler)(
+                    latents=lat, output_type="latent", return_dict=False)[0]
+                v, w = pipe(height=H, width=W, num_frames=NF, latents=up, audio_latents=alat,
+                            num_inference_steps=len(STAGE2), sigmas=STAGE2, noise_scale=STAGE2[0],
+                            generator=torch.Generator().manual_seed(c.SEED + 1), output_type="pt", **common)
             return v.float().permute(0, 2, 1, 3, 4).contiguous().cpu(), w.float().cpu()
         ltx2_23_diag.run(pipe, calls, diag_hook, out_dir, pres, run_again)
 
