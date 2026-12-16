@@ -90,7 +90,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 	f.batch = fs.String("batch", "", "make a clip for every row of this CSV file with one command (give the pipeline only). With a header row, the columns o (the clip's file), seed, width, height, frames, seconds, image and last-image set those (left out or empty: the flags' values) and every other column is a part of the prompt, joined in column order with -batch-sep. Without a header row all columns are parts of the prompt. Clips without an o are numbered from -o: video_001.mp4, ...")
 	f.batchSep = fs.String("batch-sep", ", ", "with -batch: what joins a row's prompt columns")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> <prompt>\n       light video -batch clips.csv [flags] <MiniMaxAI/MiniMax-H3 or folder>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). MiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> [prompt]\n       light video -batch clips.csv [flags] <MiniMaxAI/MiniMax-H3 or folder>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). Without a prompt, loads the pipeline once and reads\nprompts from stdin (an interactive session; /help lists its commands).\nMiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -149,11 +149,15 @@ func cmdVideoMiniMaxH3(args []string) error {
 	if *f.batch != "" && f.fs.NArg() != 1 {
 		return errors.New("with -batch: the pipeline repo only (the prompts are in the file)")
 	}
-	if *f.batch == "" && f.fs.NArg() != 2 {
+	if *f.batch == "" && (f.fs.NArg() < 1 || f.fs.NArg() > 2) {
 		f.fs.Usage()
-		return errors.New("need a pipeline repo and a prompt")
+		if f.fs.NArg() > 2 {
+			return fmt.Errorf("got %d arguments: the pipeline and one prompt (quote the prompt with plain \" or ', not curly quotes)", f.fs.NArg())
+		}
+		return errors.New("need a pipeline repo (and a prompt, or none for an interactive session)")
 	}
-	repo, prompt := f.fs.Arg(0), f.fs.Arg(1) // "" with -batch
+	repo, prompt := f.fs.Arg(0), f.fs.Arg(1) // "" with -batch and in a session
+	interactive := *f.batch == "" && f.fs.NArg() == 1
 	frames, err := h3Frames(*f.frames, *f.seconds)
 	if err != nil {
 		return err
@@ -329,6 +333,13 @@ func cmdVideoMiniMaxH3(args []string) error {
 		return writeMiniMaxH3(c.out, r)
 	}
 	flags := h3Clip{prompt: prompt, out: *f.out, first: first, last: last, width: *f.width, height: *f.height, frames: frames, seed: *f.seed}
+	if interactive {
+		// as light image's session: clips are numbered from -o, and without
+		// -seed each one draws a new seed (printed)
+		ses := &h3Session{clip: flags, base: *f.out, gen: one, msg: os.Stderr, randomSeed: !isFlagSet(f.fs, "seed")}
+		ses.clip.image, ses.clip.lastImage = *f.img, *f.last
+		return ses.run(videoStdin, true)
+	}
 	if rows == nil {
 		return one(flags)
 	}
@@ -510,7 +521,12 @@ func (f *minimaxH3Flags) pickConverted(repo string, ref bool) {
 			fmt.Fprintf(os.Stderr, "%s: %s from %s (matched by %s)\n", flagName, name, m.Path, how)
 			*c.dst = m.Path
 		case unsure != "":
-			fmt.Fprintf(os.Stderr, "%s: %s does not say whether it is the transformer or the ref2va one: pass it with -transformer\n", flagName, unsure)
+			fmt.Fprintf(os.Stderr, "%s: %s does not record whether it was converted from transformer/ or from transformer_ref/ (ref2va), which have the same shape but different weights: pass it with -transformer if it is the %s, or convert again (light convert writes a %s that records it)\n", flagName, unsure, name, convert.ManifestName)
+			if ref {
+				fmt.Fprintf(os.Stderr, "%s: -ref runs transformer_ref/ (64 GB in BF16): without a converted one it is downloaded and used in BF16; light convert -format %s -component transformer-ref %s converts it once\n", flagName, strings.TrimPrefix(flagName, "-"), repo)
+			}
+		case ref:
+			fmt.Fprintf(os.Stderr, "%s: -ref runs a separate checkpoint, transformer_ref/ (64 GB in BF16), and none is converted: it is downloaded and used in BF16. light convert -format %s -component transformer-ref %s converts it once\n", flagName, strings.TrimPrefix(flagName, "-"), repo)
 		default:
 			fmt.Fprintf(os.Stderr, "%s: no converted %s for %s (light convert -format %s -component %s %s makes one)\n", flagName, name, repo, strings.TrimPrefix(flagName, "-"), name, repo)
 		}

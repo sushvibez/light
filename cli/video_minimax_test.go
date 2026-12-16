@@ -167,7 +167,7 @@ func TestVideoCommandMiniMaxH3FP8(t *testing.T) {
 	}
 	f := newMiniMaxH3Flags()
 	log, _ = captureStderr(t, func() error { f.pickConverted(pipe, true); return nil })
-	if *f.tr != "" || *f.te == "" || !strings.Contains(log, "no converted transformer-ref") {
+	if *f.tr != "" || *f.te == "" || !strings.Contains(log, "none is converted") {
 		t.Errorf("ref2va picked the transformer %q:\n%s", *f.tr, log)
 	}
 	if err := h3OnlyFlags([]string{"-fp8", "org/wan", "a fox"}); err == nil || !strings.Contains(err.Error(), "MiniMax-H3 only") {
