@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 
 	"light/device"
@@ -90,15 +91,22 @@ func fetchFalconConfig(repo string) (FalconConfig, error) {
 }
 
 // loadCheckpointTensors reads a checkpoint (an HF repo or a local directory):
-// sharded or single safetensors,
-// else pytorch_model.bin (falcon-rw-1b ships only the torch zip).
+// sharded or single safetensors, else pytorch_model.bin (falcon-rw-1b ships
+// only the torch zip), else the torch shards pytorch_model.bin.index.json
+// names (MPT-7B).
 func loadCheckpointTensors(repo string) (map[string]*tensor.Tensor, error) {
 	if st, err := os.Stat(repo); err == nil && st.IsDir() {
 		if sts, _ := filepath.Glob(filepath.Join(repo, "*.safetensors")); len(sts) > 0 {
 			t, _, err := safetensors.LoadFiles(IndexedFiles(repo, dropVariantFiles(sts)), device.CPU())
 			return t, err
 		}
-		return pth.Load(filepath.Join(repo, "pytorch_model.bin"), "", device.CPU())
+		single := filepath.Join(repo, "pytorch_model.bin")
+		if _, err := os.Stat(single); err != nil {
+			if _, ierr := os.Stat(filepath.Join(repo, torchShardIndex)); ierr == nil {
+				return loadTorchShards(func(name string) (string, error) { return filepath.Join(repo, name), nil })
+			}
+		}
+		return pth.Load(single, "", device.CPU())
 	}
 	if paths, err := hub.DownloadModelSafetensors(repo, "main"); err == nil {
 		t, _, err := safetensors.LoadFiles(paths, device.CPU())
@@ -106,9 +114,60 @@ func loadCheckpointTensors(repo string) (map[string]*tensor.Tensor, error) {
 	}
 	p, err := hub.Download(repo, "main", "pytorch_model.bin")
 	if err != nil {
+		if _, ierr := hub.Download(repo, "main", torchShardIndex); ierr == nil {
+			return loadTorchShards(func(name string) (string, error) { return hub.Download(repo, "main", name) })
+		}
 		return nil, fmt.Errorf("falcon: no safetensors and no pytorch_model.bin: %w", err)
 	}
 	return pth.Load(p, "", device.CPU())
+}
+
+const torchShardIndex = "pytorch_model.bin.index.json"
+
+// loadTorchShards reads the torch zip shards the index names, each once, in
+// name order; fetch maps a file name to a local path.
+func loadTorchShards(fetch func(string) (string, error)) (map[string]*tensor.Tensor, error) {
+	ip, err := fetch(torchShardIndex)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(ip)
+	if err != nil {
+		return nil, err
+	}
+	var ix struct {
+		WeightMap map[string]string `json:"weight_map"`
+	}
+	if err := json.Unmarshal(raw, &ix); err != nil {
+		return nil, fmt.Errorf("%s: %w", torchShardIndex, err)
+	}
+	var files []string
+	seen := map[string]bool{}
+	for _, f := range ix.WeightMap {
+		if !seen[f] {
+			seen[f] = true
+			files = append(files, f)
+		}
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("%s names no shards", torchShardIndex)
+	}
+	sort.Strings(files)
+	all := map[string]*tensor.Tensor{}
+	for _, f := range files {
+		p, err := fetch(f)
+		if err != nil {
+			return nil, err
+		}
+		ts, err := pth.Load(p, "", device.CPU())
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		for k, v := range ts {
+			all[k] = v
+		}
+	}
+	return all, nil
 }
 
 // IndexedFiles keeps, of a folder's safetensors files, those its shard
