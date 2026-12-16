@@ -166,7 +166,7 @@ behind each row are in its commits.
 | IDM-VTON (try-on on SDXL) | ✅ Verified | `light tryon -model idm-vton -densepose <map>` (the same DensePose map as Leffa and StableVITON; Light has no DensePose model); matches IDM-VTON's code on tiny weights. Non-commercial. Real weights match IDM-VTON's code at 768x1024, 10 steps: latents 3e-4, image 1.4e-4 relative RMS; 1.31 s / step on an A40 (official 1.42). |
 | Video try-on (CatV2TON) | Done | `light tryon -model catv2ton`: video in, video out, a clothes mask per frame; matches its code on tiny weights (CPU and WebGPU), with and without AdaCN. The DensePose video (`-densepose`) is yours to supply. |
 | BiRefNet cut-outs | ✅ Verified | `light matte` makes transparent or white-background product shots. |
-| RMBG-2.0 cut-outs | Done | `light matte -matte briaai/RMBG-2.0`: BiRefNet with RMBG's own patch order and Pillow pipeline, matches its code on tiny weights (CPU and WebGPU); weights non-commercial. |
+| RMBG-2.0 cut-outs | ✅ Verified | `light matte -matte briaai/RMBG-2.0`: BiRefNet with RMBG's own patch order and Pillow pipeline; on the real weights the mattes match Bria's code to 2 / 255 at most (CPU and CUDA). Weights non-commercial. |
 | Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
 | TRELLIS.2 (image to textured 3D mesh) | Done | `light trellis2` matches TRELLIS.2's own code on tiny weights (CPU and WebGPU); vertex PBR colours instead of its baked-texture GLB. |
