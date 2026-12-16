@@ -63,6 +63,11 @@ from PIL import Image  # noqa: E402
 
 import port_real_common as c  # noqa: E402
 
+# F32 means F32: cuDNN would otherwise run the convolutions (the CLIP
+# vision tower's patch embedding among them) in TF32.
+torch.backends.cuda.matmul.allow_tf32 = False
+torch.backends.cudnn.allow_tf32 = False
+
 COMMIT = "13ef0faba266cdde9febc8ad39be2395bbb89d9c"
 CATEGORIES = ["upperbody", "lowerbody", "dress"]
 CATEGORIES_UTILS = ["upper_body", "lower_body", "dresses"]

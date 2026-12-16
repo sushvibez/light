@@ -46,6 +46,12 @@ func TestOOTDRealMatchesReference(t *testing.T) {
 			f32 := r.RawString("dtype") != "f16"
 			dt := dtype.F32
 			tolP, tol1, tolN, tolI := portTolF32Embeds, portTolF32Step1, portTolF32Latents, portTolF32Image
+			// The prompt rows hold the garment's CLIP image embedding, which
+			// moves a lot with the resize's uint8 rounding: on the release's
+			// example garment transformers 4.36's processor (the reference's)
+			// and 5.x's differ by one level in a few pixels, and their
+			// embeddings by 0.6 %. Light lands 0.24 % from the reference.
+			tolP = 1e-2
 			if !f32 {
 				dt = dtype.F16
 				tolP, tol1, tolN, tolI = realTolEmbeds, realTolStep1, realTolLatents, realTolImage
