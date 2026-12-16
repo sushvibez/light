@@ -52,7 +52,7 @@ behind each row are in its commits.
 | StableLM 2 | ✅ Verified | Partial rotary, LayerNorm, per-head qk norm, parallel residual; stablelm-2-1_6b's greedy text matches transformers on CUDA. |
 | OLMo 2 | ✅ Verified | Post-norm blocks, q / k norm over the whole projection; OLMo-2-0425-1B-Instruct's greedy text matches transformers on CUDA. |
 | SmolLM3 | ✅ Verified | NoPE layers; SmolLM3-3B's greedy text matches transformers on CUDA. |
-| MPT | Done | ALiBi, bias-free LayerNorm, clip_qkv; matches transformers on tiny weights. |
+| MPT | ✅ Verified | ALiBi, bias-free LayerNorm, clip_qkv, sharded pytorch_model.bin; matches transformers on tiny weights; MPT-7B gives transformers' 32 greedy tokens on CUDA and CPU. |
 | Mamba | ✅ Verified | Selective scan on CPU, CUDA and WebGPU; mamba-130m's greedy text matches transformers on the CPU, mamba-370m's on CPU and CUDA (F32 and 16-bit weights). On CUDA it decodes eagerly (no decode graph). |
 | RWKV v5 (Eagle), v6 (Finch) | Done | WKV state op on CPU, CUDA and WebGPU, BlinkDL .pth and RWKV/*-HF layouts, World tokenizer, engine chat; v6-Finch-1B6-HF's greedy text matches BlinkDL's own code (pip rwkv, fp32) on the CPU. Tiny v5 and v6 match the reference on CUDA too. |
 | Gemma 2 | ✅ Verified | 2B matches transformers. |
@@ -74,7 +74,7 @@ behind each row are in its commits.
 | Nemotron | ✅ Verified | Nemotron-4-Mini 4B matches transformers. |
 | Nemotron-H | Done | The Mamba-2 hybrid matches transformers on tiny weights. |
 | Jais 3 (0.9B, 3.7B, 7B, 32B) | ✅ Verified | Dense K2-Horizon (grouped RMSNorm, YaRN); real Jais-3-0.9B (F32) and -7B (16-bit weights) give the remote code's greedy text on CUDA for an English and an Arabic prompt (32 tokens); tokenizer and chat template match. 3.7B and 32B not run; MoVA and 375B MoE not ported. |
-| Apertus, Apertus 1.5 (text) | Done | xIELU MLP and Q/K norm match transformers on tiny weights; 1.5 loads text-only with its pruned head; tokenizer and chat template match. |
+| Apertus, Apertus 1.5 (text) | ✅ Verified | xIELU MLP and Q/K norm match transformers on tiny weights; 1.5 loads text-only with its pruned head; tokenizer and chat template match. Apertus-v1.5-8B gives transformers' 32 greedy tokens in F32 on CUDA. |
 | MiMo-7B | ✅ Verified | Matches transformers, with speculative decoding through its MTP head. |
 | MiniMax-Text-01 | Done | Matches transformers on tiny weights, CPU and CUDA. |
 | Spark-X 2.5, 2.6 | ✅ Verified | 2.6-4B matches a PyTorch port of the remote code. |
