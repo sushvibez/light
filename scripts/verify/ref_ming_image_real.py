@@ -23,6 +23,12 @@ prompt states), the latents after every step (with the latents and model output 
 started from), the final latents (as the
 VAE gets them, times its scaling factor) and the VAE's RGBA output in
 [0, 1] before any rounding.
+Also states (the input of proj_directvlm: the prompt's selected hidden
+states, joined and masked) and hs<i> (the prompt's rows of every hidden
+state of the language model). With REF_TEXT_F32=1 the DiT and VAE are
+freed and the text side runs again at F32 (no autocast, the rotary
+frequencies computed again at F32): the same keys with _f32 in
+ref_f32.safetensors.
 """
 import json, os, sys, time
 from pathlib import Path
@@ -70,11 +76,31 @@ inputs = processor(text=[text], images=None, videos=None, return_tensors="pt", i
 ids = inputs["input_ids"][0].clone()
 inputs = {k: v.to("cuda:0") for k, v in inputs.items() if k in ("input_ids", "attention_mask")}
 
+# The second condition's input: the selected hidden states of the prompt,
+# joined and masked (proj_directvlm is RMSNorm then Linear), as "states".
+seen = {}
+hook = m.proj_directvlm.register_forward_hook(lambda mod, a, out: seen.__setitem__("states", a[0].detach().float().cpu()))
+# Every hidden state of the language model (embeddings, after each layer, the
+# last after the final norm), the prompt's rows, as hs<i>.
+_llm_fwd = m.model.forward
+
+
+def llm_fwd(*a, **k):
+    o = _llm_fwd(*a, **k)
+    if getattr(o, "hidden_states", None) is not None and "hs" not in seen:
+        seen["hs"] = [h[0].detach().float().cpu() for h in o.hidden_states]
+    return o
+
+
+m.model.forward = llm_fwd
 t0 = time.time()
 with torch.no_grad():
     c1, _, c2, _ = m.generate(**inputs, image_gen=True, image_gen_task="text-to-image", image_gen_only_extract_hidden_states=True)
 c.sync()
 enc_s = time.time() - t0
+hook.remove()
+m.model.forward = _llm_fwd
+hs = {"hs%d" % i: h[:len(ids)].contiguous() for i, h in enumerate(seen.get("hs", []))}
 print("conditions", tuple(c1[0].shape), tuple(c2[0].shape), f"{enc_s:.1f} s", flush=True)
 peak_enc = torch.cuda.max_memory_allocated()
 
@@ -110,9 +136,34 @@ x = x[:, :, 0] if x.dim() == 5 else x
 im = got["x"]
 im = ((im[:, :, 0] if im.dim() == 5 else im) / 2 + 0.5).clamp(0, 1)
 print("steps recorded", len(rec.xs), "sigmas", dl.noise_scheduler.sigmas.tolist())
-c.save(out_dir, {"noise": noise, "ids": ids, "cond1": c1[0], "cond2": c2[0], "latents": x, "image": im},
+c.save(out_dir, {"noise": noise, "ids": ids, "cond1": c1[0], "cond2": c2[0], "states": seen["states"][0], "latents": x, "image": im, **hs},
        dict(model="ming_image", repo=repo, prompt=c.PROMPT, width=W, height=H, steps=STEPS, guidance=1.0, seed=c.SEED, bucket=bucket,
             load_s=load_s, generate_s=gen_s, encode_s=enc_s, peak_encode_gib=c.gib(peak_enc), precision=precision), rec, t0, peak_enc)
 if c.text_f32():
-    c.text_f32_skipped(out_dir, "none for Ming-Image: the language model and connector at F32 (about 80 GB) do not fit beside the "
-                                "rest, and Light runs them with BF16 GEMMs (mixed16), not F32")
+    # The text side again at F32, the DiT and VAE freed first (the language
+    # model is about 64 GB at F32): the conditions and every hidden state of
+    # the prompt (<key>_f32), without autocast and with the rotary
+    # frequencies computed again at F32 (the .to(bfloat16) above rounded
+    # them).
+    import contextlib
+    try:
+        m.diffusion_loss = None
+        del dl, rec
+        torch.cuda.empty_cache()
+        m.float()
+        for mod in m.modules():
+            if hasattr(mod, "rope_init_fn") and hasattr(mod, "inv_freq"):
+                inv, _ = mod.rope_init_fn(mod.config, mod.inv_freq.device)
+                mod.inv_freq = inv.float().to(mod.inv_freq.device)
+        torch.cuda.amp.autocast = lambda *a, **k: contextlib.nullcontext()
+        seen.clear()
+        hook = m.proj_directvlm.register_forward_hook(lambda mod, a, out: seen.__setitem__("states", a[0].detach().float().cpu()))
+        m.model.forward = llm_fwd
+        with torch.no_grad():
+            f1, _, f2, _ = m.generate(**inputs, image_gen=True, image_gen_task="text-to-image", image_gen_only_extract_hidden_states=True)
+        hook.remove()
+        out = {"cond1_f32": f1[0].float().cpu(), "cond2_f32": f2[0].float().cpu(), "states_f32": seen["states"][0]}
+        out.update({"hs%d_f32" % i: h[:len(ids)].contiguous() for i, h in enumerate(seen.get("hs", []))})
+        c.save_extra(out_dir, out, dict(precision="f32", note="language model, connector and projections at F32, no autocast"))
+    except Exception as e:  # noqa: BLE001
+        c.text_f32_skipped(out_dir, "F32 text pass failed: %s" % e)

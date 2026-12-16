@@ -63,7 +63,10 @@
 # Qwen-Image, FLUX 3 and Krea 2 references (ref_f32.safetensors; the
 # encoder loaded again at F32 beside the pipeline: 34, 32 and 20 GB). Light's
 # conditioning is then also held to 2e-2 against that one, which runs in its
-# precision. Ming-Image's and H3's encoders do not fit at F32 (80, 130 GB).
+# precision. Ming-Image's reference frees its DiT and VAE first, then runs
+# its language model at F32 (about 64 GB) and saves every layer's prompt
+# states too (hs<i>_f32; LIGHT_MING_DIAG=1 compares them layer by layer).
+# H3's encoder does not fit at F32 (130 GB).
 #
 # The weights cache is HF_HOME for both (diffusers and Light read
 # <cache>/hub): a reference downloads a model once and Light reads the same
