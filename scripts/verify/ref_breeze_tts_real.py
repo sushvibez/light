@@ -92,6 +92,8 @@ t0 = time.time()
 local = snapshot_download(repo)
 tok = AutoTokenizer.from_pretrained(local)
 model = BreezeForConditionalGeneration.from_pretrained(local, dtype=dt, attn_implementation="eager").to(dev).eval()
+if dt == torch.float32:
+    model = model.float()  # breeze.py builds its text encoder in BF16 whatever dtype is asked
 with open(os.path.join(local, "audio_tokenizer", "config.json")) as f:
     acfg = json.load(f)
 dconf = qcfg_mod.Qwen3TTSTokenizerV2DecoderConfig(**acfg["decoder_config"])
