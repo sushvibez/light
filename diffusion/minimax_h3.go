@@ -127,6 +127,11 @@ type MiniMaxH3LoadOptions struct {
 	// the device through the denoising, as the DiT would through the
 	// decoding). A second Generate loads them again.
 	Sequential bool
+	// KeepTextEncoder, with Sequential, keeps the conditioner's language
+	// model loaded between Generate calls (a session or a batch of clips);
+	// the vision tower and the audio encoder are still freed. Streamed, it
+	// holds little on the device: its layers stay in the mapped files.
+	KeepTextEncoder bool
 	// Ref loads transformer_ref (ref2va: generation from references)
 	// instead of transformer (or Transformer when set).
 	Ref bool
@@ -1089,13 +1094,17 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		if err := p.loadEnc(); err != nil {
 			return nil, err
 		}
+		pt.mark("load text encoder", nil)
 	}
 	embeds, ids, tags, err := p.encodeText(o.Prompt, items)
 	if err != nil {
 		return nil, err
 	}
 	if p.opts.Sequential {
-		p.TextEncoder, p.Vision, p.AudioEncoder = nil, nil, nil
+		if !p.opts.KeepTextEncoder {
+			p.TextEncoder = nil
+		}
+		p.Vision, p.AudioEncoder = nil, nil
 		releaseMemory()
 	}
 	pt.mark("encode", embeds)
