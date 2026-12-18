@@ -99,8 +99,8 @@ func TestH3AdaLNCache(t *testing.T) {
 	if len(keys) != 5 {
 		t.Errorf("%d keys for 5 cases", len(keys))
 	}
-	for i := range 6 {
-		if err := load(cache, [][]float32{{float32(i) / 10}}); err == nil {
+	for i := range h3AdaCacheFiles + 2 { // more schedules than are kept
+		if err := load(cache, [][]float32{{float32(i) / 100}}); err == nil {
 			t.Fatal("no rows")
 		}
 	}

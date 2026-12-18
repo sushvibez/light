@@ -24,11 +24,15 @@ import (
 // (about 80 MB a step).
 const (
 	h3AdaCacheMax   = 1 << 30 // bytes of one schedule: longer ones are not kept
-	h3AdaCacheFiles = 4       // the most recently used ones
+	h3AdaCacheFiles = 12      // the most recently used ones (FP8 / NVFP4, adapters and schedules each take one)
 )
 
-// H3AdaLNCacheDir is where `light` keeps them.
+// H3AdaLNCacheDir is where `light` keeps them: $LIGHT_H3_ADALN_CACHE, else
+// ~/.cache/light/minimax-h3-adaln.
 func H3AdaLNCacheDir() string {
+	if d := os.Getenv("LIGHT_H3_ADALN_CACHE"); d != "" {
+		return d
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
