@@ -103,8 +103,9 @@ type MiniMaxH3LoadOptions struct {
 	KeepFP8, StreamBlocks, HostAdaLN bool
 	Resident, Slots                  int
 	// FitDevice, on CUDA with Sequential, sets StreamBlocks and Resident from
-	// the memory free when the DiT loads, HostAdaLN when the whole DiT does
-	// not fit, and StreamEncoder when the conditioner does not.
+	// the memory free when the DiT loads (unless StreamBlocks is already set),
+	// HostAdaLN when the whole DiT does not fit, and StreamEncoder when the
+	// conditioner does not.
 	FitDevice bool
 	// AdaLNCache is a folder for HostAdaLN's rows, reused by later runs of
 	// the same DiT, adapters and schedule (H3AdaLNCacheDir; empty: none).

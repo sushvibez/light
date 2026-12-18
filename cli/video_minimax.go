@@ -65,7 +65,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		steps:     fs.Int("steps", 50, "sigma grid points, the terminal 0 included (steps - 1 transformer forwards); a few-step -lora sets its own count unless this is given"),
 		seed:      fs.Uint64("seed", 0, "noise seed"),
 		bf16:      fs.Bool("bf16", false, "BF16 weights (on CUDA: BF16 compute on tensor cores)"),
-		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time; on CUDA without -stream it is chosen when they do not fit)"),
+		streamEnc: fs.Bool("stream-encoder", false, "stream the conditioner's layers through the device (about two on it at a time; on CUDA it is chosen when they do not fit)"),
 		tr:        fs.String("transformer", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's transformer/ (e.g. an FP8 folder from scripts/verify/make_minimax_h3_fp8_real.py, kept at 8 bits)"),
 		te:        fs.String("text-encoder", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
 		nvfp4:     fs.Bool("nvfp4", false, "use this pipeline's transformer converted to NVFP4 (light convert -format nvfp4), about half the FP8 one, and its FP8 text encoder; the 4-bit weights are widened to BF16 unless -native-fp"),
@@ -266,6 +266,17 @@ func cmdVideoMiniMaxH3(args []string) error {
 		f.pickConverted(repo, len(refs) > 0)
 	}
 	useNativeFP(*f.nativeFP, d)
+	// Without -bf16 the activations and the ops between the GEMMs run in F32:
+	// several times slower, which hides what -native-fp gains.
+	if device.IsCUDA(d) && !*f.bf16 && !isFlagSet(f.fs, "bf16") {
+		switch {
+		case *f.nativeFP:
+			*f.bf16 = true
+			fmt.Fprintln(os.Stderr, "-native-fp: BF16 compute (-bf16) as well; -bf16=false keeps F32")
+		case *f.fp8 || *f.nvfp4:
+			fmt.Fprintln(os.Stderr, "hint: add -bf16 for BF16 compute on the tensor cores; without it the activations stay F32 (several times slower)")
+		}
+	}
 	fmt.Fprintln(os.Stderr, minimaxH3License)
 	loras, err := parseLoRAs(*f.loras)
 	if err != nil {
@@ -302,7 +313,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, TextEncoder: *f.te, KeepFP8: true,
 		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
-		FFRows: *f.ffRows, Loras: loras, Sequential: true, Ref: len(refs) > 0, FitDevice: *f.resident < 0,
+		FFRows: *f.ffRows, Loras: loras, Sequential: true, Ref: len(refs) > 0, FitDevice: true, // -stream still places the DiT; the text encoder is fitted either way
 		AdaLNCache: diffusion.H3AdaLNCacheDir(), Notes: func(s string) { fmt.Fprintln(os.Stderr, s) }})
 	if err != nil {
 		return err
