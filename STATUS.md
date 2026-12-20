@@ -105,7 +105,7 @@ behind each row are in its commits.
 | Kimi-Audio (7B) | Done | Audio in, text and speech out (`light run -audio`, `-speak`); matches the reference on tiny weights. |
 | Mimi (codec) | ✅ Verified | Codes and decoded audio match the reference. |
 | Moshi (speech to speech) | ✅ Verified | Matches the reference and runs in real time on an L4. |
-| Qwen3-Omni (audio, image, video in; text and speech out) | Done | Thinker, talker and code2wav match transformers on tiny weights. |
+| Qwen3-Omni (audio, image, video in; text and speech out) | ✅ Verified | Real Qwen3-Omni-30B-A3B-Instruct (BF16, CUDA) matches transformers' thinker: audio and image features within 2.4 and 3.4 %, last logits within 5 %, the greedy reply equal to the end of the turn for a speech clip and a photo. Talker and code2wav match on tiny weights. |
 | Qwen2.5-Omni (7B, 3B) | ✅ Verified | Audio, image and video in; text and speech out. Real 3B and 7B in F32 on CUDA match transformers for a speech clip and a photo (log-mel 1e-6, audio features 2e-6, image features 2e-5, last logits 5e-6 relative RMS; all greedy tokens equal); video in and speech out checked on tiny weights only. |
 | Kokoro-82M (TTS) | ✅ Verified | Audio matches kokoro with the same noise. |
 | Indic Parler-TTS | ✅ Verified | Matches parler_tts. |
