@@ -607,7 +607,7 @@ and logical ops also take integer and U8 tensors.
 
 ## 4. Light vs Candle
 
-Reference: Hugging Face Candle 0.11.0 plus `main` at the time of the survey. Candle is still the HF Rust framework; it
+Reference: Hugging Face Candle 0.11.0 plus `main` at e3e84bd. Candle is still the HF Rust framework; it
 has not been renamed or superseded.
 
 Legend: ✅ have · ⚠️ partial · ❌ missing · — not applicable.
@@ -673,7 +673,7 @@ Legend: ✅ have · ⚠️ partial · ❌ missing · — not applicable.
 
 ### 4.4 Models
 
-Candle's `candle-transformers/src/models` (Oct 2026) by group; details per model in §1.
+Candle's `candle-transformers/src/models` (Dec 2026) by group; details per model in §1.
 
 | Group | Light ✅ | Partial ⚠️ | Missing ❌ |
 |-------|---------|------------|-----------|
