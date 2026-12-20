@@ -77,6 +77,11 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 	if err != nil {
 		return Qwen35Config{}, err
 	}
+	return parseQwen35Config(raw)
+}
+
+// parseQwen35Config reads a qwen3_5 config.json (or its text_config).
+func parseQwen35Config(raw []byte) (Qwen35Config, error) {
 	var top, hf qwen35HFConfig
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return Qwen35Config{}, fmt.Errorf("qwen3.5 config: %w", err)
@@ -133,7 +138,10 @@ func fetchQwen35Config(repo string) (Qwen35Config, error) {
 			linear[i] = (i+1)%hf.FullAttnInterval != 0
 		}
 	default:
-		return Qwen35Config{}, fmt.Errorf("qwen3.5: config has neither layer_types nor full_attention_interval")
+		// Qwen3_5TextConfig's default: full attention every 4th layer.
+		for i := range linear {
+			linear[i] = (i+1)%4 != 0
+		}
 	}
 	gate := hf.AttnOutputGate == nil || *hf.AttnOutputGate
 	eps := hf.RmsNormEps

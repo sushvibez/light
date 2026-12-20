@@ -155,6 +155,10 @@ type Qwen35 struct {
 	// q4ForceDevice runs Qwen4's device step on the CPU too (tests).
 	q4ForceDevice bool
 
+	// bidirectional: full attention without the causal mask (ACE Music's
+	// DiT backbone); only for cache-less forwards.
+	bidirectional bool
+
 	eagerSteps int  // single-token steps run eagerly on CUDA (LIGHT_PROFILE_DECODE)
 	hcUnfused  bool // Qwen4: the hyper-connections as separate ops (tests)
 
@@ -811,7 +815,7 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 						return nil, err
 					}
 				}
-				if mask == nil {
+				if mask == nil && !m.bidirectional {
 					if mask, err = m.causalMask(T, kvPrior, q.DType(), dev); err != nil {
 						return nil, err
 					}
