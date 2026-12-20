@@ -4,8 +4,9 @@ Light is a Go port of [Hugging Face Candle](https://github.com/huggingface/candl
 a tensor library and model runtime for machine learning with CPU, CUDA and
 WebGPU backends, a PyTorch-style autograd, loaders for safetensors / GGUF / npz /
 PyTorch checkpoints, HF-compatible tokenizers, and ports of the transformer,
-vision, diffusion and speech models that Candle ships, each verified against
-the reference implementation on real weights.
+vision, diffusion and speech models that Candle ships and many more, checked
+against the reference implementation (most on real weights; `STATUS.md` marks
+which).
 
 It also includes an inference engine for chat, speech-to-text, embeddings
 and full-duplex speech-to-speech (Moshi), with a command-line tool
