@@ -288,6 +288,14 @@ func LoadQwen3Omni(repo string, dev device.Device, weightDT dtype.DType, opts Qw
 		if vc.InChannels == 0 {
 			vc.InChannels = 3
 		}
+		if vc.NumPosEmbeddings == 0 {
+			// The released config leaves it out; transformers'
+			// Qwen3OmniMoeVisionEncoderConfig defaults to 2304 (48²).
+			vc.NumPosEmbeddings = 2304
+			if pe, ok := tensors["thinker.visual.pos_embed.weight"]; ok && pe.Rank() == 2 {
+				vc.NumPosEmbeddings = pe.Dim(0)
+			}
+		}
 		if m.Vision, err = loadQwen3OmniVision(*vc, tensors, "thinker.visual.", dev); err != nil {
 			return nil, err
 		}
