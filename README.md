@@ -14,6 +14,24 @@ and full-duplex speech-to-speech (Moshi), with a command-line tool
 app, Light Studio (Wails v3 + React), lives in its own repository,
 `light-studio`, and builds against a checkout of this one.
 
+## Made with Light
+
+Every picture below was made by Light itself, on real released weights.
+
+![Text-to-image results from six models run by Light](docs/assets/gallery.jpg)
+
+Light is checked against each model's reference code from the same noise. Here
+is SD 3.5 Large Turbo, 4 steps, from the same seed:
+
+![The same SD 3.5 Large Turbo image from diffusers and from Light, practically identical](docs/assets/parity-sd35.jpg)
+
+Virtual try-on (OOTDiffusion, half-body model) and video with sound
+(MiniMax-H3, 1344x768, 124 frames, every 20th frame shown):
+
+![OOTDiffusion try-on: a person, a T-shirt, and Light's result](docs/assets/tryon-ootd.jpg)
+
+![Frames from a MiniMax-H3 video of a baker opening his shop and slicing bread](docs/assets/video-minimax-h3.jpg)
+
 ## What is in the box
 
 | Area | Highlights |
