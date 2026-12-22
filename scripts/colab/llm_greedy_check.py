@@ -19,7 +19,9 @@ code (Jais 3's K2HorizonForCausalLM; treat it as untrusted, run with -I);
 DEVICE=cpu keeps the reference off the GPU (a 7B model in F32 needs 28 GB);
 NO_CACHE=1 decodes greedily by running the whole sequence each step instead
 of generate() (remote code whose KV cache no longer works with current
-transformers: Jais 3's under transformers 5.24 repeats one token).
+transformers: Jais 3's under transformers 5.24 repeats one token);
+DTYPE=bfloat16 for a model whose float32 weights do not fit (compare with
+Light's LIGHT_LLM_DTYPE=bf16 or w16).
 """
 import json, os, sys
 
@@ -34,7 +36,7 @@ torch.backends.cuda.matmul.allow_tf32 = False
 dev = os.environ.get("DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
 remote = os.environ.get("TRUST_REMOTE_CODE") == "1"
 tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=remote)
-kw = dict(dtype=torch.float32, attn_implementation="eager", trust_remote_code=remote)
+kw = dict(dtype=getattr(torch, os.environ.get("DTYPE", "float32")), attn_implementation="eager", trust_remote_code=remote)
 try:
     model = AutoModelForCausalLM.from_pretrained(repo, **kw)
 except ValueError as e:  # a multimodal checkpoint (Apertus 1.5): its text path through the image-text class

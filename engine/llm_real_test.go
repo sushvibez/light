@@ -16,7 +16,7 @@ import (
 // tokenizer, with the model's BOS as PromptIDs adds it) and the greedy
 // continuation of the reference's ids, as text. Runs when LIGHT_LLM_REF names
 // the script's <out_dir>; LIGHT_LLM_DEVICE=cuda (default cpu), LIGHT_LLM_DTYPE
-// (f32, the default, or w16). LIGHT_LLM_GGUF=<file> loads that GGUF with its
+// (f32, the default, w16, or bf16 against a DTYPE=bfloat16 reference). LIGHT_LLM_GGUF=<file> loads that GGUF with its
 // own tokenizer instead of the repo, against scripts/verify/ref_gguf_llamacpp.py.
 func TestLLMRealGreedy(t *testing.T) {
 	dir := os.Getenv("LIGHT_LLM_REF")
@@ -42,8 +42,8 @@ func TestLLMRealGreedy(t *testing.T) {
 		dev = "gpu"
 	}
 	dt := "f32"
-	if os.Getenv("LIGHT_LLM_DTYPE") == "w16" {
-		dt = "w16"
+	if d := os.Getenv("LIGHT_LLM_DTYPE"); d == "w16" || d == "bf16" {
+		dt = d
 	}
 	spec := Spec{ID: ref.Repo, Repo: ref.Repo, DType: dt, Device: dev}
 	if g := os.Getenv("LIGHT_LLM_GGUF"); g != "" {
