@@ -36,6 +36,7 @@ from acemusic.backend.pytorch import dit_tower  # noqa: E402
 from acemusic.backend.pytorch.dit_model import FlowText2Music  # noqa: E402
 from acemusic.backend.pytorch.dit_sampling import flow_sample  # noqa: E402
 from acemusic.solver import evaluations  # noqa: E402
+from acemusic.backend.pytorch.dit_noise import seeded_noise  # noqa: E402
 
 
 def lenient_refiner(layers, state, bidirectional):
@@ -263,3 +264,30 @@ for name, value in arrays.items():
     json.dumps({"frames": frames, "redo": redo, "steps": steps, "sampler": sampler, "forward_t": forward_t, "calls": calls})
 )
 print("calls", len(calls), "result rms", float(result.pow(2).mean().sqrt()), "forward rms", float(forward_out.pow(2).mean().sqrt()))
+
+# Full-song mode (generate with full_context=True): an odd length gets one
+# silence row and the last music token repeats over it; seeded noise.
+full = out.parent / "ace-music-full"
+full.mkdir(parents=True, exist_ok=True)
+f_frames, f_steps, f_seed = 31, 2, 2**40 + 7
+f_music = torch.randint(0, MUSIC_VOCAB, (f_frames,), generator=gen)
+with torch.inference_mode():
+    padded = f_frames + f_frames % 2
+    source = silence.repeat(-(-padded // len(silence)), 1)[:padded]
+    codes = torch.cat((f_music, f_music[-1:].expand(padded - f_frames)))
+    f_noise = seeded_noise(f_frames, f_seed)[:f_frames]
+    mask = torch.arange(padded) < f_frames
+    chunk_mask = mask.long()
+    window = model.prepare_window(source, chunk_mask, codes, prompt, lyric)
+
+    def f_velocity(x0, eps, raw_t):
+        state = (1 - raw_t) * x0 + raw_t * eps
+        value = torch.where(mask[:, None], state, source)
+        return model(value, source, chunk_mask, codes, torch.tensor([raw_t]), prompt, lyric, prepared=window).float()
+
+    initial = torch.cat((f_noise, source[f_frames:]))
+    f_result = flow_sample("midpoint", f_velocity, initial, evaluations("midpoint", f_steps), 1.0)[:f_frames]
+np.save(full / "music.npy", f_music.int().numpy())
+np.save(full / "result.npy", f_result.contiguous().numpy())
+(full / "case.json").write_text(json.dumps({"frames": f_frames, "steps": f_steps, "seed": f_seed, "sampler": "midpoint"}))
+print("full-song rms", float(f_result.pow(2).mean().sqrt()))

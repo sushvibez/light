@@ -548,6 +548,7 @@ func (d *AceMusicDiT) deltaQuery(m *Qwen35, blk *qwen35Block, scan *tensor.Tenso
 type AceMusicWindow struct {
 	frames               int
 	source               []float32 // frames × 128
+	mask                 []int64   // 1 = generated row; 0 rows keep the source
 	prefix, tail, musicH *tensor.Tensor
 }
 
@@ -559,7 +560,7 @@ func (d *AceMusicDiT) PrepareWindow(source []float32, mask []int64, music []int6
 	if len(source) != L*128 || len(mask) != L {
 		return nil, fmt.Errorf("ace music dit: %d music tokens, %d source values, %d mask rows", L, len(source), len(mask))
 	}
-	w := &AceMusicWindow{frames: L, source: source}
+	w := &AceMusicWindow{frames: L, source: source, mask: mask}
 	src, err := tensor.New(source, []int{1, L, 128}, d.dev)
 	if err != nil {
 		return nil, err
@@ -782,6 +783,12 @@ func (d *AceMusicDiT) Sample(w *AceMusicWindow, o AceMusicSampleOptions) ([]floa
 		}
 		for i := range locked {
 			state[i] = a*o.Reference[i] + b*o.Noise[i]
+		}
+		// Rows outside the mask (full-song padding) hold the source.
+		for r, m := range w.mask {
+			if m == 0 {
+				copy(state[r*128:(r+1)*128], w.source[r*128:])
+			}
 		}
 		return d.Velocity(w, state, t)
 	}
