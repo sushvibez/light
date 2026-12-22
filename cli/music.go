@@ -1,0 +1,199 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
+)
+
+const aceMusicRepo = "ACE-Music/ACE-Music-V1-Flash"
+
+// aceMusicFiles are the release files `light music` reads, by folder.
+var aceMusicFiles = map[string][]string{
+	"lm":      {"config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "loop/config.json", "loop/weights.safetensors"},
+	"dit":     {"config.json", "weights.safetensors", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json"},
+	"decoder": {"config.json", "weights.safetensors"},
+}
+
+// aceMusicFolder returns a release folder (lm, dit or decoder): inside a
+// local copy of the release, or downloaded from the Hub.
+func aceMusicFolder(model, part string) (string, error) {
+	if st, err := os.Stat(model); err == nil && st.IsDir() {
+		return filepath.Join(model, part), nil
+	}
+	var dir string
+	for _, f := range aceMusicFiles[part] {
+		p, err := hub.Download(model, "main", part+"/"+f)
+		if err != nil {
+			return "", err
+		}
+		if f == "config.json" {
+			dir = filepath.Dir(p)
+		}
+	}
+	return dir, nil
+}
+
+// cmdMusic writes a song with ACE Music V1 Flash: the looped language model
+// plans it and writes its music tokens, the DiT turns them into latents in
+// one pass over the whole song, and the decoder renders 48 kHz stereo.
+func cmdMusic(args []string) error {
+	fs := flag.NewFlagSet("music", flag.ContinueOnError)
+	model := fs.String("model", aceMusicRepo, "the release on the Hub, or a local copy of it")
+	lyrics := fs.String("lyrics", "", "the lyrics, with [verse] / [chorus] tags; empty for an instrumental")
+	lyricsFile := fs.String("lyrics-file", "", "read the lyrics from this file")
+	out := fs.String("o", "song.wav", "output WAV (48 kHz stereo)")
+	duration := fs.Float64("duration", 0, "length in seconds (0: the model chooses, at least 30)")
+	bpm := fs.String("bpm", "", "tempo (the model chooses when empty)")
+	key := fs.String("key", "", `key, e.g. "F# minor"`)
+	metre := fs.String("time-signature", "", "beats in a bar, e.g. 4")
+	language := fs.String("language", "", "vocal language code, e.g. en")
+	noScore := fs.Bool("no-score", false, "skip the ABC score the model writes before the music tokens")
+	steps := fs.Int("steps", 16, "DiT solver intervals (midpoint: two network calls each)")
+	seed := fs.Uint64("seed", 0, "seed (0: random)")
+	dev := fs.String("device", "", "cpu or gpu (default: CUDA when present, else cpu)")
+	f32 := fs.Bool("f32", false, "run in float32 instead of bfloat16")
+	verbose := fs.Bool("v", false, "print the plan and the score")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: light music [flags] <caption>")
+	}
+	if *lyricsFile != "" {
+		b, err := os.ReadFile(*lyricsFile)
+		if err != nil {
+			return err
+		}
+		*lyrics = string(b)
+	}
+	if *seed == 0 {
+		*seed = rand.Uint64N(1 << 32)
+	}
+	d, err := engine.PickDevice(*dev)
+	if err != nil {
+		return err
+	}
+	act := dtype.BF16
+	if *f32 {
+		act = dtype.F32
+	}
+	started := time.Now()
+
+	lmDir, err := aceMusicFolder(*model, "lm")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loading the language model …\n")
+	lm, err := models.LoadAceMusicLM(lmDir, d, act, 0)
+	if err != nil {
+		return err
+	}
+	lmTok, err := tokenizer.Load(filepath.Join(lmDir, "tokenizer.json"))
+	if err != nil {
+		return err
+	}
+	last := ""
+	song, err := lm.Compose(lmTok, models.AceMusicRequest{
+		Caption: fs.Arg(0), Lyrics: *lyrics, Score: !*noScore, Duration: *duration,
+		BPM: *bpm, KeyScale: *key, TimeSignature: *metre, Language: *language, Seed: *seed,
+		Progress: func(stage string, n int) {
+			if stage != last || n%100 == 0 {
+				fmt.Fprintf(os.Stderr, "\r%s: %d tokens   ", stage, n)
+				last = stage
+			}
+		},
+	})
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return err
+	}
+	if *verbose {
+		fmt.Fprintln(os.Stderr, song.PlanText)
+		if song.Score != "" {
+			fmt.Fprintln(os.Stderr, song.Score)
+		}
+	}
+	c := song.Condition
+	fmt.Fprintf(os.Stderr, "plan: %.0f s, %s bpm, %s, %s/4, language %s; %d music tokens (%.1f s)\n",
+		c.DurationSeconds, orNA(c.BPM), orNA(c.KeyScale), orNA(c.TimeSignature), orNA(c.VocalLanguage),
+		len(song.MusicTokens), float64(len(song.MusicTokens))/models.AceMusicFrameRate)
+	lm = nil
+	runtime.GC()
+
+	ditDir, err := aceMusicFolder(*model, "dit")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loading the DiT …\n")
+	dit, err := models.LoadAceMusicDiT(ditDir, d, act)
+	if err != nil {
+		return err
+	}
+	ditTok, err := tokenizer.Load(filepath.Join(ditDir, "tokenizer", "tokenizer.json"))
+	if err != nil {
+		return err
+	}
+	prompt, lyric, err := dit.EncodeCondition(ditTok, c)
+	if err != nil {
+		return err
+	}
+	s := *seed
+	latent, err := dit.Generate(song.MusicTokens, prompt, lyric, models.AceMusicGenerateOptions{Steps: *steps, Seed: &s, FullContext: true})
+	if err != nil {
+		return err
+	}
+	dit = nil
+	runtime.GC()
+
+	decDir, err := aceMusicFolder(*model, "decoder")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "decoding …\n")
+	dec, err := models.LoadAceMusicDecoder(decDir, d)
+	if err != nil {
+		return err
+	}
+	pcm, err := dec.Decode(latent, len(song.MusicTokens))
+	if err != nil {
+		return err
+	}
+	left, right := make([]float32, len(pcm)/2), make([]float32, len(pcm)/2)
+	for i := range left {
+		left[i], right[i] = pcm[2*i], pcm[2*i+1]
+	}
+	f, err := os.Create(*out)
+	if err != nil {
+		return err
+	}
+	if err := audio.WriteWAV16Channels(f, [][]float32{left, right}, models.AceMusicSampleRate); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s: %.1f s of audio in %s (seed %d)\n", *out,
+		float64(len(left))/models.AceMusicSampleRate, time.Since(started).Round(time.Second), *seed)
+	return nil
+}
+
+func orNA(s string) string {
+	if s == "" {
+		return "N/A"
+	}
+	return s
+}
