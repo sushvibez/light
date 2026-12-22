@@ -83,3 +83,6 @@ xgo_autogen.go
 
 # Generated images and other local outputs (examples get curated into the repo later)
 /scratch/
+
+# Python bytecode from the reference scripts
+__pycache__/
