@@ -25,7 +25,10 @@ func TestLinearBF16BiasSingleRounding(t *testing.T) {
 		w32, _ := tensor.New([]float32{-12.5, -12.5, -12.5, -12.4}, []int{1, 4}, dev)
 		b32, _ := tensor.New([]float32{50}, []int{1}, dev)
 		x32, _ := tensor.New([]float32{1, 1, 1, 1}, []int{1, 4}, dev)
-		w, _ := ops.Cast(w32, dtype.BF16)
+		w, err := ops.Cast(w32, dtype.BF16)
+		if err != nil {
+			t.Fatal(err)
+		}
 		b, _ := ops.Cast(b32, dtype.BF16)
 		x, _ := ops.Cast(x32, dtype.BF16)
 		// The exact result from the BF16 values themselves.

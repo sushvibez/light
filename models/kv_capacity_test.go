@@ -91,9 +91,19 @@ func testKVCacheAppend(t *testing.T, dev device.Device) {
 
 func assertSame(t *testing.T, got, want *tensor.Tensor, what string, step int) {
 	t.Helper()
-	g, _ := got.Contiguous()
-	g, _ = g.To(device.CPU())
-	g, _ = ops.Cast(g, dtype.F32)
+	if got == nil || want == nil {
+		t.Fatalf("%s: a tensor is missing (an op failed earlier)", what)
+	}
+	g, err := got.Contiguous()
+	if err == nil {
+		g, err = g.To(device.CPU())
+	}
+	if err == nil {
+		g, err = ops.Cast(g, dtype.F32)
+	}
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
 	w, _ := want.Contiguous()
 	w, _ = w.To(device.CPU())
 	w, _ = ops.Cast(w, dtype.F32)

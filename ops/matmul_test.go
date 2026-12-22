@@ -376,8 +376,13 @@ func TestMatMulBatchedViewsParity(t *testing.T) {
 			q, _ := tensor.New(data, []int{B, T, HD}, dev)
 			k, _ := tensor.New(data, []int{B, T, HD}, dev)
 			if dt != dtype.F32 {
-				q, _ = ops.Cast(q, dt)
-				k, _ = ops.Cast(k, dt)
+				var err error
+				if q, err = ops.Cast(q, dt); err != nil {
+					t.Fatal(err)
+				}
+				if k, err = ops.Cast(k, dt); err != nil {
+					t.Fatal(err)
+				}
 			}
 			kT, _ := k.Transpose(1, 2) // (B, HD, T) view
 			qN, _ := q.Narrow(1, 1, 3) // (B, 3, HD) view with offset
