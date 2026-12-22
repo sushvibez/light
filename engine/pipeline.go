@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"light/diffusion"
-	"light/gguf"
-	"light/safetensors"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // PipelineSlot names one component of an image pipeline: a folder of a

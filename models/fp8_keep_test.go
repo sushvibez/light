@@ -6,10 +6,10 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // fp8MaxDiff is max |a − b| of two tensors (copied to the host) and max |b|.

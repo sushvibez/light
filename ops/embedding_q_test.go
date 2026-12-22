@@ -5,11 +5,11 @@ import (
 	"math/rand"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Quantized embedding lookup: IndexSelect on a block-quantized table gathers

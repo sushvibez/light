@@ -3,7 +3,7 @@ package models
 import (
 	"testing"
 
-	"light/dtype"
+	"github.com/sushvibez/light/dtype"
 )
 
 // TestT5GemmaEncoderMatchesReference runs a tiny T5Gemma encoder (random

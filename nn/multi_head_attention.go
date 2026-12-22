@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/autograd"
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MultiHeadAttention implements standard multi-head self-attention with

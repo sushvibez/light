@@ -8,10 +8,10 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/npy"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ltx23Diag is the teacher pass's diagnosis of a per-step velocity error

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
-	"light/mesh"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/mesh"
 )
 
 // cmdAniGen turns one image of a character or object into a rigged mesh:

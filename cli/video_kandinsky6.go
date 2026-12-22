@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"light/audio"
-	"light/diffusion"
-	"light/engine"
-	"light/video"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/video"
 )
 
 type kandinsky6Flags struct {

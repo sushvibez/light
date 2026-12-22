@@ -9,11 +9,11 @@ import (
 	"slices"
 	"sync"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Qwen4Config is what qwen4_moe (Qwen/Qwen4-35B-A3B) and its predecessor

@@ -6,8 +6,8 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"light/device"
-	"light/internal/hostmem"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/hostmem"
 )
 
 // requireHostMemGB skips the test when less than gb of host memory is

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 func main() {

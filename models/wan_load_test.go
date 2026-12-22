@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/testtmp"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny FP8 expert (diffusion/testdata/wan22-a14b-tiny-pipe/fp8/

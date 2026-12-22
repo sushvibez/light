@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/wgpudev"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // convCase is one conv2d shape: weight (Cout, Cin/groups, kH, kW).

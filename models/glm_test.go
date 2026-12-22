@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Tiny-random GLM-4 checkpoints written by `scripts/verify/ref_glm.py

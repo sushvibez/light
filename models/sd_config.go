@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"os"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 // Diffusers configs for the Stable Diffusion family, read from a pipeline's

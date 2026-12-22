@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/diffusion"
-	"light/engine"
-	"light/hub"
-	"light/internal/testtmp"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/tensor"
 )
 
 // light tryon on the tiny SegFormer (models/testdata/segformer-tiny, whose

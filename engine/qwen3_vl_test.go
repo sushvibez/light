@@ -8,9 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
 )
 
 // The engine's image path on the tiny Qwen3-VL (models/testdata/qwen3vl-tiny,

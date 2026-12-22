@@ -3,8 +3,8 @@ package ops
 import (
 	"fmt"
 
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GeGLU is the fused activation used by Stable Diffusion's FeedForward

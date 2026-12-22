@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Tiny-random DeepSeek-V2 checkpoints written by

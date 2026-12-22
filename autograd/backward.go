@@ -3,8 +3,8 @@ package autograd
 import (
 	"fmt"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Backward runs reverse-mode autograd starting from `root`. The initial

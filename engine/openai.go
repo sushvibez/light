@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"light/audio"
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // Limits bounds what one HTTP request may ask of the server. Zero fields

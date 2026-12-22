@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Real hexgrad/Kokoro-82M (af_heart) against kokoro 0.9.4 on one sentence:

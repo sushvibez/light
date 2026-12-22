@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/autograd"
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // R4: the BCE-with-logits gradient at a zero logit is σ(0) - t = ∓0.5, not

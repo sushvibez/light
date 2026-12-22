@@ -5,13 +5,13 @@ import (
 	"os"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	"light/nn"
-	"light/ops"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoadLlamaGGUF loads a llama.cpp GGUF checkpoint (architectures llama,

@@ -6,10 +6,10 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The kept AdaLN rows are the computed ones, are what a later load uses, and

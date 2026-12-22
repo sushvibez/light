@@ -14,9 +14,9 @@ import (
 	"runtime"
 	"strings"
 
-	"light/models"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // UnmarshalJSON accepts content as a string or as OpenAI content parts:

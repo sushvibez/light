@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"light/device"
-	"light/engine"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // specPrompts are `light bench -spec`'s prompts: how often a draft is right

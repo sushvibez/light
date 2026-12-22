@@ -6,10 +6,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A SparseMoE whose experts stream through 3 slots computes exactly what

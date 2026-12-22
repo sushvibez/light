@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 const (

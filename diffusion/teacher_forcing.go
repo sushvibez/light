@@ -3,7 +3,7 @@ package diffusion
 import (
 	"fmt"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // teacherForcing replaces parts of a run with a reference's, for the

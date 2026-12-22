@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/audio"
-	"light/device"
-	"light/hub"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 const whisperRepo = "openai/whisper-tiny"

@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"sync"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // Prefetch reads one byte of every 4 KiB page of the given CPU storages

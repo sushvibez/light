@@ -3,11 +3,11 @@ package nn
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // SparseMoE is a routed mixture-of-experts feed-forward block in the

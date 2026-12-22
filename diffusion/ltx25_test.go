@@ -2,15 +2,15 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testtmp"
 	"io"
-	"light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 type ltx25Ref struct {

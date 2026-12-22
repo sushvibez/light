@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/dtype"
-	"light/models"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
 )
 
 // TestStableVITONRealMatchesReference replays

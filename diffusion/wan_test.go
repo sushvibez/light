@@ -8,9 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny WanPipeline (scripts/verify/ref_wan_pipe.py: tiny UMT5, Wan DiT

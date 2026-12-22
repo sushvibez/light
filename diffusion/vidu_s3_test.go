@@ -7,10 +7,10 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestViduS3EditMatchesReference runs one short Vidu S3 Editing Mini edit

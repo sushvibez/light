@@ -7,14 +7,14 @@ import (
 	"os"
 	"strings"
 
-	"light/audio"
-	"light/device"
-	"light/dtype"
-	"light/engine"
-	"light/hub"
-	"light/models"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // omniRequest is one `light run` turn on a Qwen3-Omni checkpoint.

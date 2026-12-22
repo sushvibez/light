@@ -3,9 +3,9 @@ package ops
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MatMulInt8 multiplies an F32 activation by a weight-only INT8 matrix with

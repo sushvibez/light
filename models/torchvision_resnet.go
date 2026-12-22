@@ -3,9 +3,9 @@ package models
 import (
 	"fmt"
 
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // torchvision ResNet, ResNeXt and Wide ResNet (torchvision.models.resnet):

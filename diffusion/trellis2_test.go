@@ -6,11 +6,11 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // trellis2Tiny is written by scripts/verify/ref_trellis2.py: tiny seeded

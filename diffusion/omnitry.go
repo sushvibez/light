@@ -5,7 +5,7 @@ import (
 	"image/color"
 	"math"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // OmniTryPrompts are OmniTry's prompts by the class of the object tried on

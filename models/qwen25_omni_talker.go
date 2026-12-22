@@ -5,11 +5,11 @@ import (
 	"math"
 	"slices"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Qwen25OmniTalkerConfig is the talker_config.

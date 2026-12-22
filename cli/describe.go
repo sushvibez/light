@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"light/diffusion"
+	"github.com/sushvibez/light/diffusion"
 )
 
 // Positional is one argument a command takes after its flags.

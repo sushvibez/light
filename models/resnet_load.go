@@ -6,11 +6,11 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/hub"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // bnLike is just an alias to nn.BatchNorm2d so the helper signature reads

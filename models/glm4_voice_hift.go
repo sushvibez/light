@@ -6,9 +6,9 @@ import (
 	"math/rand/v2"
 	"strconv"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GLM4VoiceHiFT is CosyVoice's HiFTGenerator (HiFTNet: neural source

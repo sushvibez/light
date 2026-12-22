@@ -5,10 +5,10 @@ import (
 	"runtime"
 	"slices"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // sdGraphs replays a restyle session's passes (the UNet with its ControlNets,

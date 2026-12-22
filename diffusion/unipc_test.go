@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Flow UniPC against diffusers' UniPCMultistepScheduler (Wan's flow

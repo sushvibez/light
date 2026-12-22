@@ -5,10 +5,10 @@ import (
 	"math"
 	"sort"
 
-	"light/device"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // KimiK31 is Kimi K3.1's language model (moonshotai/Kimi-K3.1-Pro, model_type

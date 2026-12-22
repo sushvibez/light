@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny Depth-Anything models (scripts/verify/ref_depth_anything.py:

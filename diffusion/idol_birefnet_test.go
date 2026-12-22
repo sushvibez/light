@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/models"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
 )
 
 // Idol's preprocessing of photos without alpha, BiRefNet included, against

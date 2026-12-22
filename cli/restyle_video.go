@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/diffusion"
-	"light/engine"
-	"light/tensor"
-	"light/video"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/video"
 )
 
 // isStreamDiffusionV2 reports whether restyle's -model picks the streaming

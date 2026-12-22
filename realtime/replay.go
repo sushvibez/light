@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 
-	"light/device"
-	"light/internal/wgpudev"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/tensor"
 
-	_ "light/ops" // registers the WebGPU kernels
+	_ "github.com/sushvibez/light/ops" // registers the WebGPU kernels
 )
 
 // Stats describes a recorded plan: commands per Run, zero fills left out,

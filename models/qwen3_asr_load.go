@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 type qwen3ASRHFConfig struct {

@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestIdolConditionRealMatchesSDK compares Idol's DINOv3 image tokens on

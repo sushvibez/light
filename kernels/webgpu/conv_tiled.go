@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"light/internal/wgpudev"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiled direct 2-D convolution (the fast path of conv2d, conv2d_fused and

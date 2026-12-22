@@ -4,10 +4,10 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // buildQ4_KBlock builds one 144-byte Q4_K super-block from F32 d / dmin,

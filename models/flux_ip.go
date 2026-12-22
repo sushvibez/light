@@ -3,10 +3,10 @@ package models
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // fluxIP is a FLUX.1 IP-Adapter attached to the transformer

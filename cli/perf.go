@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/engine"
-	"light/internal/cudart"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 // The performance table: per host (CPU, RAM, OS), per model and device,

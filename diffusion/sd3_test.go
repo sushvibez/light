@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny StableDiffusion3Pipeline (scripts/verify/ref_sd3_pipe.py) against

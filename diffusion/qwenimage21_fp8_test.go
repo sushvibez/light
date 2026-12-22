@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"light/convert"
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/internal/testtmp"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwen21Ref is scripts/verify/ref_qwenimage21_fp8.py's output.

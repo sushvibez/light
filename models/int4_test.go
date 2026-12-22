@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // The official 4-bit Qwen2.5-0.5B-Instruct checkpoints (GPTQ-Int4: symmetric,

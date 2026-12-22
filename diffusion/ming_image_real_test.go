@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestMingImageRealMatchesReference replays scripts/verify/ref_ming_image_real.py

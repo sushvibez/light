@@ -4,8 +4,8 @@ import (
 	"math/rand"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny random EmbeddingGemma 2 on CPU F32: a single sliding layer with

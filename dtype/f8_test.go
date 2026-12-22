@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"light/dtype"
+	"github.com/sushvibez/light/dtype"
 )
 
 func TestF8E4M3RoundTrip(t *testing.T) {

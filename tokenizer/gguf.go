@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"light/gguf"
+	"github.com/sushvibez/light/gguf"
 )
 
 // GGUFVocab carries the non-vocabulary tokenizer metadata of a GGUF file.

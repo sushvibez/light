@@ -6,12 +6,12 @@ import (
 	"os"
 	"strconv"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Long prompts. Materialised attention scores are heads · T · S values and

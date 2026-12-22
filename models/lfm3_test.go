@@ -6,10 +6,10 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A seeded tiny LFM3 (conv, full and sliding attention, window 4, GQA,

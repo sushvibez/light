@@ -14,15 +14,15 @@ import (
 	"strings"
 	"time"
 
-	"light/audio"
-	"light/convert"
-	"light/device"
-	"light/diffusion"
-	"light/engine"
-	"light/hub"
-	"light/models"
-	"light/tensor"
-	"light/video"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/video"
 )
 
 type minimaxH3Flags struct {

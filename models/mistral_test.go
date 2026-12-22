@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Mistral-7B-Instruct-v0.3 (llama-arch `mistral`, GQA 32 / 8, no sliding

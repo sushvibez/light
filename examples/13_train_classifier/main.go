@@ -14,12 +14,12 @@ import (
 	"runtime"
 	"strings"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/tensor"
-	"light/training"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/training"
 )
 
 // Generate three isotropic Gaussian blobs centred at angles 0°, 120°, 240°.

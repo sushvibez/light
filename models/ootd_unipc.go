@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ootdUniPC is diffusers' (0.24) UniPCMultistepScheduler as OOTDiffusion

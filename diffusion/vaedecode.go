@@ -5,11 +5,11 @@ import (
 	"os"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // VAE decoding under memory pressure. A session keeping its text encoder and

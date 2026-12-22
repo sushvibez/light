@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // EnergraftConfig is energy_config.json of an Energraft-EBT release.

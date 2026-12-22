@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/hub"
-	"light/models"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 func main() {

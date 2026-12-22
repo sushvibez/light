@@ -3,7 +3,7 @@ package ops
 import (
 	"fmt"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Conv2dGrouped runs a grouped 2-D convolution. The weight is split into

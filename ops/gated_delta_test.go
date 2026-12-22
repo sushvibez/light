@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/npy"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Golden fixtures from scripts/verify/ref_gated_delta.py: transformers'

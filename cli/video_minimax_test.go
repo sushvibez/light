@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/diffusion"
-	"light/hub"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // The schedule a run gets: the adapter's, the flags on top of it.

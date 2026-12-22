@@ -3,7 +3,7 @@ package tensor
 import (
 	"fmt"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // Assign copies src into the receiver in place, where the receiver may be

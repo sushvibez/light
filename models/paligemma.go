@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/hub"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // PaliGemma 1 / 2 (model_type paligemma): a SigLIP tower without its

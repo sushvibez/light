@@ -7,11 +7,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/nn"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // DINOv2Config is transformers' Dinov2WithRegistersConfig (the fields

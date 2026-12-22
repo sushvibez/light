@@ -6,9 +6,9 @@ import (
 	"os"
 	"time"
 
-	"light/device"
-	"light/diffusion"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/tensor"
 )
 
 // runTwinFlow is light image for TwinFlow-Qwen-Image (inclusionAI/TwinFlow):

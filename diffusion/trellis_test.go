@@ -9,8 +9,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 const trellisTiny = "../models/testdata/trellis-tiny"

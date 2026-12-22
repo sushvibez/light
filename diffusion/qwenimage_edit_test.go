@@ -8,9 +8,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwenEditRef is scripts/verify/ref_qwenimage_edit_pipe.py's output.

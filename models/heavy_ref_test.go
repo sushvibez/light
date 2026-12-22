@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // ggufSearchDir is where quantized checkpoints live (engine.Catalog scans

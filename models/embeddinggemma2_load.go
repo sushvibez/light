@@ -7,11 +7,11 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 type embeddingGemma2HFConfig struct {

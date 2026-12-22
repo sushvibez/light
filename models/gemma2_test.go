@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Gemma 2 2B: no QK-norm, attention softcap 50, final logit softcap 30,

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // light image on the tiny GLM-Image pipeline: text to image, an edit of one

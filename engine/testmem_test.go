@@ -6,7 +6,7 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"light/internal/hostmem"
+	"github.com/sushvibez/light/internal/hostmem"
 )
 
 // requireHostMemGB (as in models/testmem_test.go) skips the test when less than gb of host memory is

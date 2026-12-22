@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // refRelDiff reports max |got - want| relative to max(1, max |want|).

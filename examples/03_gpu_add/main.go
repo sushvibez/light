@@ -15,10 +15,10 @@ import (
 	"log"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 func main() {

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 const tvTinyDir = "testdata/torchvision-tiny"

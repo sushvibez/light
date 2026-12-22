@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"light/device"
-	"light/ops"
-	"light/pth"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // viduWanMean / viduWanStd are Wan2.2-TI2V-5B's latent statistics, as

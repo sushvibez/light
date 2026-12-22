@@ -12,14 +12,14 @@ import (
 	"testing"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/internal/testtmp"
-	"light/nn"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The fused CUDA path of MiniMax-H3 (minimax_h3_fused.go) is Go code around

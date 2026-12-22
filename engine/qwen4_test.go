@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/internal/testtmp"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 type qwen4Golden struct {

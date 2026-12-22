@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/internal/wgpudev"
-	"light/shape"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/tensor"
 )
 
 // U8 tensors live in 4-byte-padded buffers; WGSL has no u8, so these

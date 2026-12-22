@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/audio"
+	"github.com/sushvibez/light/audio"
 )
 
 // fakeRuntime is a Runtime with model "a" loaded, fake loads (no

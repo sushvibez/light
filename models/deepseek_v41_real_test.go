@@ -8,8 +8,8 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // DeepSeek-V4.1-Flash on real weights, truncated to its first layers

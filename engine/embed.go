@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/models"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // embedTypes are the HF model_types the Embedder loads on their own;

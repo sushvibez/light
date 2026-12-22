@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny random PaliGemma 1 (SigLIP tower without its head, linear

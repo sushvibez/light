@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/hub"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // light video without a prompt on the tiny MiniMax-H3 pipeline: one load,

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 // tryonLoRAModel is a try-on LoRA on a pipeline Light runs as it is, with

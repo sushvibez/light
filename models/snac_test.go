@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // codecDevices is the CPU and, when present, WebGPU.

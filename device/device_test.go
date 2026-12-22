@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 func TestCPU(t *testing.T) {

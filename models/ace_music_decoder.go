@@ -6,12 +6,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/audio"
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // AceMusicDecoderConfig is ACE Music V1 Flash's decoder/config.json.

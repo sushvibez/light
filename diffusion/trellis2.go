@@ -11,12 +11,12 @@ import (
 	"sort"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/mesh"
-	"light/models"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Trellis2Pipeline is microsoft/TRELLIS.2's Trellis2ImageTo3DPipeline: one

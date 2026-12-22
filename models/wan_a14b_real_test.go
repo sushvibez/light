@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Real Wan2.2 A14B weights, sliced (scripts/colab/wan22_a14b_slice.py):

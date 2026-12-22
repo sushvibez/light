@@ -3,8 +3,8 @@ package autograd
 import (
 	"fmt"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ReshapeFunction changes a tensor's logical shape without touching storage

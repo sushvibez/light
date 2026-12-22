@@ -3,10 +3,10 @@ package ops
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/shape"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LT returns a boolean (U8) tensor with 1 where a < b (elementwise broadcast),

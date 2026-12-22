@@ -13,13 +13,13 @@ import (
 	"runtime"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/models"
-	"light/ops"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Vidu S3 Editing Mini's fixed facts (engine/apps/validate_transformers.py).

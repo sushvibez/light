@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 // misaki's American English dictionaries (Apache-2.0), fetched once from

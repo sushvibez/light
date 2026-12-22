@@ -3,7 +3,7 @@ package models
 import (
 	"runtime"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // prefillGC collects garbage every few layers of a long prefill on a GPU.

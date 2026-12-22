@@ -3,7 +3,7 @@ package tensor
 import (
 	"fmt"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // CopyFrom overwrites dst's storage contents with src's. Both tensors must

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // relCmp fails when got and want differ by more than tol times want's

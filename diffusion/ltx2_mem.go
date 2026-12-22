@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // LTX2Size is the device memory of an LTX-2 DiT as Light loads it (BF16

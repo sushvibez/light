@@ -3,8 +3,8 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
-	"light/dtype"
-	"light/ops"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/hub"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Wan2.2-T2V-A14B with lightx2v's Lightning LoRAs against

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 // Snapshot returns a local directory holding a diffusers pipeline: repo

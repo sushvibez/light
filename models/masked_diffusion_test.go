@@ -7,9 +7,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny LLaDA and Dream (scripts/verify/ref_masked_diffusion.py: each

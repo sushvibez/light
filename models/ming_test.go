@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/testtmp"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 const mingDir = "../diffusion/testdata/ming-image-tiny"

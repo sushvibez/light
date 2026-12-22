@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // torchvision's detection models (torchvision.models.detection): Faster

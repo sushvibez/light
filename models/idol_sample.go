@@ -1,8 +1,8 @@
 package models
 
 import (
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // IdolSampleOptions control IdolSample (idol's sample_flow).

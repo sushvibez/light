@@ -4,8 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Q4_1 block layout (20 bytes, 32 elements):

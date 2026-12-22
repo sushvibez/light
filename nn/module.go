@@ -1,6 +1,6 @@
 package nn
 
-import "light/tensor"
+import "github.com/sushvibez/light/tensor"
 
 // Module is the common interface for composable neural-network building
 // blocks. Concrete modules may own parameters (trainable `*Tensor`s, returned

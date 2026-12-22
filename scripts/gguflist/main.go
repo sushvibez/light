@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"sort"
 
-	"light/gguf"
+	"github.com/sushvibez/light/gguf"
 )
 
 func main() {

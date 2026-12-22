@@ -5,8 +5,8 @@ import (
 	"math"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // tritriHook is installed by `ops` (or another higher-level package) so that

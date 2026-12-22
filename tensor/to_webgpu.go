@@ -3,10 +3,10 @@
 package tensor
 
 import (
-	"light/device"
-	"light/internal/wgpudev"
-	"light/shape"
-	"light/storage"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/storage"
 )
 
 // toWebGPU uploads a CPU tensor to the WebGPU device via queue.WriteBuffer.

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // isLocateAnything reports whether a `light ground` model argument is a

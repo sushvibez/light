@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny-random Qwen3.5 checkpoints with an MTP head (dense, and qwen3_5_moe)

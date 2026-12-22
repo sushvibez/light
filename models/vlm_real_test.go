@@ -2,16 +2,16 @@ package models
 
 import (
 	"encoding/json"
-	"light/tokenizer"
+	"github.com/sushvibez/light/tokenizer"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // vlmRealRef is ref.json of scripts/verify/ref_vlm_real.py.

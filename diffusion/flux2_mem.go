@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"light/models"
-	"light/safetensors"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // PipelineSizes are a two-model pipeline's device memory needs (bytes),

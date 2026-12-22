@@ -3,7 +3,7 @@ package ops
 import (
 	"fmt"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // InstanceNorm2d normalises every (n, c) plane of an (N, C, H, W) tensor

@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // LoadSDXLFromHF loads SDXL base from the Hub (fp16 variant files): both

@@ -8,11 +8,11 @@ import (
 	"math/rand"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Review R23: the CUDA index kernels check every index against its axis.

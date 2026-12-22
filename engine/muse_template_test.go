@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/chattemplate"
-	"light/tokenizer"
+	"github.com/sushvibez/light/chattemplate"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Muse Glimmer's own chat template and tokenizer through the engine's

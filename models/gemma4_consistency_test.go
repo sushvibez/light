@@ -5,9 +5,9 @@ import (
 	"math/rand"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny random Gemma 4 with every structural feature on (PLE, KV-shared

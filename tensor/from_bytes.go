@@ -3,10 +3,10 @@ package tensor
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/shape"
-	"light/storage"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/storage"
 )
 
 // FromBytes constructs a tensor from a raw byte buffer interpreted as

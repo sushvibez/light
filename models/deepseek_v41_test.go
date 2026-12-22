@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny DeepSeek-V4.1 (scripts/verify/ref_deepseek_v41.py: DeepSeek's own

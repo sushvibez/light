@@ -7,11 +7,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // HiddenStates runs tokens (1, T) I64 through the decoder and returns its

@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"light/audio"
-	"light/device"
-	"light/hub"
-	"light/models"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // MimiRepo is the codec Moshi speaks through.

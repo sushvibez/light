@@ -3,7 +3,7 @@ package ops
 import (
 	"fmt"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Split divides `a` along `dim` into a slice of tensors with the given sizes.

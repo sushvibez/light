@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MiniMax-H3 t2va on the real weights against diffusers' modular pipeline

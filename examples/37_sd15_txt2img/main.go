@@ -18,11 +18,11 @@ import (
 	"runtime"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 func main() {

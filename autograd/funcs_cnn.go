@@ -3,8 +3,8 @@ package autograd
 import (
 	"fmt"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Conv2dFunction wraps ops.Conv2d. Accepts (input, weight) or (input, weight, bias).

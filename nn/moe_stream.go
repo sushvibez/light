@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"sync"
 
-	"light/device"
-	"light/ops"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ExpertStream keeps only Slots of a SparseMoE's experts in device memory:

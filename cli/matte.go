@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 func cmdMatte(args []string) error {

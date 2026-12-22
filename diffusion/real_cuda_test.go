@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/hub"
-	"light/internal/cudart"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Real-weight checks against diffusers on the GPU (BF16 both sides). The

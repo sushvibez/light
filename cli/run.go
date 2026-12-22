@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	"light/device"
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 // specUsage documents -spec of run and serve.

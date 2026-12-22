@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"light/internal/cudart"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 func TestDeviceCount(t *testing.T) {

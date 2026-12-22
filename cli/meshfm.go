@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/engine"
-	"light/mesh"
-	"light/models"
-	"light/npy"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // cmdMeshFM writes MeshFM features (threedle/MeshFM) for a mesh or point

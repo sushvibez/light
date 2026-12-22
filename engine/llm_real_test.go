@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // TestLLMRealGreedy checks any causal LM against

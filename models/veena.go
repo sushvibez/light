@@ -7,10 +7,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // VeenaRepo is Maya Research's Veena (Apache 2.0): Hindi and English TTS

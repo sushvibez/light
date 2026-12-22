@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 func cmdLoopMap(args []string) error {

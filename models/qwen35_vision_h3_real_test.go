@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestQwen3VLVisionH3RealMatchesTransformers runs MiniMax-H3's Qwen3-VL-32B

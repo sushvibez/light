@@ -7,13 +7,13 @@ import (
 	"os"
 	"strconv"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Qwen3TTSCodecConfig is the decoder_config of the Qwen3-TTS 12 Hz audio

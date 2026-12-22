@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/audio"
-	"light/device"
-	"light/models"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
 )
 
 func TestSentenceSplitter(t *testing.T) {

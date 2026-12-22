@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // purego can't pass struct arguments on Windows. Fortunately the Win64

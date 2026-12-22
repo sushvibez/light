@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestCatVTONTinyMatchesReference runs the tiny CatVTON (SD 1.5 inpainting

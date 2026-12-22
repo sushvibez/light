@@ -8,9 +8,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The restyle path (ROADMAP 1.4 item 5) on tiny pipelines against diffusers

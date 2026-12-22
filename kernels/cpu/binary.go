@@ -3,10 +3,10 @@ package cpu
 import (
 	"math"
 
-	"light/dtype"
-	"light/internal/parallel"
-	"light/internal/registry"
-	"light/shape"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
 )
 
 // binaryOp runs a broadcasting-aware elementwise binary kernel fn(a,b) over

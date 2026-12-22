@@ -5,9 +5,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // realtimeDevices is the CPU plus WebGPU when an adapter is present.

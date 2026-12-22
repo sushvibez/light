@@ -5,9 +5,9 @@ import (
 	"runtime"
 	"sync"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Key identifies a kernel by operation name, device kind, and element type.

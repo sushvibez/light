@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MatMulW8A8 is the int8 × int8 matmul for SmoothQuant-style models:

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"light/audio"
-	"light/engine"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // A voice turn chains STT → chat → TTS and speaks each sentence while the

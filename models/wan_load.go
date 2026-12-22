@@ -14,14 +14,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/pth"
-	"light/safetensors"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // WanTransformerLoadOptions adjust LoadWanTransformerOpts.

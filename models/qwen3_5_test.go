@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
 )
 
 // Tiny-random Qwen3.5 text model written by

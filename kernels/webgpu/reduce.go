@@ -3,10 +3,10 @@
 package webgpu
 
 import (
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/internal/wgpudev"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/wgpudev"
 )
 
 var reduceOp = map[string]uint32{"sum": 0, "mean": 1, "max": 2, "min": 3, "prod": 4}

@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestSteppeH3MatchesReference runs Steppe-H3-Video with tiny random

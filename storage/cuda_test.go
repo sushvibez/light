@@ -5,9 +5,9 @@ package storage_test
 import (
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/storage"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/storage"
 )
 
 func TestNewCUDAFromPointer(t *testing.T) {

@@ -2,15 +2,15 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	"image/color"
-	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // LoadStreamDiffusionV2 through EncodePrompt, Start, Push and Flush as

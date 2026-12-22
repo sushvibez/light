@@ -29,9 +29,9 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoadMercyFromSafetensors reads `path` and loads weights into a newly

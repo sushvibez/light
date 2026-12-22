@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"light/chattemplate"
-	"light/gguf"
-	"light/internal/testtmp"
-	"light/tokenizer"
+	"github.com/sushvibez/light/chattemplate"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // fakeSHA is a full 40-hex commit id: hub only trusts snapshots/<sha>

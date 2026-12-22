@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // FLUX.2 (klein, dev) LoRAs. The formats on the Hub / Civitai, all read:

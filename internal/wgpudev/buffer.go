@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 
-	"light/internal/gpu"
+	"github.com/sushvibez/light/internal/gpu"
 )
 
 // Buffer is a pooled storage buffer. Size is the caller-visible byte length;

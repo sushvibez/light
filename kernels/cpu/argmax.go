@@ -3,10 +3,10 @@ package cpu
 import (
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/shape"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
 )
 
 func init() {

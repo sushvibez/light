@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // AniGen stage 1 on tiny checkpoints in the release layout (.pt state

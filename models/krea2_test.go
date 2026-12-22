@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 const krea2Fixture = "../diffusion/testdata/krea2-tiny"

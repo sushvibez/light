@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
 )
 
 // k2HorizonHFConfig holds the config.json fields of a K2-Horizon checkpoint

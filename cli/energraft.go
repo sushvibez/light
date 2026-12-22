@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // cmdEnergraft continues a prompt with an Energraft-EBT release: each next

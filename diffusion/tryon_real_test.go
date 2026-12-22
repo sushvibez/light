@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Shared by the real-weight try-on checks (IDM-VTON, Leffa, CatVTON:

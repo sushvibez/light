@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"light/audio"
-	"light/device"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // IndicConformer is AI4Bharat's multilingual hybrid CTC + RNN-T Conformer

@@ -1,7 +1,7 @@
 package ops
 
 import (
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Add returns a + b, broadcasting shapes as necessary. Inputs must share a

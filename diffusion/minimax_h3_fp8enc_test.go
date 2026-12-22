@@ -12,14 +12,14 @@ import (
 	"strings"
 	"testing"
 
-	"light/convert"
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/internal/testtmp"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // h3FP8Encoder converts the tiny pipeline's text encoder to FP8 and writes

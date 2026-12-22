@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/ops"
-	"light/safetensors"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The real-weight image checks (Qwen-Image 2.1, FLUX 3 Image Klein, Krea 2,

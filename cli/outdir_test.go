@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // Output folders that do not exist are made: -o's, in a batch and alone, and

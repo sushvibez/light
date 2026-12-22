@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // mambaScanWant is ops.Mamba.Scan in float64 from zero state: y (B, T, E)

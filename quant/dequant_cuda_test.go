@@ -6,11 +6,11 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	_ "light/kernels/cuda" // register CUDA dequant hook
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	_ "github.com/sushvibez/light/kernels/cuda" // register CUDA dequant hook
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // dequantParity takes raw block bytes plus the dtype, runs dequant on CPU and

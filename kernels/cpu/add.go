@@ -1,12 +1,12 @@
 package cpu
 
 import (
-	"light/device"
-	"light/dtype"
-	"light/internal/parallel"
-	"light/internal/registry"
-	"light/shape"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/tensor"
 )
 
 func init() {

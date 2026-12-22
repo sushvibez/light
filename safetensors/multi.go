@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoadFiles opens every path in `paths` in turn, calls Load on it, and

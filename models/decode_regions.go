@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"light/device"
-	"light/internal/cudart"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 // LIGHT_PROFILE_DECODE=N times the parts of a decode step on CUDA with

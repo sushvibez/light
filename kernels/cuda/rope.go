@@ -5,8 +5,8 @@ package cuda
 import (
 	"unsafe"
 
-	"light/internal/cudart"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ApplyRoPE runs the rope_f32 kernel on a CUDA tensor. x is (..., seqLen,

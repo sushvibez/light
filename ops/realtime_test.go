@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestReflectionPad2d checks the CPU kernel against PyTorch's

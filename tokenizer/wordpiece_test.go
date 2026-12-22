@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/tokenizer"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // wordPieceJSON is a tiny synthetic BERT WordPiece tokenizer.json.

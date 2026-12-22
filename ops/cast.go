@@ -1,9 +1,9 @@
 package ops
 
 import (
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Cast converts `a` to a new dtype, returning a fresh tensor. No-ops when

@@ -6,10 +6,10 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GLM-4-Voice's language model (zai-org/glm-4-voice-9b): GLM-4-9B in the

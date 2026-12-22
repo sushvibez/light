@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestSDRestyleRealMatchesDiffusers runs SD-Turbo or SDXL-Turbo

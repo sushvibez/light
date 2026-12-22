@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Phi-4-mini-instruct: model_type phi3 with partial_rotary_factor 0.75

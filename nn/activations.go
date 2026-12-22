@@ -3,9 +3,9 @@ package nn
 import (
 	"fmt"
 
-	"light/autograd"
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ReLU is the rectified-linear-unit activation module: y = max(x, 0).

@@ -3,9 +3,9 @@ package ops
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // F8Weight is a block-scaled F8E4M3 matrix as MatMulF8W takes it: W (N, K)

@@ -5,8 +5,8 @@ package cuda
 import (
 	"unsafe"
 
-	"light/internal/cudart"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ApplyDropoutF32 writes out = x * scale where the hash(seed, i) exceeds p,

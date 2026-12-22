@@ -4,9 +4,9 @@ import (
 	"os"
 	"testing"
 
-	"light/dtype"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestIDMVTONRealMatchesReference replays scripts/verify/ref_idm_vton_real.py

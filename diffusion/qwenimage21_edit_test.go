@@ -11,8 +11,8 @@ import (
 
 	_ "image/png"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 func qwen21RefImages(t *testing.T) []image.Image {

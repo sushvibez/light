@@ -3,8 +3,8 @@ package ops
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MaskedFill returns `base` with `fillValue` substituted wherever mask is

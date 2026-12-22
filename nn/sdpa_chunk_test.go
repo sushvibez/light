@@ -4,8 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Chunked SDPA (forced with a tiny score budget) equals the one-shot result,

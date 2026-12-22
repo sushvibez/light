@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/diffusion"
-	"light/hub"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // -frames and -seconds for MiniMax-H3: counts on the 17n + 5 grid within

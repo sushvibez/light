@@ -4,10 +4,10 @@ import (
 	"strconv"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // transformer_layers_per_block 0 (diffusers/controlnet-depth-sdxl-1.0-small):

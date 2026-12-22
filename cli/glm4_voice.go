@@ -9,12 +9,12 @@ import (
 	"os"
 	"strconv"
 
-	"light/audio"
-	"light/dtype"
-	"light/engine"
-	"light/hub"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 const (

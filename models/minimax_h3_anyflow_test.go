@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // The basis weights against Anyflow2CurvatureHead._coefficients

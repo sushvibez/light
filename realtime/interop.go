@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/gpu"
-	"light/internal/wgpudev"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/gpu"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Engine interop. WebGPU resources belong to one device, so Light and the

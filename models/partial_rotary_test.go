@@ -3,8 +3,8 @@ package models
 import (
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Tiny random Llama with Phi-4-mini style RoPE (partial rotary 0.5 +

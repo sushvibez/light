@@ -3,7 +3,7 @@
 package tensor
 
 import (
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 func (t *Tensor) toCUDA(_ device.Device) (*Tensor, error) { return nil, errNoCUDA }

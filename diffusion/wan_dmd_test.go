@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // FastVideo's 3-step DMD sampler (WanDMDPipeline, as FastWan2.2 runs it)

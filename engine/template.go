@@ -4,8 +4,8 @@ import (
 	"image"
 	"strings"
 
-	"light/chattemplate"
-	"light/tokenizer"
+	"github.com/sushvibez/light/chattemplate"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Message is one chat turn. Role is "system", "user" or "assistant".

@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // SiLUMulBF16 is silu(g)·u rounded to BF16: a gated MLP's product handed

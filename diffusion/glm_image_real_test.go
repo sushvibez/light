@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestGLMImageRealMatchesDiffusers replays scripts/verify/ref_glm_image_real.py

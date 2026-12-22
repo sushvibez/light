@@ -5,7 +5,7 @@ package gpu
 import (
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // The three wgpu request functions take a 40-byte callback-info struct by

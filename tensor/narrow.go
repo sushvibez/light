@@ -3,7 +3,7 @@ package tensor
 import (
 	"fmt"
 
-	"light/shape"
+	"github.com/sushvibez/light/shape"
 )
 
 // Narrow returns a view into the receiver with the given axis narrowed to

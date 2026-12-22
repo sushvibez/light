@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 // ErrNotAllowed is returned (wrapped) when an HTTP request names a model

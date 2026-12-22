@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"light/audio"
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 // voiceDeps are the three stages of a voice-chat turn (tests fake them).

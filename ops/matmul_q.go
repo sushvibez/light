@@ -3,12 +3,12 @@ package ops
 import (
 	"errors"
 	"fmt"
-	"light/device"
+	"github.com/sushvibez/light/device"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MatMulQ multiplies F32 activations by a GGUF block-quantized weight held

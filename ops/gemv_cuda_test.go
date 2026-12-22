@@ -7,10 +7,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The fused decode GEMVs must match the unfused BF16 path (cuBLAS GemmEx

@@ -3,11 +3,11 @@ package ops
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MoERouting is the output of MoERoute: the per-pair routing weights and

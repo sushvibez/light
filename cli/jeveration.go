@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
 )
 
 func cmdJeveration(args []string) error {

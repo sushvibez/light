@@ -8,10 +8,10 @@ import (
 	"reflect"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 type wevisoneRef struct {

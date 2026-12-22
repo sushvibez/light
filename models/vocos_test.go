@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // checkVocos compares the log mel of the reference clip (in the linear

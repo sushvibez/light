@@ -6,9 +6,9 @@ import (
 	"math"
 	"path/filepath"
 
-	"light/models"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MiniMaxH3Reference is one ref2va reference: an image (a subject, style

@@ -3,7 +3,7 @@ package diffusion
 import (
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestQwenImage21RealMatchesDiffusers replays scripts/verify/ref_qwenimage21_real.py

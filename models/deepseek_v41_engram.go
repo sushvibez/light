@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/dtype"
-	"light/kernels/cpu"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/kernels/cpu"
+	"github.com/sushvibez/light/tensor"
 )
 
 // DeepSeek-V4.1's engram: each position is hashed with the tokens before it

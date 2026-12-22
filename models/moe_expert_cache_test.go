@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // streamedPrompt is 14 tokens (every tiny vocab has ≥ 256 ids): a 9-token

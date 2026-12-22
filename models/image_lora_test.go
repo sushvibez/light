@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Z-Image, FLUX 3 and Qwen-Image 2.1 LoRA key names in the layouts seen on

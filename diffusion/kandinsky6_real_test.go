@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestKandinsky6RealMatchesDiffusers replays scripts/colab/kandinsky6_check.py

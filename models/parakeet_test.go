@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"light/audio"
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // asrRelTol is the F32 bar for features and encoder outputs (‖Δ‖ / ‖ref‖).

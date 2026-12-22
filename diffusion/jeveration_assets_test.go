@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/hub"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 func TestJeverationAssetsOfflineCache(t *testing.T) {

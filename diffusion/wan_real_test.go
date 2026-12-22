@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Wan2.1-T2V-1.3B against diffusers at F32 (scripts/colab/wan_t2v_check.py

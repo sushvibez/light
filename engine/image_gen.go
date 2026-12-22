@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"light/convert"
-	"light/device"
-	"light/diffusion"
-	"light/dtype"
-	"light/hub"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ImageOptions describes one text-to-image (or image-to-image / editing)

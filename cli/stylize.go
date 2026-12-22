@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // cmdStylize is multi-style transfer (ROADMAP 1.4 #4): AdaIN with any style

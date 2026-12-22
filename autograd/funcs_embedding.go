@@ -3,9 +3,9 @@ package autograd
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // IndexSelectFunction looks up rows of `src` at positions given by `indices`

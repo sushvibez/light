@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Tiny-random Falcon checkpoints, one per decoder variant, with transformers

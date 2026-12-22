@@ -8,12 +8,12 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/testtmp"
-	"light/pth"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 func jevSameTensor(t *testing.T, name string, got, want *tensor.Tensor) {

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // The engine loads model_type gpt2 (the tiny checkpoint and byte-level BPE

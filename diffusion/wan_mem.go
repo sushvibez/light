@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // WanExpertSize is one Wan transformer folder's device footprint as

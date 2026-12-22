@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/hub"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // runImageSession runs light image as an interactive session with script

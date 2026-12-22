@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // pixal3dTiny is the tiny Pixal3D written by scripts/verify/ref_pixal3d.py

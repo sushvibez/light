@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // Public WebGPU types for the native backend. The API is a thin, faithful

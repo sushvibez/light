@@ -3,11 +3,11 @@ package models
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoadMiniMaxH3Transformer loads a diffusers MiniMaxH3Transformer3DModel (or

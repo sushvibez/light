@@ -5,10 +5,10 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // tecoUnit is ref_temporal_upscale.py's unit(): n values in [-0.5, 0.5)

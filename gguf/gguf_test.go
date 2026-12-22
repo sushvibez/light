@@ -6,11 +6,11 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // byteReaderAt wraps a []byte as an io.ReaderAt for the Open call.

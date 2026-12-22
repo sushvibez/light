@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"light/audio"
-	"light/diffusion"
-	"light/engine"
-	"light/tensor"
-	"light/video"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/video"
 )
 
 // cmdVideoViduS3Avatar is `light video -image -audio` for Vidu S3 Avatar

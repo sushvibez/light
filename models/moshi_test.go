@@ -6,11 +6,11 @@ import (
 	"os"
 	"testing"
 
-	"light/audio"
-	"light/device"
-	"light/nn"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // tinyMoshiConfig keeps every structural feature of Moshi (fused QKV,

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // Mirage's flags on light vision (ignored by Florence-2).

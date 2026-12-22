@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Gemma 4 E2B: PLE, 20 KV-shared layers with double-wide MLPs, global

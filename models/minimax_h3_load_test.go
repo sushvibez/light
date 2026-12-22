@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/testtmp"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // h3FP8Copy writes the tiny transformer with its blocks' 2-D weights as

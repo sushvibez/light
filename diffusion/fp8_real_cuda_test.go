@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/tensor"
 )
 
 // One real-weight FLUX 3 Image Klein / Z-Image run on CUDA for the FP8 vs

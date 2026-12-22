@@ -7,8 +7,8 @@ import (
 	"os"
 	"time"
 
-	"light/audio"
-	"light/engine"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/engine"
 )
 
 // kimiAudioRun is `light run <Kimi-Audio> -audio clip.wav [instruction]`:

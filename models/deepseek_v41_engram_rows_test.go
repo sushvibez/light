@@ -5,9 +5,9 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestV41EngramRowsMatchScalar: the block-wise F8 row decode of the engram

@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"math"
 
-	"light/autograd"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GPT-2 as a CausalLM: the inference path the chat engine drives (model_type

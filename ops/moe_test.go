@@ -4,11 +4,11 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // moeReference is the per-expert loop (index_select → matmul → scale →

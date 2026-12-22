@@ -1,4 +1,4 @@
-module light
+module github.com/sushvibez/light
 
 go 1.26
 

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // FlashAttention computes softmax(Q Kᵀ / √D [+ causal mask]) V without

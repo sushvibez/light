@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"light/hub"
-	"light/tokenizer"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // PromptCount is how much of a pipeline's prompt window a prompt takes.

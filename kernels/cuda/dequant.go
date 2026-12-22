@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"unsafe"
 
-	"light/dtype"
-	"light/internal/cudart"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 func init() {

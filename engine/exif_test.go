@@ -3,10 +3,10 @@ package engine
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	"image/color"
 	"image/jpeg"
-	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"testing"

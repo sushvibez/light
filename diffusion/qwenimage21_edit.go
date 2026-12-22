@@ -8,9 +8,9 @@ import (
 	"math"
 	"strings"
 
-	"light/models"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwen21Refs are an edit's condition images, resized as both readers see

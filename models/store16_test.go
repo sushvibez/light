@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
 )
 
 // store16Case loads one cached checkpoint at F32 on a device.

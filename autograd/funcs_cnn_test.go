@@ -3,10 +3,10 @@ package autograd_test
 import (
 	"testing"
 
-	"light/autograd"
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 func TestGradCheckConv2d(t *testing.T) {

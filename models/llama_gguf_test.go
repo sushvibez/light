@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Local GGUF files produced with llama.cpp from the HF checkpoints (see

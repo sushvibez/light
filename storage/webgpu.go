@@ -5,10 +5,10 @@ package storage
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/gpu"
-	"light/internal/wgpudev"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/gpu"
+	"github.com/sushvibez/light/internal/wgpudev"
 )
 
 // NewWebGPU allocates a zero-filled device buffer for nelems elements of

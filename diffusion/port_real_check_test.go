@@ -5,7 +5,7 @@ import (
 	"os"
 	"strconv"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The real-weight port checks (Vidu S3, the try-on ports, TRELLIS.2,

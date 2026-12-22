@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"light/dtype"
+	"github.com/sushvibez/light/dtype"
 )
 
 // The 16-bit ↔ 16-bit fast casts equal the generic F64 path on every bit

@@ -7,9 +7,9 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestCatV2TONRealMatchesReference replays scripts/verify/ref_catv2ton_real.py

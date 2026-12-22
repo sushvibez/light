@@ -3,17 +3,17 @@ package models
 import (
 	"encoding/json"
 	"fmt"
-	"light/nn"
+	"github.com/sushvibez/light/nn"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoadDeepseekV41 loads DeepSeek-V4.1's language model from a folder with

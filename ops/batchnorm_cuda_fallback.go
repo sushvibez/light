@@ -3,10 +3,10 @@ package ops
 import (
 	"fmt"
 
-	"light/device"
-	"light/internal/cnnhooks"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cnnhooks"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // batchNorm2dDeviceFallback runs BatchNorm2d on a non-CPU device. When the

@@ -4,9 +4,9 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Im2Col1d = the k dilated taps of x zero-padded by pad, gathered with

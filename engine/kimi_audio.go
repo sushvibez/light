@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"light/audio"
-	"light/dtype"
-	"light/hub"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // KimiAudio is a loaded Kimi-Audio (moonshotai/Kimi-Audio-7B-Instruct):

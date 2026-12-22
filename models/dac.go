@@ -5,9 +5,9 @@ import (
 	"math"
 	"strconv"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // DACConfig is the part of a transformers DacConfig (model_type "dac") the

@@ -2,7 +2,7 @@
 
 package cpu
 
-import "light/internal/simd"
+import "github.com/sushvibez/light/internal/simd"
 
 //go:noescape
 func q8_0RowAVX2(raw *byte, d *float32, dst *float32, nb int)

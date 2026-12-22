@@ -11,11 +11,11 @@ import (
 	"sort"
 	"time"
 
-	"light/data"
-	"light/device"
-	"light/models"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/data"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 func main() {

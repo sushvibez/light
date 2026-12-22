@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny Idol (scripts/verify/ref_idol.py: idol-sdk's own modules, seeded,

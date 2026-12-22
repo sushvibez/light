@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The tiny LTX-2.5 pipeline with keyframes (scripts/verify/

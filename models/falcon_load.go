@@ -9,13 +9,13 @@ import (
 	"sort"
 	"strconv"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/nn"
-	"light/pth"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 type falconHFConfig struct {

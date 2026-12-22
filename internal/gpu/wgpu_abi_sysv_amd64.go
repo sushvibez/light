@@ -5,7 +5,7 @@ package gpu
 import (
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // callWithStruct passes a by-value struct the System V amd64 way: a

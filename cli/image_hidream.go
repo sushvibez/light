@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/diffusion"
-	"light/dtype"
-	"light/engine"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/engine"
 )
 
 // runHiDreamO1 is light image for HiDream-O1-Image and -Dev: text to

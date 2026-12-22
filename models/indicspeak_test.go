@@ -8,10 +8,10 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/safetensors"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // TestIndicSpeakMatchesReference checks indic-speak's pieces against its

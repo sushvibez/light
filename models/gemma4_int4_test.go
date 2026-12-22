@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny 4-bit Gemma 4 in gemma-4-31B's layout (scripts/verify/ref_gemma4_int4.py:

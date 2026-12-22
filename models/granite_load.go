@@ -6,10 +6,10 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // graniteHFConfig is a Granite config.json: `granite` (Granite 3.x dense)

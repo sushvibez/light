@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // AniGen stage 2: the elastic structured-latent flow

@@ -7,7 +7,7 @@ package gpu
 import (
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // Symbol addresses, resolved by bindGenerated.

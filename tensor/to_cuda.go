@@ -3,10 +3,10 @@
 package tensor
 
 import (
-	"light/device"
-	"light/internal/cudart"
-	"light/shape"
-	"light/storage"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/storage"
 )
 
 // toCUDA copies a CPU tensor to a CUDA device.

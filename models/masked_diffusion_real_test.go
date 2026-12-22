@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // LLaDA-8B-Instruct / Dream-v0-Instruct-7B on real weights

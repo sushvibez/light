@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"math"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Q8_K super-block layout (292 bytes, 256 elements):

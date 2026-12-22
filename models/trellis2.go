@@ -6,10 +6,10 @@ import (
 	"math"
 	"os"
 
-	"light/device"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TRELLIS.2 (microsoft/TRELLIS.2-4B) flow models and sampler. Both flows

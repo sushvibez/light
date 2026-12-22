@@ -4,7 +4,7 @@ import (
 	"math"
 	"slices"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // CatVTON's mask for tops (-mask-style catvton): the recipe of its own

@@ -13,12 +13,12 @@
 // should drop from ~1.4 to <0.05 in 200 AdamW steps.
 
 import (
-    "light/autograd"
-    "light/device"
-    "light/dtype"
-    "light/nn"
-    "light/tensor"
-    "light/training"
+    "github.com/sushvibez/light/autograd"
+    "github.com/sushvibez/light/device"
+    "github.com/sushvibez/light/dtype"
+    "github.com/sushvibez/light/nn"
+    "github.com/sushvibez/light/tensor"
+    "github.com/sushvibez/light/training"
 )
 
 dev := device.CPU()

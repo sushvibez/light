@@ -6,9 +6,9 @@ import (
 	"math"
 	"testing"
 
-	"light/autograd"
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // parityGrad runs the forward + backward on both CPU and CUDA and compares

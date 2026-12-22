@@ -5,7 +5,7 @@ package device
 import (
 	"fmt"
 
-	"light/internal/wgpudev"
+	"github.com/sushvibez/light/internal/wgpudev"
 )
 
 const webgpuCompiledIn = true

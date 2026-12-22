@@ -4,10 +4,10 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Reference values produced by scripts/verify/ref_bert.py (transformers

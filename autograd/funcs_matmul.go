@@ -3,9 +3,9 @@ package autograd
 import (
 	"fmt"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MatMulFunction implements matmul with batched rank support. For inputs of

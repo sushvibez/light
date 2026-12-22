@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The Z-Image pipeline takes LoRAs at load (resident and loaded in turn per

@@ -11,9 +11,9 @@ import (
 	"sort"
 	"strings"
 
-	"light/device"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // ZeroShotClassifier is zero-shot image classification with a CLIP or

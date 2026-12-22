@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 // NewCUDAFromPointer installs a CUDA-backed Storage wrapping an existing

@@ -8,11 +8,11 @@ import (
 	"runtime"
 	"sync"
 
-	"light/device"
-	"light/dtype"
-	"light/kernels/cpu"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/kernels/cpu"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwen4Ngram is the n-gram table of one per-layer embedding: each position is

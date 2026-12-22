@@ -7,14 +7,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/ops"
-	"light/pth"
-	"light/safetensors"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // OOTD is OOTDiffusion (levihsu/OOTDiffusion, CC BY-NC-SA 4.0: research

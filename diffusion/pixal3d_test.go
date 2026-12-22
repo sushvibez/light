@@ -5,10 +5,10 @@ import (
 	"image"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // pixal3dTiny is written by scripts/verify/ref_pixal3d.py: tiny seeded

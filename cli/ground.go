@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // cmdGround is WeVisOne-VL grounding: detection, referring, pointing,

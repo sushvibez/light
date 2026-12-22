@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
-	"light/audio"
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 type canaryQwenRef struct {

@@ -4,10 +4,10 @@ import (
 	"math"
 	"testing"
 
-	"light/autograd"
-	"light/device"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Deterministic weights shared with the PyTorch reference (see the values

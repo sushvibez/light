@@ -15,9 +15,9 @@ import (
 	"math"
 	"slices"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TensorInfo describes one tensor's shape, dtype, and position in the file's

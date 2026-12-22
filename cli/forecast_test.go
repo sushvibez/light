@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 func TestParseSeries(t *testing.T) {

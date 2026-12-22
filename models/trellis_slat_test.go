@@ -7,12 +7,12 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/safetensors"
-	"light/splat"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/splat"
+	"github.com/sushvibez/light/tensor"
 )
 
 // trellisSLatRef is testdata/trellis-tiny-slat.safetensors

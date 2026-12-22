@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"light/hub"
-	"light/safetensors"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // Found is a converted component folder on disk.

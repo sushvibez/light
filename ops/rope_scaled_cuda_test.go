@@ -7,10 +7,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // CPU vs CUDA parity for rope_scaled, F32 and BF16, with a non-trivial

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 // tvDetJSON is light detect's output.

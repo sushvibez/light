@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"light/device"
-	"light/nn"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
 )
 
 // nativeFPFlag is -native-fp of the commands that run diffusion transformers.

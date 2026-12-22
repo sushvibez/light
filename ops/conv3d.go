@@ -3,8 +3,8 @@ package ops
 import (
 	"fmt"
 
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Conv3d runs a 3-D convolution (cross-correlation, PyTorch semantics).

@@ -7,10 +7,10 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // EncodecRepo is Meta's 24 kHz EnCodec in transformers' layout.

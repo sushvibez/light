@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // A real MoE checkpoint with its experts streamed (LIGHT_EXPERT_SLOTS,

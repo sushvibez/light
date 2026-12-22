@@ -8,11 +8,11 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // randomBlocks returns N rows of K elements of random GGUF blocks of dt:

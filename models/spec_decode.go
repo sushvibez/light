@@ -3,8 +3,8 @@ package models
 import (
 	"fmt"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // SpecStats counts speculative decoding outcomes. Emitted, Rounds (verify

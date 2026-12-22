@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Mixed16 on FLUX 3 and Qwen-Image 2.1 (BF16 tensor-core compute is a CUDA

@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Block-diffusion forward on a tiny random model: the block-bidirectional

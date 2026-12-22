@@ -11,12 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/ops"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Kandinsky 6.0 Video (kandinskylab, MIT): text- or image-to-video with

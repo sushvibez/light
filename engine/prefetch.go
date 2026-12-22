@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
-	"light/hub"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // prefetchSpec downloads, under ctx, the Hub files a chat load of spec

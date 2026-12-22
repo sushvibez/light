@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Real torchvision detection and segmentation weights on CPU:

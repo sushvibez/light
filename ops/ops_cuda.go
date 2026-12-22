@@ -6,4 +6,4 @@ package ops
 // forward op dispatcher and the CNN backward hook (the latter via
 // light/internal/cnnhooks — cycle-free since neither ops nor kernels/cuda
 // imports the other).
-import _ "light/kernels/cuda"
+import _ "github.com/sushvibez/light/kernels/cuda"

@@ -11,10 +11,10 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/testtmp"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny random Qwen3-VL (deepstack after vision blocks 0 and 2,

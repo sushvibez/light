@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"unsafe"
 
-	"light/device"
-	"light/internal/parallel"
-	"light/shape"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/shape"
 )
 
 // Reshape returns a new Tensor with the requested shape, sharing storage

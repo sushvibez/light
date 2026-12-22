@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"math"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MimiConfig describes Kyutai's Mimi neural audio codec (transformers

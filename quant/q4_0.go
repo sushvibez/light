@@ -11,8 +11,8 @@ package quant
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // QK4_0 is the block size (32 elements per block) for Q4_0 / Q4_1 / etc.

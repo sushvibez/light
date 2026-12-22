@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/dtype"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestCatVTONRealMatchesReference replays scripts/verify/ref_catvton_real.py

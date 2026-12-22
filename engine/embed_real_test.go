@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestEmbedRealMatchesTransformers replays scripts/verify/ref_embeddings_real.py

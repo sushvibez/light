@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // relMax is max |a−b| / max |b|.

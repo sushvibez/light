@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestTimesFMMatchesReference forecasts with tiny random TimesFM 2.5 and

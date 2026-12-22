@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/models"
-	"light/npy"
-	"light/safetensors"
-	"light/tensor"
-	"light/video"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/video"
 )
 
 // A released Helios model against diffusers (scripts/verify/

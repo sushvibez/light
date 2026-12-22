@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // phaseTimer prints how long each pipeline phase took to stderr when

@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestLTX23GridTinyMatchesDiffusers runs a tiny LTX-2.3 transformer on the

@@ -5,11 +5,11 @@ package models
 import (
 	"unsafe"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/ops"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // pinnedNVFP4 copies a host stack into page-locked host memory and wraps it

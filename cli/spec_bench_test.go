@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/engine"
-	"light/internal/testtmp"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // bench -spec on a tiny checkpoint with a draft head: one line per prompt

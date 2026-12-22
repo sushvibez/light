@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // wan22TinyPipe assembles the tiny Wan2.2-TI2V pipeline folder

@@ -5,9 +5,9 @@ import (
 	"math"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ComputeFn is a closure that takes a list of leaf tensors and returns a

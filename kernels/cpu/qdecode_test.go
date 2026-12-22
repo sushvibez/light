@@ -6,8 +6,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/dtype"
-	"light/internal/simd"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/simd"
 )
 
 // randomRow is K elements of random GGUF blocks of dt with finite f16

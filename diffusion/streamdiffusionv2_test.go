@@ -5,10 +5,10 @@ import (
 	"strconv"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // sdv2TinyVAEConfig is ref_streamdiffusionv2.py's tiny WanVAE_.

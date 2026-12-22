@@ -3,10 +3,10 @@ package ops
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Conv1d runs a 1-D convolution: (N, Cin, L) × (Cout, Cin, kL) → (N, Cout, Lout).

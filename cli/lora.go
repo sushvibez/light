@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"light/diffusion"
-	"light/hub"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/hub"
 )
 
 // parseLoRAs resolves -lora specs: "<file or Hub repo>[:strength]", where

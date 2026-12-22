@@ -5,9 +5,9 @@ package webgpu_test
 import (
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ops.ReflectionPad2d, ops.PReLU and ops.PixelShuffle: WebGPU against the

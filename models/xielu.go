@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // xielu is the xIELU activation of Apertus' MLP (arXiv 2411.13010, as

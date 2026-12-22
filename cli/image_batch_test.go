@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // light image -batch on the tiny SD 1.5 pipeline: each row's image is the

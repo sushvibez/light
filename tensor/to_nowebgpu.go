@@ -3,7 +3,7 @@
 package tensor
 
 import (
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 func (t *Tensor) toWebGPU(_ device.Device) (*Tensor, error)    { return nil, errNoWebGPU }

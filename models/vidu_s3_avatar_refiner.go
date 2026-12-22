@@ -3,9 +3,9 @@ package models
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The Avatar refiner (ViduS3DenseRefiner, task "avatar") is the Editing

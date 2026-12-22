@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ConvFusion is what Conv2dFused does around the convolution. Before it, on

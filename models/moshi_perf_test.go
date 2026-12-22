@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestMoshikoProfile times the pieces of one conversational frame on the

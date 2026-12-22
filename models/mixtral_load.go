@@ -3,7 +3,7 @@ package models
 import (
 	"regexp"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Mixtral (model_type "mixtral") is the Llama / Mistral decoder with a

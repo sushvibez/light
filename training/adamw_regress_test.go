@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/tensor"
-	"light/training"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/training"
 )
 
 // R8: bias correction follows each parameter's own update count. A

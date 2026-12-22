@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LIGHT_PROFILE_DECODE on CUDA: the profiled eager step and graph replay,

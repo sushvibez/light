@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
 )
 
 // promptRewriter expands light image's prompts with a chat model before

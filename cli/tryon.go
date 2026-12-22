@@ -3,10 +3,10 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"github.com/sushvibez/light/tensor"
 	"image"
 	"image/color"
 	"image/png"
-	"light/tensor"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 // Try-on defaults: FLUX.2 klein 4B (Apache 2.0) with xocialize's try-on

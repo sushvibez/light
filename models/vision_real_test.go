@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestVisionRealMatchesTransformers checks CLIP ViT-B/32, SigLIP

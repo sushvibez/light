@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny BiRefNet (scripts/verify/ref_birefnet.py: idol-sdk's module with

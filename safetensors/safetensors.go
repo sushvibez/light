@@ -24,9 +24,9 @@ import (
 	"slices"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // tensorInfo is the JSON entry for a single tensor in the header.

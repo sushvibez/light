@@ -5,13 +5,13 @@ import (
 	"os"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	"light/nn"
-	"light/quant"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GGUF Flux transformers (the city96 / ComfyUI-GGUF files): BFL module

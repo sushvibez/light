@@ -8,8 +8,8 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GLM-5.3-Flash on real weights, truncated to its first layers

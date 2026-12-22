@@ -7,7 +7,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"light/internal/cudart"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 // Pinned staging for host→device uploads. A copy from pageable memory makes

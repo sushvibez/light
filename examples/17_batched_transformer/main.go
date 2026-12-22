@@ -23,11 +23,11 @@ import (
 	"math/rand/v2"
 	"runtime"
 
-	"light/autograd"
-	"light/device"
-	"light/nn"
-	"light/tensor"
-	"light/training"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/training"
 )
 
 // dev is set in main() so makeBatch can build batch tensors on the active

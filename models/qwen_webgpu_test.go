@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Qwen2.5-0.5B-Instruct on WebGPU (F32) against the CPU: prefill logits and

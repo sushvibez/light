@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"light/convert"
-	"light/dtype"
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // cmdConvert casts a pipeline's transformer and / or text encoder to

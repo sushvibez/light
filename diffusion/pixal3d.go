@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Pixal3DPipeline is TencentARC/Pixal3D's Pixal3DImageTo3DPipeline (the

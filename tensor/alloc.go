@@ -3,9 +3,9 @@ package tensor
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/storage"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/storage"
 )
 
 // allocStorage builds a backing Storage for the given device. Dispatches to

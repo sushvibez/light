@@ -26,11 +26,11 @@ package models
 import (
 	"fmt"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MercyConfig holds every hyper-parameter needed to build the model.

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"unicode"
 
-	"light/audio"
-	"light/device"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // IndicF5Repo is AI4Bharat's IndicF5 (MIT, gated on the Hub): F5-TTS's

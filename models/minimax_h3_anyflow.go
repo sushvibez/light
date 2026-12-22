@@ -5,11 +5,11 @@ import (
 	"math"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // NVIDIA's AnyFlow 2.0 adapters for MiniMax-H3 (dc-ai/AnyFlow2-LoRA-Collections,

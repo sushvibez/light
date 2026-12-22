@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/ops"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // TestViduS3RealMatchesReference replays scripts/verify/ref_vidu_s3_real.py

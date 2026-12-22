@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"light/engine"
-	"light/mesh"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
 )
 
 // cmdNeDO simulates a cloth mesh with NeDO, the Neural Deformable Optimizer:

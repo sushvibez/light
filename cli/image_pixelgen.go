@@ -6,9 +6,9 @@ import (
 	"os"
 	"time"
 
-	"light/device"
-	"light/diffusion"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/tensor"
 )
 
 // runPixelGen is light image for PixelGen (BiliSakura/PixelGen-diffusers):

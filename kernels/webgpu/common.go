@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"math"
 
-	"light/internal/wgpudev"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/tensor"
 
-	"light/internal/gpu"
+	"github.com/sushvibez/light/internal/gpu"
 )
 
 const wgSize = 256

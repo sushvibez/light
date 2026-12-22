@@ -7,11 +7,11 @@ import (
 	"math"
 	"sync"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/gpu"
-	"light/internal/registry"
-	"light/internal/wgpudev"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/gpu"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/wgpudev"
 )
 
 func init() {

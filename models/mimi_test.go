@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/audio"
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // kyutai/mimi on testdata/mimi/front_center_24k.wav (1.43 s). Reference:

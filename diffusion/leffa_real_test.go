@@ -4,9 +4,9 @@ import (
 	"os"
 	"testing"
 
-	"light/dtype"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestLeffaRealMatchesReference replays scripts/verify/ref_leffa_real.py

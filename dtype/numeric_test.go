@@ -3,7 +3,7 @@ package dtype_test
 import (
 	"testing"
 
-	"light/dtype"
+	"github.com/sushvibez/light/dtype"
 )
 
 func TestOf(t *testing.T) {

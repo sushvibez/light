@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The formats a component can be converted to (Options.Format, Manifest.Format).

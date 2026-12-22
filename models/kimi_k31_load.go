@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strconv"
 
-	"light/device"
-	"light/nn"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // KimiK31Config is Kimi K3.1's text_config (vLLM's KimiLinearConfig with

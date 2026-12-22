@@ -5,10 +5,10 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestTextEmbedTinyMatchesTransformers runs the tiny random embedders from

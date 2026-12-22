@@ -10,11 +10,11 @@ import (
 	"slices"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Florence-2 (microsoft/Florence-2-base 0.23B and -large 0.77B, MIT): a

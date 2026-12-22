@@ -7,9 +7,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny SegformerForSemanticSegmentation (scripts/verify/ref_segformer.py:

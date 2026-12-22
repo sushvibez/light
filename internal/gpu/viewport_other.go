@@ -2,7 +2,7 @@
 
 package gpu
 
-import "light/internal/ffi"
+import "github.com/sushvibez/light/internal/ffi"
 
 // Floats through purego.RegisterFunc where the trampoline has no float
 // path (Windows, other architectures).

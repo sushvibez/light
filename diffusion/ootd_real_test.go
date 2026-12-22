@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestOOTDRealMatchesReference replays scripts/verify/ref_ootd_real.py

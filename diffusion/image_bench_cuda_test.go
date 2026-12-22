@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestImageBenchCUDA times full generations (loads included, sequential

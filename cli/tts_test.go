@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/audio"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // The interactive mode speaks each line into numbered WAV files and applies

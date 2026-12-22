@@ -37,9 +37,9 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"light/device"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 func main() {

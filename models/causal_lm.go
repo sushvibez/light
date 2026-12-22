@@ -1,6 +1,6 @@
 package models
 
-import "light/tensor"
+import "github.com/sushvibez/light/tensor"
 
 // CausalLM is the decoder-only interface the chat engine and examples use,
 // implemented by *Llama (Llama / Qwen2 / Mistral / Phi-3, GGUF) and

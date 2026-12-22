@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"image"
 
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwenImageConfig is the Qwen tower's processor geometry: Model.QwenImage

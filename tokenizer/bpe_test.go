@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/tokenizer"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // buildByteVocab constructs a tiny GPT-2-like vocab where every printable

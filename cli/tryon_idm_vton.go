@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"time"
 
-	"light/dtype"
-	"light/engine"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // idmVTONFlags are the flags only -model idm-vton takes (it shares

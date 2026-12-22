@@ -3,8 +3,8 @@ package data
 import (
 	"fmt"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // CIFAR10ClassNames maps the 10 class indices to human-readable labels in

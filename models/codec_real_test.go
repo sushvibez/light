@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/safetensors"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // TestCodecRealMatchesReference replays scripts/verify/ref_codecs_real.py

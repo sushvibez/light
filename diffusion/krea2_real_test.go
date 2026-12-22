@@ -3,7 +3,7 @@ package diffusion
 import (
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestKrea2RealMatchesDiffusers replays scripts/verify/ref_krea2_real.py

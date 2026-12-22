@@ -6,10 +6,10 @@ import (
 	"math"
 	"path/filepath"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/nn"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/nn"
 )
 
 // TripoSplat's files in VAST-AI/TripoSplat (the ckpts/ folder of its README).

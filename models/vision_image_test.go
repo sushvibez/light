@@ -2,8 +2,8 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testtmp"
 	"image/png"
-	"light/internal/testtmp"
 	"math"
 	"os"
 	"testing"

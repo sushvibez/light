@@ -5,8 +5,8 @@ import (
 	"os"
 	"time"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // kStageTimer prints how long each Kokoro stage took to stderr when

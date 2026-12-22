@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/tokenizer"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // unigramJSON builds a synthetic SentencePiece Unigram tokenizer.json. Scores

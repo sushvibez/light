@@ -9,9 +9,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/splat"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/splat"
+	"github.com/sushvibez/light/tensor"
 )
 
 // tripoSplatTinyConfig is scripts/verify/ref_triposplat.py's tiny model.

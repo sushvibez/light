@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // TestPhi4Int4MatchesTransformers checks the 4-bit forms Phi-4 is published

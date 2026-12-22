@@ -3,11 +3,11 @@ package models
 import (
 	"fmt"
 
-	"light/autograd"
-	"light/device"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // YOLOv5 implements the Ultralytics YOLOv5 architecture (version 6.0+):

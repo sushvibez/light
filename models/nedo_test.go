@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // nedoCase is one rollout of scripts/verify/ref_nedo.py (cases.json,

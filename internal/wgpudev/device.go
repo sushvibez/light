@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"sync"
 
-	"light/internal/gpu"
+	"github.com/sushvibez/light/internal/gpu"
 )
 
 // Device is the singleton WebGPU context.

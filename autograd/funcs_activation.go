@@ -1,9 +1,9 @@
 package autograd
 
 import (
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // scalarLike returns a (1,) tensor of value `v` on `like`'s device, cast to

@@ -3,10 +3,10 @@ package cpu
 import (
 	"math"
 
-	"light/dtype"
-	"light/internal/parallel"
-	"light/internal/registry"
-	"light/internal/simd"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/simd"
 )
 
 // softmaxKernel implements numerically-stable softmax along a single axis:

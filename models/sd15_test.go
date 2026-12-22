@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Stable Diffusion 1.5 end to end against diffusers

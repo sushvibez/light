@@ -3,8 +3,8 @@ package quant
 import (
 	"fmt"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Dequantize converts any GGUF block-quantized tensor to F32 on the same

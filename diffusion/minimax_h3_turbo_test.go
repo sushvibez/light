@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/internal/testtmp"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 const h3LoRATestDir = "testdata/minimax-h3-lora/"

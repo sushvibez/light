@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoRAs for Krea 2: diffusers / PEFT names ("transformer.transformer_blocks

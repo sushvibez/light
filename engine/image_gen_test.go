@@ -1,11 +1,11 @@
 package engine
 
 import (
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 	"image"
-	"light/convert"
-	"light/diffusion"
-	"light/hub"
-	"light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"

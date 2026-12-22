@@ -7,9 +7,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // OmniTry (scripts/verify/ref_omnitry.py: OmniTry's own transformer,

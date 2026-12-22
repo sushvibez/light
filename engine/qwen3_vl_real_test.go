@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // Image chat and a text-only prompt through the engine on

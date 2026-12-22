@@ -7,8 +7,8 @@ import (
 	"runtime"
 	"sync"
 
-	"light/internal/cudart"
-	"light/storage"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/storage"
 )
 
 // Runtime owns at most one loaded model at a time (a 16 GB card has no room

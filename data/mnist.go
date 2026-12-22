@@ -13,9 +13,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MNIST is the 28×28 handwritten-digit dataset, 10 classes, 60k train + 10k test.

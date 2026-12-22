@@ -1,8 +1,8 @@
 package engine
 
 import (
+	"github.com/sushvibez/light/internal/testtmp"
 	"io"
-	"light/internal/testtmp"
 	"net/http"
 	"net/http/httptest"
 	"os"

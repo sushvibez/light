@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/audio"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/tensor"
 )
 
 type indicWhisperRef struct {

@@ -12,9 +12,9 @@ import (
 	"sync"
 	"unsafe"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/internal/qstep"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/internal/qstep"
 )
 
 //go:embed ptx/step.ptx

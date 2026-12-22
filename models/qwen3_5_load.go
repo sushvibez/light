@@ -6,14 +6,14 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/nn"
-	"light/ops"
-	"light/quant"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwen35HFConfig is the text part of a qwen3_5 / qwen3_5_text config.json.

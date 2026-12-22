@@ -3,7 +3,7 @@ package diffusion
 import (
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestIdeogram4RealMatchesDiffusers replays scripts/verify/ref_ideogram4_real.py

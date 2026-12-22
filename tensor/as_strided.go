@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"light/shape"
+	"github.com/sushvibez/light/shape"
 )
 
 // AsStrided returns a view over the receiver's storage with explicit dims,

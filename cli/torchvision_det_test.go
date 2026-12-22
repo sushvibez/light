@@ -2,7 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strconv"

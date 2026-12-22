@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // loraTransformer is a Flux-family transformer that takes LoRAs as a side

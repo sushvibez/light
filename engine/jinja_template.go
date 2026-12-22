@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/chattemplate"
-	"light/gguf"
-	"light/hub"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/chattemplate"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // probe is the conversation a model's chat template must render before we

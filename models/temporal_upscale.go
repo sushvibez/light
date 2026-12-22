@@ -6,9 +6,9 @@ import (
 	"math"
 	"strings"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Temporal upscaler (ROADMAP 1.4): the frame-recurrent generator FRNet of

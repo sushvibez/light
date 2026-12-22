@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"runtime"
 
-	"light/dtype"
-	"light/internal/cudart"
-	"light/nn"
-	"light/ops"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The draft head through the fused step's kernels (qwen_step.go), captured: a

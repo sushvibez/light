@@ -8,9 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny ZImagePipeline (Z-Image-Turbo's scheduler, a Qwen3 tokenizer, tiny

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
-	"light/mesh"
-	"light/models"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
 )
 
 // cmdPixal3D turns one image of an object into a mesh with per-vertex PBR

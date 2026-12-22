@@ -3,8 +3,8 @@ package ops
 import (
 	"fmt"
 
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Cumsum returns the running prefix sum along `dim`. Output has the same

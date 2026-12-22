@@ -4,10 +4,10 @@ import (
 	"os"
 	"slices"
 
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The Wan DiT's blocks on CUDA with fused kernels (ops.Wan*, kernels/cuda/

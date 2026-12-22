@@ -3,7 +3,7 @@ package shape_test
 import (
 	"testing"
 
-	"light/shape"
+	"github.com/sushvibez/light/shape"
 )
 
 func TestDefaultStrides(t *testing.T) {

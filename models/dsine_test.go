@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // DSINE on a tiny random checkpoint (scripts/verify/ref_anigen_dsine.py:

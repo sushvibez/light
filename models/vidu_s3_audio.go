@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ViduS3AudioVAEConfig is Vidu S3's audio_vae/config.json (a 48 kHz stereo

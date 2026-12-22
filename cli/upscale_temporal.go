@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The temporal upscaler (TecoGAN / FRVSR's frame-recurrent network) on

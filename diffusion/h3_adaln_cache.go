@@ -11,11 +11,11 @@ import (
 	"sort"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The AdaLN rows of a MiniMax-H3 schedule depend on the DiT's weights, its

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"light/models"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // paligemmaTemplate is PaliGemmaProcessor's prompt (PaliGemma has no chat

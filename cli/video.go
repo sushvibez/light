@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/diffusion"
-	"light/engine"
-	"light/hub"
-	"light/models"
-	"light/tensor"
-	"light/video"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/video"
 )
 
 // cmdVideo generates a clip with a Wan pipeline (diffusers' WanPipeline

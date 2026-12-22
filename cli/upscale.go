@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/engine"
-	"light/internal/cudart"
-	"light/models"
-	"light/realtime"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/realtime"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Real-time image networks (ROADMAP 1.4): per-frame upscalers (here) and

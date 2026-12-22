@@ -6,10 +6,10 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/hub"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // mobilenetHFConfig is the subset of HF's MobileNetV2 config.json we need.

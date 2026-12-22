@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // Lightricks/LTX-2's vae/config.json has no upsample_type /

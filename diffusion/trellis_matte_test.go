@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/models"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
 )
 
 // An opaque image goes through the matte: the result is the same as

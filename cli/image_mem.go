@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"light/device"
-	"light/diffusion"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
 )
 
 // residencyPipe is a two-model pipeline (text encoder, then transformer)

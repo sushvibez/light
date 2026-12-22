@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // stableVITONOpts are light tryon's flags for -model stableviton.

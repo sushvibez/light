@@ -5,9 +5,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // trellis2Tiny is the tiny TRELLIS.2 written by scripts/verify/ref_trellis2.py

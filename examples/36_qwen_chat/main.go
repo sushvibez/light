@@ -25,12 +25,12 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/hub"
-	"light/internal/cudart"
-	"light/models"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Qwen2 / Qwen2.5 EOS-class tokens. <|im_end|> ends a turn; <|endoftext|>

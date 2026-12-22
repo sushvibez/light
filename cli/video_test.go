@@ -2,8 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testtmp"
 	"io"
-	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strings"

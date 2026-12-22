@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/hub"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // -lora specs: strength suffixes, Windows drive letters, local files.

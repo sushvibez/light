@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny DINOv3 ViTs (scripts/verify/ref_dinov3.py: transformers, gated

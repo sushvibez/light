@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Storage is a refcounted buffer on a specific device. A single Storage may be

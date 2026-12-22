@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Image wraps a pipeline's output: (1, 3, H, W) values in [0, 1].

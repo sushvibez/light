@@ -3,8 +3,8 @@ package ops
 import (
 	"fmt"
 
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ReflectionPad2d pads the last two axes of (N, C, H, W) with

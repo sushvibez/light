@@ -5,11 +5,11 @@ import (
 	"math"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/parallel"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // AdamW is the decoupled-weight-decay variant of Adam (Loshchilov & Hutter,

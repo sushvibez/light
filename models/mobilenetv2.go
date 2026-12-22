@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"math"
 
-	"light/autograd"
-	"light/device"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MobileNetV2 implements the canonical 224×224 ImageNet network from

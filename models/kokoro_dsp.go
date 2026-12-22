@@ -4,9 +4,9 @@ import (
 	"math"
 	"sync"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // kLSTM is a bidirectional single-layer torch.nn.LSTM (gate order i, f, g,

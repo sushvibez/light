@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 // MiniMaxAI/MiniMax-H3-Image ships the files of MiniMax-H3's text encoder

@@ -10,12 +10,12 @@ import (
 	"sort"
 	"sync"
 
-	"light/audio"
-	"light/device"
-	"light/internal/simd"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/simd"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Parakeet is an NVIDIA Parakeet speech-to-text checkpoint in transformers'

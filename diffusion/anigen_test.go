@@ -8,10 +8,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/mesh"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 const anigenTiny = "../models/testdata/anigen-tiny"

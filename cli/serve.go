@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"os"
 
-	"light/engine"
-	"light/hub"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
 )
 
 // cmdServe exposes the engine through an OpenAI-compatible HTTP API

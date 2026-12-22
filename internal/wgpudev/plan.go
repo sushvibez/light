@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync"
 
-	"light/internal/gpu"
+	"github.com/sushvibez/light/internal/gpu"
 )
 
 // Per-frame replay. BeginRecord / EndRecord capture everything a fixed-shape

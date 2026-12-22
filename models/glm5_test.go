@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny GLM-5.3 (scripts/verify/ref_glm5.py: transformers' Glm5NextTextModel

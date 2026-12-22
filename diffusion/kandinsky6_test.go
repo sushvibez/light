@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestKandinsky6TinyPipeMatchesDiffusers runs the tiny Kandinsky 6

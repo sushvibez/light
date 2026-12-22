@@ -4,8 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // QK_K is the super-block size shared by all K-quants (Q2_K..Q8_K).

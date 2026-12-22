@@ -9,12 +9,12 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	"light/ops"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // IsGGUF reports whether path names a GGUF file (by its extension): the

@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"sort"
 
-	"light/device"
-	"light/hub"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Marian is transformers' MarianMTModel (Helsinki-NLP/opus-mt-*, the Marian

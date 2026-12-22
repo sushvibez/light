@@ -4,8 +4,8 @@ import (
 	"math/bits"
 	"strings"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TripoSplat (VAST-AI-Research/TripoSplat, weights VAST-AI/TripoSplat, MIT):

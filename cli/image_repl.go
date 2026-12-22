@@ -15,11 +15,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"light/device"
-	"light/diffusion"
-	"light/engine"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // imageReq is one image's settings: the prompt and what the session's

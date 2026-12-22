@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 func vtMaxDiff(t *testing.T, x *tensor.Tensor, want []float32) float64 {

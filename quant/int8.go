@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // QuantizeInt8PerColumn quantizes an F32 weight matrix w (K, N) to symmetric

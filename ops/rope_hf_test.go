@@ -5,9 +5,9 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // hfRotateHalfRoPE is a literal transcription of transformers'

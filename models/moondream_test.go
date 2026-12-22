@@ -9,9 +9,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The repo's select_tiling on a few sizes (margins already removed).

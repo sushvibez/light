@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/ops"
-	"light/pth"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // SNACRepo is the 24 kHz SNAC codec (MIT) that Orpheus-style TTS models

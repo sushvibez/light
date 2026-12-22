@@ -1,10 +1,10 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	"image/color"
 	"image/png"
-	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"strings"

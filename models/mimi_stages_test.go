@@ -5,10 +5,10 @@ import (
 	"os"
 	"testing"
 
-	"light/autograd"
-	"light/device"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Stage-by-stage diagnostic against a transformers activation dump

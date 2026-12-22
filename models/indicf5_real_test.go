@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"light/audio"
-	"light/device"
-	"light/safetensors"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
 )
 
 // TestIndicF5RealMatchesReference replays scripts/verify/ref_indicf5_real.py

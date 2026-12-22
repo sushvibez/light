@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/shape"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/tensor"
 )
 
 // NVFP4Weight is a stack of E matrices (N, K) in NVIDIA's NVFP4 format, as

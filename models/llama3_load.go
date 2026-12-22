@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // llamaHFConfig is the subset of a LLaMA-family HuggingFace config.json that

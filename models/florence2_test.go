@@ -3,16 +3,16 @@ package models
 import (
 	"encoding/json"
 	"fmt"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 	"math"
 	"os"
 	"reflect"
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The checkpoint names of microsoft/Florence-2-base (its remote code) and

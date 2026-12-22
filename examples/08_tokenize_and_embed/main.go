@@ -13,10 +13,10 @@ import (
 	"log"
 	"strings"
 
-	"light/device"
-	"light/nn"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 func main() {

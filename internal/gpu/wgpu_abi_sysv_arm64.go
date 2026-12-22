@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // callWithStruct passes a by-value struct the AAPCS64 way: a struct

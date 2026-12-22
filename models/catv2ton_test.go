@@ -6,9 +6,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestCatV2TONTinyMatchesReference runs a tiny CatV2TON (EasyAnimate V4's

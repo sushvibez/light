@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
 )
 
 // Tiny-random Ministral 3 from `scripts/verify/ref_ministral.py

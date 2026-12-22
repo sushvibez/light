@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"light/audio"
-	"light/engine"
-	"light/g2p"
-	"light/models"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/g2p"
+	"github.com/sushvibez/light/models"
 )
 
 // ttsReq is one utterance's settings.

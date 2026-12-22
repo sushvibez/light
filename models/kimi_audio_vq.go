@@ -6,12 +6,12 @@ import (
 	"math"
 	"strconv"
 
-	"light/audio"
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // WhisperVQConfig is the GLM-4-Voice speech tokenizer's config.json

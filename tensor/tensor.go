@@ -7,10 +7,10 @@ import (
 	"math/rand/v2"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/shape"
-	"light/storage"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/storage"
 )
 
 // Tensor is a view into a backing Storage, with a Shape, Strides, and an

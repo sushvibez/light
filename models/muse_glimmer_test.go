@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Tiny-random Muse Glimmer written by `scripts/verify/ref_muse_glimmer.py

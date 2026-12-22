@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // AttentionGEMM computes softmax(Q Kᵀ / √D) V for F32 (B, NH, S, D)

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // light image on the tiny Ideogram 4 pipeline: a one-shot run gives an

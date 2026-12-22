@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"light/audio"
-	"light/device"
-	"light/safetensors"
-	"light/tokenizer"
+	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // asrRealDevice is LIGHT_ASR_DEVICE (cpu, webgpu, cuda), else CUDA when

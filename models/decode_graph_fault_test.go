@@ -4,10 +4,10 @@ import (
 	"errors"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/tensor"
 )
 
 // faultLlama is a small random F32 Llama whose sizes no other test uses,

@@ -8,11 +8,11 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/realtime"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/realtime"
+	"github.com/sushvibez/light/tensor"
 )
 
 func gpuOrSkip(t *testing.T) device.Device {

@@ -3,10 +3,10 @@ package models
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // HiddenStatesQwen3VLPreNorm is HiddenStatesQwen3VL whose last layer's

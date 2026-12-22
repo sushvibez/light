@@ -7,10 +7,10 @@ package models
 import (
 	"fmt"
 
-	"light/autograd"
-	"light/device"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ResNetCIFAR implements ResNet-20/32/44/56 for CIFAR-10 / CIFAR-100

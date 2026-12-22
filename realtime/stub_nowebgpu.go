@@ -5,8 +5,8 @@ package realtime
 import (
 	"errors"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 var errNoWebGPU = errors.New("realtime: built with -tags nowebgpu")

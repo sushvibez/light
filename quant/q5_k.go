@@ -4,8 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Q5_K super-block layout (176 bytes, 256 elements):

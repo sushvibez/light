@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // HeliosScheduler is diffusers' HeliosScheduler (flow UniPC or Euler) and

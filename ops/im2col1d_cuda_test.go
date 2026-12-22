@@ -5,10 +5,10 @@ package ops_test
 import (
 	"testing"
 
-	"light/device"
-	_ "light/kernels/cuda"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	_ "github.com/sushvibez/light/kernels/cuda"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestCUDAIm2Col1dParity: ops.Im2Col1d on CUDA equals the CPU kernel

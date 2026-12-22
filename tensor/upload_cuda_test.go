@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"light/internal/cudart"
-	"light/internal/mmap"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/internal/mmap"
 )
 
 // Host→device upload bandwidth of the three UploadHtoD paths (pinned

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwen4HFConfig is the part of a text_config that only qwen4_moe and

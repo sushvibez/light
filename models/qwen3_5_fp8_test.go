@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Tiny Qwen3.5 in the fine-grained FP8 format of Qwen/Qwen3.5-27B-FP8

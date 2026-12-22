@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 
-	"light/chattemplate"
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/chattemplate"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Ideogram4Class is the model_index.json class of Ideogram 4.

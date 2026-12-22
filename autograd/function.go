@@ -3,7 +3,7 @@ package autograd
 import (
 	"fmt"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Function is the unit of differentiable computation. Forward runs the op

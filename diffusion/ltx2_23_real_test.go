@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Teacher-pass bars against diffusers with F32 activations (relative RMS

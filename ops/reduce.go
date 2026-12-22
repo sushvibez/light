@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"sort"
 
-	"light/internal/registry"
-	"light/shape"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ReduceOptions covers the subset of reduction options implemented in Phase 1.

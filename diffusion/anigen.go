@@ -7,12 +7,12 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 
-	"light/device"
-	"light/dtype"
-	"light/mesh"
-	"light/models"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // AniGenPipeline is VAST-AI/AniGen's AnigenImageTo3DPipeline: one image of

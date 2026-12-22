@@ -15,14 +15,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"light/convert"
-	"light/device"
-	"light/diffusion"
-	"light/dtype"
-	"light/engine"
-	"light/hub"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // cmdImage generates an image with a diffusers pipeline (FLUX.2, FLUX 3,

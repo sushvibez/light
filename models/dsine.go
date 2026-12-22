@@ -7,11 +7,11 @@ import (
 	"strings"
 	"sync"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/pth"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/tensor"
 )
 
 // DSINE (Bae & Davison, "Rethinking Inductive Biases for Surface Normal

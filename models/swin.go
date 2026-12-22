@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Swin is the Swin Transformer backbone as BiRefNet uses it (idol-sdk's

@@ -11,7 +11,7 @@
 // into ops or kernels/cuda.
 package cnnhooks
 
-import "light/tensor"
+import "github.com/sushvibez/light/tensor"
 
 // Conv2dGrads bundles the three gradients produced by a Conv2d backward pass.
 type Conv2dGrads struct {

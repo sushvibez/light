@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // CIFAR10 is the 32×32 RGB image dataset, 10 classes, 50k train + 10k test.

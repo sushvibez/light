@@ -13,13 +13,13 @@ import (
 
 // coverageLine matches lines like:
 //
-//	ok  	light/dtype	0.012s	coverage: 95.5% of statements
-//	ok  	light/shape	(cached)	coverage: 78.0% of statements
+//	ok  	github.com/sushvibez/light/dtype	0.012s	coverage: 95.5% of statements
+//	ok  	github.com/sushvibez/light/shape	(cached)	coverage: 78.0% of statements
 var coverageLine = regexp.MustCompile(`^ok\s+(\S+)\s+.*coverage:\s+([\d.]+)%\s+of\s+statements`)
 
 // noTestLine matches:
 //
-//	?   	light/nn	[no test files]
+//	?   	github.com/sushvibez/light/nn	[no test files]
 var noTestLine = regexp.MustCompile(`^\?\s+(\S+)\s+\[no test files\]`)
 
 // ParseCoverage scans lines from `go test -cover ./...` output and returns a

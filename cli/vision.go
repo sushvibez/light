@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // visionSnapshot returns a local folder for a transformers vision model:

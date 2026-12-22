@@ -3,9 +3,9 @@ package models
 import (
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Key layouts: diffusers / PEFT, kohya (lora_unet_, "_" for "."), BFL

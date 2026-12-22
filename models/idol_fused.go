@@ -1,10 +1,10 @@
 package models
 
 import (
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Idol's blocks on CUDA with fused kernels (ops.Idol*, kernels/cuda/src/

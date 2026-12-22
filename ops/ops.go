@@ -6,16 +6,16 @@ package ops
 import (
 	"fmt"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/shape"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
+	"github.com/sushvibez/light/tensor"
 
 	// Blank-import CPU kernels so their init() calls Register before any op
 	// runs. CUDA kernels register via their own blank import when built
 	// with -tags cuda (see ops_cuda.go).
-	_ "light/kernels/cpu"
+	_ "github.com/sushvibez/light/kernels/cpu"
 )
 
 // validateBinaryOp checks that a and b share a device and dtype and returns

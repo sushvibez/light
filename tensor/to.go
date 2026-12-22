@@ -3,7 +3,7 @@ package tensor
 import (
 	"fmt"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // To returns a tensor with the same values on the target device. If the

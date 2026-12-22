@@ -5,10 +5,10 @@ import (
 	"math"
 	"strings"
 
-	"light/device"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // torchvision ViT (b_16, b_32, l_16, l_32, h_14) and Swin Transformer v1 /

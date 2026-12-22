@@ -1,6 +1,6 @@
 package models
 
-import "light/tensor"
+import "github.com/sushvibez/light/tensor"
 
 // SetFluxDebug installs (or clears, with nil) the intermediate hook of the
 // first double block; for tests comparing against a traced reference.

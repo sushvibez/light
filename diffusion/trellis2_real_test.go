@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"light/dtype"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestTrellis2RealMatchesReference replays scripts/verify/ref_trellis2_real.py

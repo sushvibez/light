@@ -7,9 +7,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // kokoroHashNoise is scripts/verify/ref_kokoro.py's stand-in for the

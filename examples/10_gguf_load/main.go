@@ -17,11 +17,11 @@ import (
 	"fmt"
 	"log"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 // buildQ4_0 packs 32 signed 4-bit values in [-8, 7] plus an F16 scale into

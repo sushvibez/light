@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // bertHFConfig is the subset of HuggingFace's BERT config.json we read.

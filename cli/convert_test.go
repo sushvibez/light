@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/hub"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // light convert on the tiny FLUX.2 pipeline, then light image -fp8 with

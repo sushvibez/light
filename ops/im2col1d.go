@@ -3,8 +3,8 @@ package ops
 import (
 	"fmt"
 
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Im2Col1d gathers the columns of a 1-D convolution in one pass: for x

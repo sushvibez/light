@@ -7,9 +7,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // DeformConv2d against torchvision.ops.deform_conv2d

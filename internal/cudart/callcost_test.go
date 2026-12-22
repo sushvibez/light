@@ -8,7 +8,7 @@ import (
 	"time"
 	"unsafe"
 
-	"light/internal/cudart"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 // TestCallCosts prints the host-side cost of one driver / runtime call of

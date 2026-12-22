@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/nn"
-	"light/ops"
-	"light/pth"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwen25OmniDecHF is a thinker text_config or talker_config.

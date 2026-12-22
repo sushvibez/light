@@ -3,7 +3,7 @@ package cpu
 import (
 	"unsafe"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // asSlice reinterprets the CPU buffer behind tensor t as []T. T must match

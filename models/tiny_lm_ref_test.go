@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // tinyLMRef is a ref.json written by a scripts/verify/ref_*.py tiny-model

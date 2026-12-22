@@ -5,9 +5,9 @@ package webgpu
 import (
 	"testing"
 
-	"light/device"
-	"light/internal/wgpudev"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A per-dispatch parameter created before a submit (here forced; in use, a

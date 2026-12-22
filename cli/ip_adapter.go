@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/device"
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // The default adapters: h94/IP-Adapter's for SD 1.5 and SDXL (with their

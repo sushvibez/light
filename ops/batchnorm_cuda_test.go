@@ -6,10 +6,10 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	_ "light/kernels/cuda"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	_ "github.com/sushvibez/light/kernels/cuda"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestCUDABatchNorm2dParity verifies native CUDA train-mode BatchNorm matches

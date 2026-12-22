@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The networks behind TVDetector: the ResNet-50 FPN backbone, Faster /

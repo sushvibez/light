@@ -5,8 +5,8 @@ import (
 	"math"
 	"math/bits"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Mirage's decoder: 8 layers over 4 hyper-connection lanes (pre / post

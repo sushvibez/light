@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/registry"
-	"light/internal/wgpudev"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/tensor"
 )
 
 func init() {

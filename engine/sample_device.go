@@ -4,11 +4,11 @@ import (
 	"math"
 	"math/rand/v2"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/models"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // stepLast runs tokens through the model and returns the last position's

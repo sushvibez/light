@@ -8,8 +8,8 @@ import (
 	"runtime/debug"
 	"time"
 
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // ReleaseMemory is releaseMemory for callers that drop a pipeline's

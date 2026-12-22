@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // TestSDRealStepTimes times guided DDIM steps of SD 1.5 or SDXL base on the

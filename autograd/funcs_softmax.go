@@ -1,8 +1,8 @@
 package autograd
 
 import (
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // SoftmaxFunction applies softmax along a given axis.

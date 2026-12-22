@@ -3,7 +3,7 @@ package tensor
 import (
 	"fmt"
 
-	"light/shape"
+	"github.com/sushvibez/light/shape"
 )
 
 // Slice returns a view with the given start[i]:stop[i] range along every axis.

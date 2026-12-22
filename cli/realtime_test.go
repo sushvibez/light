@@ -1,9 +1,9 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	"image/png"
-	"light/internal/testtmp"
 	"os"
 	"path/filepath"
 	"testing"

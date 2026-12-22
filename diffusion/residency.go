@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	"light/device"
-	"light/internal/hostmem"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/hostmem"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Residency is how a two-model pipeline (text encoder, then transformer:

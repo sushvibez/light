@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // checkEncodec encodes the reference clip, compares the first chunk's

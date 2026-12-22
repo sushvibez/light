@@ -3,7 +3,7 @@ package diffusion
 import (
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestFlux3RealMatchesDiffusers replays scripts/verify/ref_flux3_real.py

@@ -2,7 +2,7 @@
 
 package gpu
 
-import "light/internal/ffi"
+import "github.com/sushvibez/light/internal/ffi"
 
 // wgpuRenderPassEncoderSetViewport takes six floats: the one wgpu entry
 // with floating-point arguments. On the SysV ABI they ride in the vector

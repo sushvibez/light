@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"light/diffusion"
-	"light/engine"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
 )
 
 // videoStdin is what light video's interactive mode reads (tests script it).

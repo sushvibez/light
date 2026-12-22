@@ -14,9 +14,9 @@ import (
 	"sort"
 	"strings"
 
-	"light/device"
-	"light/internal/registry"
-	_ "light/ops" // links kernels/cpu, kernels/cuda and kernels/webgpu
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/registry"
+	_ "github.com/sushvibez/light/ops" // links kernels/cpu, kernels/cuda and kernels/webgpu
 )
 
 var kinds = []device.Kind{device.KindCPU, device.KindCUDA, device.KindWebGPU}

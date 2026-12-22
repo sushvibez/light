@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/dtype"
-	"light/models"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // GLMImage is diffusers' GlmImagePipeline (zai-org/GLM-Image): a 9B

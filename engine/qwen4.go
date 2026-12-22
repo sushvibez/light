@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode"
 
-	"light/hub"
-	"light/tokenizer"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Qwen4Tokenizer is where the Qwen4 repos keep a tokenizer.json, next to the

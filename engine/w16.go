@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	"light/dtype"
-	"light/hub"
-	"light/nn"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
 )
 
 // w16StorageDType picks the 16-bit weight storage for dtype "w16": the

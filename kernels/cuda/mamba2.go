@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/internal/registry"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/internal/registry"
 )
 
 //go:embed ptx/mamba2.ptx

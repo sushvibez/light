@@ -8,9 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Flux2Pipeline (FLUX.2 [dev]) on a tiny pipeline (scripts/verify/

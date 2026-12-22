@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/npy"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Real Indic Parler-TTS against parler_tts: LIGHT_PARLER_REF names the

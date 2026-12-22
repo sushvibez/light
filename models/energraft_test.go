@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny Energraft-EBT (scripts/verify/ref_energraft.py: the release's own

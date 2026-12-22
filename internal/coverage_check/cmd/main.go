@@ -13,7 +13,7 @@ import (
 	"os/exec"
 	"strings"
 
-	cc "light/internal/coverage_check"
+	cc "github.com/sushvibez/light/internal/coverage_check"
 )
 
 func main() {
@@ -46,7 +46,7 @@ func main() {
 
 	skip := toSet(*skipCSV)
 	// Always skip the cmd package itself — it's a thin CLI wrapper.
-	skip["light/internal/coverage_check/cmd"] = struct{}{}
+	skip["github.com/sushvibez/light/internal/coverage_check/cmd"] = struct{}{}
 	allowEmpty := toSet(*allowCSV)
 	// Packages consisting of a single doc.go (or similar) legitimately have
 	// no tests; we'll pre-populate allowEmpty for common cases. Callers can
@@ -80,25 +80,25 @@ func toSet(csv string) map[string]struct{} {
 // and do not yet require tests. This list should shrink over time.
 func defaultAllowEmpty() map[string]struct{} {
 	return map[string]struct{}{
-		"light/autograd":          {},
-		"light/device":            {},
-		"light/dtype":             {},
-		"light/gguf":              {},
-		"light/hub":               {},
-		"light/internal/cudart":   {},
-		"light/internal/registry": {},
-		"light/kernels/cpu":       {},
-		"light/kernels/cuda":      {},
-		"light/models":            {},
-		"light/nn":                {},
-		"light/ops":               {},
-		"light/quant":             {},
-		"light/safetensors":       {},
-		"light/shape":             {},
-		"light/storage":           {},
-		"light/tensor":            {},
-		"light/tokenizer":         {},
-		"light/training":          {},
-		"light/transformers":      {},
+		"github.com/sushvibez/light/autograd":          {},
+		"github.com/sushvibez/light/device":            {},
+		"github.com/sushvibez/light/dtype":             {},
+		"github.com/sushvibez/light/gguf":              {},
+		"github.com/sushvibez/light/hub":               {},
+		"github.com/sushvibez/light/internal/cudart":   {},
+		"github.com/sushvibez/light/internal/registry": {},
+		"github.com/sushvibez/light/kernels/cpu":       {},
+		"github.com/sushvibez/light/kernels/cuda":      {},
+		"github.com/sushvibez/light/models":            {},
+		"github.com/sushvibez/light/nn":                {},
+		"github.com/sushvibez/light/ops":               {},
+		"github.com/sushvibez/light/quant":             {},
+		"github.com/sushvibez/light/safetensors":       {},
+		"github.com/sushvibez/light/shape":             {},
+		"github.com/sushvibez/light/storage":           {},
+		"github.com/sushvibez/light/tensor":            {},
+		"github.com/sushvibez/light/tokenizer":         {},
+		"github.com/sushvibez/light/training":          {},
+		"github.com/sushvibez/light/transformers":      {},
 	}
 }

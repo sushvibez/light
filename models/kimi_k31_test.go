@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny Kimi K3.1 (scripts/verify/ref_kimi_k31.py: a float64 port of vLLM's

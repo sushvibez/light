@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"light/dtype"
+	"github.com/sushvibez/light/dtype"
 )
 
 // R7: a load in WithDefaultWeightStorage that overlaps a 16-bit scope on

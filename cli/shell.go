@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
+	"github.com/sushvibez/light/engine"
 )
 
 // shell is the interactive session `light` (no arguments) and

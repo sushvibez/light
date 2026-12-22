@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestLTX25RealMatchesDiffusers replays scripts/verify/ref_ltx25_real.py

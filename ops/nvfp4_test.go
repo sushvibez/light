@@ -6,10 +6,10 @@ import (
 	"math/rand"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // nvfp4Rand is a random NVFP4 stack (E, N, K) on the host: every code, scales

@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tensor"
-	"light/video"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/video"
 )
 
 // catv2tonArgs are `light tryon -model catv2ton`'s inputs.

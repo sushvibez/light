@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/gguf"
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // chatKinds are the catalog kinds `light run` can chat with.

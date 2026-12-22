@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 	"net/http"
 	"net/http/httptest"
 	"os"

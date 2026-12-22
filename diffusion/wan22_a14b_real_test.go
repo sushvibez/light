@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/internal/cudart"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Wan2.2 A14B (T2V or I2V) against diffusers' full pipeline

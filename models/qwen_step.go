@@ -8,13 +8,13 @@ import (
 	"sync"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cudart"
-	"light/internal/qstep"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/internal/qstep"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The decode step of the Qwen 3.5 / Qwen4 family in fused kernels

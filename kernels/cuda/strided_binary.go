@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"unsafe"
 
-	"light/dtype"
-	"light/internal/cudart"
-	"light/internal/registry"
-	"light/shape"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/shape"
 )
 
 // stridedBinaryName maps a plain op name to its strided-kernel variant,

@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
-	"light/mesh"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The tiny pipeline's mesh decoder (scripts/verify/ref_trellis_mesh.py) on

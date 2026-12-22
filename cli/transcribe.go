@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"os"
 
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 const transcribeUsage = `usage: light transcribe [flags] <file.wav> [file.wav ...]

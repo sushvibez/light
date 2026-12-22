@@ -5,12 +5,12 @@ import (
 	"image"
 	"time"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // StableDiffusion bundles the four pieces of an SD 1.x text-to-image

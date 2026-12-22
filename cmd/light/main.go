@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"light/cli"
+	"github.com/sushvibez/light/cli"
 )
 
 func main() { os.Exit(cli.Main(os.Args[1:])) }

@@ -6,12 +6,12 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	_ "light/kernels/cuda" // register CUDA dequant hook
-	"light/quant"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	_ "github.com/sushvibez/light/kernels/cuda" // register CUDA dequant hook
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/tensor"
 )
 
 func TestGGUFQuantTensorOnCUDA(t *testing.T) {

@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // wkvWant is ops.WKV in float64 from zero state: y (B, T, C) and the final

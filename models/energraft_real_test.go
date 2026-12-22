@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Energraft-EBT-Qwen3-1.7B-Base on its real weights

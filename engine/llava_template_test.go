@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // A llava_next repo whose tokenizer_config.json carries a text-only

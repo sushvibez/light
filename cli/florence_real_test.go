@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/engine"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestFlorence2RealMatchesTransformers replays scripts/verify/ref_florence2_real.py

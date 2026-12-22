@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // google/t5-v1_1-small (gated-GELU, like Flux's T5-v1.1-XXL) against

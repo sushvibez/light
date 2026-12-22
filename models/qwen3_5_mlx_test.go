@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny Edge0-35B-A3B-shaped checkpoint from scripts/verify/make_edge0_tiny.py:

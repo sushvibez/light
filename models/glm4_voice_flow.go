@@ -9,11 +9,11 @@ import (
 	"os"
 	"strconv"
 
-	"light/device"
-	"light/hub"
-	"light/ops"
-	"light/pth"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GLM-4-Voice's speech decoder (zai-org/glm-4-voice-decoder, CosyVoice's

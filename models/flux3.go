@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Flux3Config is diffusers' Flux3Transformer2DModel config (FLUX 3 Image

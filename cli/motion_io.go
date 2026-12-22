@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // --- BVH ---------------------------------------------------------------------------

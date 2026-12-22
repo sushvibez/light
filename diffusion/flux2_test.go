@@ -10,9 +10,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny Flux2KleinPipeline (FLUX.2-klein-4B's tokenizer and scheduler, tiny

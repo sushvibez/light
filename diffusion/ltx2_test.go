@@ -12,13 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/testtmp"
-	"light/models"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 type ltx2Ref struct {

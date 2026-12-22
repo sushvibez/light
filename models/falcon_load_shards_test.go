@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/pth"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/pth"
 )
 
 // A folder with torch shards and pytorch_model.bin.index.json (MPT-7B's

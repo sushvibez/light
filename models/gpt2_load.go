@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // GPT2Variant captures the public GPT-2 variants we know how to map.

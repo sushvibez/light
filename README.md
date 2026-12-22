@@ -57,7 +57,9 @@ go run ./examples/25_gpt2_pretrained   # real GPT-2 weights, greedy decode
 go run ./examples/41_whisper           # speech-to-text on the test clip
 
 # The light CLI: download, chat, serve
-go install ./cmd/light
+go install github.com/sushvibez/light/cmd/light@latest   # needs CUDA headers with cgo;
+# without CUDA: CGO_ENABLED=0 go install ...  or  go install -tags nocuda ...
+# (from a clone: go install ./cmd/light)
 light pull Qwen/Qwen2.5-0.5B-Instruct  # or: light pull <org/repo-GGUF> <file.gguf>
 light list                             # models in your HF cache / GGUF dir
 light run qwen2.5-0.5b-instruct        # interactive chat (/help for commands)

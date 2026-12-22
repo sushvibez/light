@@ -6,8 +6,8 @@ import (
 	"math/rand/v2"
 	"sort"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // SDAR (Synergistic Diffusion-AutoRegression, JetLM/SDAR-*) is a Qwen3

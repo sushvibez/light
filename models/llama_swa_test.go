@@ -7,8 +7,8 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // qwen2ChatIDs is "<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n".

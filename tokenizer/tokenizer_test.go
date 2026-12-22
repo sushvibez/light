@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/tokenizer"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 func TestParseDispatch(t *testing.T) {

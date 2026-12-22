@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"light/tensor"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestMiniMaxH3ImageRealMatchesDiffusers replays

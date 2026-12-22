@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // h3EncRes is the DAC residual unit: Snake, dilated conv (k 7), Snake,

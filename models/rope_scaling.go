@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // RopeScaling describes a frequency-scaling scheme applied to the RoPE

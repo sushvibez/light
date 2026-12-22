@@ -10,7 +10,7 @@ import (
 	"time"
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // Buffers, vertex input, blending, offscreen textures and CPU readback —

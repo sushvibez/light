@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // FitDiT (CC BY-NC-SA 4.0: non-commercial use only; gated on the Hub).

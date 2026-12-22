@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/models"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LTX-2 against diffusers at BF16 (scripts/colab/ltx2_check.py writes

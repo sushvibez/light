@@ -1,7 +1,7 @@
 package diffusion
 
 import (
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 	"os"
 	"strings"
 	"testing"

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // This file is the phase-0 risk gate (DESIGN.md §11): prove that wgpu-native

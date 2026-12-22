@@ -1,8 +1,8 @@
 package cpu
 
 import (
-	"light/internal/parallel"
-	"light/internal/simd"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/internal/simd"
 )
 
 // tileRows is the weight-row block the x · Wᵀ paths keep hot in cache.

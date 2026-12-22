@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"image"
 
-	"light/device"
-	"light/models"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Img2Img holds the image-to-image inputs shared by the flow-matching

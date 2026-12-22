@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/hub"
-	"light/nn"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Live LoRAs for the Stable Diffusion family (SD 1.x / 2.x / XL and their

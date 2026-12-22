@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
-	"light/tensor"
-	"light/video"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/video"
 )
 
 type viduS3Flags struct {

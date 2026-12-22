@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestIDMVTONTinyMatchesReference runs a tiny IDM-VTON (IDM-VTON's own

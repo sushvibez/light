@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 type ltx23Ref struct {

@@ -6,11 +6,11 @@ import (
 	"sort"
 	"strings"
 
-	"light/device"
-	"light/npy"
-	"light/pth"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/npy"
+	"github.com/sushvibez/light/pth"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // VarMap is a named collection of tensors (parameters and buffers), the

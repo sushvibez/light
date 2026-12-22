@@ -8,12 +8,12 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/gpu"
-	"light/internal/wgpudev"
-	"light/realtime"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/gpu"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/realtime"
+	"github.com/sushvibez/light/tensor"
 )
 
 // engine stands in for a renderer on the shared device: it makes its own

@@ -5,7 +5,7 @@ package device
 import (
 	"fmt"
 
-	"light/internal/cudart"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 const cudaCompiledIn = true

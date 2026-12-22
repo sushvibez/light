@@ -7,9 +7,9 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
 )
 
 // The batched GEMM must read KV-cache views in place: a (B, KH, cap, HD)

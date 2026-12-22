@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/hub"
-	"light/models"
-	"light/tokenizer"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 const translateUsage = `usage: light translate [flags] [text ...]

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"light/dtype"
-	"light/internal/cudart"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cudart"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestGEMVBandwidth reports the effective weight bandwidth of the decode

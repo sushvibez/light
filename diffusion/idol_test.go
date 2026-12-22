@@ -8,9 +8,9 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Idol's preprocessing and image conditioning on tiny encoders

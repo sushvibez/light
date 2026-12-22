@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"light/engine"
-	"light/models"
-	"light/tensor"
-	"light/tokenizer"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // cmdVision runs a Florence-2 task on one image: a caption, object

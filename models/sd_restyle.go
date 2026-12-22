@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Restyler is the streaming restyle path of ROADMAP 1.4 item 5: a game's

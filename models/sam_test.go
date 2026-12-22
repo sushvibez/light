@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 // A tiny SamModel (scripts/verify/ref_sam.py: windowed attention with a

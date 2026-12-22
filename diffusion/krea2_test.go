@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"light/convert"
-	"light/device"
-	"light/dtype"
-	"light/internal/testtmp"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // krea2Ref is scripts/verify/ref_krea2.py's output.

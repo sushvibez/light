@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestRMBG2RealMatchesReference replays scripts/verify/ref_rmbg2_real.py

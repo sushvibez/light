@@ -8,10 +8,10 @@ import (
 	"slices"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/parallel"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MLX affine quantization (mlx.core.quantize, mode "affine"), the format of

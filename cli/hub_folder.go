@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 // resolveFolder resolves a component folder: spec itself when it exists,

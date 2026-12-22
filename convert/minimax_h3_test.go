@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"light/dtype"
-	"light/hub"
-	"light/internal/testtmp"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // shardedH3 writes the tiny MiniMax-H3 pipeline's text encoder as four

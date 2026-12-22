@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 // npyV1 assembles a version-1 .npy stream from a header dict and data.

@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/parallel"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Quantize converts an F32 tensor to one of the block formats that have a

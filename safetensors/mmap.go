@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"light/internal/mmap"
-	"light/storage"
-	"light/tensor"
+	"github.com/sushvibez/light/internal/mmap"
+	"github.com/sushvibez/light/storage"
+	"github.com/sushvibez/light/tensor"
 )
 
 // loadMapped loads a safetensors file as CPU tensors over a read-only

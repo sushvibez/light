@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	"light/internal/testtmp"
-	"light/quant"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The tiny transformer as a GGUF (BFL names, 2-D weights Q8_0 and Q4_0,

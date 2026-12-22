@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 func TestRMSNormBasic(t *testing.T) {

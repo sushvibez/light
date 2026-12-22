@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"light/device"
-	"light/gguf"
-	"light/hub"
-	"light/nn"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
 )
 
 // MoshikoRepo holds the Q8_0 GGUF Candle uses for Moshi v0.1 (8.2 GB) and

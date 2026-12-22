@@ -8,7 +8,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"light/internal/cudart"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 //go:embed ptx/elementwise.ptx

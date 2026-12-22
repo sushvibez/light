@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // FlowUniPC is diffusers' UniPCMultistepScheduler on the flow-matching

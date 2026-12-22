@@ -3,10 +3,10 @@
 package tensor
 
 import (
-	"light/device"
-	"light/dtype"
-	"light/internal/wgpudev"
-	"light/storage"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/wgpudev"
+	"github.com/sushvibez/light/storage"
 )
 
 func allocWebGPUStorage(dt dtype.DType, nelems int, dev device.Device) (*storage.Storage, error) {

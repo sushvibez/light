@@ -1,8 +1,8 @@
 package nn
 
 import (
-	"light/autograd"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Dropout applies inverted dropout with probability `P`. Matches PyTorch's

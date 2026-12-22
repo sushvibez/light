@@ -3,9 +3,9 @@ package diffusion
 import (
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/safetensors"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/safetensors"
 )
 
 const h3AnyFlowDir = "testdata/minimax-h3-anyflow/"

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/internal/testtmp"
-	"light/models"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/models"
 )
 
 // tinyMTPChat is a chat checkpoint with an MTP head: the tiny random

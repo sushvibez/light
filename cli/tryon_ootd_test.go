@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/engine"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // light tryon -model ootd and ootd-dc on the tiny OOTDiffusion pipeline

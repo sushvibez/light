@@ -1,6 +1,6 @@
 package tensor
 
-import "light/device"
+import "github.com/sushvibez/light/device"
 
 // ContigFn copies src (arbitrary strides/offset) into dst (freshly
 // allocated, contiguous, same shape and dtype) on a non-CPU device. Each

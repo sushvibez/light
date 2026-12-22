@@ -7,9 +7,9 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
 )
 
 // The fused CUDA silu(g)·u → BF16 matches the unfused SiLU, Mul and Cast on

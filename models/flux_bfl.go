@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Single-file Flux transformers: flux1-schnell.safetensors and the

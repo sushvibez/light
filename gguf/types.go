@@ -3,7 +3,7 @@ package gguf
 import (
 	"fmt"
 
-	"light/dtype"
+	"github.com/sushvibez/light/dtype"
 )
 
 // magic is the "GGUF" file magic in little-endian uint32 form.

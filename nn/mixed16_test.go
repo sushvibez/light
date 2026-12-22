@@ -3,9 +3,9 @@ package nn_test
 import (
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
 )
 
 // Linears built under WithWeightStorage16Mixed are marked Mixed16 (and

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/diffusion"
-	"light/hub"
-	"light/internal/testtmp"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/tensor"
 )
 
 // copyTree copies src into dst (dst's existing files win).

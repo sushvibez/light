@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/dtype"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/tensor"
 )
 
 // scripts/verify/make_minimax_h3_fp8_real.py on the tiny transformer

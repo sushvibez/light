@@ -20,7 +20,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"light/internal/jinja"
+	"github.com/sushvibez/light/internal/jinja"
 )
 
 // Message is one chat turn with plain-text content.

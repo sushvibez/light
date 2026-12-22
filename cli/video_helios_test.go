@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/internal/testtmp"
-	"light/video"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/video"
 )
 
 // light video on tiny Helios pipelines (diffusion/testdata/helios-tiny with

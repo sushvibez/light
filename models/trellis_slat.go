@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/nn"
-	"light/ops"
-	"light/splat"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/splat"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TRELLIS stage 2: the structured latent (SLat), 8 channels on each occupied

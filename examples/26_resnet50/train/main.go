@@ -15,13 +15,13 @@ import (
 	"runtime"
 	"time"
 
-	"light/autograd"
-	"light/data"
-	"light/device"
-	"light/models"
-	"light/ops"
-	"light/tensor"
-	"light/training"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/data"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/training"
 )
 
 func main() {

@@ -8,13 +8,13 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/mesh"
-	"light/models"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TRELLIS-image-large's mesh decoder on its real weights against TRELLIS's

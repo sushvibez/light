@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 	"math/rand/v2"
 	"os"
 	"path/filepath"

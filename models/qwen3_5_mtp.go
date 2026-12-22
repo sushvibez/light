@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	"light/device"
-	"light/hub"
-	"light/nn"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Qwen35MTP is the multi-token-prediction head of Qwen3.5 / 3.8 (the mtp.*

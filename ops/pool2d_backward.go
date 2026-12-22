@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"math"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cnnhooks"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cnnhooks"
+	"github.com/sushvibez/light/tensor"
 )
 
 // RegisterCUDAMaxPool2dBackward wires a GPU implementation.

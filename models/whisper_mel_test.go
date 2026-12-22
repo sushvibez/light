@@ -3,7 +3,7 @@ package models
 import (
 	"testing"
 
-	"light/audio"
+	"github.com/sushvibez/light/audio"
 )
 
 // whisper-large-v3 (and its turbo) ship preprocessor_config.json without

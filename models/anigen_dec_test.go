@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/tensor"
 )
 
 func anigenSlice(t *tensor.Tensor) []float32 { return tensor.MustSlice[float32](t) }

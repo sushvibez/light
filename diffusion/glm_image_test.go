@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"light/convert"
-	"light/device"
-	"light/internal/testtmp"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/convert"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // glmImageRef is scripts/verify/ref_glm_image.py's output.

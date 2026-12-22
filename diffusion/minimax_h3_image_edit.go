@@ -7,9 +7,9 @@ import (
 	"math"
 	"math/rand/v2"
 
-	"light/models"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // h3ImageBounds are the short edges a reference image may have for its two

@@ -3,8 +3,8 @@ package autograd
 import (
 	"fmt"
 
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // reduceToShape sums `grad` along any axes that were broadcast to produce

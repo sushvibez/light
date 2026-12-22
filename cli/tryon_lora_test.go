@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"light/engine"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/internal/testtmp"
 )
 
 // light tryon -model klein9b-fal / klein9b-avisw / qwen-edit-tryon: the

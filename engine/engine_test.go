@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 func TestTemplates(t *testing.T) {

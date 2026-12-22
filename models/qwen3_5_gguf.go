@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"os"
 
-	"light/device"
-	"light/dtype"
-	"light/gguf"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoadQwen35GGUF loads a llama.cpp GGUF of a Qwen3.5 text model

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"light/engine"
-	"light/hub"
-	"light/internal/testtmp"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/models"
 )
 
 func entry(id, kind string) engine.Entry { return engine.Entry{Spec: engine.Spec{ID: id}, Kind: kind} }

@@ -2,19 +2,19 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	_ "image/png"
 	"io/fs"
-	"light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The first Qwen-Image-Edit's prompt (diffusers' QwenImageEditPipeline)

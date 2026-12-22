@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"light/hub"
+	"github.com/sushvibez/light/hub"
 )
 
 // quietDownloadBytes: files below this size (configs, tokenizers) download

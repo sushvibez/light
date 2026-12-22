@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"light/engine"
-	"light/models"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/models"
 )
 
 const motionUsage = `usage: light motion -weights <dir> [flags] <clip.bvh | clip.csv>

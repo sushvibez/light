@@ -7,8 +7,8 @@ import (
 	"sort"
 	"testing"
 
-	"light/device"
-	"light/dtype"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 )
 
 // Qwen4-35B-A3B NVFP4 (RadixArk/Qwen4-35B-A3B-NVFP4, a Model Optimizer

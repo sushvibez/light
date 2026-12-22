@@ -3,9 +3,9 @@ package models
 import (
 	"fmt"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MoshiTurn is the result of a conversation turn.

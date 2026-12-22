@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"light/device"
-	"light/internal/testtmp"
-	"light/safetensors"
-	"light/splat"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/testtmp"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/splat"
+	"github.com/sushvibez/light/tensor"
 )
 
 // The tiny pipeline end to end through stage 2 (scripts/verify/ref_trellis_slat.py

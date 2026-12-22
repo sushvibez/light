@@ -5,9 +5,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestPiFlowMatchesDiffusers runs 4 PiFlow steps on the random outputs from

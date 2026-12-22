@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/device"
-	"light/hub"
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LLaVA 1.5 (model_type llava) and LLaVA-NeXT / 1.6 (llava_next) on a CLIP

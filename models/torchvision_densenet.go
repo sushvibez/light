@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"regexp"
 
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // torchvision DenseNet (121 / 161 / 169 / 201): conv0 7 x 7 / 2 + norm0 +

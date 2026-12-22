@@ -91,12 +91,12 @@ func traceCaller(kind string) {
 	for len(who) < 2 {
 		f, more := frames.Next()
 		fn := f.Function
-		if !strings.HasPrefix(fn, "light/internal/cudart.") && !strings.HasPrefix(fn, "light/storage.") &&
-			!strings.HasPrefix(fn, "light/tensor.") && !strings.HasPrefix(fn, "light/kernels/") &&
-			!strings.HasPrefix(fn, "light/internal/registry.") && !strings.HasPrefix(fn, "light/ops.ensureContig") &&
-			!strings.HasPrefix(fn, "light/ops.dispatch") && !strings.HasPrefix(fn, "light/ops.binaryDispatch") &&
-			!strings.HasPrefix(fn, "light/autograd.") {
-			who = append(who, strings.TrimPrefix(fn, "light/"))
+		if !strings.HasPrefix(fn, "github.com/sushvibez/light/internal/cudart.") && !strings.HasPrefix(fn, "github.com/sushvibez/light/storage.") &&
+			!strings.HasPrefix(fn, "github.com/sushvibez/light/tensor.") && !strings.HasPrefix(fn, "github.com/sushvibez/light/kernels/") &&
+			!strings.HasPrefix(fn, "github.com/sushvibez/light/internal/registry.") && !strings.HasPrefix(fn, "github.com/sushvibez/light/ops.ensureContig") &&
+			!strings.HasPrefix(fn, "github.com/sushvibez/light/ops.dispatch") && !strings.HasPrefix(fn, "github.com/sushvibez/light/ops.binaryDispatch") &&
+			!strings.HasPrefix(fn, "github.com/sushvibez/light/autograd.") {
+			who = append(who, strings.TrimPrefix(fn, "github.com/sushvibez/light/"))
 		}
 		if !more {
 			break

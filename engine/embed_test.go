@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"light/models"
+	"github.com/sushvibez/light/models"
 )
 
 // embedRuneTok is a fake tokenizer: one id per rune, an optional post-processor

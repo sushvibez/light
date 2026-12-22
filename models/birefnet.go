@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"light/device"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // BiRefNet (ZhengPeng7/BiRefNet as idol-sdk ships it in

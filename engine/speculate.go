@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"light/models"
-	"light/tensor"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
 )
 
 // parseSpeculate reads a GenOpts.Speculate: whether to draft, and the drafts

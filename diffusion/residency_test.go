@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"testing"
 
-	"light/device"
-	"light/hub"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // residencyCase drives one two-model pipeline for TestResidencyModesMatch.

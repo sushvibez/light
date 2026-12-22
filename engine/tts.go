@@ -10,10 +10,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"light/device"
-	"light/dtype"
-	"light/g2p"
-	"light/models"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/g2p"
+	"github.com/sushvibez/light/models"
 )
 
 // DefaultParlerDescription is the voice Parler-TTS speaks in when no

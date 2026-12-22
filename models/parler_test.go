@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"light/device"
+	"github.com/sushvibez/light/device"
 )
 
 type parlerRef struct {

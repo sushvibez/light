@@ -2,7 +2,7 @@
 
 package webgpu
 
-import "light/internal/wgpudev"
+import "github.com/sushvibez/light/internal/wgpudev"
 
 // Shaders that write every element of their read-write output (one
 // invocation per element, workgroup size wgSize, launched over the output's

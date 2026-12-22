@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"light/mesh"
+	"github.com/sushvibez/light/mesh"
 )
 
 // TRELLIS's SparseFeatures2Mesh with FlexiCubes (MaxtirError/FlexiCubes,

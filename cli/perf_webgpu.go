@@ -2,7 +2,7 @@
 
 package cli
 
-import "light/internal/wgpudev"
+import "github.com/sushvibez/light/internal/wgpudev"
 
 // webgpuMemMB is the memory in Light's WebGPU buffers, in MB.
 func webgpuMemMB() float64 {

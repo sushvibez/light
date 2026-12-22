@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"unsafe"
 
-	"light/internal/ffi"
+	"github.com/sushvibez/light/internal/ffi"
 )
 
 // Light's additions to the vendored gfx compute surface: bind groups over

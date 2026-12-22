@@ -7,9 +7,9 @@ import (
 	"math"
 	"testing"
 
-	"light/device"
-	"light/gguf"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/tensor"
 )
 
 // unsized hides Size so Open cannot learn the input length; unlike the

@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"light/nn"
-	"light/tensor"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/tensor"
 )
 
 // LoRAs for Z-Image, FLUX 3 Image Klein and Qwen-Image 2.1, in the layouts

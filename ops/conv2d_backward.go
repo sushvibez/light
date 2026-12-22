@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"unsafe"
 
-	"light/device"
-	"light/dtype"
-	"light/internal/cnnhooks"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/cnnhooks"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Conv2dGrads is re-exported from internal/cnnhooks so callers keep using

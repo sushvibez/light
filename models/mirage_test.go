@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // miragePattern is ref_mirage.py's deterministic test image.

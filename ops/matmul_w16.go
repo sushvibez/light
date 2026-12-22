@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 
-	"light/dtype"
-	"light/internal/registry"
-	"light/tensor"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 // MatMulW16 multiplies F32 activations by a 16-bit weight in nn.Linear's

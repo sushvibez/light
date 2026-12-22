@@ -6,13 +6,13 @@ import (
 	"os"
 	"slices"
 
-	"light/autograd"
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/nn"
-	"light/ops"
-	"light/tensor"
+	"github.com/sushvibez/light/autograd"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Qwen25VisionConfig is the vision_config of a Qwen2.5-VL checkpoint.

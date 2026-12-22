@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"light/diffusion"
-	"light/engine"
-	"light/mesh"
-	"light/splat"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/mesh"
+	"github.com/sushvibez/light/splat"
 )
 
 // cmdTrellis turns one image of an object into 3D Gaussians and, with

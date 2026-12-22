@@ -7,7 +7,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"light/internal/cudart"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 // Strided kernels (contiguous copy, broadcast binary ops) take their dims and

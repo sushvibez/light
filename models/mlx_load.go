@@ -9,15 +9,15 @@ import (
 	"strconv"
 	"strings"
 
-	"light/device"
-	"light/dtype"
-	"light/hub"
-	"light/internal/parallel"
-	"light/nn"
-	"light/ops"
-	"light/quant"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/quant"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // mlxQuant is the `quantization` block of an MLX checkpoint's config.json

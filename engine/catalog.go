@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"light/diffusion"
-	"light/gguf"
-	"light/hub"
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/hub"
 )
 
 // Entry is one chat model the catalog found on disk.

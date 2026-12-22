@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"light/hub"
-	"light/models"
+	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // Few-step sampling for MiniMax-H3: the sigma schedules its distilled

@@ -3,7 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
-	"light/internal/testtmp"
+	"github.com/sushvibez/light/internal/testtmp"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"light/device"
-	"light/dtype"
-	"light/ops"
-	"light/safetensors"
-	"light/tensor"
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // writeQwen4NVFP4 writes two checkpoints made from the tiny Qwen4 under
