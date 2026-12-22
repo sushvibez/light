@@ -23,10 +23,7 @@ import (
 // copyTree copies src into dst (dst's existing files win).
 func copyTree(t *testing.T, src, dst string) {
 	t.Helper()
-	// A fixture may be a link into testdata/full; WalkDir does not follow it.
-	if real, err := os.Readlink(src); err == nil {
-		src = real
-	}
+	src = testfix.Real(src) // a link into testdata/full: WalkDir does not follow it
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err

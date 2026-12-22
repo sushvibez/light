@@ -56,6 +56,7 @@ func ltx25Pipe(t *testing.T) string {
 	t.Helper()
 	dir := testtmp.Dir(t)
 	copyDir := func(src, dst string) {
+		src = testfix.Real(src)
 		err := filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
 			if err != nil {
 				return err

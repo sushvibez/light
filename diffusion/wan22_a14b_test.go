@@ -33,6 +33,7 @@ func wan22A14BTinyPipe(t *testing.T, name string) string {
 		"vae/config.json":                         filepath.Join(md, "wan-vae-tiny", "wan21", "config.json"),
 		"vae/diffusion_pytorch_model.safetensors": filepath.Join(md, "wan-vae-tiny", "wan21", "diffusion_pytorch_model.safetensors"),
 	}
+	src = testfix.Real(src)
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err

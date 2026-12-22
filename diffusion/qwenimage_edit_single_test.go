@@ -71,6 +71,7 @@ func TestQwenImageEditSingleTinyMatchesReference(t *testing.T) {
 	// The tiny 2509 pipeline's components under a QwenImageEditPipeline index.
 	dir := testtmp.Dir(t)
 	src := testfix.Path("testdata/qwenimage-edit-tiny-pipe")
+	src = testfix.Real(src)
 	if err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

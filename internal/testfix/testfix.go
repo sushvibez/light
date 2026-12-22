@@ -151,3 +151,16 @@ func Available() bool {
 	once.Do(locate)
 	return full != ""
 }
+
+// Real resolves a fixture that is a link into the light-testdata checkout to
+// its target, so filepath.Walk and WalkDir, which do not follow a link at the
+// root, see a directory. Anything else is returned unchanged.
+func Real(p string) string {
+	if t, err := os.Readlink(p); err == nil {
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(p), t)
+		}
+		return t
+	}
+	return p
+}

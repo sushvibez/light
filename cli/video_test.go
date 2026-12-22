@@ -105,6 +105,7 @@ func TestVideoCommandA14BTiny(t *testing.T) {
 			"vae/diffusion_pytorch_model.safetensors": md + "/wan-vae-tiny/wan21/diffusion_pytorch_model.safetensors",
 		}
 		src := filepath.Join("../diffusion/testdata", name)
+		src = testfix.Real(src)
 		if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err

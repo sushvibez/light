@@ -293,6 +293,7 @@ func TestMingImageDownloads(t *testing.T) {
 	r := loadMingRef(t)
 	repo := filepath.Join(mingDir, "repo")
 	files := map[string][]byte{"assets/demo.png": []byte("not asked for"), "config.json": []byte("{}")}
+	repo = testfix.Real(repo)
 	if err := filepath.WalkDir(repo, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
