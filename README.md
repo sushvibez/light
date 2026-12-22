@@ -32,55 +32,30 @@ Virtual try-on (OOTDiffusion, half-body model) and video with sound
 
 ## What is in the box
 
-**Models** (about 170; [`STATUS.md`](STATUS.md) lists each one and what it was
-verified against):
+About 170 models; [`STATUS.md`](STATUS.md) lists each one and what it was
+verified against.
 
-- **Language:** Llama 3.x, Qwen2 to Qwen4 (dense and MoE, Qwen3.5's Gated
-  DeltaNet), DeepSeek-V2 / V3 / V4.1, GLM-4 / 5.3, Kimi K3.1, Mistral,
-  Mixtral, Phi-1 to Phi-4, Gemma 1 to 4, Nemotron and Nemotron-H, MiniMax-Text-01,
-  RWKV, Mamba, diffusion LMs (SDAR, LLaDA, Dream) and more.
-- **Vision-language:** Qwen3-VL, LLaVA 1.5 / 1.6, PaliGemma 1 / 2, Pixtral,
-  Gemma 4, Florence-2, Moondream 2, WeVisOne-VL.
-- **Speech and audio:** Whisper, Qwen3-ASR, Parakeet, Canary-Qwen,
-  IndicWhisper and IndicConformer for speech to text; Kokoro, Parler-TTS,
-  Veena, Breeze TTS 2 for text to speech; Moshi, GLM-4-Voice, Qwen2.5-Omni and
-  Qwen3-Omni for spoken chat; the SNAC, EnCodec and Mimi codecs.
-- **Images:** Stable Diffusion 1.5 / SDXL / SD3.5, FLUX.1 / FLUX.2 / FLUX 3
-  Klein, Z-Image, Qwen-Image and its editors, HiDream-O1, Krea 2, Ideogram 4,
-  GLM-Image, Ming-Image; img2img, inpainting, ControlNet, IP-Adapter and
-  LoRAs; virtual try-on; background removal.
-- **Video:** Wan 2.1 / 2.2, LTX-2 / 2.3 / 2.5, Helios, MiniMax-H3 and
-  Kandinsky 6 (both with sound), streaming video restyle.
-- **3D and motion:** TRELLIS and TRELLIS.2, Pixal3D, AniGen, Idol,
-  TripoSplat, MotionBricks, NeDO cloth.
-- **Vision:** DINOv2 / v3, CLIP, SigLIP, SAM, Depth-Anything V2, YOLOv5, the
-  torchvision classifiers, segmenters and detectors, super-resolution.
-- **Embeddings:** BERT, RoBERTa, ModernBERT, Qwen3-Embedding, EmbeddingGemma 2,
-  Nemotron Embed.
+| Models | |
+|---|---|
+| **Language** | • Llama 3.x, Mistral, Mixtral<br>• Qwen2 to Qwen4 (dense, MoE, Gated DeltaNet)<br>• DeepSeek-V2 / V3 / V4.1, GLM-4 / 5.3, Kimi K3.1<br>• Phi-1 to Phi-4, Gemma 1 to 4<br>• Nemotron, Nemotron-H, MiniMax-Text-01<br>• RWKV, Mamba; diffusion LMs (SDAR, LLaDA, Dream) |
+| **Vision-language** | • Qwen3-VL, LLaVA 1.5 / 1.6<br>• PaliGemma 1 / 2, Pixtral, Gemma 4<br>• Florence-2, Moondream 2, WeVisOne-VL |
+| **Speech and audio** | • Speech to text: Whisper, Qwen3-ASR, Parakeet, Canary-Qwen, IndicWhisper, IndicConformer<br>• Text to speech: Kokoro, Parler-TTS, Veena, Breeze TTS 2<br>• Spoken chat: Moshi, GLM-4-Voice, Qwen2.5-Omni, Qwen3-Omni<br>• Codecs: SNAC, EnCodec, Mimi |
+| **Images** | • Stable Diffusion 1.5 / SDXL / SD3.5<br>• FLUX.1 / FLUX.2 / FLUX 3 Klein, Z-Image<br>• Qwen-Image and its editors, HiDream-O1, Krea 2<br>• Ideogram 4, GLM-Image, Ming-Image<br>• img2img, inpainting, ControlNet, IP-Adapter, LoRAs<br>• Virtual try-on, background removal |
+| **Video** | • Wan 2.1 / 2.2, LTX-2 / 2.3 / 2.5, Helios<br>• MiniMax-H3 and Kandinsky 6, with sound<br>• Streaming video restyle |
+| **3D and motion** | • TRELLIS, TRELLIS.2, Pixal3D, AniGen<br>• Idol, TripoSplat<br>• MotionBricks, NeDO cloth |
+| **Vision** | • DINOv2 / v3, CLIP, SigLIP, SAM<br>• Depth-Anything V2, YOLOv5<br>• torchvision classifiers, segmenters and detectors<br>• Super-resolution |
+| **Embeddings** | • BERT, RoBERTa, ModernBERT<br>• Qwen3-Embedding, EmbeddingGemma 2, Nemotron Embed |
 
-**Runtime:**
-
-- **Tensors:** 12 dtypes (F32 / F64 / F16 / BF16 / FP8, integers, bool) plus
-  GGUF block formats; views, broadcasting, reductions, indexing, sorting, scans.
-- **Backends:** every op on the CPU (AVX2, multithreaded) and CUDA, with
-  parity tests; cuBLAS / cuBLASLt / cuDNN where they help; WebGPU without
-  cgo for LLM inference.
-- **Quantization:** GGUF kept quantized with fused dequant-matmul kernels,
-  GPTQ / AWQ 4-bit, FP8 and NVFP4 weights.
-- **Formats:** safetensors (sharded, FP8, GPTQ / AWQ), GGUF, `.npy` / `.npz`,
-  PyTorch `.pth` / `.bin`, Hugging Face Hub downloads with resume.
-- **Tokenizers:** Hugging Face `tokenizer.json` (BPE, byte-level,
-  SentencePiece-BPE, Unigram), SentencePiece `.model`, tiktoken, GGUF vocabularies.
-- **Autograd and training:** a define-by-run graph (`autograd/`), optimizers
-  and training-loop examples (`training/`).
-
-**Engine and CLI:**
-
-- **`light` command:** chat (`light run`), pull, image, video, tts,
-  transcribe, voice and 3D commands, each with an interactive mode where it helps.
-- **HTTP API:** OpenAI-compatible `/v1/chat/completions`,
-  `/v1/audio/transcriptions`, `/v1/embeddings` and `/v1/audio/conversations`,
-  with streaming and chat templates.
+| Runtime, engine and CLI | |
+|---|---|
+| **Tensors** | • 12 dtypes (F32 / F64 / F16 / BF16 / FP8, integers, bool) plus GGUF block formats<br>• Views, broadcasting, reductions, indexing, sorting, scans |
+| **Backends** | • Every op on the CPU (AVX2, multithreaded) and CUDA, with parity tests<br>• cuBLAS / cuBLASLt / cuDNN where they help<br>• WebGPU without cgo for LLM inference |
+| **Quantization** | • GGUF kept quantized, fused dequant-matmul kernels<br>• GPTQ / AWQ 4-bit, FP8 and NVFP4 weights |
+| **Formats** | • safetensors (sharded, FP8, GPTQ / AWQ), GGUF<br>• `.npy` / `.npz`, PyTorch `.pth` / `.bin`<br>• Hugging Face Hub downloads with resume |
+| **Tokenizers** | • Hugging Face `tokenizer.json` (BPE, byte-level, SentencePiece-BPE, Unigram)<br>• SentencePiece `.model`, tiktoken, GGUF vocabularies |
+| **Autograd and training** | • Define-by-run graph (`autograd/`)<br>• Optimizers and training-loop examples (`training/`) |
+| **`light` command** | • Chat (`light run`), pull, image, video, tts, transcribe, voice and 3D commands<br>• Interactive mode where it helps |
+| **HTTP API** | • OpenAI-compatible `/v1/chat/completions`, `/v1/audio/transcriptions`, `/v1/embeddings`, `/v1/audio/conversations`<br>• Streaming and chat templates |
 
 Documentation: [`STATUS.md`](STATUS.md) (what works: models, features, kernel
 matrix, comparison with Candle) and [`ROADMAP.md`](ROADMAP.md) (open work).
