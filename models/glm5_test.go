@@ -26,7 +26,7 @@ func TestGLM5TinyMatchesTransformers(t *testing.T) {
 // testGLM5Tiny compares testdata/<name> (glm5-fp8-tiny: block-scaled FP8
 // projections, per-expert layout, against the dequantized model).
 func testGLM5Tiny(t *testing.T, name string) {
-	raw, err := os.ReadFile("testdata/" + name + ".json")
+	raw, err := os.ReadFile(testfix.Path("testdata/" + name + ".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func testGLM5Tiny(t *testing.T, name string) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadGLM5("testdata/"+name, dev)
+			m, err := LoadGLM5(testfix.Path("testdata/"+name), dev)
 			if name == "glm5-fp8-tiny" && m != nil && m.Layers[0].Q.WBlockScale == nil {
 				t.Fatalf("FP8 projections did not load block-scaled")
 			}
@@ -87,7 +87,7 @@ func TestGLM5CacheMatchesFullForward(t *testing.T) {
 // testGLM5Cache prefills 7 tokens and decodes the rest one at a time (for
 // glm5-dsa-tiny the indexer starts dropping keys at the 12th position).
 func testGLM5Cache(t *testing.T, name string) {
-	raw, err := os.ReadFile("testdata/" + name + ".json")
+	raw, err := os.ReadFile(testfix.Path("testdata/" + name + ".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func testGLM5Cache(t *testing.T, name string) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadGLM5("testdata/"+name, dev)
+			m, err := LoadGLM5(testfix.Path("testdata/"+name), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

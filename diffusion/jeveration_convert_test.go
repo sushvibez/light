@@ -3,6 +3,7 @@ package diffusion
 import (
 	"bytes"
 	"context"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,7 +72,7 @@ func TestJeverationConvertedSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fixtures := filepath.Join("..", "models", "testdata", "jeveration")
+	fixtures := testfix.Path(filepath.Join("..", "models", "testdata", "jeveration"))
 	jevCopy(t, filepath.Join(fixtures, "generator.pt"), filepath.Join(o.Weights, "jeveration.pt"))
 	jevCopy(t, filepath.Join(fixtures, "decoder.pt"), filepath.Join(o.Weights, "decoder512.pt"))
 	seq := func(n int) []float32 {

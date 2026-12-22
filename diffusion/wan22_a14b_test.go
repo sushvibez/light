@@ -25,8 +25,8 @@ import (
 func wan22A14BTinyPipe(t *testing.T, name string) string {
 	t.Helper()
 	dir := testtmp.Dir(t)
-	src := filepath.Join("testdata", name)
-	md := filepath.Join("..", "models", "testdata")
+	src := testfix.Path(filepath.Join("testdata", name))
+	md := testfix.Path(filepath.Join("..", "models", "testdata"))
 	copies := map[string]string{
 		"text_encoder/config.json":                filepath.Join(md, "umt5-tiny", "config.json"),
 		"text_encoder/model.safetensors":          filepath.Join(md, "umt5-tiny", "model.safetensors"),

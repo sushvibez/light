@@ -12,8 +12,10 @@ package testfix
 
 import (
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -57,6 +59,53 @@ func locate() {
 	// An uninitialised submodule is an empty directory.
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
 		full = dir
+		linkAll(root, dir)
+	}
+}
+
+// linkAll links every fixture of the light-testdata checkout back into its
+// package's testdata folder (models/testdata/x -> testdata/full/models/testdata/x),
+// so paths a test builds at run time work as they did before the move. Links
+// are git-ignored (<pkg>/testdata/.gitignore); a fixture that exists in place
+// is left alone. Errors only mean a test falls back to Path or skips.
+func linkAll(root, full string) {
+	pkgs, err := os.ReadDir(full)
+	if err != nil {
+		return
+	}
+	for _, p := range pkgs {
+		src := filepath.Join(full, p.Name(), "testdata")
+		entries, err := os.ReadDir(src)
+		if !p.IsDir() || err != nil {
+			continue
+		}
+		dst := filepath.Join(root, p.Name(), "testdata")
+		if _, err := os.Stat(dst); err != nil {
+			continue
+		}
+		for _, e := range entries {
+			target, link := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+			if _, err := os.Lstat(link); err == nil {
+				continue
+			}
+			link1(target, link, e.IsDir())
+		}
+	}
+}
+
+func link1(target, link string, dir bool) {
+	if err := os.Symlink(target, link); err == nil || os.IsExist(err) {
+		return
+	}
+	// Windows without Developer Mode cannot make symlinks: a directory
+	// junction or a hard link needs no privilege.
+	if runtime.GOOS != "windows" {
+		return
+	}
+	if dir {
+		exec.Command("cmd", "/c", "mklink", "/J", link, target).Run()
+	} else {
+		os.Link(target, link)
 	}
 }
 

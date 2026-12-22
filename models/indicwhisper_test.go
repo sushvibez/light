@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -31,7 +32,7 @@ type indicWhisperRef struct {
 // logits, greedy ids for Hindi, Odia (no language token) and language
 // detection, and the tokenizer on a sentence.
 func TestIndicWhisperLayoutMatchesReference(t *testing.T) {
-	dir := filepath.Join("testdata", "indicwhisper-tiny")
+	dir := testfix.Path(filepath.Join("testdata", "indicwhisper-tiny"))
 	var meta indicWhisperRef
 	ref := loadASRRef(t, filepath.Join(dir, "ref"), &meta)
 	samples := refF32(t, ref, "audio")

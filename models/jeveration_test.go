@@ -17,7 +17,7 @@ import (
 
 func jevFixture(t testing.TB, name string, dev device.Device, half bool) JeverationWeights {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "jeveration", name+".safetensors"))
+	f, err := os.Open(testfix.Path(filepath.Join("testdata", "jeveration", name+".safetensors")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestJeverationReference(t *testing.T) {
 
 func TestJeverationCheckpointLoad(t *testing.T) {
 	dev := device.CPU()
-	w, err := LoadJeverationWeights(filepath.Join("testdata", "jeveration", "head.pt"), "ema", dev, true)
+	w, err := LoadJeverationWeights(testfix.Path(filepath.Join("testdata", "jeveration", "head.pt")), "ema", dev, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestJeverationCheckpointLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	jevCompare(t, out, r["expected"], jevTol(r["expected"], true))
-	w, err = LoadJeverationWeights(filepath.Join("testdata", "jeveration", "decoder.pt"), "ema_plain", dev, true)
+	w, err = LoadJeverationWeights(testfix.Path(filepath.Join("testdata", "jeveration", "decoder.pt")), "ema_plain", dev, true)
 	if err != nil {
 		t.Fatal(err)
 	}

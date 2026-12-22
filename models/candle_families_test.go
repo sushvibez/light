@@ -46,7 +46,7 @@ func TestCandleFamiliesTinyMatchTransformers(t *testing.T) {
 		devs = append(devs, g)
 	}
 	for _, fam := range []string{"phi", "gemma", "starcoder2", "stablelm", "olmo2", "smollm3", "mpt"} {
-		dir := "testdata/" + fam + "-tiny"
+		dir := testfix.Path("testdata/" + fam + "-tiny")
 		raw, err := os.ReadFile(dir + "/ref.json")
 		if err != nil {
 			t.Fatal(err)
@@ -144,7 +144,7 @@ func TestCandleFamiliesTinyBF16(t *testing.T) {
 	ids := []int64{5, 17, 200, 42, 8, 199, 13, 77}
 	for _, fam := range []string{"phi", "gemma", "starcoder2", "stablelm", "olmo2", "mpt"} {
 		t.Run(fam, func(t *testing.T) {
-			dir := "testdata/" + fam + "-tiny"
+			dir := testfix.Path("testdata/" + fam + "-tiny")
 			m, err := LoadChatModelFromHF(dir, cpu, dtype.F32)
 			if err != nil {
 				t.Fatal(err)

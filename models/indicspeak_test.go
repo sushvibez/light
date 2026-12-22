@@ -24,7 +24,7 @@ import (
 // decoder loaded from vocos/best.pt. CPU and WebGPU.
 func TestIndicSpeakMatchesReference(t *testing.T) {
 	testfix.Need(t)
-	dir := filepath.Join("testdata", "indicspeak-tiny")
+	dir := testfix.Path(filepath.Join("testdata", "indicspeak-tiny"))
 	ref, _, err := safetensors.LoadFiles([]string{filepath.Join(dir, "ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

@@ -86,12 +86,12 @@ func TestGLM5StreamedExperts(t *testing.T) {
 	testfix.Need(t)
 	for _, name := range []string{"glm5-tiny", "glm5-fp8-tiny"} {
 		t.Run(name, func(t *testing.T) {
-			ref, err := LoadGLM5("testdata/"+name, device.CPU())
+			ref, err := LoadGLM5(testfix.Path("testdata/"+name), device.CPU())
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("LIGHT_EXPERT_SLOTS", "2")
-			m, err := LoadGLM5("testdata/"+name, device.CPU())
+			m, err := LoadGLM5(testfix.Path("testdata/"+name), device.CPU())
 			if err != nil {
 				t.Fatal(err)
 			}

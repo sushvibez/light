@@ -42,7 +42,7 @@ func TestCatVTONTinyMatchesReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	load := func(n string) image.Image {
-		f, err := os.Open("../diffusion/testdata/" + n)
+		f, err := os.Open(testfix.Path("../diffusion/testdata/" + n))
 		if err != nil {
 			t.Fatal(err)
 		}

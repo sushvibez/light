@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -29,7 +30,7 @@ func relCmp(t *testing.T, name string, got, want []float32, tol float64) {
 // velocities, every Euler state with sway sampling and CFG (recorded
 // noise), the generated mel and the audio. CPU and WebGPU.
 func TestIndicF5MatchesReference(t *testing.T) {
-	dir := filepath.Join("testdata", "indicf5-tiny")
+	dir := testfix.Path(filepath.Join("testdata", "indicf5-tiny"))
 	raw, err := os.ReadFile(filepath.Join(dir, "ref.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +155,7 @@ func TestIndicF5MatchesReference(t *testing.T) {
 // Indic, English and mixed text; chunk_text at three sizes; the 32-step
 // sway time grid.
 func TestIndicF5Text(t *testing.T) {
-	dir := filepath.Join("testdata", "indicf5-tiny")
+	dir := testfix.Path(filepath.Join("testdata", "indicf5-tiny"))
 	raw, err := os.ReadFile(filepath.Join(dir, "text.json"))
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func fakeHFCache(t *testing.T, repos map[string]string) {
 		if err := os.WriteFile(filepath.Join(repoDir, "refs", "main"), []byte(fakeSHA), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		src := filepath.Join("..", "chattemplate", "testdata", "hf", fixture)
+		src := testfix.Path(filepath.Join("..", "chattemplate", "testdata", "hf", fixture))
 		for _, f := range []string{"tokenizer_config.json", "chat_template.jinja", "special_tokens_map.json"} {
 			raw, err := os.ReadFile(filepath.Join(src, f))
 			if os.IsNotExist(err) {

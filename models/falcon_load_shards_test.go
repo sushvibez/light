@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +14,7 @@ import (
 // A folder with torch shards and pytorch_model.bin.index.json (MPT-7B's
 // layout) loads every tensor the index names.
 func TestLoadCheckpointTensorsTorchShards(t *testing.T) {
-	src := filepath.Join("..", "pth", "testdata", "state_dict.pth")
+	src := testfix.Path(filepath.Join("..", "pth", "testdata", "state_dict.pth"))
 	want, err := pth.Load(src, "", device.CPU())
 	if err != nil {
 		t.Fatal(err)

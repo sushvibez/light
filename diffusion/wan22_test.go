@@ -22,7 +22,7 @@ import (
 func wan22TinyPipe(t *testing.T) string {
 	t.Helper()
 	dir := testtmp.Dir(t)
-	md := filepath.Join("..", "models", "testdata")
+	md := testfix.Path(filepath.Join("..", "models", "testdata"))
 	copies := map[string]string{
 		"model_index.json":                                "testdata/wan22-tiny-pipe/model_index.json",
 		"scheduler/scheduler_config.json":                 "testdata/wan22-tiny-pipe/scheduler/scheduler_config.json",

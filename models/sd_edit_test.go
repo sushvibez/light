@@ -60,7 +60,7 @@ func TestSDEditTinyMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	load := func(name string) image.Image {
-		f, err := os.Open("testdata/" + name)
+		f, err := os.Open(testfix.Path("testdata/" + name))
 		if err != nil {
 			t.Fatal(err)
 		}

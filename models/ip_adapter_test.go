@@ -107,7 +107,7 @@ func TestIPAdapterTinyMatchesDiffusers(t *testing.T) {
 					}
 					gen, unet = func(o SDGenerateOpts) (*tensor.Tensor, error) { return sd.Generate(o, dev) }, sd.UNet
 				}
-				ad, err := LoadIPAdapter("testdata/ip-adapter-tiny/"+kind+".safetensors", "testdata/ip-adapter-tiny/image_encoder", dev)
+				ad, err := LoadIPAdapter(testfix.Path("testdata/ip-adapter-tiny/"+kind+".safetensors"), "testdata/ip-adapter-tiny/image_encoder", dev)
 				if err != nil {
 					t.Fatal(err)
 				}

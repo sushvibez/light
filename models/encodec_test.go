@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -122,7 +123,7 @@ func TestEncodecMatchesReference(t *testing.T) {
 	for _, dev := range codecDevices() {
 		for _, name := range []string{"causal", "chunked"} {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
-				dir := filepath.Join("testdata", "encodec-tiny", name)
+				dir := testfix.Path(filepath.Join("testdata", "encodec-tiny", name))
 				m, err := LoadEncodec(dir, dev)
 				if err != nil {
 					t.Fatal(err)
@@ -149,7 +150,7 @@ func TestEncodecRealMatchesReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkEncodec(t, m, filepath.Join("testdata", "encodec-24khz-real"), 2e-4)
+			checkEncodec(t, m, testfix.Path(filepath.Join("testdata", "encodec-24khz-real")), 2e-4)
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 // scale_attn_weights off, scale_attn_by_inverse_layer_idx, an untied head).
 // CPU and WebGPU.
 func TestGPT2CausalLMMatchesTransformers(t *testing.T) {
-	for _, dir := range []string{"testdata/gpt2-tiny", filepath.Join("testdata", "gpt2-tiny", "flags")} {
+	for _, dir := range []string{"testdata/gpt2-tiny", testfix.Path(filepath.Join("testdata", "gpt2-tiny", "flags"))} {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			checkLMRef(t, dir, 1e-4, func(dev device.Device) (CausalLM, error) {
 				m, err := LoadChatModelFromHF(dir, dev, dtype.F32)

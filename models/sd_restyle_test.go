@@ -122,7 +122,7 @@ func restyleImage(t *testing.T, name string, hwc *tensor.Tensor, want []float32,
 
 func restylePNG(t *testing.T, name string) image.Image {
 	t.Helper()
-	f, err := os.Open("testdata/" + name)
+	f, err := os.Open(testfix.Path("testdata/" + name))
 	if err != nil {
 		t.Fatal(err)
 	}

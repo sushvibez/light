@@ -3,6 +3,7 @@ package chattemplate
 import (
 	"encoding/json"
 	"errors"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,7 @@ type golden struct {
 }
 
 func TestHFGolden(t *testing.T) {
-	dirs, err := filepath.Glob(filepath.Join("testdata", "hf", "*"))
+	dirs, err := filepath.Glob(testfix.Path(filepath.Join("testdata", "hf", "*")))
 	if err != nil || len(dirs) == 0 {
 		t.Fatalf("no fixtures: %v", err)
 	}

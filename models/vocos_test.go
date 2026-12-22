@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func TestVocosMatchesReference(t *testing.T) {
 	for _, dev := range codecDevices() {
 		for _, name := range []string{"center", "same"} {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
-				dir := filepath.Join("testdata", "vocos-tiny", name)
+				dir := testfix.Path(filepath.Join("testdata", "vocos-tiny", name))
 				m, err := LoadVocos(dir, dev)
 				if err != nil {
 					t.Fatal(err)
@@ -85,7 +86,7 @@ func TestVocosRealMatchesReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkVocos(t, m, filepath.Join("testdata", "vocos-mel-24khz-real"), 1e-4)
+			checkVocos(t, m, testfix.Path(filepath.Join("testdata", "vocos-mel-24khz-real")), 1e-4)
 		})
 	}
 }

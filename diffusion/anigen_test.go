@@ -37,7 +37,7 @@ func TestAniGenPreprocessMatchesReference(t *testing.T) {
 		name string
 		px   []float32
 	}{{"rgb", rgb}, {"normal", nrm}} {
-		want := trellisReadPNG(t, "../models/testdata/anigen-preprocess-"+c.name+".png")
+		want := trellisReadPNG(t, testfix.Path("../models/testdata/anigen-preprocess-"+c.name+".png"))
 		var sum, mx float64
 		far := 0
 		for y := range S {

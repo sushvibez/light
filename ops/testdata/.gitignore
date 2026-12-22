@@ -1,0 +1,4 @@
+# Links to the large fixtures in testdata/full (light-testdata), made by
+# internal/testfix when that checkout is present. Keep in step with it.
+/detection_ops.json
+/gated_delta

@@ -2,6 +2,7 @@ package npy
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"testing"
 
@@ -52,7 +53,7 @@ func expect(t *testing.T, name string, got, want []float32) {
 
 func TestReadNpyCAndFortran(t *testing.T) {
 	for _, f := range []string{"a_f32.npy", "a_f32_fortran.npy"} {
-		x, err := ReadFile(filepath.Join("testdata", f), device.CPU())
+		x, err := ReadFile(testfix.Path(filepath.Join("testdata", f)), device.CPU())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -73,7 +73,7 @@ func TestNeMoLogMelMatchesReference(t *testing.T) {
 	var pm parakeetRef
 	pref := loadASRRef(t, filepath.Join(testfix.Path("testdata/parakeet-tiny")), &pm)
 	var im indicRef
-	iref := loadASRRef(t, filepath.Join("testdata", "indicconformer-tiny"), &im)
+	iref := loadASRRef(t, testfix.Path(filepath.Join("testdata", "indicconformer-tiny")), &im)
 	samples := refF32(t, pref, "audio")
 	for _, c := range []struct {
 		name string
@@ -190,7 +190,7 @@ func (r *indicRef) text(t *testing.T, key string) string {
 // modules, transformers' ParakeetEncoder with xscaling) on CPU and
 // WebGPU: encoder output, per-language CTC and RNN-T ids and text.
 func TestIndicConformerMatchesReference(t *testing.T) {
-	dir := filepath.Join("testdata", "indicconformer-tiny")
+	dir := testfix.Path(filepath.Join("testdata", "indicconformer-tiny"))
 	var meta indicRef
 	ref := loadASRRef(t, dir, &meta)
 	mel := refF32(t, ref, "mel")

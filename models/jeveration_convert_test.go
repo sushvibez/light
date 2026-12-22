@@ -76,7 +76,7 @@ func jevKeys[M ~map[string]*tensor.Tensor](m M) []string {
 func TestJeverationConvertedRoundTrip(t *testing.T) {
 	testfix.Need(t)
 	cpu := device.CPU()
-	f, err := pth.Open(filepath.Join("testdata", "jeveration", "generator.pt"), "")
+	f, err := pth.Open(testfix.Path(filepath.Join("testdata", "jeveration", "generator.pt")), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestJeverationConvertedRoundTrip(t *testing.T) {
 	}
 
 	// Decoder at 16-bit storage: F16 matrices, F32 vectors.
-	dec, err := OpenJeverationDecoder(filepath.Join("testdata", "jeveration", "decoder.pt"))
+	dec, err := OpenJeverationDecoder(testfix.Path(filepath.Join("testdata", "jeveration", "decoder.pt")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestJeverationConvertedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dwant, err := LoadJeverationWeights(filepath.Join("testdata", "jeveration", "decoder.pt"), "ema_plain", cpu, true)
+	dwant, err := LoadJeverationWeights(testfix.Path(filepath.Join("testdata", "jeveration", "decoder.pt")), "ema_plain", cpu, true)
 	if err != nil {
 		t.Fatal(err)
 	}

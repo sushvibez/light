@@ -38,7 +38,7 @@ func TestMaskedDiffusionTinyMatchesReference(t *testing.T) {
 		devs = append(devs, g)
 	}
 	for _, name := range []string{"llada", "dream"} {
-		raw, err := os.ReadFile("testdata/" + name + "-tiny.json")
+		raw, err := os.ReadFile(testfix.Path("testdata/" + name + "-tiny.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +48,7 @@ func TestMaskedDiffusionTinyMatchesReference(t *testing.T) {
 		}
 		for _, dev := range devs {
 			t.Run(fmt.Sprintf("%s/%v", name, dev), func(t *testing.T) {
-				m, err := LoadCausalLMFromHF("testdata/"+name+"-tiny", dev, dtype.F32)
+				m, err := LoadCausalLMFromHF(testfix.Path("testdata/"+name+"-tiny"), dev, dtype.F32)
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -350,7 +350,7 @@ func TestMirageRealWeights(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join("testdata", "mirage-tokenizer-golden.json"))
+	raw, err := os.ReadFile(testfix.Path(filepath.Join("testdata", "mirage-tokenizer-golden.json")))
 	if err != nil {
 		t.Fatal(err)
 	}
