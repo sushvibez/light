@@ -1,0 +1,18 @@
+{
+ "voice": "caramel-2-female",
+ "seed": 697,
+ "steps": 6,
+ "schedule": "cosine125_180",
+ "ids": [
+  1,
+  5,
+  9,
+  17,
+  33,
+  7
+ ],
+ "prefix_len": 12,
+ "cap": 46,
+ "zero": 1,
+ "patches": 7
+}
