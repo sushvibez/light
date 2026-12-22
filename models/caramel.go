@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/sushvibez/light/autograd"
 	"github.com/sushvibez/light/device"
@@ -14,6 +16,7 @@ import (
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // CaramelConfig is Caramel-2's config.json.
@@ -864,4 +867,35 @@ func (m *Caramel) MaxPatches(n, voiceLen int) int {
 	}
 	cacheLen = min(cacheLen, m.Cfg.MaxLength)
 	return min(cap, max(1, cacheLen-prefix-1))
+}
+
+// Caramel-2's pause tokens: written in the text, each becomes one id.
+var caramelPauses = map[string]int{"<p:200>": 73442, "<p:500>": 73443, "<p:900>": 73444}
+
+var caramelPauseRE = regexp.MustCompile(`(<p:200>|<p:500>|<p:900>)`)
+
+// CaramelEncode is CaramelTokenizer.encode: whitespace runs collapsed, BOS,
+// then each stretch of text (tokenized without special tokens) and each
+// pause token in order.
+func CaramelEncode(tok tokenizer.Tokenizer, text string) ([]int, error) {
+	text = strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(strings.TrimSpace(text), " "))
+	if text == "" {
+		return nil, fmt.Errorf("caramel: the text is empty")
+	}
+	ids := []int{CaramelBOS}
+	last := 0
+	add := func(chunk string) {
+		if chunk = strings.TrimSpace(chunk); chunk != "" {
+			for _, id := range tok.Encode(chunk) {
+				ids = append(ids, int(id))
+			}
+		}
+	}
+	for _, loc := range caramelPauseRE.FindAllStringIndex(text, -1) {
+		add(text[last:loc[0]])
+		ids = append(ids, caramelPauses[text[loc[0]:loc[1]]])
+		last = loc[1]
+	}
+	add(text[last:])
+	return ids, nil
 }

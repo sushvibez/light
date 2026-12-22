@@ -2,7 +2,9 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -108,4 +110,54 @@ func TestCaramelTinyMatchesMLX(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("vocoder", samples, wav, 1e-4)
+}
+
+type caramelStubTok struct{}
+
+func (caramelStubTok) Encode(s string) []int32 {
+	out := make([]int32, 0, len(s))
+	for _, r := range s {
+		out = append(out, int32(r)%100+2)
+	}
+	return out
+}
+func (caramelStubTok) Decode([]int32) string  { return "" }
+func (caramelStubTok) VocabSize() int         { return 120 }
+func (caramelStubTok) TokenToID(string) int32 { return -1 }
+func (caramelStubTok) IDToToken(int32) string { return "" }
+
+// Speak and the mastering on the tiny weights: a seeded utterance is
+// repeatable, ends within the cap, and mastering keeps it under -1.35 dBFS.
+func TestCaramelSpeakTiny(t *testing.T) {
+	dir := "testdata/caramel-tiny/"
+	m, err := LoadCaramel(dir, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	voc, err := LoadCaramelVocoder(dir, m.Cfg.VocoderRates, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &CaramelTTS{Model: m, Vocoder: voc, Tok: caramelStubTok{}}
+	r := CaramelRequest{Text: "hi there", Tone: "happy", Seed: 3, Steps: 4}
+	a, err := c.Speak(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Speak(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a) == 0 || !slices.Equal(a, b) {
+		t.Fatalf("%d samples; repeat equal: %v", len(a), slices.Equal(a, b))
+	}
+	out := CaramelMaster(a, CaramelSampleRate)
+	for _, v := range out {
+		if math.Abs(float64(v)) > math.Pow(10, -1.35/20)+1e-6 {
+			t.Fatalf("mastered sample %v over the ceiling", v)
+		}
+	}
+	if _, err := c.Speak(CaramelRequest{Text: "x", Tone: "sad"}); err == nil {
+		t.Error("an unknown tone is accepted")
+	}
 }

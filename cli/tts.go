@@ -52,15 +52,15 @@ func cmdTTS(args []string) error {
 	voices := fs.Bool("voices", false, "list the repo's voices and exit")
 	verbose := fs.Bool("v", false, "print the phonemes (Kokoro) or sentences (Parler-TTS) of each chunk")
 	desc := fs.String("description", "", "Parler-TTS: the voice, in words (default: \""+engine.DefaultParlerDescription+"\"); Indic Parler-TTS also knows named speakers, e.g. \"Divya's voice is ...\"")
-	seed := fs.Uint64("seed", 0, "Parler-TTS: sampling seed (the same seed and text give the same audio)")
+	seed := fs.Uint64("seed", 0, "Parler-TTS, Caramel-2 and others: sampling seed (the same seed and text give the same audio)")
 	greedy := fs.Bool("greedy", false, "Parler-TTS, Veena, Breeze TTS 2: argmax decoding instead of sampling (for checks; tends to repeat)")
 	cfg := fs.Float64("cfg", 0, "Breeze TTS 2: classifier-free guidance of the -description instruction (0 or 1: none; the model card suggests 4)")
 	model := fs.String("model", "", "same as -repo")
 	refAudio := fs.String("ref-audio", "", "IndicF5: a WAV of the voice to clone (up to 15 s used; default: the model card's Punjabi example clip)")
 	refText := fs.String("ref-text", "", "IndicF5: the transcript of -ref-audio (required with it)")
-	style := fs.String("style", "", "indic-speak: a style or emotion for the speaker (e.g. ANGER, HAPPY, or a short phrase)")
+	style := fs.String("style", "", "indic-speak: a style or emotion for the speaker (e.g. ANGER, HAPPY, or a short phrase); Caramel-2: the tone (normal, thinking, happy, excited, serious, shout)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nWith -repo ai4bharat/IndicF5 (11 Indian languages, 24 kHz; F5-TTS flow\nmatching) the voice is cloned from -ref-audio and its transcript -ref-text\n(default: the model card's Punjabi clip); -speed and -seed apply.\n\nWith -repo bodhan-ai/indic-speak (22 Indian languages and English; a\nLlama-3.2-3B decoder writing SNAC codes, decoded by its own Vocos) -voice\nis the speaker (default Kavya) and -style an optional style; -seed and\n-greedy apply.\n\nWith -repo BreezeBlue/Breeze-TTS-2 (English and Chinese, 24 kHz; a T5Gemma 2\ntext encoder, Qwen3 backbone and depth decoder writing Qwen3-TTS 12 Hz codes)\n-description is the voice instruction (voice design), -cfg its guidance and\n-voice a speaker token S0..S9; -seed and -greedy apply.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nWith -repo ai4bharat/IndicF5 (11 Indian languages, 24 kHz; F5-TTS flow\nmatching) the voice is cloned from -ref-audio and its transcript -ref-text\n(default: the model card's Punjabi clip); -speed and -seed apply.\n\nWith -repo bodhan-ai/indic-speak (22 Indian languages and English; a\nLlama-3.2-3B decoder writing SNAC codes, decoded by its own Vocos) -voice\nis the speaker (default Kavya) and -style an optional style; -seed and\n-greedy apply.\n\nWith -repo BreezeBlue/Breeze-TTS-2 (English and Chinese, 24 kHz; a T5Gemma 2\ntext encoder, Qwen3 backbone and depth decoder writing Qwen3-TTS 12 Hz codes)\n-description is the voice instruction (voice design), -cfg its guidance and\n-voice a speaker token S0..S9; -seed and -greedy apply.\n\nWith -repo naklecha/caramel-2 (expressive English, 48 kHz; credit: Cloudy,\nhttps://cloudy.so) -voice is female or male, -style a tone (normal,\nthinking, happy, excited, serious, shout) and <p:200> / <p:500> / <p:900>\nin the text are pauses; -seed applies.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -71,6 +71,27 @@ func cmdTTS(args []string) error {
 	}
 	if *cfg != 0 && !models.IsBreezeTTSRepo(*repo) {
 		return fmt.Errorf("-cfg is Breeze TTS 2's")
+	}
+	if models.IsCaramelRepo(*repo) {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		switch {
+		case *voices:
+			fmt.Println(strings.Join(models.CaramelVoices, "\n"))
+			return nil
+		case *phon || *desc != "" || *refAudio != "" || *refText != "" || *greedy:
+			return fmt.Errorf("Caramel-2 reads the text as written: -voice picks the voice, -style the tone (%s)", strings.Join(models.CaramelToneNames(), ", "))
+		case set["speed"] && *speed != 1:
+			return fmt.Errorf("Caramel-2 has no -speed: pick a -style, or put <p:200> / <p:500> / <p:900> pauses in the text")
+		}
+		v := ""
+		if set["voice"] {
+			v = *voice
+			if v == "female" || v == "male" {
+				v = "caramel-2-" + v
+			}
+		}
+		return cmdTTSCaramel(fs, *repo, *dev, *out, models.CaramelRequest{Voice: v, Tone: *style, Seed: *seed})
 	}
 	if models.IsIndicF5Repo(*repo) || models.IsIndicSpeakRepo(*repo) {
 		set := map[string]bool{}
@@ -654,4 +675,39 @@ func ttsText(fs *flag.FlagSet) (string, bool, error) {
 		}
 	}
 	return text, strings.TrimSpace(text) == "", nil
+}
+
+// cmdTTSCaramel speaks one text with Caramel-2 into a 48 kHz WAV.
+func cmdTTSCaramel(fs *flag.FlagSet, repo, dev, out string, r models.CaramelRequest) error {
+	text, interactive, err := ttsText(fs)
+	if err != nil {
+		return err
+	}
+	if interactive {
+		return fmt.Errorf("Caramel-2 has no interactive session yet: give the text")
+	}
+	d, err := engine.PickDevice(dev)
+	if err != nil {
+		return err
+	}
+	t0 := time.Now()
+	c, err := models.LoadCaramelTTS(repo, d)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded Caramel-2 (%s) in %.1f s\n", devName(d), time.Since(t0).Seconds())
+	r.Text = text
+	t1 := time.Now()
+	samples, err := c.Speak(r)
+	if err != nil {
+		return err
+	}
+	samples = models.CaramelMaster(samples, models.CaramelSampleRate)
+	if err := writeWAVAt(out, samples, models.CaramelSampleRate); err != nil {
+		return err
+	}
+	sec := float64(len(samples)) / models.CaramelSampleRate
+	el := time.Since(t1).Seconds()
+	fmt.Fprintf(os.Stderr, "wrote %s: %.2f s of audio in %.2f s (%.2fx real time)\n", out, sec, el, sec/max(el, 1e-9))
+	return nil
 }

@@ -39,7 +39,7 @@ verified against.
 |---|---|
 | **Language** | • Llama 3.x, Mistral, Mixtral<br>• Qwen2 to Qwen4 (dense, MoE, Gated DeltaNet)<br>• DeepSeek-V2 / V3 / V4.1, GLM-4 / 5.3, Kimi K3.1<br>• Phi-1 to Phi-4, Gemma 1 to 4<br>• Nemotron, Nemotron-H, MiniMax-Text-01<br>• RWKV, Mamba; diffusion LMs (SDAR, LLaDA, Dream) |
 | **Vision-language** | • Qwen3-VL, LLaVA 1.5 / 1.6<br>• PaliGemma 1 / 2, Pixtral, Gemma 4<br>• Muse Glimmer 1.5, Florence-2, Moondream 2, WeVisOne-VL |
-| **Speech and audio** | • Speech to text: Whisper, Qwen3-ASR, Parakeet, Canary-Qwen, IndicWhisper, IndicConformer<br>• Text to speech: Kokoro, Parler-TTS, Veena, Breeze TTS 2<br>• Spoken chat: Moshi, GLM-4-Voice, Qwen2.5-Omni, Qwen3-Omni<br>• Music: ACE Music V1 Flash (songs with vocals)<br>• Codecs: SNAC, EnCodec, Mimi |
+| **Speech and audio** | • Speech to text: Whisper, Qwen3-ASR, Parakeet, Canary-Qwen, IndicWhisper, IndicConformer<br>• Text to speech: Kokoro, Parler-TTS, Veena, Breeze TTS 2, Caramel-2<br>• Spoken chat: Moshi, GLM-4-Voice, Qwen2.5-Omni, Qwen3-Omni<br>• Music: ACE Music V1 Flash (songs with vocals)<br>• Codecs: SNAC, EnCodec, Mimi |
 | **Images** | • Stable Diffusion 1.5 / SDXL / SD3.5<br>• FLUX.1 / FLUX.2 / FLUX 3 Klein, Z-Image<br>• Qwen-Image and its editors, HiDream-O1, Krea 2<br>• Ideogram 4, GLM-Image, Ming-Image<br>• img2img, inpainting, ControlNet, IP-Adapter, LoRAs<br>• Virtual try-on, background removal |
 | **Video** | • Wan 2.1 / 2.2, LTX-2 / 2.3 / 2.5, Helios<br>• MiniMax-H3 and Kandinsky 6, with sound<br>• Streaming video restyle |
 | **3D and motion** | • TRELLIS, TRELLIS.2, Pixal3D, AniGen<br>• Idol, TripoSplat<br>• MotionBricks, NeDO cloth |
