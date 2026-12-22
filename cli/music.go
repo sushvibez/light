@@ -128,7 +128,7 @@ func cmdMusic(args []string) error {
 	}
 	c := song.Condition
 	fmt.Fprintf(os.Stderr, "plan: %.0f s, %s bpm, %s, %s/4, language %s; %d music tokens (%.1f s)\n",
-		c.DurationSeconds, orNA(c.BPM), orNA(c.KeyScale), orNA(c.TimeSignature), orNA(c.VocalLanguage),
+		c.DurationSeconds, orNA(c.BPM), orNA(c.KeyScale), orNA(c.TimeSignature), models.AceMusicDiTLanguage(c.VocalLanguage, c.Lyrics, c.FallbackLanguage),
 		len(song.MusicTokens), float64(len(song.MusicTokens))/models.AceMusicFrameRate)
 	lm = nil
 	runtime.GC()

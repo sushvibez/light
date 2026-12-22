@@ -54,6 +54,7 @@ chat = contract.build_chat_prompt(contract.prepare_user_prompt(CAPTION, LYRICS) 
 text = chat + PLAN + "\n\n" + "".join(f"<|{t:05d}|>" for t in MUSIC_LM)
 ids = tok(text, add_special_tokens=False).input_ids
 model, _ = load_looped_model(release / "lm", device=device, dtype=torch.float32)
+model.to(device)  # the loop's buffers start on the CPU (the release's LM moves the model too)
 with torch.inference_mode():
     logits = model(input_ids=torch.tensor([ids], device=device), use_cache=False).logits[0, -24:].float().cpu()
 np.save(out / "lm" / "ids.npy", np.array(ids, np.int64))
@@ -61,6 +62,9 @@ np.save(out / "lm" / "logits.npy", logits.numpy())
 (out / "lm" / "case.json").write_text(json.dumps({"text": text, "positions": 24}, ensure_ascii=False))
 print("lm:", len(ids), "tokens; last argmax", logits.argmax(-1)[-8:].tolist())
 del model
+import gc  # noqa: E402
+
+gc.collect()  # the looped model holds reference cycles; free it before the DiT loads
 if device.type == "cuda":
     torch.cuda.empty_cache()
 

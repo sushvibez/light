@@ -274,3 +274,23 @@ func TestReplicationPad2d(t *testing.T) {
 	}
 	expectRow(t, "replication_pad2d cuda", f32s(t, yg), want, 0)
 }
+
+// A 16-bit tensor without a flip kernel of its own flips through float32.
+func TestFlipBF16(t *testing.T) {
+	a, _ := tensor.New([]float32{1, 2, 3, 4, 5, 6}, []int{2, 3}, device.CPU())
+	b, err := ops.Cast(a, dtype.BF16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := ops.Flip(b, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.DType() != dtype.BF16 {
+		t.Fatalf("dtype %v", f.DType())
+	}
+	back, _ := ops.Cast(f, dtype.F32)
+	if got := tensor.MustSlice[float32](back); !slices.Equal(got, []float32{3, 2, 1, 6, 5, 4}) {
+		t.Errorf("got %v", got)
+	}
+}

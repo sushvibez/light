@@ -65,11 +65,25 @@ func Flip(a *tensor.Tensor, dims ...int) (*tensor.Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := tensor.Zeros(src.DType(), src.Shape().Dims(), src.Device())
+	k, err := registry.Lookup(registry.Key{Op: "flip", Dev: src.Device().Kind(), DType: src.DType()})
 	if err != nil {
+		// A 16-bit tensor without its own kernel flips in float32: the
+		// round trip is exact.
+		if dt := src.DType(); dt == dtype.BF16 || dt == dtype.F16 {
+			if _, e := registry.Lookup(registry.Key{Op: "flip", Dev: src.Device().Kind(), DType: dtype.F32}); e == nil {
+				wide, err := Cast(src, dtype.F32)
+				if err != nil {
+					return nil, err
+				}
+				if wide, err = Flip(wide, norm...); err != nil {
+					return nil, err
+				}
+				return Cast(wide, dt)
+			}
+		}
 		return nil, err
 	}
-	k, err := registry.Lookup(registry.Key{Op: "flip", Dev: src.Device().Kind(), DType: src.DType()})
+	out, err := tensor.Zeros(src.DType(), src.Shape().Dims(), src.Device())
 	if err != nil {
 		return nil, err
 	}
