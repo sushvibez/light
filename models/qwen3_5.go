@@ -15,7 +15,6 @@ import (
 // Qwen35Config is the text decoder of `model_type: qwen3_5` (Qwen3.5 0.8B …
 // 27B, Qwen3.6, Qwen3.8): a hybrid stack in which most layers are Gated
 // DeltaNet linear attention and every few is gated full attention.
-// See docs/design/2026-11-06-gated-deltanet.md.
 type Qwen35Config struct {
 	VocabSize, HiddenSize, IntermediateSize, NumLayers int
 	LinearLayers                                       []bool // per layer: true = Gated DeltaNet, false = full attention

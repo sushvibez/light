@@ -1,5 +1,5 @@
 // Jeveration image decisions. Architecture adapted from Carol-lyh/Jeveration
-// (Apache-2.0); see docs/design/jeveration.md for provenance and validation.
+// (Apache-2.0).
 package models
 
 import (

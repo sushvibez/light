@@ -3,7 +3,7 @@
 
 Records failures as failures, includes load time in wall_s, and never fills
 missing measurements with paper timings or estimates. Peak RAM/quality are
-separate assessments. Example configuration: docs/design/jeveration.md.
+separate assessments.
 """
 import argparse
 import json

@@ -9,8 +9,8 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-// Local GGUF files produced with llama.cpp from the HF checkpoints (see
-// docs/history/checkpoints-2026.md, 2026-10-27). Tests skip when they are absent.
+// Local GGUF files produced with llama.cpp from the HF checkpoints. Tests
+// skip when they are absent.
 func localGGUF(name string) string {
 	home, _ := os.UserHomeDir()
 	p := filepath.Join(home, ".cache/light/gguf", name)

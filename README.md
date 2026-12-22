@@ -45,11 +45,8 @@ Virtual try-on (OOTDiffusion, half-body model) and video with sound
 | Engine | Catalog of cached checkpoints, chat templates, streaming generation, `/v1/chat/completions`, `/v1/audio/transcriptions`, `/v1/embeddings`, `/v1/audio/conversations` |
 
 Documentation: [`STATUS.md`](STATUS.md) (what works: models, features, kernel
-matrix, comparison with Candle), [`ROADMAP.md`](ROADMAP.md) (open work),
-[`docs/design/`](docs/design/) (live design notes) and
-[`docs/history/`](docs/history/) (original design, plan, GoLight porting notes
-and the 2026-04 → 2026-11 work log). The dated record of changes and their
-evidence is the git log.
+matrix, comparison with Candle) and [`ROADMAP.md`](ROADMAP.md) (open work).
+The dated record of changes and their evidence is the git log.
 
 ## Requirements
 
