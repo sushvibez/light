@@ -155,6 +155,11 @@ type Qwen35 struct {
 	// q4ForceDevice runs Qwen4's device step on the CPU too (tests).
 	q4ForceDevice bool
 
+	// beforeBlock, when set, rewrites the hidden states in front of layer i
+	// of a forward whose first token sits at position prior (ACE Music's
+	// looped LM injects there). It turns the fused decode step off.
+	beforeBlock func(i int, h *tensor.Tensor, prior int) (*tensor.Tensor, error)
+
 	// bidirectional: full attention without the causal mask (ACE Music's
 	// DiT backbone); only for cache-less forwards.
 	bidirectional bool
@@ -519,6 +524,11 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 		}
 	}
 	for i, blk := range m.Blocks {
+		if m.beforeBlock != nil {
+			if h, err = m.beforeBlock(i, h, prior); err != nil {
+				return nil, fmt.Errorf("layer %d: %w", i, err)
+			}
+		}
 		if h, err = m.runBlock(blk, h, B, T, prior, pos, dev, cache, i); err != nil {
 			return nil, fmt.Errorf("layer %d: %w", i, err)
 		}
@@ -1025,6 +1035,9 @@ var _ CausalLM = (*Qwen35)(nil)
 func (m *Qwen35) DecodeGraphOK() error {
 	if m.mrope != nil {
 		return fmt.Errorf("multimodal rope tables in use")
+	}
+	if m.beforeBlock != nil {
+		return fmt.Errorf("a hook between layers reads host state")
 	}
 	if m.Cfg.Qwen4 != nil {
 		// The device step (qwen4_step.go) keeps the n-grams and the sparse

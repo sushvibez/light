@@ -77,6 +77,8 @@ func (m *Qwen35) stepOK() error {
 		return errors.New("the fused step needs CUDA")
 	case m.mrope != nil:
 		return errors.New("multimodal positions")
+	case m.beforeBlock != nil:
+		return errors.New("a hook between layers")
 	}
 	if !m.stepChecked {
 		m.stepChecked, m.stepErr = true, m.checkStep()
