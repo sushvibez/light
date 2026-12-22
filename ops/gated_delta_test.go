@@ -58,6 +58,7 @@ func gdNarrow(t *testing.T, x *tensor.Tensor, dim, start, n int) *tensor.Tensor 
 }
 
 func TestGatedDeltaRuleMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range []string{
 		"delta_recurrent_t1_state.npz", "delta_recurrent_t37.npz", "delta_chunked_t37_c16.npz",
 		"delta_chunked_t150_state.npz", "delta_chunked_t20_d128.npz", "delta_chunked_t150_d128_state.npz",
@@ -87,6 +88,7 @@ func TestGatedDeltaRuleMatchesTransformers(t *testing.T) {
 // prefill, then one token at a time carrying the state, as the model
 // decodes) equals one call over all of it.
 func TestGatedDeltaRuleFormsAndSplitsAgree(t *testing.T) {
+	testfix.Need(t)
 	f := gdLoadNpz(t, "delta_chunked_t150_state.npz")
 	q, k, v, g, beta, state := f["q"], f["k"], f["v"], f["g"], f["beta"], f["state"]
 	run := func(mode ops.GatedDeltaMode, q, k, v, g, beta, s *tensor.Tensor) (*tensor.Tensor, *tensor.Tensor) {
@@ -143,6 +145,7 @@ func TestGatedDeltaRuleErrors(t *testing.T) {
 }
 
 func TestCausalConv1dDepthwiseMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range []string{"conv_k4.npz", "conv_k4_t2.npz"} {
 		t.Run(name, func(t *testing.T) {
 			f := gdLoadNpz(t, name)
@@ -209,6 +212,7 @@ func TestGatedDeltaRuleCUDAMatchesTransformers(t *testing.T) {
 
 // The WebGPU kernels (recurrent form only, f32) against the same goldens.
 func TestGatedDeltaRuleWebGPUMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	gpu, err := device.WebGPU(0)
 	if err != nil {
 		t.Skip(err)

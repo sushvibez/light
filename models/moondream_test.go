@@ -31,6 +31,7 @@ func TestMoondreamTiling(t *testing.T) {
 // the image embeddings, prompt logits, greedy caption / query tokens and
 // detect / point objects, on CPU and WebGPU.
 func TestMoondreamTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/moondream-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {

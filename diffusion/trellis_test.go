@@ -34,6 +34,7 @@ func trellisReadPNG(t *testing.T, path string) image.Image {
 // (scripts/verify/ref_trellis_ss.py): the crop matches, Lanczos rounding
 // differs slightly.
 func TestTrellisPreprocessMatchesPIL(t *testing.T) {
+	testfix.Need(t)
 	want := trellisReadPNG(t, trellisTiny+"/preprocessed.png")
 	S := want.Bounds().Dx()
 	px, _, err := trellisPreprocess(trellisReadPNG(t, trellisTiny+"/object.png"), S, nil)
@@ -66,6 +67,7 @@ func TestTrellisPreprocessMatchesPIL(t *testing.T) {
 // a DINOv2 folder): encode_image's tokens, then sample_sparse_structure's
 // latent and coords from the recorded noise with pipeline.json's sampler.
 func TestTrellisPipelineTiny(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("../models/testdata/trellis-tiny.json")
 	if err != nil {
 		t.Fatal(err)

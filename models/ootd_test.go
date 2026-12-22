@@ -50,6 +50,7 @@ func ootdRef(t *testing.T) (map[string]*tensor.Tensor, ootdRefInfo) {
 // TestOOTDUniPCSchedule checks the Karras UniPC schedule OOTDiffusion
 // builds (UniPCMultistepScheduler.from_config of its DPM-Solver config).
 func TestOOTDUniPCSchedule(t *testing.T) {
+	testfix.Need(t)
 	_, info := ootdRef(t)
 	s, err := newOOTDUniPC(info.Steps)
 	if err != nil {
@@ -71,6 +72,7 @@ func TestOOTDUniPCSchedule(t *testing.T) {
 // features, the first vton output, the latents after each UniPC step and
 // mask blend (4 steps, image guidance 2) and the image. CPU and WebGPU.
 func TestOOTDTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref, info := ootdRef(t)
 	load := func(n string) image.Image {
 		f, err := os.Open(ootdTiny + n)

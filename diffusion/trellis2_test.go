@@ -91,6 +91,7 @@ func trellis2SameVoxels(t *testing.T, name string, got [][3]int32, want [][4]int
 // [0.6, 1]), the cascade's LR latent, upsampled voxels, HR voxels and HR
 // latent, sample_tex_slat, both decoders and the mesh.
 func TestTrellis2PipelineTiny(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{trellis2Tiny + "/ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +199,7 @@ func TestTrellis2PipelineTiny(t *testing.T) {
 // compaction and per-vertex PBR attributes. Only shapes are checked (the
 // step-by-step test covers the values).
 func TestTrellis2GenerateTiny(t *testing.T) {
+	testfix.Need(t)
 	p, err := LoadTrellis2Pipeline(trellis2Tiny, device.CPU(), Trellis2LoadOptions{})
 	if err != nil {
 		t.Fatal(err)

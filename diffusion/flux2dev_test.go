@@ -20,6 +20,7 @@ import (
 // diffusers: the system-message prompt ids with right padding, the stacked
 // hidden states, the schedule and the final image with guidance 4.
 func TestFlux2DevPipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux2dev-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)

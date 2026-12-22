@@ -18,6 +18,7 @@ import (
 // prompt, bad commands leave the session running, and more than two
 // arguments (an unquoted or curly-quoted prompt) is refused with a hint.
 func TestVideoCommandMiniMaxH3Session(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)

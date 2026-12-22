@@ -81,6 +81,7 @@ func h3ImageTol(dev device.Device, cpu, cuda float64) float64 {
 // six output heads, the positions against the reference's layout, with the
 // AdaLN rows on the host and the blocks streamed as well.
 func TestMiniMaxH3ImageTransformer(t *testing.T) {
+	testfix.Need(t)
 	ref := loadH3ImageRef(t)
 	tags := intsOf(ref.m["dit.tags"])
 	l, nref, _, err := MiniMaxH3PackRef2VA(tags, []h3RefBlock{{Kind: "image", F: 1, H: 4, W: 2}, {Kind: "image", F: 1, H: 2, W: 6}}, 1, 4, 6, 0, 2, 2)
@@ -128,6 +129,7 @@ func TestMiniMaxH3ImageTransformer(t *testing.T) {
 
 // The VAE decoder on one tile and on 2 x 3 blended ones.
 func TestMiniMaxH3ImageVAEDecode(t *testing.T) {
+	testfix.Need(t)
 	ref := loadH3ImageRef(t)
 	for _, dev := range fp8PipeDevices() {
 		v, err := models.LoadMiniMaxH3VAE(h3ImageTD+"pipe/vae_diffusers", dev)
@@ -190,6 +192,7 @@ func checkH3Image(t *testing.T, name string, got, want *tensor.Tensor, share flo
 // streamed. The second image of a pipeline reuses the prompt's states and
 // the AdaLN rows.
 func TestMiniMaxH3ImagePipeline(t *testing.T) {
+	testfix.Need(t)
 	ref := loadH3ImageRef(t)
 	for _, dev := range fp8PipeDevices() {
 		for _, o := range []MiniMaxH3ImageLoadOptions{
@@ -250,6 +253,7 @@ func h3ImageFP8(t *testing.T) string {
 // The DiT cast to FP8 by light convert's code, kept at 8 bits, resident and
 // streamed, against diffusers with the same rounded weights.
 func TestMiniMaxH3ImageFP8(t *testing.T) {
+	testfix.Need(t)
 	ref := loadH3ImageRef(t)
 	tr := h3ImageFP8(t)
 	for _, dev := range fp8PipeDevices() {
@@ -290,6 +294,7 @@ func TestMiniMaxH3ImageFP8(t *testing.T) {
 
 // Canvas sizes, block placement, and what is refused.
 func TestMiniMaxH3ImageLimits(t *testing.T) {
+	testfix.Need(t)
 	for _, c := range [][4]int{{2048, 2048, 2048, 2048}, {1024, 1024, 2048, 2048}, {1920, 1080, 2720, 1536}, {4096, 4096, 4096, 4096}, {512, 2048, 1024, 4096}} {
 		w, h, err := MiniMaxH3ImageCanvas(c[0], c[1], 2048*2048)
 		if err != nil || w != c[2] || h != c[3] {
@@ -336,6 +341,7 @@ func TestMiniMaxH3ImageLimits(t *testing.T) {
 // VAE only, and the text encoder from MiniMax-H3's repo, or from this one
 // when the cache has it; with converted folders neither model's weights.
 func TestMiniMaxH3ImageDownloads(t *testing.T) {
+	testfix.Need(t)
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	image := map[string]string{}
 	for _, n := range []string{"model_index.json", "modular_model_index.json", "tokenizer/tokenizer.json", "transformer_diffusers/config.json",

@@ -48,6 +48,7 @@ func loopmapHost(t *testing.T, x *tensor.Tensor) []float32 {
 // cutoff that never fires and with one that stops at pass 2, and the
 // cameras and world points decoded from the last pass.
 func TestLoopMapTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/loopmap-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {

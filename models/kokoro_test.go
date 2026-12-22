@@ -90,6 +90,7 @@ func checkKokoroHar(t *testing.T, got, want []float32, magTol, phaseTol float64)
 // the source spectrogram and the decoder's audio (on the reference's
 // spectrogram) — against the reference, on CPU and WebGPU.
 func TestKokoroTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/kokoro-tiny.json")
 	if err != nil {
 		t.Fatal(err)

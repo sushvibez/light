@@ -94,6 +94,7 @@ func breezeTeacherForced(m *BreezeTTS, h *tensor.Tensor, frame []int64) ([]float
 // CFG against the plain prompt, and the codec's audio in one pass and
 // chunked.
 func TestBreezeTTSMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	dir := filepath.Join(testfix.Path("testdata/breeze-tts-tiny"))
 	meta, ref := loadBreezeTTSRef(t, dir)
 	for _, dev := range codecDevices() {

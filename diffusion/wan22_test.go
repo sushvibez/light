@@ -56,6 +56,7 @@ func wan22TinyPipe(t *testing.T) string {
 // and fixed prompt ids; and the Lanczos resize of the image processor. On
 // the CPU, WebGPU and CUDA when present.
 func TestWan22PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan22-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

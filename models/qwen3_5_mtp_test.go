@@ -70,6 +70,7 @@ func hostF32s(t *testing.T, x *tensor.Tensor) []float32 {
 }
 
 func TestQwen35MTPMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	for _, dir := range qwen35MTPTiny {
 		f, err := os.Open(dir + ".ref.safetensors")
 		if err != nil {
@@ -170,6 +171,7 @@ func TestQwen35MTPMatchesReference(t *testing.T) {
 
 // A checkpoint without the head says so.
 func TestQwen35NoMTP(t *testing.T) {
+	testfix.Need(t)
 	m, err := LoadQwen35FromHF(qwen35TinyDir, device.CPU(), dtype.F32)
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +189,7 @@ func TestQwen35NoMTP(t *testing.T) {
 // logits that follow. With every n, after a rollback the cache goes on to
 // serve.
 func TestQwen35SpecCommit(t *testing.T) {
+	testfix.Need(t)
 	prompt := make([]int64, 37)
 	for i := range prompt {
 		prompt[i] = int64((29*i + 5) % 128)
@@ -328,6 +331,7 @@ func plainDecode(t *testing.T, m *Qwen35, prompt []int64, n int, dev device.Devi
 // that are right for 0, 1, 2 or all of a round, over prompts prefilled whole
 // and in chunks.
 func TestQwen35SpeculateEqualsPlain(t *testing.T) {
+	testfix.Need(t)
 	const n = 48
 	for _, dir := range qwen35MTPTiny {
 		for _, dev := range mtpTestDevices(t) {
@@ -400,6 +404,7 @@ func TestQwen35SpeculateEqualsPlain(t *testing.T) {
 
 // A stop in the middle of a round's accepted drafts ends the output there.
 func TestQwen35SpeculateStops(t *testing.T) {
+	testfix.Need(t)
 	dev := device.CPU()
 	m := loadQwen35MTPTiny(t, qwen35MTPTiny[0], dev, dtype.F32)
 	prompt := []int64{5, 17, 100, 42}

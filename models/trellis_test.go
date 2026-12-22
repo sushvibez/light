@@ -103,6 +103,7 @@ func trellisCoordsMatch(t *testing.T, got [][4]int32, want []int32, logits []flo
 // torsos) against the reference: DINOv2 (hub = transformers) tokens, one
 // flow forward, the 25-step guided sample, the decoder logits and coords.
 func TestTrellisTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := loadTrellisTinyRef(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
@@ -195,6 +196,7 @@ func TestTrellisTinyMatchesReference(t *testing.T) {
 // The pos_emb buffer stored in the checkpoint equals TrellisPosEmbed (the
 // fallback for checkpoints without it).
 func TestTrellisPosEmbed(t *testing.T) {
+	testfix.Need(t)
 	hf, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/trellis-tiny/ckpts/ss_flow_tiny_fp16.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +217,7 @@ func TestTrellisPosEmbed(t *testing.T) {
 // With 16-bit weight storage (the checkpoints' torsos are F16 already; the
 // F32 rest rounds), the flow model and decoder stay close to the reference.
 func TestTrellisTinyStorage16(t *testing.T) {
+	testfix.Need(t)
 	ref := loadTrellisTinyRef(t)
 	dev := device.CPU()
 	var flow *TrellisFlow

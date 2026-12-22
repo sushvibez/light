@@ -73,6 +73,7 @@ func trellisSLatNorm(t *testing.T) (mean, std []float64) {
 // swin Gaussian decoder's outputs, the activated Gaussians and save_ply's
 // rows.
 func TestTrellisSLatTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := trellisSLatRef(t)
 	ref1 := loadTrellisTinyRef(t)
 	mean, std := trellisSLatNorm(t)
@@ -219,6 +220,7 @@ func TestTrellisSparsePrimitives(t *testing.T) {
 // With 16-bit weight storage the stage-2 networks stay close to the
 // reference.
 func TestTrellisSLatTinyStorage16(t *testing.T) {
+	testfix.Need(t)
 	ref := trellisSLatRef(t)
 	dev := device.CPU()
 	var flow *TrellisSLatFlow

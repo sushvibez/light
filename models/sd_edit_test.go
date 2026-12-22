@@ -21,6 +21,7 @@ import (
 // inpainting mask / masked-image latents and the ControlNet residuals; on
 // the CPU and WebGPU.
 func TestSDEditTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/sd-edit.json"))
 	if err != nil {
 		t.Fatal(err)

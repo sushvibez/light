@@ -21,6 +21,7 @@ import (
 // LeffaModel and LeffaPipeline): the two latents, the first guided noise
 // prediction and the image.
 func TestLeffaTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("../diffusion/testdata/leffa-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {

@@ -20,6 +20,7 @@ import (
 // gives the image the session's rewritten prompt gave, and -rewrite off
 // is the plain prompt's image.
 func TestImageRewriteTinyChat(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skip(err)

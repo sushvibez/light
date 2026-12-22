@@ -43,6 +43,7 @@ func testDevices() []device.Device {
 // size and at 40 x 48 (interpolated positions), hidden_states[-2], the
 // image and text features and logits_per_image.
 func TestCLIPSigLIPTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/clip-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +140,7 @@ func TestCLIPSigLIPTinyMatchesTransformers(t *testing.T) {
 // letter-level BPE tokenizer and a 32 x 32 processor: token ids and label
 // probabilities.
 func TestZeroShotTinyMatchesPipeline(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/clip-tiny/pipeline.json"))
 	if err != nil {
 		t.Fatal(err)

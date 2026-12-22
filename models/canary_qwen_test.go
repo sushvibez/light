@@ -32,6 +32,7 @@ type canaryQwenRef struct {
 // and the greedy ids up to EOS, from the reference features and from
 // Light's own.
 func TestCanaryQwenMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	dir := filepath.Join(testfix.Path("testdata/canary-qwen-tiny"))
 	var meta canaryQwenRef
 	ref := loadASRRef(t, dir, &meta)

@@ -23,6 +23,7 @@ import (
 // on random codes; and the whole speech path (thinker, talker, code
 // predictor, code2wav) greedy with the repetition penalty. CPU and WebGPU.
 func TestQwen3OmniMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/qwen3-omni-tiny/")
 	ref, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {

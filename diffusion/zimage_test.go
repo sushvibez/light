@@ -20,6 +20,7 @@ import (
 // caption features (vs float64), sigmas and the final image, on the CPU and
 // WebGPU.
 func TestZImagePipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/zimage-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)

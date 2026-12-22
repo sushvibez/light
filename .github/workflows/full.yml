@@ -1,0 +1,25 @@
+# Full CPU suite with the large fixtures from light-testdata (the testdata/full
+# submodule). ci.yml runs on every push without them; their tests skip there.
+name: full
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux full (cgo, -tags nocuda, with light-testdata)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go build -tags nocuda ./...
+      - run: go test -timeout 60m -tags nocuda ./...

@@ -153,6 +153,7 @@ func restyleLoRA(t *testing.T, name string) *SDLoRA {
 }
 
 func TestSDLoRALiveMixesMatchDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := loadRestyleRef(t)
 	W, H := ref.Width, ref.Height
 	lat := []int{1, 4, H / 2, W / 2}
@@ -280,6 +281,7 @@ func fmtW(w []float64) string {
 }
 
 func TestSDRestyleTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := loadRestyleRef(t)
 	W, H := ref.Width, ref.Height
 	lat := []int{1, 4, H / 2, W / 2}
@@ -464,6 +466,7 @@ func TestSDSamplerSchedules(t *testing.T) {
 // diffusers' F32 ones with a ControlNet and live or merged LoRAs (the layers'
 // own path, which the fused one leaves to them).
 func TestSDWeightDTypes(t *testing.T) {
+	testfix.Need(t)
 	for _, load := range []func(dtype.DType) error{
 		func(dt dtype.DType) error {
 			_, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd-tiny-pipe"), dt, device.CPU())

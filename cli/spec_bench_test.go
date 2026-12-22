@@ -20,6 +20,7 @@ import (
 // and setting, and tokens equal to plain decoding's; a model without a head
 // is an error.
 func TestBenchSpec(t *testing.T) {
+	testfix.Need(t)
 	t.Setenv("LIGHT_PERF_FILE", filepath.Join(testtmp.Dir(t), "perf.json"))
 	dir := testtmp.Dir(t)
 	var src = testfix.Path("../models/testdata/qwen35/tiny-mtp/")

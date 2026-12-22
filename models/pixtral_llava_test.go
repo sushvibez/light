@@ -13,5 +13,6 @@ import (
 // merged embeddings, prefill logits and 8 greedy steps, on the CPU, WebGPU
 // and CUDA.
 func TestPixtralLlavaTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	testLlavaTiny(t, testfix.Path("testdata/pixtral-tiny/"))
 }

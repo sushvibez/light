@@ -56,6 +56,7 @@ func checkEdge0Logits(t *testing.T, got, want []float32, tol float64) {
 }
 
 func TestEdge0TinyMLXMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	t.Setenv("LIGHT_LORA", "off")
 	ref := loadEdge0TinyRef(t)
 	cpu := device.CPU()
@@ -98,6 +99,7 @@ func TestEdge0TinyMLXMatchesTransformers(t *testing.T) {
 }
 
 func TestEdge0TinyLoRAMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ref := loadEdge0TinyRef(t)
 	cpu := device.CPU()
 	for _, slots := range []string{"", "3"} {
@@ -129,6 +131,7 @@ func TestEdge0TinyLoRAMatchesTransformers(t *testing.T) {
 // within 1e-5. The slots stay packed (15 KB an expert here, 6.4x less
 // than F32) and no mispredicted prefetch lingers.
 func TestEdge0TinyStreamedQ4MatchesResident(t *testing.T) {
+	testfix.Need(t)
 	ref := loadEdge0TinyRef(t)
 	cpu := device.CPU()
 	run := func(m *Qwen35) [][]float32 {

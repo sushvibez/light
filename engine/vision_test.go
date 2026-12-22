@@ -16,6 +16,7 @@ import (
 // output and the greedy reply equals transformers' 16 tokens
 // (models/testdata/qwen35-vision/vl.json).
 func TestQwen35ImageChat(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("../models/testdata/qwen35-vision/")
 	raw, err := os.ReadFile(dir + "vl.json")
 	if err != nil {
@@ -53,6 +54,7 @@ func TestQwen35ImageChat(t *testing.T) {
 
 // OpenAI content parts decode into text and images.
 func TestMessageContentParts(t *testing.T) {
+	testfix.Need(t)
 	png, err := os.ReadFile(testfix.Path("../models/testdata/qwen35-vision/image.png"))
 	if err != nil {
 		t.Fatal(err)

@@ -83,6 +83,7 @@ func checkExpertCaches[V any](t *testing.T, caches []*nn.ExpertCache[V], slots i
 // (LIGHT_EXPERT_SLOTS) equals the resident model, for the fused F32 and the
 // per-expert block-scaled FP8 checkpoints.
 func TestGLM5StreamedExperts(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range []string{"glm5-tiny", "glm5-fp8-tiny"} {
 		t.Run(name, func(t *testing.T) {
 			ref, err := LoadGLM5("testdata/"+name, device.CPU())
@@ -117,6 +118,7 @@ func TestGLM5StreamedExperts(t *testing.T) {
 // DeepSeek-V4.1 with its FP4 routed experts streamed through 2 slots per
 // layer equals the model that keeps every expert once loaded.
 func TestDeepseekV41StreamedExperts(t *testing.T) {
+	testfix.Need(t)
 	ref, err := LoadDeepseekV41(testfix.Path("testdata/deepseek-v41-tiny"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +145,7 @@ func TestDeepseekV41StreamedExperts(t *testing.T) {
 // Kimi K3.1 with its MXFP4 routed experts (latent MoE, grouped routing)
 // streamed through 2 slots per layer equals the resident model.
 func TestKimiK31StreamedExperts(t *testing.T) {
+	testfix.Need(t)
 	ref, err := LoadKimiK31(testfix.Path("testdata/kimi-k31-tiny"), device.CPU())
 	if err != nil {
 		t.Fatal(err)

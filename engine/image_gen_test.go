@@ -197,6 +197,7 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 // step progress, the seed, the negative prompt under guidance, the
 // converted FP8 components, a LoRA; a reference image is refused.
 func TestGenerateImageKrea2Tiny(t *testing.T) {
+	testfix.Need(t)
 	repo := testfix.Path("../diffusion/testdata/krea2-tiny/pipe")
 	dir := testtmp.Dir(t)
 	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
@@ -253,6 +254,7 @@ func TestGenerateImageKrea2Tiny(t *testing.T) {
 // guidance, the converted FP8 components and a transformer that replaces the
 // repo's.
 func TestGenerateImageQwenImage21Tiny(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("Qwen/Qwen-Image-2.1", "main", "processor/tokenizer.json")
 	if err != nil {
 		t.Skip(err)
@@ -324,6 +326,7 @@ func TestGenerateImageQwenImage21Tiny(t *testing.T) {
 // The tiny MiniMax-H3-Image through GenerateImage: 6 steps, generated at the
 // model's 2048 x 2048 pixels and resized to the size asked for.
 func TestGenerateImageMiniMaxH3Tiny(t *testing.T) {
+	testfix.Need(t)
 	repo := testfix.Path("../diffusion/testdata/minimax-h3-image-tiny/pipe")
 	last := [2]int{}
 	res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red cube", Width: 96, Height: 64, Device: "cpu",
@@ -342,6 +345,7 @@ func TestGenerateImageMiniMaxH3Tiny(t *testing.T) {
 // The tiny Ming-Image through GenerateImage: no model_index.json, generated
 // at one of the model's sizes and resized; the catalog lists it.
 func TestGenerateImageMingTiny(t *testing.T) {
+	testfix.Need(t)
 	repo := testfix.Path("../diffusion/testdata/ming-image-tiny/repo")
 	last := [2]int{}
 	res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red cube", Width: 96, Height: 64, Steps: 2, Device: "cpu",

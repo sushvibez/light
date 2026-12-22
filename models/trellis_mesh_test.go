@@ -19,6 +19,7 @@ import (
 // voxels: the torso, both subdivide blocks, out_layer, and the mesh
 // (vertices, faces and colours in TRELLIS's order).
 func TestTrellisMeshTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/trellis-tiny-mesh.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -107,6 +108,7 @@ func trellisMeshCmp(t *testing.T, name string, verts []float32, faces []int32, c
 // The mesh decoder with 16-bit weight storage (as `light trellis` loads
 // it): the outputs stay close to the F32 run's.
 func TestTrellisMeshTinyStorage16(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/trellis-tiny-mesh.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

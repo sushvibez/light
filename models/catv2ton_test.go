@@ -22,6 +22,7 @@ import (
 // the masked video's latents, clip 0's first guided prediction, the joined
 // latents, the video and its repaint.
 func TestCatV2TONTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("../diffusion/testdata/catv2ton-tiny/")
 	ref, meta, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {

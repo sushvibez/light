@@ -16,6 +16,7 @@ import (
 // UMT5) with a small Unigram tokenizer: 2 guided steps at 64 x 64 x 9
 // frames on the CPU, written as GIF and AVI.
 func TestVideoCommandTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	var b strings.Builder
 	b.WriteString(`{"version":"1.0","model":{"type":"Unigram","unk_id":2,"byte_fallback":false,"vocab":[["<pad>",0.0],["</s>",0.0],["<unk>",0.0],["▁",-3.0]`)
@@ -92,6 +93,7 @@ func TestVideoCommandTiny(t *testing.T) {
 // experts with one block resident and the other streamed; image-to-video
 // without -image is an error.
 func TestVideoCommandA14BTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	md := "../models/testdata"
 	pipe := func(name string) string {
@@ -233,6 +235,7 @@ func TestReadLTX2Jobs(t *testing.T) {
 // -frames 0 plans memory for the duration head's longest clip only when the
 // pipeline has one (LTX-2.5); LTX-2 and LTX-2.3 keep 121 frames.
 func TestLTX2HasDurationHead(t *testing.T) {
+	testfix.Need(t)
 	for dir, want := range map[string]bool{
 		testfix.Path("../diffusion/testdata/ltx25-tiny-pipe"):  true,
 		testfix.Path("../diffusion/testdata/ltx2.3-tiny-pipe"): false,

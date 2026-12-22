@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -16,6 +17,7 @@ import (
 // hyper-connections) against transformers: every position's logits, for a
 // prompt within index_topk (dense attention is exact there).
 func TestGLM5TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range []string{"glm5-tiny", "glm5-fp8-tiny", "glm5-dsa-tiny"} { // dsa: index_topk 8 < 13 tokens, so the indexer drops keys
 		t.Run(name, func(t *testing.T) { testGLM5Tiny(t, name) })
 	}
@@ -76,6 +78,7 @@ func testGLM5Tiny(t *testing.T, name string) {
 // Prefill then token-by-token decode through GLM5Cache reproduces
 // transformers' full-prompt logits at every position (CPU and WebGPU).
 func TestGLM5CacheMatchesFullForward(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range []string{"glm5-tiny", "glm5-dsa-tiny"} {
 		t.Run(name, func(t *testing.T) { testGLM5Cache(t, name) })
 	}

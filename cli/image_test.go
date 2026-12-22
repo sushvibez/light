@@ -53,6 +53,7 @@ func copyTree(t *testing.T, src, dst string) {
 // (with true CFG) with an IP-Adapter image prompt. Checks that each
 // run writes a PNG of the expected size.
 func TestImageCommandTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	md, dd := "../models/testdata/", "../diffusion/testdata/"
 	// FLUX.1 Fill / ControlNet pipelines: the tiny parts over tiny-flux-pipe.
@@ -110,6 +111,7 @@ func TestImageCommandTiny(t *testing.T) {
 // pipelines (their tokenizers copied in from the Hub cache): the FP8
 // transformer replaces the repo's and the run writes a PNG of the size asked.
 func TestImageCommandTinyFP8Transformer(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	dd := "../diffusion/testdata/"
 	f3tok, err := hub.Download("Qwen/Qwen3-VL-4B-Instruct", "main", "tokenizer.json")
@@ -185,6 +187,7 @@ func TestImageCommandTinyFP8Transformer(t *testing.T) {
 // apply to the next images: each image matches the one-shot run with the
 // same settings.
 func TestImageCommandTinyInteractive(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	pipe := testfix.Path("../diffusion/testdata/flux-tiny-pipe")
 	out := filepath.Join(dir, "image.png")

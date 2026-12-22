@@ -64,6 +64,7 @@ func checkFP8Linear(t *testing.T, l *nn.Linear, scaled bool) {
 // equal to F32 rounding, on the CPU, WebGPU and CUDA; and against diffusers
 // on the dequantized weights (scripts/verify/ref_fp8_tiny.py).
 func TestFlux3TransformerKeepFP8MatchesDequantized(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/flux3-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +145,7 @@ func TestFlux3TransformerKeepFP8MatchesDequantized(t *testing.T) {
 // weight storage (biases and norms F32, FP8 untouched), and against
 // diffusers on the dequantized weights (scripts/verify/ref_fp8_tiny.py).
 func TestZImageTransformerKeepFP8MatchesDequantized(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/refs/zimage-tiny.json")
 	if err != nil {
 		t.Fatal(err)

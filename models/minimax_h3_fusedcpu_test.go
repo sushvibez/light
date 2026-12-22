@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -425,6 +426,7 @@ func TestMiniMaxH3FusedSlicedFF(t *testing.T) {
 // its matmul's tile; other counts, and WebGPU (which picks its matmul shader
 // by the row count), sum some rows in another order: the last bit.
 func TestMiniMaxH3UnfusedSlicedFF(t *testing.T) {
+	testfix.Need(t)
 	ref := h3Ref(t)
 	l := h3TinyLayout(t, ref)
 	for _, dev := range h3Devices() {

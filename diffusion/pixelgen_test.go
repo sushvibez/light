@@ -18,6 +18,7 @@ import (
 // forwards, the text features (with and without real tokens), and whole
 // runs with the Heun, Euler and Adams solvers under guidance intervals.
 func TestPixelGenMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/pixelgen-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {

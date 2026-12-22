@@ -81,6 +81,7 @@ func mingDevices() []device.Device {
 // RoPE), the connector and the projections of a tiny Ming-Image checkpoint
 // against the reference, streamed and resident, at F32 and BF16 storage.
 func TestMingConditionsMatchReference(t *testing.T) {
+	testfix.Need(t)
 	r, drift := mingRef(t), mingDrift(t)
 	repo := filepath.Join(mingDir, "repo")
 	for _, dev := range mingDevices() {
@@ -151,6 +152,7 @@ func TestMingConditionsMatchReference(t *testing.T) {
 // One call of the transformer (masked padding, projected prompt states
 // behind the embedded ones) against the reference.
 func TestMingTransformerMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	r := mingRef(t)
 	for _, dev := range mingDevices() {
 		m, err := LoadZImageTransformer(filepath.Join(mingDir, "repo", "transformer"), dev)
@@ -174,6 +176,7 @@ func TestMingTransformerMatchesReference(t *testing.T) {
 
 // A layer-decomposition checkpoint and other language models are refused.
 func TestMingRefusesOtherCheckpoints(t *testing.T) {
+	testfix.Need(t)
 	edit := func(sub, from, to string) string {
 		dir := testtmp.Dir(t)
 		if err := os.CopyFS(dir, os.DirFS(filepath.Join(mingDir, "repo", sub))); err != nil {

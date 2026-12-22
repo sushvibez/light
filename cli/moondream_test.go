@@ -89,6 +89,7 @@ func moondreamTinyDir(t *testing.T) (string, string) {
 // light vision -model <Moondream folder>: caption, query, detect and point
 // on the tiny weights (random, so only the output shape is checked).
 func TestVisionMoondreamCommand(t *testing.T) {
+	testfix.Need(t)
 	dir, tp := moondreamTinyDir(t)
 	img := testfix.Path("../models/testdata/moondream-tiny/image.png")
 	base := []string{"-device", "cpu", "-model", dir, "-tokenizer", tp, "-max-tokens", "6"}

@@ -38,6 +38,7 @@ func aceInts(t *testing.T, name string) []int64 {
 // forward, and a 3-step midpoint window that continues a 10-row reference
 // with a 4-row redo blend.
 func TestAceMusicDiTTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	d, err := LoadAceMusicDiT(testfix.Path("testdata/ace-music-tiny/dit"), device.CPU(), dtype.F32)
 	if err != nil {
 		t.Fatal(err)

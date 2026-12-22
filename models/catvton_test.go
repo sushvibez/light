@@ -19,6 +19,7 @@ import (
 // scripts/verify/ref_catvton.py: the two latents, the first guided noise
 // prediction and the image.
 func TestCatVTONTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("../diffusion/testdata/catvton-tiny.json"))
 	if err != nil {
 		t.Fatal(err)

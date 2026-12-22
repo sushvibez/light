@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -137,6 +138,7 @@ func writeQwen35FP8MoE(t *testing.T, dir string, widened bool) {
 // logits of the same experts widened to F32 at load, over a prefill and
 // greedy decode steps.
 func TestQwen35FP8MoEMatchesWidened(t *testing.T) {
+	testfix.Need(t)
 	fp8Dir, refDir := testtmp.Dir(t), testtmp.Dir(t)
 	writeQwen35FP8MoE(t, fp8Dir, false)
 	writeQwen35FP8MoE(t, refDir, true)

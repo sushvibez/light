@@ -22,6 +22,7 @@ import (
 // prompt ids and states, the schedule, the first step's x̂ and the final
 // image, at the repo's 2-step and 4-step configs.
 func TestTwinFlowTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/twinflow-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {

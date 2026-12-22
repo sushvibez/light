@@ -13,6 +13,7 @@ import (
 // light detect on the tiny torchvision detectors (random weights, CPU):
 // the JSON parses, has detections and Keypoint R-CNN's 17 named keypoints.
 func TestDetectCommandTorchvisionTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	img := writeTestPNG(t, dir, "in.png", 90, 70)
 	for _, arch := range []string{"ssd300_vgg16", "ssdlite320_mobilenet_v3_large", "keypointrcnn_resnet50_fpn",

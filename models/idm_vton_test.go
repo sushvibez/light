@@ -22,6 +22,7 @@ import (
 // Resampler's tokens, the first step's garment features and guided noise
 // prediction, and the image. CPU and WebGPU.
 func TestIDMVTONTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("../diffusion/testdata/idm-vton-tiny.json"))
 	if err != nil {
 		t.Fatal(err)

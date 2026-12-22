@@ -19,6 +19,7 @@ import (
 // the shape stream) flows, a 3-step CFG Euler run of each, and the
 // two-branch decoder's logits of the duet samples. CPU and WebGPU.
 func TestAniGenSSTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{"testdata/anigen-ss.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +98,7 @@ func TestAniGenSSTinyMatchesReference(t *testing.T) {
 // The release's config.json nests the entries under "models" (with
 // "dataset" and "trainer" beside it); the loaders read both layouts.
 func TestAniGenReleaseConfigLayout(t *testing.T) {
+	testfix.Need(t)
 	src := testfix.Path("testdata/anigen-tiny/ss_dae")
 	raw, err := os.ReadFile(filepath.Join(src, "config.json"))
 	if err != nil {

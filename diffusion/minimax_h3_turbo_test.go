@@ -114,6 +114,7 @@ func TestMiniMaxH3FewStepSchedules(t *testing.T) {
 // card runs it, and resident. CPU and WebGPU (the decoded clip is not
 // compared: TestMiniMaxH3PipelineTinyMatchesDiffusers does).
 func TestMiniMaxH3FewStepTrajectories(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)

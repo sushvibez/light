@@ -22,6 +22,7 @@ import (
 // final norm on layer 2: it is not the checkpoint's last), and asking it
 // for layer 3 is a clear error instead of a missing tensor.
 func TestEncoderTrimmedCheckpoint(t *testing.T) {
+	testfix.Need(t)
 	src := testfix.Path("../diffusion/testdata/zimage-tiny-pipe/text_encoder")
 	cpu := device.CPU()
 	hf, _, err := safetensors.LoadFiles([]string{filepath.Join(src, "model.safetensors")}, cpu)

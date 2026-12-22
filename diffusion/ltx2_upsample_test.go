@@ -68,6 +68,7 @@ func (a ltx2Arr) tensor(t *testing.T, dev device.Device) *tensor.Tensor {
 // without, and the same through image-to-video: every stage's latents,
 // the video and the waveform, on the CPU and WebGPU.
 func TestLTX2TwoStageTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/ltx2-tiny-upsample.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +190,7 @@ type ltx2TemporalRef struct {
 // refinement at 9 frames, 24 fps: every stage's latents, the video and the
 // waveform, on the CPU and WebGPU.
 func TestLTX2TemporalTwoStageTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	var ref ltx2TemporalRef
 	var base ltx2UpsampleRef
 	for _, f := range []struct {

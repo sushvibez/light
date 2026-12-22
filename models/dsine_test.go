@@ -15,6 +15,7 @@ import (
 // Predictor.infer_tensor on a 70x90 image (padded to 96x96) and AniGen's
 // estimate_normal of it. CPU and WebGPU.
 func TestDSINETinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{"testdata/anigen-dsine.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

@@ -21,6 +21,7 @@ import (
 // scheduler config) against diffusers: the templated ids, the pre-norm
 // prompt embeddings without the system tokens, the schedule and the image.
 func TestQwenImage21PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/qwenimage21-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +133,7 @@ func TestQwenImage21PipelineTinyMatchesDiffusers(t *testing.T) {
 // QwenImage21Pipeline run from those latents): the normalised image latents
 // and the final RGBA image, on the CPU and WebGPU.
 func TestQwenImage21Img2ImgTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/qwenimage21-tiny-i2i.json")
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +216,7 @@ func TestQwenImage21Img2ImgTinyMatchesDiffusers(t *testing.T) {
 // so, without a norm rescale); TrueCFG 1 changes nothing; the transformer
 // loaded from Components gives the repo's image.
 func TestQwenImage21TrueCFGAndTransformerFolder(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("Qwen/Qwen-Image-2.1", "main", "processor/tokenizer.json")
 	if err != nil {
 		t.Skip(err)

@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -24,6 +25,7 @@ const h3LoRADir = "../diffusion/testdata/minimax-h3-lora/"
 // on the host, FP8 (against itself resident), and the base model back after
 // ClearLoRAs.
 func TestMiniMaxH3LoRAMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	in := h3Ref(t)
 	ref, _, err := safetensors.LoadFiles([]string{h3LoRADir + "ref.safetensors"}, device.CPU())
 	if err != nil {
@@ -283,6 +285,7 @@ func TestMiniMaxH3LoRAStorage16(t *testing.T) {
 
 // What cannot be applied is refused by name, and leaves the model as it was.
 func TestMiniMaxH3LoRARefusals(t *testing.T) {
+	testfix.Need(t)
 	z := func(shape ...int) *tensor.Tensor {
 		x, err := tensor.Zeros(dtype.F32, shape, device.CPU())
 		if err != nil {

@@ -13,6 +13,7 @@ import (
 // weights when LIGHT_MIRAGE_DIR holds config.json, mirage.safetensors and
 // mirage.cact.
 func TestVisionMirageCommand(t *testing.T) {
+	testfix.Need(t)
 	dirs := []string{testfix.Path("../models/testdata/mirage-tiny")}
 	if d := os.Getenv("LIGHT_MIRAGE_DIR"); d != "" {
 		dirs = append(dirs, d)

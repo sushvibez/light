@@ -21,6 +21,7 @@ import (
 // latents, the pose tokens, the garment DiT's keys and values, the first
 // guided velocity, the final latents and the image. CPU and WebGPU.
 func TestFitDiTTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/fitdit-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 // random vtryon_lora / garment_lora pair): the garment canvas, the first
 // step's two velocities and the person's image, on the CPU and WebGPU.
 func TestOmniTryTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/omnitry-tiny.json")
 	if err != nil {
 		t.Fatal(err)

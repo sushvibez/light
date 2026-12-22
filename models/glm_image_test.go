@@ -71,6 +71,7 @@ func glmImageGrids(t *testing.T, ref map[string]*tensor.Tensor) [][2]int {
 // every image token is drawn from and the greedy tokens, for a prompt (the
 // preview's tokens, then the image's) and for one with two source images.
 func TestGLMImageARMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ref := glmImageRef(t)
 	dir := filepath.Join(glmImageFixture, "pipe", "vision_language_encoder")
 	for _, dev := range glmImageDevices() {
@@ -149,6 +150,7 @@ func must1(t *testing.T) func(*tensor.Tensor, error) *tensor.Tensor {
 // Source images: the halved pictures' patches, the vision tower and the
 // codes, for two sizes.
 func TestGLMImageVisionMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ref := glmImageRef(t)
 	grids := glmImageGrids(t, ref)
 	p := GLMImageProcessor{MinPixels: 64 * 64, MaxPixels: 512 * 512, PatchSize: 16}
@@ -210,6 +212,7 @@ func TestGLMImageSourceSize(t *testing.T) {
 // tokens, with neither, and with two source images' keys and values in
 // front; resident, streamed and in 16-bit storage.
 func TestGLMImageTransformerMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := glmImageRef(t)
 	dir := filepath.Join(glmImageFixture, "pipe", "transformer")
 	for _, dev := range glmImageDevices() {

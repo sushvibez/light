@@ -70,6 +70,7 @@ func TestTripoSplatSobol(t *testing.T) {
 // logits and anchors (rand fixed at 0.5), the Gaussian decoder, the
 // activated Gaussians and the PLY / .splat encodings.
 func TestTripoSplatTinyMatchesUpstream(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/triposplat-tiny.json")
 	if err != nil {
 		t.Fatal(err)

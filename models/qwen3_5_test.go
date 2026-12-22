@@ -38,6 +38,7 @@ func qwen35TinyIDs() []int64 {
 }
 
 func TestQwen35TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	m, err := LoadQwen35FromHF(qwen35TinyDir, cpu, dtype.F32)
 	if err != nil {

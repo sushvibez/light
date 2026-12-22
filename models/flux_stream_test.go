@@ -16,6 +16,7 @@ import (
 // Streamed blocks under 16-bit weight storage (the 12B path on a 16 GB
 // card) compute what the resident model computes, on every device.
 func TestFluxStreamedBF16MatchesResident(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)

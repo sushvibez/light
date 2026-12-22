@@ -21,6 +21,7 @@ import (
 // audio, and image-to-video with audio and guidance 2. Tokenizers: the
 // cached Qwen-Image-Edit-2509 processor and openai/clip-vit-large-patch14.
 func TestKandinsky6TinyPipeMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/kandinsky6-tiny-pipe")
 	qtok, err := hub.Download("Qwen/Qwen-Image-Edit-2509", "main", "processor/tokenizer.json")
 	if err != nil {

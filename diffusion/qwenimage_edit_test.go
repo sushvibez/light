@@ -47,6 +47,7 @@ func maxDiff(got, want []float32) (worst, scale float64) {
 // the vision tower and Qwen2.5-VL text encoder's prompt states, the first
 // step's conditional and negative velocities, and the decoded image.
 func TestQwenImageEditTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/qwenimage-edit-tiny.json")
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +152,7 @@ func TestQwenImageEditTinyMatchesReference(t *testing.T) {
 // 1, 2 steps) against diffusers' load_lora_weights
 // (scripts/verify/ref_qwenimage_edit_lora.py).
 func TestQwenImageEditLoRATinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/qwenimage-edit-tiny-lora.json")
 	if err != nil {
 		t.Fatal(err)

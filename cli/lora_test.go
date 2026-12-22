@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,7 @@ func TestParseLoRAs(t *testing.T) {
 // loads onto the transformer and a FLUX.1 LoRA is refused; Z-Image refuses
 // -lora.
 func TestImageCommandTinyLoRA(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	dd := "../diffusion/testdata/"
 	run := func(name string, extra ...string) []byte {

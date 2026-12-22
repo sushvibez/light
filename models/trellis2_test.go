@@ -91,6 +91,7 @@ func trellis2SameCoords(t *testing.T, name string, got [][3]int32, want [][4]int
 // RMS norms), the sparse shape DiT on the sparse structure's voxels and
 // the texture DiT with its concat_cond channels.
 func TestTrellis2FlowsMatchReference(t *testing.T) {
+	testfix.Need(t)
 	ref := trellis2Ref(t)
 	for _, dev := range trellis2Devices() {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
@@ -145,6 +146,7 @@ func TestTrellis2FlowsMatchReference(t *testing.T) {
 // mesh, the texture decoder following those subdivisions, and
 // query_vertex_attrs on the mesh.
 func TestTrellis2DecodersMatchReference(t *testing.T) {
+	testfix.Need(t)
 	ref := trellis2Ref(t)
 	res := int(tensor.MustSlice[int32](ref["meta.res"])[0])
 	for _, dev := range trellis2Devices() {

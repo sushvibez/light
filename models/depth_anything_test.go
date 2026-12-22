@@ -18,6 +18,7 @@ import (
 // positions, all four reassemble factors), and the processor + model +
 // post_process_depth_estimation on a 61 x 47 PNG.
 func TestDepthAnythingTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/depth-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)

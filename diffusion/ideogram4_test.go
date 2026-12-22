@@ -130,6 +130,7 @@ func (r *ideogram4Ref) run(t *testing.T, p *Ideogram4, name string, c ideogram4R
 // the images, for a guidance schedule and a constant guidance, in every
 // way the models can be held.
 func TestIdeogram4PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	r := loadIdeogram4Ref(t)
 	for _, dev := range fp8PipeDevices() {
 		tol := 1e-4
@@ -306,6 +307,7 @@ func makeIdeogram4ReleaseFP8(t *testing.T, src string) string {
 // (ideogram-ai/ideogram-4-fp8: the same without the prefix and comfy_quant,
 // per-row scales).
 func TestIdeogram4PipelineTinyComfyFP8(t *testing.T) {
+	testfix.Need(t)
 	r := loadIdeogram4Ref(t)
 	cond, uncond := filepath.Join(ideogram4Dir, "comfy-cond"), filepath.Join(ideogram4Dir, "comfy-uncond")
 	layouts := []struct {

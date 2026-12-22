@@ -22,6 +22,7 @@ import (
 // streamed blocks, two adapters stacked, and strength 0 = the base model.
 // CPU and WebGPU.
 func TestFlux2PipelineTinyLoRA(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux2-tiny-lora.json")
 	if err != nil {
 		t.Fatal(err)

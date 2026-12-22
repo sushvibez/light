@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -18,6 +19,7 @@ import (
 // generations - LLaDA's low-confidence remasking over 2 blocks with and
 // without CFG, Dream's maskgit_plus / topk_margin / entropy.
 func TestMaskedDiffusionTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	type ref struct {
 		Input       []int64
 		Logits      []float32

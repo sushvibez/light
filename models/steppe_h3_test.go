@@ -18,6 +18,7 @@ import (
 // padding to the window grid, and frame rate alone with the flow model and
 // classifier-free guidance. CPU and WebGPU.
 func TestSteppeH3MatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/steppe-h3/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {

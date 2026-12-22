@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/color"
 	"math"
@@ -17,6 +18,7 @@ import (
 // without a matte it is refused. Images over 1024 on their long side are
 // shrunk before matting (TRELLIS does so before rembg).
 func TestTrellisPreprocessMatte(t *testing.T) {
+	testfix.Need(t)
 	obj := trellisReadPNG(t, trellisTiny+"/object.png")
 	b := obj.Bounds()
 	w, h := b.Dx(), b.Dy()

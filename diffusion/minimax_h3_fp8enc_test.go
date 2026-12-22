@@ -87,6 +87,7 @@ func h3FP8Encoder(t *testing.T) (fp8, wide string) {
 // tower) and ref2va, resident, streamed and loaded in turn. The encoder's
 // linears are at 8 bits on the device.
 func TestMiniMaxH3FP8TextEncoder(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
@@ -187,6 +188,7 @@ func TestMiniMaxH3FP8TextEncoder(t *testing.T) {
 // With -text-encoder and -transformer folders the Hub is asked for neither
 // component's weights, nor for the other transformer's.
 func TestMiniMaxH3SkipsReplacedDownloads(t *testing.T) {
+	testfix.Need(t)
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	files := []string{"model_index.json", "tokenizer/tokenizer.json", "text_encoder/config.json", "text_encoder/model-00001-of-00014.safetensors",
 		"transformer/config.json", "transformer/diffusion_pytorch_model-00001-of-00014.safetensors",

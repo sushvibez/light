@@ -51,6 +51,7 @@ func laMaxDiff(t *testing.T, got *tensor.Tensor, want []float32) float64 {
 // forward's input ids, positions and sampled logits rows and the tokens.
 // CPU and WebGPU.
 func TestLocateAnythingMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{laDir + "vision.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +188,7 @@ func TestLocateAnythingMatchesReference(t *testing.T) {
 // (generate_utils.sample_tokens + handle_pattern) and next-token sampling
 // on crafted logits against the release's functions.
 func TestLocateAnythingDecodeMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(laDir + "decode.json")
 	if err != nil {
 		t.Fatal(err)

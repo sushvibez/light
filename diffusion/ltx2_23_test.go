@@ -50,6 +50,7 @@ type ltx23Ref struct {
 // with CFG 3 / 7, STG 1 / 1, modality guidance 3 and rescale 0.7, on the
 // CPU and WebGPU.
 func TestLTX23PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/ltx2.3-tiny.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -170,6 +171,7 @@ func TestLTX23PipelineTinyMatchesDiffusers(t *testing.T) {
 // (scripts/verify/ref_ltx2_23_distilled.py): the schedule and timesteps,
 // the video and audio latents after every step and the final ones.
 func TestLTX23DistilledTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/ltx2.3-tiny-distilled.json")
 	if err != nil {
 		t.Fatal(err)

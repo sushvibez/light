@@ -94,6 +94,7 @@ func heliosReplay(t *testing.T, drawn *tensor.Tensor) (func(int) []float32, *[]f
 // the distilled model's) against diffusers (scripts/verify/ref_helios.py):
 // timesteps, sigmas and the samples after each step.
 func TestHeliosSchedulersMatchDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/helios-tiny/sched.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +194,7 @@ func heliosRefChol(t *testing.T) (L [4][4]float32) {
 // after every step, the final latents and some decoded frames, on the CPU,
 // WebGPU and CUDA.
 func TestHeliosPipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ids, neg := []int64{917, 35, 402, 88, 610, 7, 253, 999, 1}, []int64{5, 77, 1}
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
@@ -291,6 +293,7 @@ func TestHeliosPipelineTinyMatchesDiffusers(t *testing.T) {
 // What Helios does not take: guidance with the distilled model, sizes its
 // stages cannot halve, a video shorter than a chunk.
 func TestHeliosOptionErrors(t *testing.T) {
+	testfix.Need(t)
 	p, err := LoadHelios(heliosTinyPipe(t, "distilled"), device.CPU(), WanLoadOptions{Sequential: true})
 	if err != nil {
 		t.Fatal(err)

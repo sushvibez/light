@@ -17,6 +17,7 @@ import (
 // transformer's output triplane and the features at query points. CPU and
 // WebGPU.
 func TestMeshFMMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/meshfm-tiny/")
 	ref, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {

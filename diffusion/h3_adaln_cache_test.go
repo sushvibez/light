@@ -16,6 +16,7 @@ import (
 // The kept AdaLN rows are the computed ones, are what a later load uses, and
 // are not used for other weights, adapters or timesteps.
 func TestH3AdaLNCache(t *testing.T) {
+	testfix.Need(t)
 	var tdir = testfix.Path("testdata/minimax-h3-tiny-pipe/transformer")
 	cache := testtmp.Dir(t)
 	sets := [][]float32{{0, 0.1, 0.999}, {0, 0.4, 0.999}, {0, 0.1, 0.999}}

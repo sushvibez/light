@@ -52,6 +52,8 @@ more than a few GB is gated behind `LIGHT_HEAVY_TESTS=1`.
 
 ```bash
 go test ./tensor ./ops ./nn            # CPU + CUDA parity suites
+git submodule update --init testdata/full   # large test fixtures (~410 MB, light-testdata);
+                                             # without them, the tests that need them skip
 
 go run ./examples/25_gpt2_pretrained   # real GPT-2 weights, greedy decode
 go run ./examples/41_whisper           # speech-to-text on the test clip

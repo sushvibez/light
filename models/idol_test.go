@@ -17,6 +17,7 @@ import (
 // octree decoder's logits and anchors (rand fixed at 0.5), and the
 // Gaussian decoder's outputs and activated Gaussians.
 func TestIdolTinyMatchesSDK(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/idol-tiny.json")
 	if err != nil {
 		t.Fatal(err)

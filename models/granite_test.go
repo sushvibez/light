@@ -18,6 +18,7 @@ import (
 // branches × 0.22, logits ÷ 10, fused shared MLP, RoPE θ 1e7, GQA 4 / 2,
 // perturbed norms, tied head.
 func TestGraniteTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	ref := []struct {
 		id    int

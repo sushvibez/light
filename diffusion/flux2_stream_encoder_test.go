@@ -43,6 +43,7 @@ func hiddenBytes(t *testing.T, m *models.Llama, dev device.Device, ids []int64, 
 // norm still applies (streamed too), and a trimmed encoder refuses a layer
 // it did not load.
 func TestFlux2EncoderTrimmedAndStreamedBitIdentical(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{151644, 872, 198, 64, 2518, 23739, 389, 264, 6303, 1965, 151645, 198, 151643, 151643}
 	devIDs := []int64{1, 3, 1500, 2000, 4, 17, 300, 2, 11, 11, 11, 11}
 	type enc struct {
@@ -147,6 +148,7 @@ func TestFlux2EncoderTrimmedAndStreamedBitIdentical(t *testing.T) {
 // resident pipeline; the prompt cache then skips the encoder for an
 // unchanged prompt (one notice per reuse), still bit-identical.
 func TestFlux2StreamedEncoderPipelineTiny(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skip(err)
@@ -236,6 +238,7 @@ func TestFlux2StreamedEncoderPipelineTiny(t *testing.T) {
 // loads no text encoder at all (the cached conditioning is reused), and
 // the image is the fresh pipeline's.
 func TestFlux2PromptCacheSequential(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skip(err)

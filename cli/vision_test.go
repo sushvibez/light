@@ -33,6 +33,7 @@ func runLight(t *testing.T, f func([]string) error, args ...string) string {
 
 // light classify on the tiny CLIP (models/testdata/clip-tiny/clip).
 func TestClassifyCommandTiny(t *testing.T) {
+	testfix.Need(t)
 	out := runLight(t, cmdClassify, "-device", "cpu", "-labels", "cat,dog,cot", "-template", "{}",
 		testfix.Path("../models/testdata/clip-tiny/clip"), testfix.Path("../models/testdata/vision-pre/a.png"))
 	t.Log("\n" + out)
@@ -45,6 +46,7 @@ func TestClassifyCommandTiny(t *testing.T) {
 // light classify -model on the tiny torchvision ResNet (10 classes, so
 // the first ten ImageNet labels).
 func TestClassifyCommandTorchvisionTiny(t *testing.T) {
+	testfix.Need(t)
 	out := runLight(t, cmdClassify, "-device", "cpu", "-model", "resnet18", "-k", "3",
 		"-weights", testfix.Path("../models/testdata/torchvision-tiny/resnet18.pth"), testfix.Path("../models/testdata/vision-pre/a.png"))
 	t.Log("\n" + out)
@@ -55,6 +57,7 @@ func TestClassifyCommandTorchvisionTiny(t *testing.T) {
 
 // light depth on the tiny Depth-Anything: a grayscale PNG at the image's size.
 func TestDepthCommandTiny(t *testing.T) {
+	testfix.Need(t)
 	o := testtmp.Dir(t) + "/d.png"
 	for _, deep := range []string{"-16bit=false", "-16bit"} {
 		runLight(t, cmdDepth, "-device", "cpu", deep, "-o", o, "-model", testfix.Path("../models/testdata/depth-tiny/relative"),
@@ -76,6 +79,7 @@ func TestDepthCommandTiny(t *testing.T) {
 
 // light segment on the tiny SAM: a mask and an overlay PNG at the image's size.
 func TestSegmentCommandTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	out := runLight(t, cmdSegment, "-device", "cpu", "-model", testfix.Path("../models/testdata/sam-tiny"), "-point", "20,15", "-neg", "40,30",
 		"-box", "5,6,50,40", "-o", dir+"/m_mask.png", testfix.Path("../models/testdata/vision-pre/a.png"))

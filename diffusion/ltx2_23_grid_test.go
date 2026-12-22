@@ -20,6 +20,7 @@ import (
 // pipeline tests' 3 x 4 x 8 grid leaves the RoPE positions, the frame
 // times and attention over thousands of tokens of the real run untested.
 func TestLTX23GridTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref, err := npy.ReadNpz("testdata/ltx2.3-grid.npz", device.CPU())
 	if err != nil {
 		t.Fatal(err)

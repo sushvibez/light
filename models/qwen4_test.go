@@ -80,6 +80,7 @@ func diffs(a, b []float32) (most, mean float64) {
 // apart) differ between F32 and BF16, and one of them moves its position's
 // logits by 0.35 where the median position is off by 0.01.
 func TestQwen4MatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := qwen4Ref(t)
 	for dir, tag := range qwen4Tags {
 		ids, want := tensor.MustSlice[int64](ref[tag+"ids"]), tensor.MustSlice[float32](ref[tag+"logits"])
@@ -162,6 +163,7 @@ func qwen4Forward(t *testing.T, m *Qwen35, ids []int64, cache *KVCache, dev devi
 // The n-gram rows of a token list with end-of-texts in it, from the second
 // embedding of the model, in one piece and token by token.
 func TestQwen4Ngrams(t *testing.T) {
+	testfix.Need(t)
 	ref := qwen4Ref(t)
 	cfg, err := fetchQwen35Config(qwen4Tiny)
 	if err != nil {
@@ -184,6 +186,7 @@ func TestQwen4Ngrams(t *testing.T) {
 // The draft head on the main model's streams, as one prompt, as a prompt with
 // steps, and what it proposes.
 func TestQwen4MTPMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := qwen4Ref(t)
 	for dir, tag := range qwen4Tags {
 		ids := tensor.MustSlice[int64](ref[tag+"ids"])
@@ -246,6 +249,7 @@ func TestQwen4MTPMatchesReference(t *testing.T) {
 // Speculative decoding gives the tokens of plain decoding, with drafts kept
 // (scripted to be right) and drafts thrown away, across the indexer's budget.
 func TestQwen4Speculate(t *testing.T) {
+	testfix.Need(t)
 	ids := tensor.MustSlice[int64](qwen4Ref(t)["bf16.ids"])[:14]
 	for _, dev := range mtpTestDevices(t) {
 		m := loadQwen4(t, qwen4Tiny, dev, dtype.F32)
@@ -290,6 +294,7 @@ func TestQwen4Speculate(t *testing.T) {
 // logits (n-grams of the placeholder ids; blocks whose tokens have image
 // positions) and the steps after it.
 func TestQwen4ImagePromptMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := qwen4Ref(t)
 	for dir, tag := range qwen4Tags {
 		tag += "vl."
@@ -362,6 +367,7 @@ func TestQwen4ImagePromptMatchesReference(t *testing.T) {
 
 // Streamed experts are the resident ones.
 func TestQwen4StreamedExperts(t *testing.T) {
+	testfix.Need(t)
 	ref := qwen4Ref(t)
 	for dir, tag := range qwen4Tags {
 		t.Setenv("LIGHT_EXPERT_SLOTS", "3")
@@ -443,6 +449,7 @@ func TestQwen4SparseMasks(t *testing.T) {
 
 // What a config may not ask for.
 func TestQwen4Config(t *testing.T) {
+	testfix.Need(t)
 	b, err := os.ReadFile(qwen4Tiny + "/config.json")
 	if err != nil {
 		t.Fatal(err)
@@ -564,6 +571,7 @@ func qwen4Tensors(cfg Qwen35Config, v Qwen35VisionConfig, pad int) map[string][]
 // loader takes whole, have by the same rules: same names, same shapes, nothing
 // more. The n-gram hash constants and sizes come out of the configs alone.
 func TestQwen4CheckpointTensors(t *testing.T) {
+	testfix.Need(t)
 	for _, dir := range []string{"tiny", "tiny-fp8", "Qwen4-35B-A3B", "Qwen4-35B-A3B-FP8", "Qwen3.8-Flash-Next"} {
 		dir := testfix.Path("testdata/qwen4/") + dir
 		cfg, err := fetchQwen35Config(dir)
@@ -649,6 +657,7 @@ func dimText(dims []int) string {
 
 // An MLX checkpoint has its norms stored otherwise: it is refused, not misread.
 func TestQwen4RefusesMLX(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	for _, f := range []string{"config.json", "model.safetensors"} {
 		b, err := os.ReadFile(qwen4Tiny + "/" + f)

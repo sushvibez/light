@@ -52,6 +52,7 @@ func readWeVisOneRef(t *testing.T, dir string) wevisoneRef {
 // prompts.build_prompt, engine.parse_seg_boxes and
 // visualization.parse_predictions (scripts/verify/ref_wevisone.py).
 func TestWeVisOneTextMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := readWeVisOneRef(t, testfix.Path("testdata/wevisone-tiny/"))
 	for _, p := range ref.Prompts {
 		got, err := WeVisOnePrompt(p.Task, p.Query, p.Boxes, p.Size[0], p.Size[1])
@@ -107,6 +108,7 @@ func TestWeVisOneTextMatchesReference(t *testing.T) {
 // probabilities, on the CPU and WebGPU. The decoder loads from the
 // release's mask_decoder.pt layout.
 func TestWeVisOneMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/wevisone-tiny/")
 	ref := readWeVisOneRef(t, dir)
 	want, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())

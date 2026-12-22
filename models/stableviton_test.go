@@ -22,6 +22,7 @@ import (
 // prediction, the final latent and the image, for 5 PLMS steps at guidance
 // 1 (inference.py) and 2 steps at guidance 3.
 func TestStableVITONTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("../diffusion/testdata/stableviton-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {

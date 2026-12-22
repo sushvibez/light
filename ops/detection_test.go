@@ -129,6 +129,7 @@ func hostF32(t *testing.T, x *tensor.Tensor) []float32 {
 }
 
 func TestConv2dDilatedMatchesTorch(t *testing.T) {
+	testfix.Need(t)
 	r := loadDetectionRef(t)
 	for i, c := range r.Conv {
 		for _, dev := range detDevices() {
@@ -163,6 +164,7 @@ func TestConv2dDilatedMatchesTorch(t *testing.T) {
 }
 
 func TestRoIAlignMatchesTorchvision(t *testing.T) {
+	testfix.Need(t)
 	r := loadDetectionRef(t)
 	ra := r.RoIAlign
 	for _, dev := range detDevices() {
@@ -191,6 +193,7 @@ func TestRoIAlignMatchesTorchvision(t *testing.T) {
 }
 
 func TestMultiScaleRoIAlignMatchesTorchvision(t *testing.T) {
+	testfix.Need(t)
 	m := loadDetectionRef(t).MSRoI
 	var boxes []float32
 	var batch []int
@@ -234,6 +237,7 @@ func TestMultiScaleRoIAlignMatchesTorchvision(t *testing.T) {
 }
 
 func TestNMSMatchesTorchvision(t *testing.T) {
+	testfix.Need(t)
 	r := loadDetectionRef(t)
 	for i, c := range r.NMS {
 		if got := ops.NMS(c.Boxes, c.Scores, c.IoU); !slices.Equal(got, c.Keep) {
@@ -248,6 +252,7 @@ func TestNMSMatchesTorchvision(t *testing.T) {
 }
 
 func TestBoxCoderAnchorsMatchTorchvision(t *testing.T) {
+	testfix.Need(t)
 	r := loadDetectionRef(t)
 	for i, c := range r.Decode {
 		bc := ops.NewBoxCoder(c.Weights[0], c.Weights[1], c.Weights[2], c.Weights[3])
@@ -276,6 +281,7 @@ func TestBoxCoderAnchorsMatchTorchvision(t *testing.T) {
 
 // F.interpolate(mode="bilinear") as the segmentation heads call it.
 func TestUpsampleBilinearMatchesTorch(t *testing.T) {
+	testfix.Need(t)
 	r := loadDetectionRef(t)
 	for i, c := range r.Upsample {
 		for _, dev := range detDevices() {

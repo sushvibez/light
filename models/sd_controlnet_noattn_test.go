@@ -16,6 +16,7 @@ import (
 // proj_in and proj_out but no transformer blocks. The residuals match
 // diffusers' (scripts/verify/gen_controlnet_noattn_fixture.py).
 func TestSDControlNetNoTransformerLayers(t *testing.T) {
+	testfix.Need(t)
 	var repo = testfix.Path("testdata/controlnet-noattn-tiny")
 	ref, _, err := safetensors.LoadFiles([]string{repo + "/ref.safetensors"}, device.CPU())
 	if err != nil {

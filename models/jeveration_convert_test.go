@@ -74,6 +74,7 @@ func jevKeys[M ~map[string]*tensor.Tensor](m M) []string {
 // The converted generator (heads F32, transposed LoRA factors, statistics)
 // and decoder (F16 matrices) load the same tensors the pickle path builds.
 func TestJeverationConvertedRoundTrip(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	f, err := pth.Open(filepath.Join("testdata", "jeveration", "generator.pt"), "")
 	if err != nil {

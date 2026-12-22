@@ -23,6 +23,7 @@ import (
 // give bit-identical hidden states to the full encoder, at F32, BF16
 // storage and FP8 kept at 8 bits, on the CPU and the GPU.
 func TestZImageFlux3EncoderTrimmedAndStreamedBitIdentical(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{151644, 872, 198, 64, 2518, 23739, 389, 264, 6303, 1965, 151645, 198, 151643, 151643}
 	type enc struct {
 		name   string
@@ -204,6 +205,7 @@ func streamCases(t *testing.T) []streamCase {
 // make bit-identical images to the resident pipeline; the prompt cache
 // skips the encoder for an unchanged prompt (one notice), still identical.
 func TestStreamedEncoderPipelinesTiny(t *testing.T) {
+	testfix.Need(t)
 	for _, c := range streamCases(t) {
 		for _, dev := range testDevices() {
 			for _, s16 := range []bool{false, true} {
@@ -271,6 +273,7 @@ func TestStreamedEncoderPipelinesTiny(t *testing.T) {
 // prompt loads no text encoder (the cached conditioning is reused) and the
 // image equals a fresh pipeline's.
 func TestPromptCacheSequentialZImageFlux3(t *testing.T) {
+	testfix.Need(t)
 	for _, c := range streamCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			cpu := device.CPU()
@@ -293,6 +296,7 @@ func TestPromptCacheSequentialZImageFlux3(t *testing.T) {
 // The footprints weigh the trimmed encoder (Z-Image: 2 of 3 layers; FLUX 3
 // with its default layers up to 32: all 3 tiny layers, no vision tower).
 func TestZImageFlux3Footprint(t *testing.T) {
+	testfix.Need(t)
 	z, err := ZImageFootprint(testfix.Path("testdata/zimage-tiny-pipe"), ZImageLoadOptions{Storage16: true, KeepFP8: true})
 	if err != nil {
 		t.Fatal(err)

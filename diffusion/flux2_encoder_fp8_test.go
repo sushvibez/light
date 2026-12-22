@@ -150,6 +150,7 @@ func relDiff(t *testing.T, a, b *tensor.Tensor) (float64, float64) {
 // CPU and the GPU.
 // Also with a scale per output row (ideogram-ai/ideogram-4-fp8's layout).
 func TestFlux2EncoderFP8TinyKeptMatchesDequantized(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{151644, 872, 198, 64, 2518, 23739, 389, 264, 6303, 1965, 151645, 198, 151643, 151643}
 	layers := []int{1, 2, 3}
 	for _, perRow := range []bool{false, true} {
@@ -206,6 +207,7 @@ func TestFlux2EncoderFP8TinyKeptMatchesDequantized(t *testing.T) {
 // resident and loaded in turn, the encoder's linears stay FP8 and the text
 // conditioning and image stay near the BF16 encoder's.
 func TestFlux2PipelineFP8TextEncoderTiny(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skip(err)

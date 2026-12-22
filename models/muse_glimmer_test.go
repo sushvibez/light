@@ -27,6 +27,7 @@ var (
 )
 
 func TestMuseGlimmerTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	m, err := LoadMuseGlimmerFromHF(museGlimmerTinyDir, cpu, dtype.F32)
 	if err != nil {

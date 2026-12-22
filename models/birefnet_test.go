@@ -24,6 +24,7 @@ import (
 // map for a 64 x 128 input, and remove_background's uint8 alpha for a
 // 37 x 50 image (resized to 64 x 128 and back).
 func TestBiRefNetTinyMatchesIdolSDK(t *testing.T) {
+	testfix.Need(t)
 	testBiRefNetTiny(t, testfix.Path("testdata/birefnet-tiny.json"), false)
 }
 
@@ -31,6 +32,7 @@ func TestBiRefNetTinyMatchesIdolSDK(t *testing.T) {
 // (scripts/verify/ref_rmbg2.py): its patch order, and the model card's
 // Pillow resize pipeline for the 37 x 50 image.
 func TestRMBG2TinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	if !IsRMBG("briaai/RMBG-2.0") || !IsRMBG(`C:\models\rmbg-2.0\model.safetensors`) || IsRMBG("ZhengPeng7/BiRefNet") {
 		t.Fatal("IsRMBG")
 	}

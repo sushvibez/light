@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,6 +149,7 @@ func writeTinyMuseGlimmerGGUF(t *testing.T, linDT dtype.DType) string {
 // must reproduce the HF load (F32: float rounding; Q8_0: quantization error)
 // and the transformers greedy continuation (F32).
 func TestMuseGlimmerGGUFTiny(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if device.CUDAAvailable() {
 		if gpu, err := device.CUDA(0); err == nil {
@@ -301,6 +303,7 @@ func TestMuseGlimmer30BGGUFMatchesTransformers(t *testing.T) {
 // LoadChatModelGGUF (the engine's GGUF entry point) dispatches on
 // general.architecture.
 func TestLoadChatModelGGUFDispatch(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	m, err := LoadChatModelGGUF(writeTinyMuseGlimmerGGUF(t, dtype.F32), cpu)
 	if err != nil {

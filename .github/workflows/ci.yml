@@ -1,6 +1,8 @@
 # CPU-only CI. GitHub's runners have no NVIDIA GPU, so the CUDA path is
 # compiled out; CUDA parity and LIGHT_HEAVY_TESTS runs live in
-# scripts/colab/light_heavy_tests.ipynb.
+# scripts/colab/light_heavy_tests.ipynb. This runs without the large fixtures
+# (the testdata/full submodule), so their tests skip; full.yml runs them
+# nightly.
 name: ci
 
 on:

@@ -169,6 +169,7 @@ func comfyFolder(t *testing.T) string {
 // Text to image with diffusers' cached prefix, in every way the models can
 // be held; a session reuses its prompt's states.
 func TestQwenImage21ResidenciesMatchDiffusers(t *testing.T) {
+	testfix.Need(t)
 	r := loadQwen21Ref(t)
 	for _, dev := range fp8PipeDevices() {
 		for _, c := range []struct {
@@ -206,6 +207,7 @@ func TestQwenImage21ResidenciesMatchDiffusers(t *testing.T) {
 // diffusers on the same E4M3 values, kept at 8 bits and widened at load; and
 // the FP8 text encoder beside them.
 func TestQwenImage21FP8MatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	r := loadQwen21Ref(t)
 	out := testtmp.Dir(t)
 	tr, te := filepath.Join(out, "tr"), filepath.Join(out, "te")
@@ -293,6 +295,7 @@ func TestQwenImage21FP8MatchesDiffusers(t *testing.T) {
 // Qwen-Image-2.1-Turbo is, whose list goes through the same shift and
 // stretch.
 func TestQwenImage21FewStepsMatchDiffusers(t *testing.T) {
+	testfix.Need(t)
 	r := loadQwen21Ref(t)
 	turbo := testtmp.Dir(t)
 	if err := os.CopyFS(turbo, os.DirFS(qwen21Pipe)); err != nil {
@@ -345,6 +348,7 @@ func TestQwenImage21FewStepsMatchDiffusers(t *testing.T) {
 
 // Files the loader must refuse.
 func TestQwenImage21ComfyErrors(t *testing.T) {
+	testfix.Need(t)
 	read := func() map[string]*tensor.Tensor {
 		ts, _, err := safetensors.LoadFiles([]string{filepath.Join(qwen21Dir, "comfy-fp8.safetensors")}, device.CPU())
 		if err != nil {

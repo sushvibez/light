@@ -42,6 +42,7 @@ func viduSlice(t *testing.T, x *tensor.Tensor, from, n int) *tensor.Tensor {
 // 2-chunk sink (the second re-encoded clean) and a 2-chunk window (chunks
 // 5 and 6 evict). CPU and WebGPU.
 func TestViduS3AvatarBackboneMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduAvatarRef(t, "backbone_ref.safetensors")
 	refs := []*tensor.Tensor{ref["ref0"], ref["ref1"]}
 	audio := func(i int) ViduS3AvatarInput {
@@ -86,6 +87,7 @@ func TestViduS3AvatarBackboneMatchesReference(t *testing.T) {
 // first replaced by the HR reference), then three more frames after the
 // previous LR frame, with the DAC tokens and the carried two-token tail.
 func TestViduS3AvatarRefinerMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduAvatarRef(t, "refiner_ref.safetensors")
 	noise := func(f int) (*tensor.Tensor, error) {
 		n, ok := ref[fmt.Sprintf("noise%d", f)]

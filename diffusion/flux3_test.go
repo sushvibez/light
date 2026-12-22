@@ -22,6 +22,7 @@ import (
 // own building blocks: the prompt ids, the padded stacked text embeddings,
 // the schedule and the final image, on the CPU and WebGPU.
 func TestFlux3PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux3-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)

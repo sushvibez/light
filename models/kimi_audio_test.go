@@ -23,6 +23,7 @@ import (
 // the DiT's KV cache trimmed to 200 frames, the vocoder cross-fades) with
 // the reference's starting noise. CPU and WebGPU.
 func TestKimiAudioDetokenizerMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/kimi-audio-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
@@ -127,6 +128,7 @@ func TestKimiAudioDetokenizerMatchesReference(t *testing.T) {
 // logits of a prefill and greedy generation (text only, and text + audio).
 // CPU and WebGPU.
 func TestKimiAudioMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/kimi-audio-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {

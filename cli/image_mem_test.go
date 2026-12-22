@@ -261,6 +261,7 @@ func captureStderr(t *testing.T, f func() error) (string, error) {
 // turn); the second image, same prompt and seed 1, reuses the
 // prompt embeddings (one notice), still equal to its one-shot image.
 func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skip(err)
@@ -325,6 +326,7 @@ func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 // runs (loading in turn), and the second image (same prompt, seed 1)
 // reuses the prompt embeddings.
 func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
+	testfix.Need(t)
 	zt, zerr := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	ft, ferr := hub.Download("Qwen/Qwen3-VL-4B-Instruct", "main", "tokenizer.json")
 	for _, c := range []struct {
@@ -416,6 +418,7 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 // images equal the one-shot runs (loading in turn, blocks streamed);
 // `light convert` and -fp8; -guidance; the flags Krea 2 does not take.
 func TestImageCommandTinyKrea2(t *testing.T) {
+	testfix.Need(t)
 	var pipe = testfix.Path("../diffusion/testdata/krea2-tiny/pipe")
 	dir := testtmp.Dir(t)
 	sz, err := diffusion.Krea2Footprint(pipe, diffusion.Krea2LoadOptions{Storage16: true, KeepFP8: true})
@@ -473,7 +476,7 @@ func TestImageCommandTinyKrea2(t *testing.T) {
 	if same(run("-seed", "0", "-guidance", "3", "-negative", "blurry"), base) {
 		t.Error("-guidance 3 changes nothing")
 	}
-	if same(run("-seed", "0", "-lora", testfix.Path("../diffusion/testdata/krea2-tiny/lora.peft.safetensors:0.7")), base) {
+	if same(run("-seed", "0", "-lora", testfix.Path("../diffusion/testdata/krea2-tiny/lora.peft.safetensors")+":0.7"), base) {
 		t.Error("-lora changes nothing")
 	}
 	conv := filepath.Join(dir, "conv")
@@ -552,6 +555,7 @@ func qwen21TinyLoRA(t *testing.T, dir string) string {
 // images, -fp8 finds what light convert leaves, few steps with a LoRA, and
 // -image is a reference image but for -strength.
 func TestImageCommandTinyQwenImage21(t *testing.T) {
+	testfix.Need(t)
 	pipe, dir := qwen21TinyPipe(t), testtmp.Dir(t)
 	sz, err := diffusion.QwenImage21Footprint(pipe, diffusion.QwenImage21LoadOptions{Storage16: true, KeepFP8: true})
 	if err != nil {
@@ -655,6 +659,7 @@ func TestImageCommandTinyQwenImage21(t *testing.T) {
 // one-shot run's image and encodes an unchanged prompt once, -fp8 finds the
 // folders light convert leaves, and what the model does not take is refused.
 func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	pipe, lib := filepath.Join(dir, "pipe"), filepath.Join(dir, "lib")
 	copyTree(t, testfix.Path("../diffusion/testdata/minimax-h3-image-tiny/pipe"), pipe)
@@ -715,6 +720,7 @@ func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 // asked for, a prompt from a file, a session that encodes an unchanged prompt
 // once, -fp8 with the folders light convert leaves, and the refusals.
 func TestImageCommandTinyMingImage(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	repo, lib := filepath.Join(dir, "repo"), filepath.Join(dir, "lib")
 	copyTree(t, testfix.Path("../diffusion/testdata/ming-image-tiny/repo"), repo)
@@ -778,6 +784,7 @@ func TestImageCommandTinyMingImage(t *testing.T) {
 // edited with true CFG into a picture of the asked size; no -image and
 // -strength are refused.
 func TestImageCommandTinyQwenImageEdit(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("Qwen/Qwen-Image-Edit-2509", "main", "processor/tokenizer.json")
 	if err != nil {
 		t.Skip(err)

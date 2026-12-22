@@ -22,6 +22,7 @@ import (
 // CLIP / T5 token ids, T5 states, CLIP pooled, the sigma schedule and the
 // final image after 2 Euler steps, on the CPU and WebGPU.
 func TestFluxPipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +154,7 @@ func refPNG(t *testing.T) image.Image {
 // alpha / rank into the scale and the file carries no alpha, so Light gets
 // 0.7 · 3 / 2. Resident and streamed, CPU and CUDA.
 func TestFluxPipelineTinyLoRA(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +237,7 @@ func TestFluxPipelineTinyLoRA(t *testing.T) {
 // kept at 8 bits and widened per matmul matches diffusers running the
 // widened weights. CPU and CUDA, resident and streamed.
 func TestFluxPipelineTinyFP8(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)
@@ -317,6 +320,7 @@ func TestFluxPipelineTinyFP8(t *testing.T) {
 // mask) at guidance 30: the packed conditioning and the image at strength
 // 1 and 0.6, on the CPU and WebGPU.
 func TestFluxFillTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux-fill-tiny.json")
 	if err != nil {
 		t.Fatal(err)
@@ -408,6 +412,7 @@ func TestFluxFillTinyMatchesDiffusers(t *testing.T) {
 // guidance embeddings) at scale 0.7: the first step's residuals and the
 // image, on the CPU and WebGPU.
 func TestFluxControlNetTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/flux-cn-tiny.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -526,6 +531,7 @@ func TestFluxControlNetTinyMatchesDiffusers(t *testing.T) {
 // 0.7 under true CFG 3 with an empty negative prompt; afterwards the
 // transformer runs without the adapter. CPU and WebGPU.
 func TestFluxIPAdapterTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux-ip-tiny.json")
 	if err != nil {
 		t.Fatal(err)

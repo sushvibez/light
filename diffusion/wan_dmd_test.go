@@ -19,6 +19,7 @@ import (
 // 522, from saved noise; the latents and the video. On the CPU, WebGPU and
 // CUDA when present.
 func TestWanDMDTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	for k, want := range map[int64]float64{1000: 1, 757: 0.756757, 522: 0.521739} {
 		if s := wanDMDSigma(k); math.Abs(s-want) > 1e-6 {
 			t.Errorf("sigma(%d) = %.6f, want %.6f", k, s, want)

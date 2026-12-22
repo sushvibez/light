@@ -30,6 +30,7 @@ func sdv2TinyVAEConfig() models.WanVAEConfig {
 // frames, 2 sinks, 6 chunks). The KV cache carries across all chunks. CPU,
 // WebGPU and CUDA when present.
 func TestStreamDiffusionV2TinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	dir := testfix.Path("testdata/sdv2-tiny/")
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {

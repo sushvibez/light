@@ -21,6 +21,7 @@ import (
 // (filter, de-interleave into SNAC's three levels) through the tiny SNAC
 // of testdata/snac-tiny/dw. CPU and WebGPU.
 func TestVeenaMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	const dir = "testdata/veena-tiny"
 	ref, _, err := safetensors.LoadFiles([]string{filepath.Join(dir, "ref.safetensors")}, device.CPU())
 	if err != nil {

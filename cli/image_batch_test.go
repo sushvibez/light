@@ -17,6 +17,7 @@ import (
 // or, left empty, from the flags), written to the row's o or numbered from
 // -o; a row that fails is counted and the others still run.
 func TestImageBatchTinySD(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	pipe := testfix.Path("../models/testdata/sd-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "2", "-width", "48", "-height", "32"}

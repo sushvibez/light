@@ -16,6 +16,7 @@ import (
 // starts over, and a cache with that state refuses to rewind. Also with
 // the routed experts streamed through 2 slots (LIGHT_EXPERT_SLOTS).
 func TestStatefulLMsThroughKVCache(t *testing.T) {
+	testfix.Need(t)
 	for _, slots := range []string{"", "2"} {
 		for _, dir := range []string{testfix.Path("testdata/glm5-tiny"), testfix.Path("testdata/deepseek-v41-tiny"), testfix.Path("testdata/kimi-k31-tiny")} {
 			t.Run(dir+"/slots="+slots, func(t *testing.T) {

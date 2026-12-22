@@ -36,6 +36,7 @@ func tinyMTPChat(t *testing.T) string {
 // token limit and the context limit. Off by default; the head is loaded by
 // the first request that wants it.
 func TestSpeculateEqualsPlain(t *testing.T) {
+	testfix.Need(t)
 	rt := NewRuntime()
 	m, err := rt.Load(Spec{ID: "tiny-mtp", Repo: tinyMTPChat(t), DType: "f32", Device: "cpu"})
 	if err != nil {

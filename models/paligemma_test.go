@@ -19,6 +19,7 @@ import (
 // and 8 causal greedy steps through the KV cache, on the CPU, WebGPU and
 // CUDA.
 func TestPaliGemmaTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	testPaliGemmaTiny(t, testfix.Path("testdata/paligemma-tiny/"))
 }
 
@@ -27,6 +28,7 @@ func TestPaliGemmaTinyMatchesTransformers(t *testing.T) {
 // the prefix block overrides the window in the prefill, the window holds
 // in the decode steps).
 func TestPaliGemma2TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	testPaliGemmaTiny(t, testfix.Path("testdata/paligemma2-tiny/"))
 }
 

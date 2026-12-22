@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/color"
 	"math"
@@ -24,6 +25,7 @@ import (
 // the tiny text encoder as the other klein CLI tests do. -mask replaces
 // the parser. Also fitSize and dilate.
 func TestTryOnTiny(t *testing.T) {
+	testfix.Need(t)
 	if w, h := fitSize(800, 1200, 1024); w != 688 || h != 1024 {
 		t.Errorf("fitSize: %dx%d", w, h)
 	}
@@ -224,6 +226,7 @@ func maskImage(m []bool, w, h int) *image.Gray {
 // OmniTry pair (diffusion/testdata, scripts/verify/ref_omnitry.py): the
 // picture equals the pipeline's own run on the demo-prepared inputs.
 func TestTryOnOmniTryTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	dd := "../diffusion/testdata/"
 	pipe := filepath.Join(dir, "fill")

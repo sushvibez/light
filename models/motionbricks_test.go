@@ -18,6 +18,7 @@ import (
 // target. It checks the token count, the root path, the pose tokens, the
 // decoder output and the motion of the generated frames. CPU and WebGPU.
 func TestMotionBricksMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/motionbricks-tiny/")
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {

@@ -19,6 +19,7 @@ import (
 // output) in the released storage (FP8 + UE8M0 block scales, FP4 experts,
 // FP8 engram table): every position's logits for a (2, 20) prompt.
 func TestDeepseekV41TinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/deepseek-v41-tiny.json")
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +114,7 @@ func TestDeepseekV41NumpyIntegers(t *testing.T) {
 // blocks see the cached compressed positions and the engram n-grams reach
 // back into the history.
 func TestDeepseekV41CacheMatchesFullForward(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/deepseek-v41-tiny.json")
 	if err != nil {
 		t.Fatal(err)

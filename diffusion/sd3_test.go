@@ -22,6 +22,7 @@ import (
 // style, 2 steps; also loaded in turn with 16-bit storage); and SD3.5
 // Medium's skip-layer guidance (4 steps). CPU and WebGPU.
 func TestSD3PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/sd3-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +168,7 @@ func TestSD3PipelineTinyMatchesDiffusers(t *testing.T) {
 // a 32 x 24 init image): 4 steps at strength 0.6 with guidance 4.5, and
 // strength 1 without guidance (2 steps). CPU and WebGPU.
 func TestSD3Img2ImgTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/sd3-tiny-img2img.json")
 	if err != nil {
 		t.Fatal(err)

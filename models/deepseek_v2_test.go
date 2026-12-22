@@ -45,6 +45,7 @@ var deepseekTinyCases = []struct {
 var deepseekTinyIDs = []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 
 func TestDeepseekV2TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	for _, tc := range deepseekTinyCases {
 		t.Run(tc.dir, func(t *testing.T) {
 			cpu := device.CPU()
@@ -232,6 +233,7 @@ var deepseekRoutingCases = []struct {
 }
 
 func TestDeepseekRoutingVariantsMatchTransformers(t *testing.T) {
+	testfix.Need(t)
 	for _, tc := range deepseekRoutingCases {
 		t.Run(tc.dir, func(t *testing.T) {
 			devs := []device.Device{device.CPU()}

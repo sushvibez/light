@@ -19,6 +19,7 @@ import (
 // streamed, image-to-video with Distilled and, with ffmpeg, continuing a
 // video with Mid; one progress line per step.
 func TestVideoCommandHeliosTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	md, hd := "../models/testdata", testfix.Path("../diffusion/testdata/helios-tiny")
 	var b strings.Builder // a small Unigram tokenizer: the tiny UMT5 has none

@@ -55,6 +55,7 @@ func tinyVAERun(t *testing.T, f func(*tensor.Tensor) (*tensor.Tensor, error), x 
 // TestTinyVAEMatchesDiffusers: a random AutoencoderTiny's latents and
 // pictures, and an image-to-image run with it (scripts/verify/ref_sd_taesd.py).
 func TestTinyVAEMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{"testdata/taesd-tiny/ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

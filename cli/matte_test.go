@@ -51,6 +51,7 @@ func TestMatteHelpers(t *testing.T) {
 // TestMatteCommandTiny runs light matte on the tiny BiRefNet: a cut-out at
 // the image's size, the white-background and square-crop forms, the mask.
 func TestMatteCommandTiny(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	in := filepath.Join(dir, "pic.png")
 	src := image.NewNRGBA(image.Rect(0, 0, 48, 40))

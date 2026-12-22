@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"os"
 	"path/filepath"
@@ -38,6 +39,7 @@ func qwen21RefImages(t *testing.T) []image.Image {
 // features, one image at a given size, and two with guidance at the last
 // one's shape.
 func TestQwenImage21EditMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	r := loadQwen21Ref(t)
 	imgs := qwen21RefImages(t)
 	refs, err := newQwen21Refs(imgs, r.Res)
@@ -110,6 +112,7 @@ func TestQwenImage21EditMatchesDiffusers(t *testing.T) {
 }
 
 func TestQwenImage21EditErrors(t *testing.T) {
+	testfix.Need(t)
 	r := loadQwen21Ref(t)
 	p := r.load(t, device.CPU(), QwenImage21LoadOptions{Sequential: true}, "")
 	imgs := qwen21RefImages(t)

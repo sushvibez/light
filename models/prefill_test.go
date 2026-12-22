@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -70,6 +71,7 @@ func (c *chunkRecorder) ForwardWithCache(x *tensor.Tensor, cache *KVCache) (*ten
 // of the prompt in one forward (tiny Qwen4, whose sparse attention is
 // materialised).
 func TestPrefillChunksFollowFreeMemory(t *testing.T) {
+	testfix.Need(t)
 	t.Setenv("LIGHT_PREFILL_CHUNK", "")
 	mem := deviceMemory
 	defer func() { deviceMemory = mem }()
@@ -127,6 +129,7 @@ func TestPrefillChunksFollowFreeMemory(t *testing.T) {
 // attention kind that is split: full, GQA with a sliding window, scaled
 // RoPE, and Gated DeltaNet (whose conv and delta-rule state cross chunks).
 func TestPrefillChunkedMatchesWhole(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	base := LlamaConfig{VocabSize: 64, HiddenSize: 32, IntermediateSize: 48, NumLayers: 2, NumHeads: 4, NumKVHeads: 2,
 		HeadDim: 8, MaxPosition: 512, RopeBase: 10000, RmsEps: 1e-6, WeightDType: dtype.F32, QKNorm: true}
@@ -430,6 +433,7 @@ func TestFlashPrefillGates(t *testing.T) {
 // Gated DeltaNet in slices gives the output and leaves the states it gives
 // whole, down to a last slice of one token.
 func TestDeltaNetByRows(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	m, err := LoadQwen35FromHF(qwen35TinyDir, cpu, dtype.F32)
 	if err != nil {

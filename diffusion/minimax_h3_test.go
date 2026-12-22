@@ -59,6 +59,7 @@ func minimaxDiff(t *testing.T, name string, got, want *tensor.Tensor) float64 {
 // WebGPU, also with the DiT's AdaLN rows precomputed on the host and its
 // blocks streamed. MiniMax-H3's own tokenizer is read from the Hub cache.
 func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
@@ -166,6 +167,7 @@ func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 // the audio reference rows held at t = 1 through 3 steps, on the CPU and
 // WebGPU.
 func TestMiniMaxH3Ref2VATinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
@@ -236,6 +238,7 @@ func TestMiniMaxH3Ref2VATinyMatchesDiffusers(t *testing.T) {
 // The ref2va layout against build_ref2va_packed_sequence's (positions,
 // video and audio row order) for the tiny request.
 func TestMiniMaxH3Ref2VALayout(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/minimax-h3-ref2va.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

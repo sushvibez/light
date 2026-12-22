@@ -22,6 +22,7 @@ import (
 // recorded noise, decode_slat's Gaussians and save_ply's rows, a written
 // PLY read back, and Generate's plumbing on an RGBA image.
 func TestTrellisPipelineTinyGaussians(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("../models/testdata/trellis-tiny.json")
 	if err != nil {
 		t.Fatal(err)

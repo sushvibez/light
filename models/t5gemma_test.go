@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"testing"
 
 	"github.com/sushvibez/light/dtype"
@@ -11,6 +12,7 @@ import (
 // layer) against transformers' T5GemmaEncoderModel
 // (scripts/verify/ref_vidu_s3.py). CPU and WebGPU.
 func TestT5GemmaEncoderMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduRef(t, "t5gemma_ref.safetensors")
 	for _, dev := range viduDevices() {
 		t.Run(dev.String(), func(t *testing.T) {
@@ -38,6 +40,7 @@ func TestT5GemmaEncoderMatchesReference(t *testing.T) {
 // must match the capped states by default and the uncapped ones with
 // NoAttnSoftcap. CPU and WebGPU.
 func TestT5GemmaEncoderNoSoftcapMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduRef(t, "t5gemma_sharp_ref.safetensors")
 	for _, dev := range viduDevices() {
 		for _, nocap := range []bool{false, true} {

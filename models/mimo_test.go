@@ -26,6 +26,7 @@ var (
 )
 
 func TestMiMoTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	cpu := device.CPU()
 	m, err := LoadCausalLMFromHF(testfix.Path("testdata/mimo/tiny"), cpu, dtype.F32)
@@ -199,6 +200,7 @@ func TestMiMo7BMatchesTransformersF32(t *testing.T) {
 // layer re-expressed in plain PyTorch on transformers' final normed hidden
 // states, the pairs (h_i, ids[i+1]) as one causal sequence; last row top-5.
 func TestMiMoMTPDraftMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	ref := []struct {
 		id    int
@@ -245,6 +247,7 @@ func TestMiMoMTPDraftMatchesReference(t *testing.T) {
 // greedy tokens (the tiny model's random draft head is mostly wrong, so
 // both the accept and the reject / rollback paths run).
 func TestSpecGreedyEqualsGreedy(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	const n = 24
 	cpu := device.CPU()
@@ -279,6 +282,7 @@ func TestSpecGreedyEqualsGreedy(t *testing.T) {
 // greedy, and the drafter sees every (hidden, next) pair of the stream
 // exactly once and in order: prompt[1:] followed by the emitted tokens.
 func TestSpecGreedyAcceptReject(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	const n = 24
 	cpu := device.CPU()

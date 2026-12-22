@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 // streamed, host AdaLN) equal the folder widened at load and stay within
 // FP8 error of the original weights. CPU and WebGPU.
 func TestMiniMaxH3FP8ConverterRoundTrip(t *testing.T) {
+	testfix.Need(t)
 	src := h3TinyDir + "/transformer"
 	orig, err := loadCheckpointTensors(src)
 	if err != nil {

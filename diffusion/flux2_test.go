@@ -23,6 +23,7 @@ import (
 // tokens: prompt ids, text conditioning, sigmas and the final image, on the
 // CPU and WebGPU.
 func TestFlux2PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux2-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)

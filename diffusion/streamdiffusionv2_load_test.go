@@ -19,6 +19,7 @@ import (
 // (testdata/wan-tiny-pipe: UMT5, VAE and its DiT as the generator) with a
 // small Unigram tokenizer: every chunk in gives 4 frames out, CPU.
 func TestStreamDiffusionV2LoadAndStream(t *testing.T) {
+	testfix.Need(t)
 	var b strings.Builder
 	b.WriteString(`{"version":"1.0","model":{"type":"Unigram","unk_id":2,"byte_fallback":false,"vocab":[["<pad>",0.0],["</s>",0.0],["<unk>",0.0],["▁",-3.0]`)
 	for i, w := range []string{"a", "watercolor", "painting"} {

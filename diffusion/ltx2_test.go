@@ -91,6 +91,7 @@ func ltx2MaxDiff(t *testing.T, got *tensor.Tensor, want []float32) float64 {
 // 0.7 from the recorded noise: video and audio latents, the video and the
 // waveform, on the CPU and WebGPU.
 func TestLTX2PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/ltx2-tiny-pipe.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -246,6 +247,7 @@ func TestLTX2PipelineTinyMatchesDiffusers(t *testing.T) {
 // scripts/verify/make_ltx2_fp8_real.py writes) kept at 8 bits matches the
 // same copy widened at load, and stays near the BF16 / F32 reference.
 func TestLTX2TinyStreamedAndFP8(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/ltx2-tiny-pipe.json"))
 	if err != nil {
 		t.Fatal(err)

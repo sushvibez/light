@@ -69,6 +69,7 @@ type parakeetRef struct {
 // transcribed, 80 bins the real TorchScript module):
 // scripts/verify/ref_parakeet.py.
 func TestNeMoLogMelMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var pm parakeetRef
 	pref := loadASRRef(t, filepath.Join(testfix.Path("testdata/parakeet-tiny")), &pm)
 	var im indicRef
@@ -101,6 +102,7 @@ func TestNeMoLogMelMatchesReference(t *testing.T) {
 // on CPU and WebGPU: encoder output on the reference features, greedy ids
 // from those and from Light's own features.
 func TestParakeetMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	dir := filepath.Join(testfix.Path("testdata/parakeet-tiny"))
 	var meta parakeetRef
 	ref := loadASRRef(t, dir, &meta)

@@ -42,6 +42,7 @@ var glmTinyCases = []struct {
 }
 
 func TestGLMTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	for _, tc := range glmTinyCases {
 		t.Run(tc.dir, func(t *testing.T) {

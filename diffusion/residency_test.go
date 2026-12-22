@@ -73,6 +73,7 @@ func imageBytes(t *testing.T, x *tensor.Tensor) []byte {
 // pipelines (CPU: the host cache is ordinary memory, read through the
 // same safetensors host-copy path the pinned CUDA cache uses).
 func TestResidencyModesMatch(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	tj, tjErr := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	cases := []residencyCase{

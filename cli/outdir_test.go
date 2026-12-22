@@ -13,6 +13,7 @@ import (
 // the one a batch row names. A folder that cannot be made fails before
 // anything loads.
 func TestOutputFolderMade(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	csv := filepath.Join(dir, "p.csv")
 	row := filepath.Join(dir, "rows", "deep", "named.png")

@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"math"
 	"os"
@@ -34,6 +35,7 @@ func h3ImageFiles(t *testing.T) []image.Image {
 
 // The VAE encoder's moments, whole and in blended tiles.
 func TestMiniMaxH3ImageVAEEncode(t *testing.T) {
+	testfix.Need(t)
 	ref := loadH3ImageRef(t)
 	for _, dev := range fp8PipeDevices() {
 		v, err := models.LoadMiniMaxH3VAE(h3ImageTD+"pipe/vae_diffusers", dev)
@@ -79,6 +81,7 @@ func TestMiniMaxH3ImageVAEEncode(t *testing.T) {
 // blocks, the references' latents, the result; each model in turn, streamed,
 // at BF16 and with an FP8 DiT.
 func TestMiniMaxH3ImageEdit(t *testing.T) {
+	testfix.Need(t)
 	ref := loadH3ImageRef(t)
 	imgs := h3ImageFiles(t)
 	fp8 := h3ImageFP8(t)
@@ -140,6 +143,7 @@ func TestMiniMaxH3ImageEdit(t *testing.T) {
 // Sizes: the positions of the edit layout, the references' copies, the
 // default canvas, and a reference that is too small.
 func TestMiniMaxH3ImageEditSizes(t *testing.T) {
+	testfix.Need(t)
 	ref := loadH3ImageRef(t)
 	l, nref, _, err := MiniMaxH3PackRef2VA(intsOf(ref.m["edit.tags"]), []h3RefBlock{{Kind: "image", F: 1, H: 4, W: 4}, {Kind: "image", F: 1, H: 2, W: 6}}, 1, 4, 6, 0, 2, 2)
 	if err != nil {

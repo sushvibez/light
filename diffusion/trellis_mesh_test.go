@@ -21,6 +21,7 @@ import (
 // TRELLIS's SLatMeshDecoder gives; an OBJ round trip of its size; and
 // Generate's mesh.
 func TestTrellisPipelineTinyMesh(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("../models/testdata/trellis-tiny-mesh.safetensors"),
 		testfix.Path("../models/testdata/trellis-tiny-slat.safetensors")}, device.CPU())
 	if err != nil {

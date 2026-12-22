@@ -62,6 +62,7 @@ func tvLogitsDiff(got, want []float32) float64 {
 // weights=None at reduced widths, seeded, BatchNorm statistics randomised)
 // against torchvision's eval logits, on CPU and WebGPU.
 func TestTorchvisionTinyMatchesTorchvision(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(filepath.Join(tvTinyDir, "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +121,7 @@ func TestTorchvisionTinyMatchesTorchvision(t *testing.T) {
 // PIL image, bilinear and bicubic, upscaling and downscaling, crops larger
 // than the resized image (padded).
 func TestTorchvisionPreprocessMatchesTransforms(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(filepath.Join(tvTinyDir, "preprocess.json"))
 	if err != nil {
 		t.Fatal(err)

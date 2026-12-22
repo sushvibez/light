@@ -47,6 +47,7 @@ type hidreamRefCase struct {
 // text to image and editing, each with the full model's UniPC sampler and
 // the Dev model's Flash / flow-match Euler ones.
 func TestHiDreamO1TinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/hidream-o1-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {

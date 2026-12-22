@@ -20,6 +20,7 @@ import (
 // the denoised latents and the decoded video, on the CPU and WebGPU; the
 // clip also goes through the video writer.
 func TestWanPipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/wan-tiny-pipe.json"))
 	if err != nil {
 		t.Fatal(err)

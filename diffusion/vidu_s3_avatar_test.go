@@ -106,6 +106,7 @@ func viduAvatarAudio(t *testing.T, dev device.Device) *ViduS3Avatar {
 // _build_avatar_audio (silent head, DAC chunks with context), and
 // load_audio's linear resample. CPU and WebGPU.
 func TestViduS3AvatarAudioMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduAvatarLoad(t, "audio_ref.safetensors")
 	n := ref["wave"].Dim(2)
 	wave := viduAvatarWave(t, ref["wave"], n)
@@ -160,6 +161,7 @@ func TestViduS3AvatarAudioMatchesReference(t *testing.T) {
 // decode (25 frames; five are kept). The VAE is the Editing reference's
 // (testdata/vidu-s3-tiny). CPU and WebGPU.
 func TestViduS3AvatarMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var vaeDir = testfix.Path("testdata/vidu-s3-tiny/")
 	raw, err := os.ReadFile(vaeDir + "cases.json")
 	if err != nil {

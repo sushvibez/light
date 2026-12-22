@@ -17,6 +17,7 @@ import (
 // guidance embedder, 3-axis RoPE; scripts/verify/ref_flux.py) against
 // diffusers' forward pass, on the CPU and WebGPU.
 func TestFluxTransformerTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/refs/flux-tiny.json")
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +84,7 @@ func TestFluxTransformerTinyMatchesDiffusers(t *testing.T) {
 // A tiny Flux-style AutoencoderKL decoder (16 latent channels, no
 // post-quant conv, 2 blocks) against diffusers' decode, on the CPU.
 func TestFluxVAETinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/refs/flux-tiny-vae.json")
 	if err != nil {
 		t.Fatal(err)
@@ -188,6 +190,7 @@ func TestFlux2TransformerTinyMatchesDiffusers(t *testing.T) {
 // A tiny AutoencoderKL encoder (with quant_conv) against diffusers'
 // encode().latent_dist.mode() on an odd-sized image, on the CPU and WebGPU.
 func TestVAEEncoderTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/refs/vae-tiny-enc.json")
 	if err != nil {
 		t.Fatal(err)
@@ -240,6 +243,7 @@ func TestVAEEncoderTinyMatchesDiffusers(t *testing.T) {
 // padded to 32 with the learned pad tokens; scripts/verify/ref_flux.py
 // --make-tiny-zimage) against diffusers' forward, on the CPU and WebGPU.
 func TestZImageTransformerTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/refs/zimage-tiny.json")
 	if err != nil {
 		t.Fatal(err)
@@ -289,6 +293,7 @@ func TestZImageTransformerTinyMatchesDiffusers(t *testing.T) {
 // against diffusers: text-to-image and editing (reference image tokens),
 // with a timestep and a target timestep, on the CPU and WebGPU.
 func TestFlux3TransformerTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/flux3-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -356,6 +361,7 @@ func TestFlux3TransformerTinyMatchesDiffusers(t *testing.T) {
 // mask, 3-axis RoPE with a zero-centred image grid, t = 0 text modulation),
 // on the CPU and WebGPU.
 func TestQwenImage21TransformerTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/qwenimage21-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -403,6 +409,7 @@ func TestQwenImage21TransformerTinyMatchesDiffusers(t *testing.T) {
 // A tiny AutoencoderKLQwenImage21 (scripts/verify/ref_qwenimage_vae.py)
 // decoding one frame against diffusers, on the CPU and WebGPU.
 func TestQwenImageVAETinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/qwenimage21-tiny/vae.json"))
 	if err != nil {
 		t.Fatal(err)

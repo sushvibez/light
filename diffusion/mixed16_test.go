@@ -14,6 +14,7 @@ import (
 // path): the option loads and runs on the tiny pipelines, and on the CPU
 // the image is bit-identical to plain 16-bit storage.
 func TestMixed16OptionTiny(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	same := func(t *testing.T, a, b *tensor.Tensor) {
 		t.Helper()

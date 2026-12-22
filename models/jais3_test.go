@@ -15,6 +15,7 @@ import (
 // RoPE with a top-level rope_theta (the 0.9B config layout), GQA 4 / 2 heads
 // of 24 on a 64-wide model, perturbed norms.
 func TestJais3TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	m := checkTinyLMAllDevices(t, testfix.Path("testdata/jais3-tiny"))
 	c := m.Cfg
 	if c.NormGroups != 4 || m.Blocks[0].N1.Groups != 4 || m.FinalNorm.Groups != 4 || c.HeadDim != 24 ||

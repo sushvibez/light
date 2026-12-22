@@ -67,6 +67,7 @@ func anigenCoords(t *testing.T, x *tensor.Tensor) [][4]int32 {
 // the joint count, a 3-step CFG run (joints 15 / 0) and its
 // de-normalisation. CPU and WebGPU.
 func TestAniGenSLatTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)

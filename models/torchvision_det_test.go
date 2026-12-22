@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -38,6 +39,7 @@ func tvDetImage(h, w, k int) []float32 {
 // head outputs leaves the detections unchanged (no top-k, threshold or
 // NMS decision on a near-tie).
 func TestTorchvisionDetectionTinyMatchesTorchvision(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range tvDetManifest(t, "detection") {
 		t.Run(name, func(t *testing.T) {
 			var ref struct {

@@ -54,6 +54,7 @@ func krea2Original(t *testing.T, ts map[string]*tensor.Tensor) map[string]*tenso
 // (which gets the text padded to 512 and masked), from diffusers' names and
 // the original ones, resident and with streamed blocks.
 func TestKrea2TransformerMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := krea2Tensors(t, "ref.safetensors")
 	raw, err := os.ReadFile(filepath.Join(krea2Fixture, "pipe", "transformer", "config.json"))
 	if err != nil {
@@ -118,6 +119,7 @@ func TestKrea2TransformerMatchesDiffusers(t *testing.T) {
 // Every tensor the loader needs is asked for: without any one of them it
 // fails, naming it.
 func TestKrea2MissingTensor(t *testing.T) {
+	testfix.Need(t)
 	var cfg Krea2Config
 	raw, err := os.ReadFile(filepath.Join(krea2Fixture, "pipe", "transformer", "config.json"))
 	if err != nil {
@@ -147,6 +149,7 @@ func TestKrea2MissingTensor(t *testing.T) {
 // diffusers, original and kohya spelling; a key that is no transformer LoRA
 // weight and a module the model lacks are errors.
 func TestKrea2LoRANames(t *testing.T) {
+	testfix.Need(t)
 	peft := krea2Tensors(t, "lora.peft.safetensors")
 	a, b := ".lora_A.weight", ".lora_B.weight"
 	orig := krea2Original(t, func() map[string]*tensor.Tensor {

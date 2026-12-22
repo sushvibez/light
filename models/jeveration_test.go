@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -189,6 +190,7 @@ func TestJeverationRandomState(t *testing.T) {
 	}
 }
 func TestJeverationBackboneMask(t *testing.T) {
+	testfix.Need(t)
 	m, err := LoadQwen35FromHF(qwen35TinyDir, device.CPU(), dtype.F32)
 	if err != nil {
 		t.Fatal(err)

@@ -61,6 +61,7 @@ func falconTinyLoad(t *testing.T, c falconTinyCase, dev device.Device) *Falcon {
 }
 
 func TestFalconTinyVariantsMatchTransformers(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	for _, c := range falconTinyCases {
 		t.Run(c.name, func(t *testing.T) {

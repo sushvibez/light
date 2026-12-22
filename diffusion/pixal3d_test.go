@@ -28,6 +28,7 @@ var pixal3dTinyStages = Pixal3DStages{SS: Pixal3DStage{160, 0}, ShapeLR: Pixal3D
 // shape decoder's upsampling and run()'s rounding to the HR grid, the HR
 // shape latent, the texture latent, both decoders and the mesh.
 func TestPixal3DPipelineTiny(t *testing.T) {
+	testfix.Need(t)
 	ref, _, err := safetensors.LoadFiles([]string{pixal3dTiny + "/ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +162,7 @@ func TestPixal3DPipelineTiny(t *testing.T) {
 // plan scaled to the tiny grids) with Light's seeded noise: only shapes
 // are checked (the step-by-step test covers the values).
 func TestPixal3DGenerateTiny(t *testing.T) {
+	testfix.Need(t)
 	p, err := LoadPixal3DPipeline(pixal3dTiny, device.CPU(), Pixal3DLoadOptions{})
 	if err != nil {
 		t.Fatal(err)

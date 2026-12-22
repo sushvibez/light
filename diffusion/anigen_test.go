@@ -22,6 +22,7 @@ var anigenTiny = testfix.Path("../models/testdata/anigen-tiny")
 // checkout): the 518 x 518 RGB and normal-map images; Lanczos rounding
 // differs slightly from Pillow's.
 func TestAniGenPreprocessMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ds, err := models.LoadDSINE(testfix.Path("../models/testdata/anigen-dsine/dsine.pt"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestAniGenPreprocessMatchesReference(t *testing.T) {
 // rows sum to 1, and a skinned GLB that parses back with matching
 // accessor counts.
 func TestAniGenPipelineTinyChain(t *testing.T) {
+	testfix.Need(t)
 	dev := device.CPU()
 	p := &AniGenPipeline{Dev: dev}
 	var err error

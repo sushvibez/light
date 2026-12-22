@@ -14,6 +14,7 @@ import (
 // framewise chunks, blended) and 7 (a last single-frame chunk) and encodes one image with the tiny random VAE
 // from scripts/verify/ref_hunyuanvideo_vae_tiny.py.
 func TestHunyuanVideoVAETinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/hunyuanvideo-vae-tiny")
 	ref, _, err := safetensors.LoadFiles([]string{dir + "/ref.safetensors"}, device.CPU())
 	if err != nil {

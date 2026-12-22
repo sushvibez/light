@@ -44,6 +44,7 @@ func refRelDiff(t *testing.T, x *tensor.Tensor, want []float32) float64 {
 // penalty 0.7, where a short hypothesis wins; a second sentence), on the
 // CPU and WebGPU.
 func TestMarianTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/marian-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {

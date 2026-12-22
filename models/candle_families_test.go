@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -21,6 +22,7 @@ import (
 // the KV cache, and the greedy tokens. Gemma 1 runs on the Gemma skeleton
 // (Gemma3 with Gemma1 set, as PaliGemma 1's decoder), the others on Llama.
 func TestCandleFamiliesTinyMatchTransformers(t *testing.T) {
+	testfix.Need(t)
 	checks := map[string]func(c LlamaConfig) bool{
 		"phi": func(c LlamaConfig) bool {
 			return c.LayerNorm && c.ParallelBlock && c.DenseMLP == "gelu_tanh" && c.PartialRotary == 0.5 && c.OBias && c.MLPBias && c.LMHeadBias

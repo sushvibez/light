@@ -17,6 +17,7 @@ import (
 // Flux2Pipeline run from the VAE-encoded, scale_noise'd init image with the
 // schedule cut at strength 0.6 of 4 steps) on the CPU and WebGPU.
 func TestFlux2Img2ImgTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux2-tiny-i2i.json")
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 // -batch rows equal to the one-shot runs; the flags it does not take are
 // refused.
 func TestImageCommandTinyGLMImage(t *testing.T) {
+	testfix.Need(t)
 	var pipe = testfix.Path("../diffusion/testdata/glm-image-tiny/pipe")
 	dir := testtmp.Dir(t)
 	flags := []string{"-device", "cpu", "-steps", "2", "-seed", "3"}

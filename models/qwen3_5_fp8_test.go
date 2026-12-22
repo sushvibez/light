@@ -28,6 +28,7 @@ var (
 )
 
 func TestQwen35FP8TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if device.CUDAAvailable() {
 		if gpu, err := device.CUDA(0); err == nil {

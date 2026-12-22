@@ -24,6 +24,7 @@ import (
 // sequential (load, encode, free) residency, whose memory plan reads the
 // GGUF's tensor sizes.
 func TestZImageGGUFTextEncoder(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/zimage-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)

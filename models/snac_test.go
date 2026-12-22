@@ -125,6 +125,7 @@ func checkSNAC(t *testing.T, m *SNAC, ref map[string]*tensor.Tensor, tol float64
 // 32 / 44 kHz features (windowed local attention), encoder latent, codes
 // and decoded audio. CPU and WebGPU.
 func TestSNACMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	for _, dev := range codecDevices() {
 		for _, name := range []string{"dw", "attn"} {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
@@ -148,6 +149,7 @@ func TestSNACMatchesReference(t *testing.T) {
 // testdata/snac-24khz-real; LIGHT_SNAC_REF names another folder). Skipped
 // unless the checkpoint is in the HF cache.
 func TestSNACRealMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	dir := os.Getenv("LIGHT_SNAC_REF")
 	if dir == "" {
 		dir = filepath.Join(testfix.Path("testdata/snac-24khz-real"))

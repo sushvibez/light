@@ -157,6 +157,7 @@ func TestImageLoRAKeys(t *testing.T) {
 // + fuse_lora; hand-merged for the layouts diffusers does not convert),
 // CPU and WebGPU. ClearLoRAs drops them all.
 func TestImageLoRAMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("../diffusion/testdata/image-lora/")
 	type model interface {
 		ApplyLoRA(*FluxLoRA, float32) error

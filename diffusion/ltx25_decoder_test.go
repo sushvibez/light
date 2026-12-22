@@ -41,6 +41,7 @@ func refF32(t *testing.T, x *tensor.Tensor) []float32 {
 // axes, a causal axis with dilation 2 beside dilation 3, and an even causal
 // kernel, on the CPU and WebGPU.
 func TestNeighborhoodAttentionMatchesNATTEN(t *testing.T) {
+	testfix.Need(t)
 	ref := loadLTX25DecoderRef(t)
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
@@ -85,6 +86,7 @@ func TestNeighborhoodAttentionMatchesNATTEN(t *testing.T) {
 // one x0 step (how LTX-2.5 ships) and three reverse-Euler steps, on the CPU
 // and WebGPU.
 func TestLTX25DiffusionDecoderTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := loadLTX25DecoderRef(t)
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {

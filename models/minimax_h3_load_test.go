@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -79,6 +80,7 @@ func h3FP8Copy(t *testing.T) string {
 // and an FP8 copy kept at 8 bits (alone, streamed, with host AdaLN) against
 // the same copy widened at load. CPU and WebGPU.
 func TestMiniMaxH3TransformerLowMemoryMatchesResident(t *testing.T) {
+	testfix.Need(t)
 	ref := h3Ref(t)
 	fp8 := h3FP8Copy(t)
 	for _, dev := range h3Devices() {

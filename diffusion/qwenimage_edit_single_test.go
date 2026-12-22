@@ -38,6 +38,7 @@ func TestQwenEditPictures(t *testing.T) {
 // the image's vision tokens, the sigmas, the latents after every step and
 // the decoded image, at true CFG 2.5 for 3 steps.
 func TestQwenImageEditSingleTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/qwenimage-edit-tiny-single.json")
 	if err != nil {
 		t.Fatal(err)

@@ -98,6 +98,7 @@ func ltx25Pipe(t *testing.T) string {
 // sliding layer with its window and a full-attention layer whose keys are
 // its values) and the connectors' outputs, on the CPU and WebGPU.
 func TestLTX25TextEncoderTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ref := loadLTX25Ref(t)
 	dir := ltx25Pipe(t)
 	for _, dev := range ltx2Devices(t) {
@@ -151,6 +152,7 @@ func TestLTX25TextEncoderTinyMatchesTransformers(t *testing.T) {
 // CPU and WebGPU, and predict_num_frames' snapping (Python rounding, the
 // grid, the bounds) on cases diffusers computed.
 func TestLTX25DurationHeadTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	for _, c := range []struct {
 		s, fps float64
 		ratio  int
@@ -216,6 +218,7 @@ func TestLTX25DurationHeadTinyMatchesDiffusers(t *testing.T) {
 // the audio stays at 24, two steps with CFG, STG, modality guidance and
 // rescaling; the denoised latents on the CPU and WebGPU.
 func TestLTX25PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := loadLTX25Ref(t)
 	dir := ltx25Pipe(t)
 	for _, dev := range ltx2Devices(t) {

@@ -20,6 +20,7 @@ import (
 // into the prefill, and the prefill and 8 decode steps match transformers'
 // logits.
 func TestQwen3VLImagePath(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("../models/testdata/qwen3vl-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {

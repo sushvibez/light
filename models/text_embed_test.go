@@ -21,6 +21,7 @@ import (
 // Qwen3-Embedding (last token) and Nemotron 3.5 Embed (bidirectional
 // Ministral 3 text model with YaRN and Llama 4 query scaling, mean).
 func TestTextEmbedTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)
@@ -110,6 +111,7 @@ func TestTextEmbedTinyMatchesTransformers(t *testing.T) {
 // gives each row the embedding it gets alone (the padding mask and, for
 // RoBERTa, the padding-aware positions).
 func TestTextEmbedBatchIndependence(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range []string{"roberta", "modernbert"} {
 		e, err := LoadTextEmbedder(testfix.Path("testdata/embed-tiny/")+name, device.CPU(), dtype.F32)
 		if err != nil {

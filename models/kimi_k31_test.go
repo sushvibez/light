@@ -19,6 +19,7 @@ import (
 // (BF16, F32 KDA state parameters, MXFP4 routed experts): every position's
 // logits for a (2, 12) prompt, long enough for the DSA top-k (5) to drop keys.
 func TestKimiK31TinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/kimi-k31-tiny.json")
 	if err != nil {
 		t.Fatal(err)
@@ -74,6 +75,7 @@ func TestKimiK31TinyMatchesReference(t *testing.T) {
 // reproduce the full prompt's logits: KDA conv / recurrent states, MLA
 // keys and values, and DSA index keys once past index_topk (5).
 func TestKimiK31CacheMatchesFullForward(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/kimi-k31-tiny.json")
 	if err != nil {
 		t.Fatal(err)

@@ -22,6 +22,7 @@ import (
 // (whole sequence, and a second chunk with the first as prompt) and the
 // HiFT vocoder. CPU and WebGPU.
 func TestGLM4VoiceTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/glm4-voice-tiny/")
 	ref, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {

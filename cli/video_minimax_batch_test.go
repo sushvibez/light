@@ -41,6 +41,7 @@ func TestH3Frames(t *testing.T) {
 // to the row's o or numbered from -o. A row that fails is counted and the
 // others still run.
 func TestVideoCommandMiniMaxH3Batch(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)

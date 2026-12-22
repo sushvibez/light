@@ -188,6 +188,7 @@ func tinyQwen4(t *testing.T, src string) string {
 // A Qwen4 repo through the engine: text past the indexer's budget, with and
 // without drafts, at every storage the engine offers, an image, and serve.
 func TestQwen4Engine(t *testing.T) {
+	testfix.Need(t)
 	msgs := []Message{{Role: "system", Content: "be brief"}, {Role: "user", Content: "hello there <|im_end|>"}}
 	greedy := GenOpts{MaxTokens: 40, IgnoreEOS: true}
 	for _, src := range []string{"tiny", "tiny-fp8"} {
@@ -264,6 +265,7 @@ func TestQwen4Engine(t *testing.T) {
 
 // An image goes through Qwen3.5's preprocessing and tower.
 func TestQwen4EngineImage(t *testing.T) {
+	testfix.Need(t)
 	m, err := Load(Spec{ID: "tiny", Repo: tinyQwen4(t, "tiny"), DType: "f32", Device: "cpu"})
 	if err != nil {
 		t.Fatal(err)
@@ -283,6 +285,7 @@ func TestQwen4EngineImage(t *testing.T) {
 
 // The catalog finds a Qwen4 snapshot by its tokenizer-compat folder.
 func TestQwen4InCatalog(t *testing.T) {
+	testfix.Need(t)
 	home := testtmp.Dir(t)
 	t.Setenv("HF_HOME", home)
 	snap := filepath.Join(home, "hub", "models--Qwen--Qwen4-35B-A3B-FP8", "snapshots", "abc")

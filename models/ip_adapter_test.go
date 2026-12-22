@@ -20,6 +20,7 @@ import (
 // and 1.0; afterwards the UNet runs without the adapter again. CPU and
 // WebGPU.
 func TestIPAdapterTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/ip-adapter.json")
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 // SwiGLU and plain GELU MLPs) on a 48 x 64 image: last_hidden_state, and
 // Idol's tokens (a LayerNorm without affine on top).
 func TestDINOv3TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/dinov3-tiny.json")
 	if err != nil {
 		t.Fatal(err)

@@ -30,6 +30,7 @@ func aceRelMax(t *testing.T, got, want []float32) float64 {
 // ref_ace_music_decoder.py): one chunk's left spectra, then a 21-frame
 // decode in chunks of 8 with an overlap of 4.
 func TestAceMusicDecoderTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/ace-music-tiny")
 	m, err := LoadAceMusicDecoder(dir+"/decoder", device.CPU())
 	if err != nil {

@@ -26,6 +26,7 @@ var (
 )
 
 func TestNemotronTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	cpu := device.CPU()
 	m, err := LoadCausalLMFromHF(testfix.Path("testdata/nemotron/tiny"), cpu, dtype.F32)

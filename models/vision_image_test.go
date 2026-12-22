@@ -15,6 +15,7 @@ import (
 // on a downscaled and an upscaled image: bit-identical pixels, and torch's
 // bicubic F.interpolate to float rounding.
 func TestVisionPreprocessMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/vision-pre/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {

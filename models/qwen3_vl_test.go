@@ -25,6 +25,7 @@ import (
 // whose SHA-256 equals the processor's), the MRoPE positions, the prefill's
 // last logits and 8 greedy decode steps' logits, on the CPU, WebGPU and CUDA.
 func TestQwen3VLMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	testQwen3VLTiny(t, testfix.Path("testdata/qwen3vl-tiny/"), true)
 }
 
@@ -32,6 +33,7 @@ func TestQwen3VLMatchesTransformers(t *testing.T) {
 // decoder layers 1 and 3, the experts in the hub's transposed layout), on
 // the CPU and CUDA: the Llama MoE router's ops.TopK has no WebGPU path.
 func TestQwen3VLMoEMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	testQwen3VLTiny(t, testfix.Path("testdata/qwen3vl-moe-tiny/"), false)
 }
 

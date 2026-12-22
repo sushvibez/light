@@ -69,6 +69,7 @@ func TestT5EncoderMatchesTransformers(t *testing.T) {
 // gated GELU, a relative position bias per layer) on 40 random ids: every
 // hidden state, on the CPU and WebGPU.
 func TestUMT5TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/umt5-tiny.json")
 	if err != nil {
 		t.Fatal(err)

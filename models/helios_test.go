@@ -20,6 +20,7 @@ import (
 // velocity, on the CPU, WebGPU and CUDA, resident and with streamed blocks;
 // BF16 weight storage as a loose check.
 func TestHeliosTransformerTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)

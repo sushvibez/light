@@ -20,6 +20,7 @@ import (
 // a 5-token prefill then single-token steps through the states, and 8
 // greedy tokens; then BF16 weight storage stays near F32.
 func TestRWKVTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)

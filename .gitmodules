@@ -1,0 +1,3 @@
+[submodule "testdata/full"]
+	path = testdata/full
+	url = https://github.com/sushvibez/light-testdata.git

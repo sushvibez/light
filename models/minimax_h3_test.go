@@ -100,6 +100,7 @@ func h3TinyLayout(t *testing.T, ref map[string]*tensor.Tensor) *MiniMaxH3Layout 
 // sequence (text with a keyframe vision block, one conditioning frame,
 // stereo audio rows, three latent frames) at three distinct timesteps.
 func TestMiniMaxH3TransformerTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := h3Ref(t)
 	run := func(t *testing.T, dev device.Device, storage16 bool) (float64, float64) {
 		var m *MiniMaxH3Transformer
@@ -171,6 +172,7 @@ func h3Sub(t *testing.T, x *tensor.Tensor, sf, sh, sw int) *tensor.Tensor {
 // compared at strides), and encoding one frame (the spatial path) and 22
 // frames (two clips, token_drop).
 func TestMiniMaxH3VAETinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := h3Ref(t)
 	for _, dev := range h3Devices() {
 		t.Run(dev.String(), func(t *testing.T) {
@@ -221,6 +223,7 @@ func TestMiniMaxH3VAETinyMatchesDiffusers(t *testing.T) {
 // The tiny audio VAE decoder (BigVGAN, alias-free SnakeBeta) against
 // diffusers: two channels of 9 latents to 7200 samples each.
 func TestMiniMaxH3AudioVAETinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := h3Ref(t)
 	for _, dev := range h3Devices() {
 		t.Run(dev.String(), func(t *testing.T) {
@@ -247,6 +250,7 @@ func TestMiniMaxH3AudioVAETinyMatchesDiffusers(t *testing.T) {
 // mean head) against diffusers: two channels of 2000 samples, padded to
 // 2400 (3 latents each).
 func TestMiniMaxH3AudioEncoderTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	ref := h3Ref(t)
 	for _, dev := range h3Devices() {
 		t.Run(dev.String(), func(t *testing.T) {

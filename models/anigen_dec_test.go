@@ -29,6 +29,7 @@ func anigenCoords3(v []float32) [][3]int32 {
 // weights; and mean_shift_grouping on a synthetic set with real clusters.
 // CPU and WebGPU.
 func TestAniGenSLatDecoderTinyMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)

@@ -21,6 +21,7 @@ import (
 // noise, the encoders loaded from single files in the released layouts
 // (BF16 DINOv3 in transformers' names, the VAE in diffusers').
 func TestTripoSplatConditioningMatchesUpstream(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/triposplat-pipe.json")
 	if err != nil {
 		t.Fatal(err)

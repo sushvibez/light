@@ -186,6 +186,7 @@ func writeTinyQwen35GGUF(t *testing.T, linDT dtype.DType) string {
 // greedy continuation. Running the tiled file without VHeadsTiled must
 // change the logits, so the test would notice the flag being ignored.
 func TestQwen35GGUFTiny(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if device.CUDAAvailable() {
 		if gpu, err := device.CUDA(0); err == nil {

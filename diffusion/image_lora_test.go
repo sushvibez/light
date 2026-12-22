@@ -20,6 +20,7 @@ import (
 // adapters themselves against diffusers for Z-Image, FLUX 3 and
 // Qwen-Image 2.1 (the three pipelines share the load / swap code).
 func TestZImagePipelineLoRASwap(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/zimage-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)

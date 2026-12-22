@@ -17,6 +17,7 @@ const h3AnyFlowDir = "testdata/minimax-h3-anyflow/"
 // (scripts/verify/ref_minimax_h3_anyflow.py); resident and streamed with the
 // AdaLN rows on the host. CPU and WebGPU.
 func TestMiniMaxH3AnyFlowTrajectory(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)

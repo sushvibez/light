@@ -20,6 +20,7 @@ import (
 // masks and post_process_masks for a two-point (one negative), a box and
 // a box + point prompt, multimask and single.
 func TestSAMTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/sam-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)

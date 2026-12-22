@@ -3,6 +3,7 @@ package models
 import (
 	"errors"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"slices"
 	"testing"
@@ -29,6 +30,7 @@ func forceQwen4Device(m *Qwen35) {
 // are the host lookup's, token by token and three at a time, for the BF16 and
 // the FP8 table.
 func TestQwen4NgramEmbedMatchesHost(t *testing.T) {
+	testfix.Need(t)
 	ref := qwen4Ref(t)
 	toks := tensor.MustSlice[int64](ref["ngram.tokens"])
 	for _, dir := range []string{qwen4Tiny, qwen4TinyFP8} {
@@ -73,6 +75,7 @@ func TestQwen4NgramEmbedMatchesHost(t *testing.T) {
 // piece between them, whose host step reads the token ids back from the
 // device history.
 func TestQwen4DeviceStepMatchesHost(t *testing.T) {
+	testfix.Need(t)
 	ids := tensor.MustSlice[int64](qwen4Ref(t)["bf16.ids"])
 	pieces := []int{12, 1, 1, 1, 5}
 	for len(pieces) < 40 {
@@ -116,6 +119,7 @@ func TestQwen4DeviceStepMatchesHost(t *testing.T) {
 // Speculative decoding through the device step (on the CPU) gives the tokens
 // of plain decoding, drafts kept and drafts thrown away, across the budget.
 func TestQwen4SpeculateDeviceStep(t *testing.T) {
+	testfix.Need(t)
 	ids := tensor.MustSlice[int64](qwen4Ref(t)["bf16.ids"])[:14]
 	m := loadQwen4(t, qwen4Tiny, device.CPU(), dtype.F32)
 	if err := m.LoadMTP(qwen4Tiny); err != nil {

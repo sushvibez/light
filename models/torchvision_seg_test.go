@@ -67,6 +67,7 @@ func tvDetRefTensors(t *testing.T, name string) map[string][]float32 {
 // MobileNet v3, LRASPP; auxiliary heads present in the weights) against
 // torchvision's result["out"], on CPU and WebGPU.
 func TestTorchvisionSegmentationTinyMatchesTorchvision(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range tvDetManifest(t, "segmentation") {
 		t.Run(name, func(t *testing.T) {
 			var ref struct {

@@ -41,6 +41,7 @@ func wanMaxDiff(t *testing.T, got, want *tensor.Tensor) float64 {
 // cache; then bigger chunks against the diffusers chunking, and the
 // one-frame decode against the first frame of the clip.
 func TestWanVAETinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)

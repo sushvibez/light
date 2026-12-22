@@ -9,6 +9,7 @@ import (
 )
 
 func TestPromptTokens(t *testing.T) {
+	testfix.Need(t)
 	home, _ := os.UserHomeDir()
 	cached := func(repo string) bool { // only repos already in the Hub cache: no downloads from a test
 		_, err := os.Stat(home + "/.cache/huggingface/hub/models--" + strings.ReplaceAll(repo, "/", "--"))
@@ -57,6 +58,7 @@ func TestPromptTokens(t *testing.T) {
 }
 
 func TestDefaultsOf(t *testing.T) {
+	testfix.Need(t)
 	home, _ := os.UserHomeDir()
 	for _, c := range []struct {
 		repo           string

@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"os"
 	"testing"
@@ -17,6 +18,7 @@ import (
 // motion_speed 0.5, CFG / STG / modality guidance with rescaling; the
 // denoised latents on the CPU and WebGPU.
 func TestLTX25KeyframesTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/ltx25-keyframes.json")
 	if err != nil {
 		t.Fatal(err)

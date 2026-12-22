@@ -53,6 +53,7 @@ func TestMiniMaxH3SamplingFlags(t *testing.T) {
 // 2 forwards on its own schedule, says so, and changes the clip; at strength
 // 0 it runs the same schedule with the base weights.
 func TestVideoCommandMiniMaxH3LoRA(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
@@ -120,6 +121,7 @@ func TestMiniMaxH3RefCost(t *testing.T) {
 // for its own transformer, and -text-encoder / -transformer name the same
 // folders. The other video models say the flags are not theirs.
 func TestVideoCommandMiniMaxH3FP8(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)

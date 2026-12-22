@@ -50,6 +50,7 @@ func TestFlorence2Key(t *testing.T) {
 // generation_config.json: without it the last of max_new_tokens was not
 // forced to </s> (the real-weight run parted from transformers there).
 func TestFlorence2ConfigReadsGenerationConfig(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile(testfix.Path("testdata/florence2-tiny/config.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +84,7 @@ func TestFlorence2ConfigReadsGenerationConfig(t *testing.T) {
 // encoder, teacher-forced decoder logits, the cached decoder and greedy
 // generation with and without no_repeat_ngram_size, on CPU and WebGPU.
 func TestFlorence2TinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	var dir = testfix.Path("testdata/florence2-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {

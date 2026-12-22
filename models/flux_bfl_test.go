@@ -15,6 +15,7 @@ import (
 // the inverse of diffusers' converter, checked against it) runs exactly
 // like the diffusers folder.
 func TestFluxSingleFileMatchesFolder(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	ref, err := LoadFluxTransformer(testfix.Path("../diffusion/testdata/flux-tiny-pipe/transformer"), cpu)
 	if err != nil {

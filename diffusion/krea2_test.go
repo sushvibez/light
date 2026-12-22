@@ -117,6 +117,7 @@ func krea2Raw(t *testing.T) string {
 // images for the distilled checkpoint (with and without guidance) and the
 // undistilled one, in every way the models can be held.
 func TestKrea2PipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	r := loadKrea2Ref(t)
 	raw := krea2Raw(t)
 	for _, dev := range fp8PipeDevices() {
@@ -188,6 +189,7 @@ func TestKrea2PipelineTinyMatchesDiffusers(t *testing.T) {
 // the same scaled E4M3 values, kept at 8 bits (resident, in turn, blocks
 // streamed) and widened at load; with the FP8 text encoder beside it.
 func TestKrea2PipelineTinyFP8(t *testing.T) {
+	testfix.Need(t)
 	r := loadKrea2Ref(t)
 	src, out := filepath.Join(krea2Dir, "pipe"), testtmp.Dir(t)
 	tr, te := filepath.Join(out, "tr"), filepath.Join(out, "te")
@@ -277,6 +279,7 @@ func TestKrea2PipelineTinyFP8(t *testing.T) {
 // load_lora_weights at 0.7, over every linear of the transformer, resident
 // and with streamed blocks; a session swaps them.
 func TestKrea2PipelineTinyLoRA(t *testing.T) {
+	testfix.Need(t)
 	r := loadKrea2Ref(t)
 	lora := func(c string) []FluxLoRA {
 		return []FluxLoRA{{Path: filepath.Join(krea2Dir, "lora."+c+".safetensors"), Scale: r.LoraScale}}

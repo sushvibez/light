@@ -16,6 +16,7 @@ import (
 // the host-cached swap, the streamed encoder and streamed transformer
 // blocks all draw the same picture from them.
 func TestConvertThenImageFP8AcrossMemoryModes(t *testing.T) {
+	testfix.Need(t)
 	tj, err := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	if err != nil {
 		t.Skip(err)

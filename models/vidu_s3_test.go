@@ -79,6 +79,7 @@ func viduMask(t *testing.T, m *tensor.Tensor) []float32 {
 // fourth and fifth evict and re-rotate), BF16-layout and W8A8 weights.
 // CPU and WebGPU.
 func TestViduS3BackboneMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduRef(t, "backbone_ref.safetensors")
 	for _, dev := range viduDevices() {
 		for _, tc := range []struct {
@@ -126,6 +127,7 @@ func TestViduS3BackboneMatchesReference(t *testing.T) {
 // Vidu's ViduS3DenseRefiner: the latent upscaler on a two-frame window,
 // then two frames (the first alone, the second with an HR reference).
 func TestViduS3RefinerMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduRef(t, "refiner_ref.safetensors")
 	for _, dev := range viduDevices() {
 		t.Run(dev.String(), func(t *testing.T) {
@@ -178,6 +180,7 @@ func viduTinyVAEConfig(t *testing.T) WanVAEConfig {
 // Vidu's WanVAE_: a 9-frame clip, a single image, and a streaming decode
 // one latent frame at a time.
 func TestViduS3VAEMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	ref := viduRef(t, "vae_ref.safetensors")
 	cfg := viduTinyVAEConfig(t)
 	for _, dev := range viduDevices() {

@@ -112,6 +112,7 @@ func (r *glmImageRef) tol(dev device.Device) (float64, float64) {
 // and without guidance and an edit of two source images, in every way the
 // models can be held.
 func TestGLMImagePipelineTinyMatchesDiffusers(t *testing.T) {
+	testfix.Need(t)
 	r := loadGLMImageRef(t)
 	for _, dev := range fp8PipeDevices() {
 		tolX, tolI := r.tol(dev)
@@ -151,6 +152,7 @@ func TestGLMImagePipelineTinyMatchesDiffusers(t *testing.T) {
 
 // `light convert`'s FP8 transformer against diffusers on the same values.
 func TestGLMImagePipelineTinyFP8(t *testing.T) {
+	testfix.Need(t)
 	r := loadGLMImageRef(t)
 	src, tr := filepath.Join(glmImageDir, "pipe"), filepath.Join(testtmp.Dir(t), "tr")
 	res, err := convert.FP8(convert.Options{Source: src, Component: convert.Transformer, Out: tr})
@@ -185,6 +187,7 @@ func TestGLMImagePipelineTinyFP8(t *testing.T) {
 // The glyph encoder's states of prompts without, with one and with two
 // quoted texts, the VAE's encoder, and the schedule of a full-size image.
 func TestGLMImageGlyphsVAESchedule(t *testing.T) {
+	testfix.Need(t)
 	r := loadGLMImageRef(t)
 	for _, dev := range fp8PipeDevices() {
 		p, err := LoadGLMImage(filepath.Join(glmImageDir, "pipe"), dev, GLMImageLoadOptions{Sequential: true})
@@ -231,6 +234,7 @@ func TestGLMImageGlyphsVAESchedule(t *testing.T) {
 // Sampling is the same for a seed and another for another; sizes and
 // images the model cannot take are refused.
 func TestGLMImageSamplingAndErrors(t *testing.T) {
+	testfix.Need(t)
 	r := loadGLMImageRef(t)
 	p, err := LoadGLMImage(filepath.Join(glmImageDir, "pipe"), device.CPU(), GLMImageLoadOptions{})
 	if err != nil {

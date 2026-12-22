@@ -58,6 +58,7 @@ const tinyPrompt = "a red cube on a blue table"
 // with a new strength, none after /nolora NAME, and none after /nolora of a
 // LoRA given with -lora at the start). /lora alone lists the active ones.
 func TestImageSessionTinyLoRA(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	dd := "../diffusion/testdata/"
 	pipe, lora := dd+"flux-tiny-pipe", dd+"flux-tiny-lora.safetensors"
@@ -136,6 +137,7 @@ func tinyFlux2(t *testing.T, dir string) string {
 // LoRA image) the reference image, then /strength the init image: each
 // image equals its one-shot run.
 func TestImageSessionTinyFlux2(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	pipe := tinyFlux2(t, dir)
 	lora := "../diffusion/testdata/flux2-tiny-lora/bfl.safetensors"
@@ -198,6 +200,7 @@ func TestImageSessionTinyFlux2(t *testing.T) {
 // fixed; /seed random prints a new seed each image, and each matches the
 // one-shot run with that seed; -out is -o.
 func TestImageSessionTinyFlux1(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	pipe := testfix.Path("../diffusion/testdata/flux-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "2", "-width", "32", "-height", "32", "-guidance", "3.5"}
@@ -270,6 +273,7 @@ func TestImageSessionTinyFlux1(t *testing.T) {
 // so two runs with -seed 0 match, and a session's /image last + /strength
 // is the one-shot image-to-image run.
 func TestImageSessionTinySD(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	pipe := testfix.Path("../models/testdata/sd-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "2", "-width", "48", "-height", "32"}
@@ -303,6 +307,7 @@ func TestImageSessionTinySD(t *testing.T) {
 // -strength run (StableDiffusion3Img2ImgPipeline), and /help lists the
 // init-image commands.
 func TestImageSessionTinySD3(t *testing.T) {
+	testfix.Need(t)
 	dir := testtmp.Dir(t)
 	pipe := testfix.Path("../diffusion/testdata/sd3-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "3", "-width", "32", "-height", "24", "-seed", "2"}

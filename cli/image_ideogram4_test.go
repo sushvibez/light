@@ -14,6 +14,7 @@ import (
 // with -guidance 5 (at 2 steps the default schedule is 3 throughout, so
 // -guidance 3 would equal it); the flags Ideogram 4 does not take are refused.
 func TestImageCommandTinyIdeogram4(t *testing.T) {
+	testfix.Need(t)
 	var pipe = testfix.Path("../diffusion/testdata/ideogram4-tiny/pipe")
 	dir := testtmp.Dir(t)
 	args := []string{"-device", "cpu", "-steps", "2", "-width", "24", "-height", "32", "-seed", "0"}

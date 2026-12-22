@@ -30,6 +30,7 @@ var (
 var minimaxTinyDir = testfix.Path("testdata/minimax/tiny")
 
 func TestMiniMaxTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	cpu := device.CPU()
 	m, err := LoadMiniMaxFromHF(minimaxTinyDir, cpu, dtype.F32)
@@ -109,6 +110,7 @@ func TestMiniMaxTinyMatchesTransformers(t *testing.T) {
 // boundaries) equals one chunk over the whole prompt, for chunk lengths
 // that do and do not divide the 18-token prompt, with and without a cache.
 func TestMiniMaxLightningChunks(t *testing.T) {
+	testfix.Need(t)
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	cpu := device.CPU()
 	m, err := LoadMiniMaxFromHF(minimaxTinyDir, cpu, dtype.F32)

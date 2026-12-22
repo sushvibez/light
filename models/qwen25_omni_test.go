@@ -131,6 +131,7 @@ func qwen25OmniCmpSlice(t *testing.T, name string, gv, wv []float32, tol float64
 // positions), image + video + audio, and a video with its audio track
 // interleaved in 2-second chunks; and the processor's interleaved run.
 func TestQwen25OmniRopeIndex(t *testing.T) {
+	testfix.Need(t)
 	cfg := qwen25OmniTinyConfig(t)
 	cases, ref := qwen25OmniRef(t)
 	for _, name := range []string{"audio", "vision", "avideo"} {
@@ -160,6 +161,7 @@ func TestQwen25OmniRopeIndex(t *testing.T) {
 // image and video features, the prompt logits and 5 greedy tokens for
 // each case. CPU and WebGPU.
 func TestQwen25OmniThinker(t *testing.T) {
+	testfix.Need(t)
 	cases, ref := qwen25OmniRef(t)
 	for _, dev := range qwen25OmniDevices() {
 		m, err := LoadQwen25Omni(qwen25OmniTiny+"model", dev, dtype.F32, Qwen25OmniLoadOpts{})
@@ -201,6 +203,7 @@ func TestQwen25OmniThinker(t *testing.T) {
 // the first DiT pass, the RK4-sampled mel from the saved noise, and the
 // BigVGAN waveform. CPU and WebGPU.
 func TestQwen25OmniSpeech(t *testing.T) {
+	testfix.Need(t)
 	cases, ref := qwen25OmniRef(t)
 	sp := cases["speech"]
 	for _, dev := range qwen25OmniDevices() {
@@ -279,6 +282,7 @@ func TestQwen25OmniSpeech(t *testing.T) {
 // LoadCausalLMFromHF (text chat) and checks that a text prompt gives the
 // thinker's logits.
 func TestQwen25OmniTextLM(t *testing.T) {
+	testfix.Need(t)
 	dev := device.CPU()
 	lm, err := LoadCausalLMFromHF(qwen25OmniTiny+"model", dev, dtype.F32)
 	if err != nil {
@@ -312,6 +316,7 @@ func TestQwen25OmniTextLM(t *testing.T) {
 // feature extractor settings (WhisperFeatureExtractor, 128 bins, padded
 // to 300 s).
 func TestQwen25OmniMel(t *testing.T) {
+	testfix.Need(t)
 	_, ref := qwen25OmniRef(t)
 	want := ref["frontend.mel"]
 	clip, err := Qwen25OmniMel(tensor.MustSlice[float32](ref["frontend.wav"]), Qwen25OmniMelFilters(128))
@@ -327,6 +332,7 @@ func TestQwen25OmniMel(t *testing.T) {
 // TestQwen25OmniKaiserFilter checks the alias-free resampling filter
 // against kaiser_sinc_filter1d(0.25, 0.3, 12).
 func TestQwen25OmniKaiserFilter(t *testing.T) {
+	testfix.Need(t)
 	_, ref := qwen25OmniRef(t)
 	qwen25OmniCmpSlice(t, "kaiser", kaiserSincFilter(0.25, 0.3, 12), tensor.MustSlice[float32](ref["kaiser"]), 1e-6)
 }
@@ -335,6 +341,7 @@ func TestQwen25OmniKaiserFilter(t *testing.T) {
 // preprocessor (Qwen2VLImageProcessor, torchvision backend) on 50 x 70 of
 // noise, resized to 56 x 56: up in x, down in y.
 func TestQwen25OmniImagePatches(t *testing.T) {
+	testfix.Need(t)
 	_, ref := qwen25OmniRef(t)
 	src := ref["frontend.image"]
 	H, W := src.Dim(0), src.Dim(1)

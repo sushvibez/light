@@ -32,6 +32,7 @@ var (
 )
 
 func TestMellumTinyMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
 	cpu := device.CPU()
 	m, err := LoadCausalLMFromHF(mellumTinyDir, cpu, dtype.F32)
 	if err != nil {

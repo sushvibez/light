@@ -97,6 +97,7 @@ func (r *mingRef) run(t *testing.T, p *MingImage, guidance float32) *MingImageRe
 // schedule, conditions, final latents and RGBA image without and with
 // guidance, in every way the models can be held.
 func TestMingImagePipelineMatchesReference(t *testing.T) {
+	testfix.Need(t)
 	r := loadMingRef(t)
 	repo := filepath.Join(mingDir, "repo")
 	if !IsMingImage(repo) {
@@ -155,6 +156,7 @@ func TestMingImagePipelineMatchesReference(t *testing.T) {
 // `light convert`'s FP8 folders of the language model (experts included) and
 // the transformer against the reference on the same scaled E4M3 values.
 func TestMingImageFP8MatchesReference(t *testing.T) {
+	testfix.Need(t)
 	r := loadMingRef(t)
 	repo, out := filepath.Join(mingDir, "repo"), testtmp.Dir(t)
 	dirs := map[string]string{}
@@ -240,6 +242,7 @@ func TestMingImageFP8MatchesReference(t *testing.T) {
 // Every requested size maps to the reference's, and the result is resized as
 // Pillow resizes RGBA.
 func TestMingImageSizes(t *testing.T) {
+	testfix.Need(t)
 	r := loadMingRef(t)
 	var rows []int
 	switch b := r.tensors["buckets"]; b.DType() {
@@ -286,6 +289,7 @@ func TestMingImageSizes(t *testing.T) {
 // language model and transformer converted file by file, and then run without
 // the weights they replace or the files beside the models.
 func TestMingImageDownloads(t *testing.T) {
+	testfix.Need(t)
 	r := loadMingRef(t)
 	repo := filepath.Join(mingDir, "repo")
 	files := map[string][]byte{"assets/demo.png": []byte("not asked for"), "config.json": []byte("{}")}
@@ -360,6 +364,7 @@ func TestMingImageDownloads(t *testing.T) {
 // What Ming-Image does not do is refused, and other checkpoints are told
 // apart.
 func TestMingImageRefuses(t *testing.T) {
+	testfix.Need(t)
 	repo := filepath.Join(mingDir, "repo")
 	if IsMingImage(filepath.Join(krea2Dir, "pipe")) || IsMingImage(testtmp.Dir(t)) {
 		t.Error("another folder is taken for Ming-Image")

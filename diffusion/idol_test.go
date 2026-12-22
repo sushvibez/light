@@ -19,6 +19,7 @@ import (
 // Pillow (Lanczos resampling differs slightly), and the DINOv3 / FLUX.2 VAE
 // tokens against idol-sdk's ImageEncoder for the same pixels and VAE noise.
 func TestIdolConditioningMatchesSDK(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/idol-pipe.json")
 	if err != nil {
 		t.Fatal(err)

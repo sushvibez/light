@@ -58,6 +58,7 @@ func pixal3dCamera(t *testing.T, ref map[string]*tensor.Tensor) Pixal3DCamera {
 // "proj"): the dense one with features on its 4³ tokens, the LR shape one
 // on the sparse structure's voxels and the texture one with concat_cond.
 func TestPixal3DFlowsTiny(t *testing.T) {
+	testfix.Need(t)
 	ref := pixal3dRef(t)
 	for _, dev := range trellis2Devices() {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
@@ -113,6 +114,7 @@ func TestPixal3DFlowsTiny(t *testing.T) {
 // and NAF's upsampled map (at a few pixels, then sampled at the voxels)
 // concatenated for the shape and texture stages.
 func TestPixal3DConditionTiny(t *testing.T) {
+	testfix.Need(t)
 	ref := pixal3dRef(t)
 	cam := pixal3dCamera(t, ref)
 	if d := Pixal3DDistance(0.6, 1, 512, 0); d < float64(float32(cam.Distance))-1e-6 || d > float64(float32(cam.Distance))+1e-6 {

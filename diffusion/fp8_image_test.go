@@ -50,6 +50,7 @@ func imageMaxDiff(t *testing.T, a *tensor.Tensor, b []float32) float64 {
 // the one from the same folder dequantized at load, on the CPU, WebGPU and
 // CUDA; logs how far FP8 moves it from the original weights' (diffusers).
 func TestFlux3PipelineTinyFP8(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux3-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +122,7 @@ func TestFlux3PipelineTinyFP8(t *testing.T) {
 // (resident and in turn, F32 and 16-bit storage) against dequantized at
 // load, on the CPU, WebGPU and CUDA.
 func TestZImagePipelineTinyFP8(t *testing.T) {
+	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/zimage-tiny-pipe.json")
 	if err != nil {
 		t.Fatal(err)
