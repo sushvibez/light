@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func TestSNACMatchesReference(t *testing.T) {
 	for _, dev := range codecDevices() {
 		for _, name := range []string{"dw", "attn"} {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
-				dir := filepath.Join("testdata", "snac-tiny", name)
+				dir := filepath.Join(testfix.Path("testdata/snac-tiny"), name)
 				m, err := LoadSNAC(dir, dev)
 				if err != nil {
 					t.Fatal(err)
@@ -149,7 +150,7 @@ func TestSNACMatchesReference(t *testing.T) {
 func TestSNACRealMatchesReference(t *testing.T) {
 	dir := os.Getenv("LIGHT_SNAC_REF")
 	if dir == "" {
-		dir = filepath.Join("testdata", "snac-24khz-real")
+		dir = filepath.Join(testfix.Path("testdata/snac-24khz-real"))
 	}
 	home, _ := os.UserHomeDir()
 	if m, _ := filepath.Glob(filepath.Join(home, ".cache/huggingface/hub/models--hubertsiuzdak--snac_24khz/snapshots/*/pytorch_model.bin")); len(m) == 0 {

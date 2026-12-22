@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/color"
 	_ "image/png"
@@ -20,7 +21,7 @@ import (
 // latents, the pose tokens, the garment DiT's keys and values, the first
 // guided velocity, the final latents and the image. CPU and WebGPU.
 func TestFitDiTTinyMatchesReference(t *testing.T) {
-	const dir = "testdata/fitdit-tiny/"
+	var dir = testfix.Path("testdata/fitdit-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {
 		t.Fatal(err)

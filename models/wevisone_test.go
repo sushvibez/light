@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -51,7 +52,7 @@ func readWeVisOneRef(t *testing.T, dir string) wevisoneRef {
 // prompts.build_prompt, engine.parse_seg_boxes and
 // visualization.parse_predictions (scripts/verify/ref_wevisone.py).
 func TestWeVisOneTextMatchesReference(t *testing.T) {
-	ref := readWeVisOneRef(t, "testdata/wevisone-tiny/")
+	ref := readWeVisOneRef(t, testfix.Path("testdata/wevisone-tiny/"))
 	for _, p := range ref.Prompts {
 		got, err := WeVisOnePrompt(p.Task, p.Query, p.Boxes, p.Size[0], p.Size[1])
 		if err != nil {
@@ -106,7 +107,7 @@ func TestWeVisOneTextMatchesReference(t *testing.T) {
 // probabilities, on the CPU and WebGPU. The decoder loads from the
 // release's mask_decoder.pt layout.
 func TestWeVisOneMatchesReference(t *testing.T) {
-	const dir = "testdata/wevisone-tiny/"
+	var dir = testfix.Path("testdata/wevisone-tiny/")
 	ref := readWeVisOneRef(t, dir)
 	want, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {

@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -9,7 +10,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const viduAvatarTiny = "../diffusion/testdata/vidu-s3-avatar-tiny/"
+var viduAvatarTiny = testfix.Path("../diffusion/testdata/vidu-s3-avatar-tiny/")
 
 func viduAvatarRef(t *testing.T, name string) map[string]*tensor.Tensor {
 	t.Helper()

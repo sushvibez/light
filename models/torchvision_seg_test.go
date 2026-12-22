@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +14,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const tvDetTinyDir = "testdata/tv-det-tiny"
+var tvDetTinyDir = testfix.Path("testdata/tv-det-tiny")
 
 // tvDetManifest lists the reduced models of
 // scripts/verify/ref_torchvision_det.py with their kind.

@@ -3,6 +3,7 @@ package diffusion
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -47,7 +48,7 @@ func TestZImageGGUFTextEncoder(t *testing.T) {
 	files := map[dtype.DType]string{}
 	for _, q := range []dtype.DType{dtype.F32, dtype.Q8_0} {
 		var buf bytes.Buffer
-		if err := models.WriteEncoderGGUF("testdata/zimage-tiny-pipe/text_encoder", &buf, q, nil); err != nil {
+		if err := models.WriteEncoderGGUF(testfix.Path("testdata/zimage-tiny-pipe/text_encoder"), &buf, q, nil); err != nil {
 			t.Fatal(err)
 		}
 		files[q] = filepath.Join(testtmp.Dir(t), q.String()+".gguf")
@@ -60,7 +61,7 @@ func TestZImageGGUFTextEncoder(t *testing.T) {
 		if enc != "" {
 			o.Components = map[string]string{"text_encoder": enc}
 		}
-		p, err := LoadZImage("testdata/zimage-tiny-pipe", device.CPU(), o)
+		p, err := LoadZImage(testfix.Path("testdata/zimage-tiny-pipe"), device.CPU(), o)
 		if err != nil {
 			t.Fatal(err)
 		}

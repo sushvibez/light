@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -12,7 +13,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const viduTiny = "../diffusion/testdata/vidu-s3-tiny/"
+var viduTiny = testfix.Path("../diffusion/testdata/vidu-s3-tiny/")
 
 type viduCases struct {
 	VAE struct {

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"slices"
 	"testing"
@@ -18,7 +19,7 @@ import (
 // and 8 causal greedy steps through the KV cache, on the CPU, WebGPU and
 // CUDA.
 func TestPaliGemmaTinyMatchesTransformers(t *testing.T) {
-	testPaliGemmaTiny(t, "testdata/paligemma-tiny/")
+	testPaliGemmaTiny(t, testfix.Path("testdata/paligemma-tiny/"))
 }
 
 // The same for PaliGemma 2 (Gemma 2 decoder: softcaps, query_pre_attn_scalar,
@@ -26,7 +27,7 @@ func TestPaliGemmaTinyMatchesTransformers(t *testing.T) {
 // the prefix block overrides the window in the prefill, the window holds
 // in the decode steps).
 func TestPaliGemma2TinyMatchesTransformers(t *testing.T) {
-	testPaliGemmaTiny(t, "testdata/paligemma2-tiny/")
+	testPaliGemmaTiny(t, testfix.Path("testdata/paligemma2-tiny/"))
 }
 
 func testPaliGemmaTiny(t *testing.T, dir string) {

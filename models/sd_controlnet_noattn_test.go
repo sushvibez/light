@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"strconv"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 // proj_in and proj_out but no transformer blocks. The residuals match
 // diffusers' (scripts/verify/gen_controlnet_noattn_fixture.py).
 func TestSDControlNetNoTransformerLayers(t *testing.T) {
-	const repo = "testdata/controlnet-noattn-tiny"
+	var repo = testfix.Path("testdata/controlnet-noattn-tiny")
 	ref, _, err := safetensors.LoadFiles([]string{repo + "/ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

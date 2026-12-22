@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	"image/color"
@@ -61,7 +62,7 @@ func TestMatteCommandTiny(t *testing.T) {
 	if err := savePNG(in, src); err != nil {
 		t.Fatal(err)
 	}
-	w := "../models/testdata/birefnet-tiny/birefnet.safetensors"
+	w := testfix.Path("../models/testdata/birefnet-tiny/birefnet.safetensors")
 	read := func(p string) image.Image {
 		t.Helper()
 		f, err := os.Open(p)

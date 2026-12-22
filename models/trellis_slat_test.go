@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -19,7 +20,7 @@ import (
 // (scripts/verify/ref_trellis_slat.py).
 func trellisSLatRef(t *testing.T) map[string]*tensor.Tensor {
 	t.Helper()
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/trellis-tiny-slat.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/trellis-tiny-slat.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func trellisCoords4(t *testing.T, x *tensor.Tensor) [][4]int32 {
 // trellisSLatNorm reads pipeline.json's slat_normalization.
 func trellisSLatNorm(t *testing.T) (mean, std []float64) {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/trellis-tiny/pipeline.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/trellis-tiny/pipeline.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestTrellisSLatTinyMatchesReference(t *testing.T) {
 				}
 				return y
 			}
-			flow, err := LoadTrellisSLatFlow("testdata/trellis-tiny/ckpts/slat_flow_tiny_fp16", dev)
+			flow, err := LoadTrellisSLatFlow(testfix.Path("testdata/trellis-tiny/ckpts/slat_flow_tiny_fp16"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +123,7 @@ func TestTrellisSLatTinyMatchesReference(t *testing.T) {
 			}
 			trellisCmp(t, "slat (un-normalised)", slat, trellisF32(t, ref["sample.slat"]), 1e-4)
 
-			dec, err := LoadTrellisSLatDecoder("testdata/trellis-tiny/ckpts/slat_dec_gs_tiny_fp16", dev)
+			dec, err := LoadTrellisSLatDecoder(testfix.Path("testdata/trellis-tiny/ckpts/slat_dec_gs_tiny_fp16"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -223,10 +224,10 @@ func TestTrellisSLatTinyStorage16(t *testing.T) {
 	var flow *TrellisSLatFlow
 	var dec *TrellisSLatDecoder
 	if err := nn.WithWeightStorage16(dtype.F16, func() (err error) {
-		if flow, err = LoadTrellisSLatFlow("testdata/trellis-tiny/ckpts/slat_flow_tiny_fp16", dev); err != nil {
+		if flow, err = LoadTrellisSLatFlow(testfix.Path("testdata/trellis-tiny/ckpts/slat_flow_tiny_fp16"), dev); err != nil {
 			return err
 		}
-		dec, err = LoadTrellisSLatDecoder("testdata/trellis-tiny/ckpts/slat_dec_gs_tiny_fp16", dev)
+		dec, err = LoadTrellisSLatDecoder(testfix.Path("testdata/trellis-tiny/ckpts/slat_dec_gs_tiny_fp16"), dev)
 		return err
 	}); err != nil {
 		t.Fatal(err)

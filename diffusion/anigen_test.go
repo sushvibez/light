@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -14,14 +15,14 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const anigenTiny = "../models/testdata/anigen-tiny"
+var anigenTiny = testfix.Path("../models/testdata/anigen-tiny")
 
 // AniGen's preprocess_image with the tiny DSINE on an RGBA object against
 // AniGen's own (scripts/verify/ref_anigen_dsine.py with the AniGen
 // checkout): the 518 x 518 RGB and normal-map images; Lanczos rounding
 // differs slightly from Pillow's.
 func TestAniGenPreprocessMatchesReference(t *testing.T) {
-	ds, err := models.LoadDSINE("../models/testdata/anigen-dsine/dsine.pt", device.CPU())
+	ds, err := models.LoadDSINE(testfix.Path("../models/testdata/anigen-dsine/dsine.pt"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestTextEmbedTinyMatchesTransformers(t *testing.T) {
 		{"nemotron", "nemotron", "mean", true},
 	}
 	for _, c := range cases {
-		dir := "testdata/embed-tiny/" + c.name
+		dir := testfix.Path("testdata/embed-tiny/") + c.name
 		ref, _, err := safetensors.LoadFiles([]string{dir + "/ref.safetensors"}, device.CPU())
 		if err != nil {
 			t.Fatal(err)
@@ -110,7 +111,7 @@ func TestTextEmbedTinyMatchesTransformers(t *testing.T) {
 // RoBERTa, the padding-aware positions).
 func TestTextEmbedBatchIndependence(t *testing.T) {
 	for _, name := range []string{"roberta", "modernbert"} {
-		e, err := LoadTextEmbedder("testdata/embed-tiny/"+name, device.CPU(), dtype.F32)
+		e, err := LoadTextEmbedder(testfix.Path("testdata/embed-tiny/")+name, device.CPU(), dtype.F32)
 		if err != nil {
 			t.Fatal(err)
 		}

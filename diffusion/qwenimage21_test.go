@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -82,7 +83,7 @@ func TestQwenImage21PipelineTinyMatchesDiffusers(t *testing.T) {
 	for _, r := range runs {
 		dev := r.dev
 		t.Run(fmt.Sprintf("%v/encoder-%v/seq=%v", dev, r.enc, r.seq), func(t *testing.T) {
-			p, err := LoadQwenImage21("testdata/qwenimage21-tiny-pipe", dev, QwenImage21LoadOptions{TokenizerJSON: tj, EncoderDevice: r.enc, Sequential: r.seq})
+			p, err := LoadQwenImage21(testfix.Path("testdata/qwenimage21-tiny-pipe"), dev, QwenImage21LoadOptions{TokenizerJSON: tj, EncoderDevice: r.enc, Sequential: r.seq})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -184,7 +185,7 @@ func TestQwenImage21Img2ImgTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadQwenImage21("testdata/qwenimage21-tiny-pipe", dev, QwenImage21LoadOptions{TokenizerJSON: tj})
+			p, err := LoadQwenImage21(testfix.Path("testdata/qwenimage21-tiny-pipe"), dev, QwenImage21LoadOptions{TokenizerJSON: tj})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +218,7 @@ func TestQwenImage21TrueCFGAndTransformerFolder(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	const repo = "testdata/qwenimage21-tiny-pipe"
+	var repo = testfix.Path("testdata/qwenimage21-tiny-pipe")
 	dev := device.CPU()
 	const C, H, W = 8, 64, 96
 	noise := make([]float32, C*(H/16)*(W/16))

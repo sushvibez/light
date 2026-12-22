@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -21,7 +22,7 @@ import (
 // (whole sequence, and a second chunk with the first as prompt) and the
 // HiFT vocoder. CPU and WebGPU.
 func TestGLM4VoiceTinyMatchesReference(t *testing.T) {
-	const dir = "testdata/glm4-voice-tiny/"
+	var dir = testfix.Path("testdata/glm4-voice-tiny/")
 	ref, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

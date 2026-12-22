@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -116,12 +117,12 @@ func TestGLM5StreamedExperts(t *testing.T) {
 // DeepSeek-V4.1 with its FP4 routed experts streamed through 2 slots per
 // layer equals the model that keeps every expert once loaded.
 func TestDeepseekV41StreamedExperts(t *testing.T) {
-	ref, err := LoadDeepseekV41("testdata/deepseek-v41-tiny", device.CPU())
+	ref, err := LoadDeepseekV41(testfix.Path("testdata/deepseek-v41-tiny"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("LIGHT_EXPERT_SLOTS", "2")
-	m, err := LoadDeepseekV41("testdata/deepseek-v41-tiny", device.CPU())
+	m, err := LoadDeepseekV41(testfix.Path("testdata/deepseek-v41-tiny"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,12 +143,12 @@ func TestDeepseekV41StreamedExperts(t *testing.T) {
 // Kimi K3.1 with its MXFP4 routed experts (latent MoE, grouped routing)
 // streamed through 2 slots per layer equals the resident model.
 func TestKimiK31StreamedExperts(t *testing.T) {
-	ref, err := LoadKimiK31("testdata/kimi-k31-tiny", device.CPU())
+	ref, err := LoadKimiK31(testfix.Path("testdata/kimi-k31-tiny"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("LIGHT_EXPERT_SLOTS", "2")
-	m, err := LoadKimiK31("testdata/kimi-k31-tiny", device.CPU())
+	m, err := LoadKimiK31(testfix.Path("testdata/kimi-k31-tiny"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

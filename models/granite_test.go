@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +25,7 @@ func TestGraniteTinyMatchesTransformers(t *testing.T) {
 	}{{90, 0.1594}, {457, 0.0445}, {477, 0.0410}, {342, 0.0406}, {341, 0.0372}}
 	greedyRef := []int64{90, 90, 90, 90, 90, 90, 90, 90}
 	cpu := device.CPU()
-	m, err := LoadCausalLMFromHF("testdata/granite/tiny", cpu, dtype.F32)
+	m, err := LoadCausalLMFromHF(testfix.Path("testdata/granite/tiny"), cpu, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestGraniteTinyMatchesTransformers(t *testing.T) {
 	}
 	if !device.CUDAAvailable() {
 		if g, err := device.WebGPU(0); err == nil {
-			mg, err := LoadCausalLMFromHF("testdata/granite/tiny", g, dtype.F32)
+			mg, err := LoadCausalLMFromHF(testfix.Path("testdata/granite/tiny"), g, dtype.F32)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +71,7 @@ func TestGraniteTinyMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mg, err := LoadCausalLMFromHF("testdata/granite/tiny", g, dtype.F32)
+	mg, err := LoadCausalLMFromHF(testfix.Path("testdata/granite/tiny"), g, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}

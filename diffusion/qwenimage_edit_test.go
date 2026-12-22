@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -73,7 +74,7 @@ func TestQwenImageEditTinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range testDevices() {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadQwenImageEdit("testdata/qwenimage-edit-tiny-pipe", dev, QwenImageEditLoadOptions{TokenizerJSON: tj})
+			p, err := LoadQwenImageEdit(testfix.Path("testdata/qwenimage-edit-tiny-pipe"), dev, QwenImageEditLoadOptions{TokenizerJSON: tj})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +189,7 @@ func TestQwenImageEditLoRATinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range testDevices() {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadQwenImageEdit("testdata/qwenimage-edit-tiny-pipe", dev, QwenImageEditLoadOptions{TokenizerJSON: tj,
+			p, err := LoadQwenImageEdit(testfix.Path("testdata/qwenimage-edit-tiny-pipe"), dev, QwenImageEditLoadOptions{TokenizerJSON: tj,
 				Loras: []FluxLoRA{{Path: "testdata/qwenimage-edit-tiny-lora.safetensors", Scale: 1}}})
 			if err != nil {
 				t.Fatal(err)

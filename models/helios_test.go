@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -28,11 +29,11 @@ func TestHeliosTransformerTinyMatchesDiffusers(t *testing.T) {
 	}
 	seq := func(a, n int) []int { return seqFrom(a, a+n) }
 	run := func(t *testing.T, dev device.Device, o WanTransformerLoadOptions, tol float64) {
-		ref, _, err := safetensors.LoadFiles([]string{"testdata/helios-tiny/ref.safetensors"}, device.CPU())
+		ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/helios-tiny/ref.safetensors")}, device.CPU())
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := LoadWanTransformerOpts("testdata/helios-tiny/transformer", dev, o)
+		m, err := LoadWanTransformerOpts(testfix.Path("testdata/helios-tiny/transformer"), dev, o)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"strconv"
 	"testing"
@@ -29,7 +30,7 @@ func sdv2TinyVAEConfig() models.WanVAEConfig {
 // frames, 2 sinks, 6 chunks). The KV cache carries across all chunks. CPU,
 // WebGPU and CUDA when present.
 func TestStreamDiffusionV2TinyMatchesReference(t *testing.T) {
-	dir := "testdata/sdv2-tiny/"
+	dir := testfix.Path("testdata/sdv2-tiny/")
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)

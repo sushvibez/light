@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ import (
 func TestBenchSpec(t *testing.T) {
 	t.Setenv("LIGHT_PERF_FILE", filepath.Join(testtmp.Dir(t), "perf.json"))
 	dir := testtmp.Dir(t)
-	const src = "../models/testdata/qwen35/tiny-mtp/"
+	var src = testfix.Path("../models/testdata/qwen35/tiny-mtp/")
 	for _, f := range []string{src + "config.json", "../engine/testdata/tiny-chat/tokenizer.json", "../engine/testdata/tiny-chat/tokenizer_config.json"} {
 		b, err := os.ReadFile(f)
 		if err != nil {

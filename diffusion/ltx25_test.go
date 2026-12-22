@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"io"
 	"math"
@@ -83,10 +84,10 @@ func ltx25Pipe(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	copyDir("testdata/ltx25-tiny-pipe", dir)
+	copyDir(testfix.Path("testdata/ltx25-tiny-pipe"), dir)
 	copyDir("testdata/ltx2.5-tiny-transformer", filepath.Join(dir, "transformer"))
 	for _, c := range []string{"connectors", "vae", "audio_vae", "vocoder", "scheduler"} {
-		copyDir(filepath.Join("testdata/ltx2.3-tiny-pipe", c), filepath.Join(dir, c))
+		copyDir(filepath.Join(testfix.Path("testdata/ltx2.3-tiny-pipe"), c), filepath.Join(dir, c))
 	}
 	return dir
 }

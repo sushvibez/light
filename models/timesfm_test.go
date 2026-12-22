@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -19,7 +20,7 @@ import (
 // 2.5 forecasting flag. The 2.5 weights load under the official and the
 // transformers names. CPU and WebGPU.
 func TestTimesFMMatchesReference(t *testing.T) {
-	const dir = "testdata/timesfm-tiny/"
+	var dir = testfix.Path("testdata/timesfm-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"math"
@@ -91,7 +92,7 @@ func TestFlux3PipelineTinyMatchesDiffusers(t *testing.T) {
 	for _, r := range runs {
 		dev := r.dev
 		t.Run(fmt.Sprintf("%v/encoder-%v/seq=%v", dev, r.enc, r.seq), func(t *testing.T) {
-			p, err := LoadFlux3("testdata/flux3-tiny-pipe", dev, Flux3LoadOptions{TokenizerJSON: tj, EncoderDevice: r.enc, Sequential: r.seq})
+			p, err := LoadFlux3(testfix.Path("testdata/flux3-tiny-pipe"), dev, Flux3LoadOptions{TokenizerJSON: tj, EncoderDevice: r.enc, Sequential: r.seq})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +132,7 @@ func TestFlux3PipelineTinyMatchesDiffusers(t *testing.T) {
 
 			refs := make([]image.Image, 3)
 			for i := range refs {
-				f, err := os.Open(fmt.Sprintf("testdata/flux3-tiny-pipe/ref%d.png", i))
+				f, err := os.Open(fmt.Sprintf(testfix.Path("testdata/flux3-tiny-pipe/ref%d.png"), i))
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 // (diffusion/testdata/ootd-tiny; models/ootd_test.go checks it against
 // OOTDiffusion's code) with -mask: a 3:4 picture at -size.
 func TestTryOnOOTDTiny(t *testing.T) {
-	const tiny = "../diffusion/testdata/ootd-tiny/"
+	var tiny = testfix.Path("../diffusion/testdata/ootd-tiny/")
 	dir := testtmp.Dir(t)
 	// The tiny repo has hd UNets only: dc's are a copy of them.
 	dc := filepath.Join(dir, "repo")

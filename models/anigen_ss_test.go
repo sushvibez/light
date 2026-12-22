@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ func TestAniGenSSTinyMatchesReference(t *testing.T) {
 				}
 			}
 			for _, v := range []string{"ss_flow_duet", "ss_flow_solo"} {
-				m, err := LoadAniGenSSFlow("testdata/anigen-tiny/"+v, dev)
+				m, err := LoadAniGenSSFlow(testfix.Path("testdata/anigen-tiny/")+v, dev)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -76,7 +77,7 @@ func TestAniGenSSTinyMatchesReference(t *testing.T) {
 				cmp(v+".z", z, 1e-4)
 				cmp(v+".z_skl", zs, 1e-4)
 			}
-			dec, err := LoadAniGenSSDecoder("testdata/anigen-tiny/ss_dae", dev)
+			dec, err := LoadAniGenSSDecoder(testfix.Path("testdata/anigen-tiny/ss_dae"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,7 +97,7 @@ func TestAniGenSSTinyMatchesReference(t *testing.T) {
 // The release's config.json nests the entries under "models" (with
 // "dataset" and "trainer" beside it); the loaders read both layouts.
 func TestAniGenReleaseConfigLayout(t *testing.T) {
-	src := "testdata/anigen-tiny/ss_dae"
+	src := testfix.Path("testdata/anigen-tiny/ss_dae")
 	raw, err := os.ReadFile(filepath.Join(src, "config.json"))
 	if err != nil {
 		t.Fatal(err)

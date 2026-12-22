@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"strconv"
@@ -18,7 +19,7 @@ import (
 // edge0 LoRA adapter (lora_tiny.safetensors, scale alpha / r = 2, K = 3).
 // The reference is transformers on the dequantized weights, top-2 without
 // the adapter and top-3 with it merged.
-const edge0TinyDir = "testdata/edge0-tiny"
+var edge0TinyDir = testfix.Path("testdata/edge0-tiny")
 
 type edge0TinyRef struct {
 	IDs  []int64   `json:"ids"`

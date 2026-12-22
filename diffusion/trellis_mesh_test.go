@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"path/filepath"
 	"testing"
@@ -20,8 +21,8 @@ import (
 // TRELLIS's SLatMeshDecoder gives; an OBJ round trip of its size; and
 // Generate's mesh.
 func TestTrellisPipelineTinyMesh(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"../models/testdata/trellis-tiny-mesh.safetensors",
-		"../models/testdata/trellis-tiny-slat.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("../models/testdata/trellis-tiny-mesh.safetensors"),
+		testfix.Path("../models/testdata/trellis-tiny-slat.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

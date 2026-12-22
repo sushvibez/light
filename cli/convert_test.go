@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ func TestConvertThenImageFP8AcrossMemoryModes(t *testing.T) {
 	}
 	dir := testtmp.Dir(t)
 	pipe := filepath.Join(dir, "pipe")
-	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/flux2-tiny-pipe"), pipe)
 	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))
 	lib := filepath.Join(dir, "lib")
 	t.Setenv("LIGHT_MODELS_DIR", lib)

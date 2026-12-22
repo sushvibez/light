@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 // transformer's output triplane and the features at query points. CPU and
 // WebGPU.
 func TestMeshFMMatchesReference(t *testing.T) {
-	const dir = "testdata/meshfm-tiny/"
+	var dir = testfix.Path("testdata/meshfm-tiny/")
 	ref, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

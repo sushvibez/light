@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,7 +104,7 @@ func TestJeverationConvertedRoundTrip(t *testing.T) {
 	// Adapters: the same factors nn.NewLoRA builds, installed on the tiny
 	// Qwen3.5's released targets.
 	load := func() *Qwen35 {
-		m, err := LoadQwen35FromHF(filepath.Join("testdata", "qwen35", "tiny"), cpu, dtype.F32)
+		m, err := LoadQwen35FromHF(filepath.Join(testfix.Path("testdata/qwen35"), "tiny"), cpu, dtype.F32)
 		if err != nil {
 			t.Fatal(err)
 		}

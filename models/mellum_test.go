@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,7 @@ import (
 // prompt and an 8-token greedy continuation. Heads are 4 × 24 = 96 wide on
 // a 64-wide model: like the real 12B (32 × 128 on 2304), the attention
 // width differs from the hidden size.
-const mellumTinyDir = "testdata/mellum/tiny"
+var mellumTinyDir = testfix.Path("testdata/mellum/tiny")
 
 var (
 	mellumTinyIDs = []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}

@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestTrellisPipelineTinyGaussians(t *testing.T) {
 	if err := json.Unmarshal(raw, &ref1); err != nil {
 		t.Fatal(err)
 	}
-	ref, _, err := safetensors.LoadFiles([]string{"../models/testdata/trellis-tiny-slat.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("../models/testdata/trellis-tiny-slat.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

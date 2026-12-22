@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -47,7 +48,7 @@ func loopmapHost(t *testing.T, x *tensor.Tensor) []float32 {
 // cutoff that never fires and with one that stops at pass 2, and the
 // cameras and world points decoded from the last pass.
 func TestLoopMapTinyMatchesReference(t *testing.T) {
-	const dir = "testdata/loopmap-tiny/"
+	var dir = testfix.Path("testdata/loopmap-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {
 		t.Fatal(err)

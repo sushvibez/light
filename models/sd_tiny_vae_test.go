@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"strings"
@@ -65,7 +66,7 @@ func TestTinyVAEMatchesDiffusers(t *testing.T) {
 		}
 		relCompare(t, "latents", tinyVAERun(t, v.Encode, ref["image"], dev), ref["latents"], tol)
 		relCompare(t, "decoded", tinyVAERun(t, v.Decode, ref["z"], dev), ref["decoded"], tol)
-		sd, err := LoadSD15FromHFWithDType("testdata/sd2-tiny-pipe", dt, dev)
+		sd, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd2-tiny-pipe"), dt, dev)
 		if err != nil {
 			t.Fatal(err)
 		}

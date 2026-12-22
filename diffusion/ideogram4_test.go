@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const ideogram4Dir = "testdata/ideogram4-tiny"
+var ideogram4Dir = testfix.Path("testdata/ideogram4-tiny")
 
 // ideogram4Run is one generation of scripts/verify/ref_ideogram4.py.
 type ideogram4Run struct {

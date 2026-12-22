@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -74,7 +75,7 @@ func TestOmniTryTinyMatchesReference(t *testing.T) {
 	}
 	cmp(t, "garment canvas", px, ref.GarmentPadded, 1e-6)
 
-	base := "testdata/flux-tiny-pipe/"
+	base := testfix.Path("testdata/flux-tiny-pipe/")
 	comps := map[string]string{"text_encoder": base + "text_encoder", "text_encoder_2": base + "text_encoder_2",
 		"tokenizer": base + "tokenizer", "tokenizer_2": base + "tokenizer_2"}
 	devs := []device.Device{device.CPU()}
@@ -84,7 +85,7 @@ func TestOmniTryTinyMatchesReference(t *testing.T) {
 	half := len(ref.Noise) / 2
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadFluxOpts("testdata/flux-fill-tiny-pipe", dev, FluxLoadOptions{Components: comps, PairLoRA: "testdata/omnitry-tiny-lora.safetensors"})
+			p, err := LoadFluxOpts(testfix.Path("testdata/flux-fill-tiny-pipe"), dev, FluxLoadOptions{Components: comps, PairLoRA: "testdata/omnitry-tiny-lora.safetensors"})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -20,7 +21,7 @@ func TestMiniMaxH3AnyFlowTrajectory(t *testing.T) {
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
 	}
-	in, _, err := safetensors.LoadFiles([]string{"testdata/minimax-h3-tiny.ref.safetensors"}, device.CPU())
+	in, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/minimax-h3-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +37,7 @@ func TestMiniMaxH3AnyFlowTrajectory(t *testing.T) {
 	prompt := "A red fox runs through snow at dawn, its breath steaming; wind and soft crunching footsteps."
 	for _, dev := range devs {
 		for _, low := range []bool{false, true} {
-			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, MiniMaxH3LoadOptions{TokenizerJSON: tj,
+			p, err := LoadMiniMaxH3(testfix.Path("testdata/minimax-h3-tiny-pipe"), dev, MiniMaxH3LoadOptions{TokenizerJSON: tj,
 				Loras: []FluxLoRA{{Path: file, Scale: 1}}, StreamBlocks: low, HostAdaLN: low})
 			if err != nil {
 				t.Fatal(err)

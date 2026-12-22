@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -14,7 +15,7 @@ import (
 
 func loadLTX25DecoderRef(t *testing.T) map[string]*tensor.Tensor {
 	t.Helper()
-	ts, _, err := safetensors.LoadFiles([]string{"testdata/ltx25-decoder.safetensors"}, device.CPU())
+	ts, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/ltx25-decoder.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestLTX25DiffusionDecoderTinyMatchesDiffusers(t *testing.T) {
 	ref := loadLTX25DecoderRef(t)
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
-			d, err := models.LoadLTX2DiffusionDecoder("testdata/ltx25-tiny-pipe/diffusion_decoder", dev)
+			d, err := models.LoadLTX2DiffusionDecoder(testfix.Path("testdata/ltx25-tiny-pipe/diffusion_decoder"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

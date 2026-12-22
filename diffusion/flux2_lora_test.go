@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -94,7 +95,7 @@ func TestFlux2PipelineTinyLoRA(t *testing.T) {
 			t.Run(dev.String()+"/"+c.name, func(t *testing.T) {
 				o := c.o
 				o.TokenizerJSON = tj
-				p, err := LoadFlux2("testdata/flux2-tiny-pipe", dev, o)
+				p, err := LoadFlux2(testfix.Path("testdata/flux2-tiny-pipe"), dev, o)
 				if err != nil {
 					t.Fatal(err)
 				}

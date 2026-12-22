@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"os"
 	"path/filepath"
@@ -28,7 +29,7 @@ type glmImageRef struct {
 	t          map[string]*tensor.Tensor
 }
 
-const glmImageDir = "testdata/glm-image-tiny"
+var glmImageDir = testfix.Path("testdata/glm-image-tiny")
 
 func loadGLMImageRef(t *testing.T) *glmImageRef {
 	t.Helper()

@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"slices"
 	"testing"
@@ -30,8 +31,8 @@ func TestRWKVTinyMatchesReference(t *testing.T) {
 		name, dir, path string
 		version         int
 	}{
-		{"v6", "testdata/rwkv6-tiny", "testdata/rwkv6-tiny/rwkv6-tiny.pth", 6},
-		{"v5", "testdata/rwkv5-tiny", "testdata/rwkv5-tiny", 5},
+		{"v6", testfix.Path("testdata/rwkv6-tiny"), testfix.Path("testdata/rwkv6-tiny/rwkv6-tiny.pth"), 6},
+		{"v5", testfix.Path("testdata/rwkv5-tiny"), testfix.Path("testdata/rwkv5-tiny"), 5},
 	} {
 		raw, err := os.ReadFile(c.dir + "/ref.json")
 		if err != nil {

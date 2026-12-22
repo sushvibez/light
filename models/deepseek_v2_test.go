@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,13 +28,13 @@ var deepseekTinyCases = []struct {
 	}
 	greedy []int64
 }{
-	{"testdata/deepseek_v2/tiny-lite", false,
+	{testfix.Path("testdata/deepseek_v2/tiny-lite"), false,
 		[]struct {
 			id    int
 			logit float32
 		}{{325, 0.5222}, {425, 0.3842}, {256, 0.3763}, {150, 0.3689}, {411, 0.3450}},
 		[]int64{325, 198, 175, 503, 390, 107, 358, 305}},
-	{"testdata/deepseek_v2/tiny-qlora", true,
+	{testfix.Path("testdata/deepseek_v2/tiny-qlora"), true,
 		[]struct {
 			id    int
 			logit float32
@@ -210,19 +211,19 @@ var deepseekRoutingCases = []struct {
 	}
 	greedy []int64
 }{
-	{"testdata/deepseek_v2/tiny-group", false, true, true,
+	{testfix.Path("testdata/deepseek_v2/tiny-group"), false, true, true,
 		[]struct {
 			id    int
 			logit float32
 		}{{325, 0.5220}, {425, 0.3839}, {256, 0.3738}, {150, 0.3696}, {411, 0.3478}},
 		[]int64{325, 198, 175, 503, 390, 107, 358, 305}},
-	{"testdata/deepseek_v2/tiny-v3", true, true, true,
+	{testfix.Path("testdata/deepseek_v2/tiny-v3"), true, true, true,
 		[]struct {
 			id    int
 			logit float32
 		}{{48, 0.5493}, {434, 0.4241}, {395, 0.4121}, {257, 0.4118}, {105, 0.3684}},
 		[]int64{48, 466, 355, 379, 13, 105, 13, 105}},
-	{"testdata/deepseek_v2/tiny-v3-rot", true, false, true,
+	{testfix.Path("testdata/deepseek_v2/tiny-v3-rot"), true, false, true,
 		[]struct {
 			id    int
 			logit float32

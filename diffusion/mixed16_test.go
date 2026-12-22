@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"slices"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestMixed16OptionTiny(t *testing.T) {
 		}
 		var imgs []*tensor.Tensor
 		for _, mixed := range []bool{false, true} {
-			p, err := LoadFlux3("testdata/flux3-tiny-pipe", cpu, Flux3LoadOptions{TokenizerJSON: tj, Storage16: true, Mixed16: mixed})
+			p, err := LoadFlux3(testfix.Path("testdata/flux3-tiny-pipe"), cpu, Flux3LoadOptions{TokenizerJSON: tj, Storage16: true, Mixed16: mixed})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -46,7 +47,7 @@ func TestMixed16OptionTiny(t *testing.T) {
 		}
 		var imgs []*tensor.Tensor
 		for _, mixed := range []bool{false, true} {
-			p, err := LoadQwenImage21("testdata/qwenimage21-tiny-pipe", cpu, QwenImage21LoadOptions{TokenizerJSON: tj, Storage16: true, Mixed16: mixed})
+			p, err := LoadQwenImage21(testfix.Path("testdata/qwenimage21-tiny-pipe"), cpu, QwenImage21LoadOptions{TokenizerJSON: tj, Storage16: true, Mixed16: mixed})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"math"
@@ -82,7 +83,7 @@ func TestFluxPipelineTinyMatchesDiffusers(t *testing.T) {
 	for _, dev := range devs {
 		for name, lo := range loads {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
-				p, err := LoadFluxOpts("testdata/flux-tiny-pipe", dev, lo)
+				p, err := LoadFluxOpts(testfix.Path("testdata/flux-tiny-pipe"), dev, lo)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -198,7 +199,7 @@ func TestFluxPipelineTinyLoRA(t *testing.T) {
 	for _, dev := range devs {
 		for name, lo := range loads {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
-				p, err := LoadFluxOpts("testdata/flux-tiny-pipe", dev, lo)
+				p, err := LoadFluxOpts(testfix.Path("testdata/flux-tiny-pipe"), dev, lo)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -274,7 +275,7 @@ func TestFluxPipelineTinyFP8(t *testing.T) {
 	for _, dev := range devs {
 		for name, lo := range loads {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
-				p, err := LoadFluxOpts("testdata/flux-tiny-pipe", dev, lo)
+				p, err := LoadFluxOpts(testfix.Path("testdata/flux-tiny-pipe"), dev, lo)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -347,7 +348,7 @@ func TestFluxFillTinyMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "testdata/flux-tiny-pipe/"
+	base := testfix.Path("testdata/flux-tiny-pipe/")
 	comps := map[string]string{"text_encoder": base + "text_encoder", "text_encoder_2": base + "text_encoder_2",
 		"tokenizer": base + "tokenizer", "tokenizer_2": base + "tokenizer_2"}
 	devs := []device.Device{device.CPU()}
@@ -375,7 +376,7 @@ func TestFluxFillTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadFluxOpts("testdata/flux-fill-tiny-pipe", dev, FluxLoadOptions{Components: comps})
+			p, err := LoadFluxOpts(testfix.Path("testdata/flux-fill-tiny-pipe"), dev, FluxLoadOptions{Components: comps})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -407,7 +408,7 @@ func TestFluxFillTinyMatchesDiffusers(t *testing.T) {
 // guidance embeddings) at scale 0.7: the first step's residuals and the
 // image, on the CPU and WebGPU.
 func TestFluxControlNetTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/flux-cn-tiny.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/flux-cn-tiny.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,11 +460,11 @@ func TestFluxControlNetTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadFluxOpts("testdata/flux-tiny-pipe", dev, FluxLoadOptions{Components: map[string]string{"transformer": "testdata/flux-cn-tiny/transformer"}})
+			p, err := LoadFluxOpts(testfix.Path("testdata/flux-tiny-pipe"), dev, FluxLoadOptions{Components: map[string]string{"transformer": testfix.Path("testdata/flux-cn-tiny/transformer")}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			net, err := LoadFluxControlNet("testdata/flux-cn-tiny/controlnet", dev, false)
+			net, err := LoadFluxControlNet(testfix.Path("testdata/flux-cn-tiny/controlnet"), dev, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -569,7 +570,7 @@ func TestFluxIPAdapterTinyMatchesDiffusers(t *testing.T) {
 	img := refPNG(t)
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadFluxOpts("testdata/flux-tiny-pipe", dev, FluxLoadOptions{Components: map[string]string{"transformer": "testdata/flux-cn-tiny/transformer"}})
+			p, err := LoadFluxOpts(testfix.Path("testdata/flux-tiny-pipe"), dev, FluxLoadOptions{Components: map[string]string{"transformer": testfix.Path("testdata/flux-cn-tiny/transformer")}})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -20,7 +21,7 @@ import (
 // LeffaModel and LeffaPipeline): the two latents, the first guided noise
 // prediction and the image.
 func TestLeffaTinyMatchesReference(t *testing.T) {
-	const dir = "../diffusion/testdata/leffa-tiny/"
+	var dir = testfix.Path("../diffusion/testdata/leffa-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {
 		t.Fatal(err)

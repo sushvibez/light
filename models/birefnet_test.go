@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/color"
 	"image/png"
@@ -23,7 +24,7 @@ import (
 // map for a 64 x 128 input, and remove_background's uint8 alpha for a
 // 37 x 50 image (resized to 64 x 128 and back).
 func TestBiRefNetTinyMatchesIdolSDK(t *testing.T) {
-	testBiRefNetTiny(t, "testdata/birefnet-tiny.json", false)
+	testBiRefNetTiny(t, testfix.Path("testdata/birefnet-tiny.json"), false)
 }
 
 // The same tiny weights through briaai/RMBG-2.0's birefnet.py
@@ -33,7 +34,7 @@ func TestRMBG2TinyMatchesReference(t *testing.T) {
 	if !IsRMBG("briaai/RMBG-2.0") || !IsRMBG(`C:\models\rmbg-2.0\model.safetensors`) || IsRMBG("ZhengPeng7/BiRefNet") {
 		t.Fatal("IsRMBG")
 	}
-	testBiRefNetTiny(t, "testdata/rmbg2-tiny.json", true)
+	testBiRefNetTiny(t, testfix.Path("testdata/rmbg2-tiny.json"), true)
 }
 
 func testBiRefNetTiny(t *testing.T, refPath string, rmbg bool) {
@@ -58,7 +59,7 @@ func testBiRefNetTiny(t *testing.T, refPath string, rmbg bool) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadBiRefNet("testdata/birefnet-tiny/birefnet.safetensors", dev)
+			m, err := LoadBiRefNet(testfix.Path("testdata/birefnet-tiny/birefnet.safetensors"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

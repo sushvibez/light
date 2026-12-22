@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ func TestWanDMDTinyMatchesReference(t *testing.T) {
 			t.Errorf("sigma(%d) = %.6f, want %.6f", k, s, want)
 		}
 	}
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/wan-dmd-tiny.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan-dmd-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

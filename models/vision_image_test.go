@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"image/png"
 	"math"
@@ -14,7 +15,7 @@ import (
 // on a downscaled and an upscaled image: bit-identical pixels, and torch's
 // bicubic F.interpolate to float rounding.
 func TestVisionPreprocessMatchesTransformers(t *testing.T) {
-	const dir = "testdata/vision-pre/"
+	var dir = testfix.Path("testdata/vision-pre/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {
 		t.Fatal(err)

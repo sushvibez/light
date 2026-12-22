@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"slices"
 	"testing"
@@ -48,13 +49,13 @@ func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 		devs = append(devs, g)
 	}
 	for _, name := range []string{"wan21", "wan22"} {
-		ref, _, err := safetensors.LoadFiles([]string{"testdata/wan-vae-tiny/" + name + ".ref.safetensors"}, device.CPU())
+		ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan-vae-tiny/") + name + ".ref.safetensors"}, device.CPU())
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, dev := range devs {
 			t.Run(name+"/"+dev.String(), func(t *testing.T) {
-				v, err := LoadWanVAE("testdata/wan-vae-tiny/"+name, dev)
+				v, err := LoadWanVAE(testfix.Path("testdata/wan-vae-tiny/")+name, dev)
 				if err != nil {
 					t.Fatal(err)
 				}

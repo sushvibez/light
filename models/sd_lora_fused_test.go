@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -40,7 +41,7 @@ func TestSDLoRAFusedCUDA(t *testing.T) {
 				var eps func() *tensor.Tensor
 				x := restyleT(t, mixes.Latent, lat, dev)
 				if xl {
-					sd, err := LoadSDXLFromHF("testdata/sdxl-tiny-pipe", dt, dev)
+					sd, err := LoadSDXLFromHF(testfix.Path("testdata/sdxl-tiny-pipe"), dt, dev)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -64,7 +65,7 @@ func TestSDLoRAFusedCUDA(t *testing.T) {
 						return nil
 					}
 				} else {
-					sd, err := LoadSD15FromHFWithDType("testdata/sd-tiny-pipe", dt, dev)
+					sd, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd-tiny-pipe"), dt, dev)
 					if err != nil {
 						t.Fatal(err)
 					}

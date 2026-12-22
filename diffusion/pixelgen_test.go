@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // forwards, the text features (with and without real tokens), and whole
 // runs with the Heun, Euler and Adams solvers under guidance intervals.
 func TestPixelGenMatchesReference(t *testing.T) {
-	const dir = "testdata/pixelgen-tiny/"
+	var dir = testfix.Path("testdata/pixelgen-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
 		t.Fatal(err)

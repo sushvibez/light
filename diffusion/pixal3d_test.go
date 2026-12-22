@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 // Pixal3D checkpoints (proj-mode BF16 flows, F16 decoders), a tiny DINOv3
 // and NAF, the released sampler settings and ref.safetensors, recorded
 // from Pixal3D's own pipeline methods with torch.manual_seed(42).
-const pixal3dTiny = "../models/testdata/pixal3d-tiny"
+var pixal3dTiny = testfix.Path("../models/testdata/pixal3d-tiny")
 
 // The tiny stages: the released ones scaled down (160 and 320 px).
 var pixal3dTinyStages = Pixal3DStages{SS: Pixal3DStage{160, 0}, ShapeLR: Pixal3DStage{160, 160},

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,7 @@ var (
 func TestMiMoTinyMatchesTransformers(t *testing.T) {
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	cpu := device.CPU()
-	m, err := LoadCausalLMFromHF("testdata/mimo/tiny", cpu, dtype.F32)
+	m, err := LoadCausalLMFromHF(testfix.Path("testdata/mimo/tiny"), cpu, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,7 @@ func TestMiMoMTPDraftMatchesReference(t *testing.T) {
 		logit float32
 	}{{148, 0.4520}, {7, 0.4276}, {245, 0.4224}, {472, 0.4010}, {191, 0.4002}}
 	cpu := device.CPU()
-	m, err := LoadCausalLMFromHF("testdata/mimo/tiny", cpu, dtype.F32)
+	m, err := LoadCausalLMFromHF(testfix.Path("testdata/mimo/tiny"), cpu, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +248,7 @@ func TestSpecGreedyEqualsGreedy(t *testing.T) {
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	const n = 24
 	cpu := device.CPU()
-	m, err := LoadCausalLMFromHF("testdata/mimo/tiny", cpu, dtype.F32)
+	m, err := LoadCausalLMFromHF(testfix.Path("testdata/mimo/tiny"), cpu, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +282,7 @@ func TestSpecGreedyAcceptReject(t *testing.T) {
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	const n = 24
 	cpu := device.CPU()
-	m, err := LoadCausalLMFromHF("testdata/mimo/tiny", cpu, dtype.F32)
+	m, err := LoadCausalLMFromHF(testfix.Path("testdata/mimo/tiny"), cpu, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}

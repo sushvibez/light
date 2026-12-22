@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -42,7 +43,7 @@ func testDevices() []device.Device {
 // size and at 40 x 48 (interpolated positions), hidden_states[-2], the
 // image and text features and logits_per_image.
 func TestCLIPSigLIPTinyMatchesTransformers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/clip-tiny/ref.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/clip-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestCLIPSigLIPTinyMatchesTransformers(t *testing.T) {
 		r := ref[name]
 		for _, dev := range testDevices() {
 			t.Run(fmt.Sprintf("%s/%v", name, dev), func(t *testing.T) {
-				m, err := LoadImageText("testdata/clip-tiny/"+name, dev)
+				m, err := LoadImageText(testfix.Path("testdata/clip-tiny/")+name, dev)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -138,7 +139,7 @@ func TestCLIPSigLIPTinyMatchesTransformers(t *testing.T) {
 // letter-level BPE tokenizer and a 32 x 32 processor: token ids and label
 // probabilities.
 func TestZeroShotTinyMatchesPipeline(t *testing.T) {
-	raw, err := os.ReadFile("testdata/clip-tiny/pipeline.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/clip-tiny/pipeline.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +152,7 @@ func TestZeroShotTinyMatchesPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := ref["clip"]
-	f, err := os.Open("testdata/vision-pre/a.png")
+	f, err := os.Open(testfix.Path("testdata/vision-pre/a.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestZeroShotTinyMatchesPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dev := range testDevices() {
-		z, err := LoadZeroShot("testdata/clip-tiny/clip", dev)
+		z, err := LoadZeroShot(testfix.Path("testdata/clip-tiny/clip"), dev)
 		if err != nil {
 			t.Fatal(err)
 		}

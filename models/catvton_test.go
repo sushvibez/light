@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -18,7 +19,7 @@ import (
 // scripts/verify/ref_catvton.py: the two latents, the first guided noise
 // prediction and the image.
 func TestCatVTONTinyMatchesReference(t *testing.T) {
-	raw, err := os.ReadFile("../diffusion/testdata/catvton-tiny.json")
+	raw, err := os.ReadFile(testfix.Path("../diffusion/testdata/catvton-tiny.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +83,8 @@ func TestCatVTONTinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range testDevices() {
 		t.Run(dev.String(), func(t *testing.T) {
-			c, err := LoadCatVTON(CatVTONLoadOptions{Base: "../diffusion/testdata/catvton-tiny/base",
-				Attention: "../diffusion/testdata/catvton-tiny", VAE: "../diffusion/testdata/catvton-tiny/base", VAESub: "vae"}, dev)
+			c, err := LoadCatVTON(CatVTONLoadOptions{Base: testfix.Path("../diffusion/testdata/catvton-tiny/base"),
+				Attention: testfix.Path("../diffusion/testdata/catvton-tiny"), VAE: testfix.Path("../diffusion/testdata/catvton-tiny/base"), VAESub: "vae"}, dev)
 			if err != nil {
 				t.Fatal(err)
 			}

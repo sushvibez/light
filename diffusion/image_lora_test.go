@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -41,7 +42,7 @@ func TestZImagePipelineLoRASwap(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	lora := []FluxLoRA{{Path: "testdata/image-lora/zimage.peft.safetensors", Scale: 0.7}}
+	lora := []FluxLoRA{{Path: testfix.Path("testdata/image-lora/zimage.peft.safetensors"), Scale: 0.7}}
 	dev := device.CPU()
 	gen := func(p *ZImage) []float32 {
 		t.Helper()
@@ -69,7 +70,7 @@ func TestZImagePipelineLoRASwap(t *testing.T) {
 	}
 	var withLoRA []float32
 	for _, seq := range []bool{false, true} {
-		p, err := LoadZImage("testdata/zimage-tiny-pipe", dev, ZImageLoadOptions{TokenizerJSON: tj, Sequential: seq, Loras: lora})
+		p, err := LoadZImage(testfix.Path("testdata/zimage-tiny-pipe"), dev, ZImageLoadOptions{TokenizerJSON: tj, Sequential: seq, Loras: lora})
 		if err != nil {
 			t.Fatal(err)
 		}

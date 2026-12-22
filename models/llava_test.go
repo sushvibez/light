@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"math"
@@ -111,12 +112,14 @@ func checkVLMDecode(t *testing.T, dev device.Device, ref vlmTinyRef, logits *ten
 // (scripts/verify/make_llava_tiny.py): the processor's pixel_values, the
 // projected features, the merged embeddings, the prefill's last logits and
 // 8 greedy steps through the KV cache, on the CPU, WebGPU and CUDA.
-func TestLlavaTinyMatchesTransformers(t *testing.T) { testLlavaTiny(t, "testdata/llava-tiny/") }
+func TestLlavaTinyMatchesTransformers(t *testing.T) {
+	testLlavaTiny(t, testfix.Path("testdata/llava-tiny/"))
+}
 
 // The same for LLaVA-NeXT (anyres: the base view plus a 2 x 2 tile grid,
 // unpadded, image_newline after each row; Mistral decoder).
 func TestLlavaNextTinyMatchesTransformers(t *testing.T) {
-	testLlavaTiny(t, "testdata/llava-next-tiny/")
+	testLlavaTiny(t, testfix.Path("testdata/llava-next-tiny/"))
 }
 
 func testLlavaTiny(t *testing.T, dir string) {

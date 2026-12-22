@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -156,7 +157,7 @@ func TestImageLoRAKeys(t *testing.T) {
 // + fuse_lora; hand-merged for the layouts diffusers does not convert),
 // CPU and WebGPU. ClearLoRAs drops them all.
 func TestImageLoRAMatchesDiffusers(t *testing.T) {
-	const dir = "../diffusion/testdata/image-lora/"
+	var dir = testfix.Path("../diffusion/testdata/image-lora/")
 	type model interface {
 		ApplyLoRA(*FluxLoRA, float32) error
 		ClearLoRAs()
@@ -169,13 +170,13 @@ func TestImageLoRAMatchesDiffusers(t *testing.T) {
 	}
 	var cases []lcase
 	zi := func(d device.Device) (model, error) {
-		return LoadZImageTransformer("../diffusion/testdata/zimage-tiny-pipe/transformer", d)
+		return LoadZImageTransformer(testfix.Path("../diffusion/testdata/zimage-tiny-pipe/transformer"), d)
 	}
 	f3 := func(d device.Device) (model, error) {
-		return LoadFlux3Transformer("../diffusion/testdata/flux3-tiny-pipe/transformer", d)
+		return LoadFlux3Transformer(testfix.Path("../diffusion/testdata/flux3-tiny-pipe/transformer"), d)
 	}
 	qi := func(d device.Device) (model, error) {
-		return LoadQwenImage21Transformer("../diffusion/testdata/qwenimage21-tiny-pipe/transformer", d)
+		return LoadQwenImage21Transformer(testfix.Path("../diffusion/testdata/qwenimage21-tiny-pipe/transformer"), d)
 	}
 	for _, c := range []string{"peft", "kohya", "comfy"} {
 		cases = append(cases, lcase{"zimage", c, LoadZImageLoRA, zi}, lcase{"qwen", c, LoadQwenImage21LoRA, qi})

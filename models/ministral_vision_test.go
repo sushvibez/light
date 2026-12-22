@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -22,7 +23,7 @@ func TestMinistralImageChatMatchesTransformers(t *testing.T) {
 	if os.Getenv("LIGHT_HEAVY_TESTS") == "" {
 		t.Skip("set LIGHT_HEAVY_TESTS=1 (Ministral-3B at F32, ~15 GB)")
 	}
-	const dir = "testdata/ministral-vision/"
+	var dir = testfix.Path("testdata/ministral-vision/")
 	raw, err := os.ReadFile(dir + "vl.json")
 	if err != nil {
 		t.Fatal(err)

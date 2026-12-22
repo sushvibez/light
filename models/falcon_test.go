@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,11 +30,11 @@ type falconTinyCase struct {
 }
 
 var falconTinyCases = []falconTinyCase{
-	{"mq7b", "testdata/falcon/mq7b", []struct {
+	{"mq7b", testfix.Path("testdata/falcon/mq7b"), []struct {
 		id    int
 		logit float32
 	}{{90, 0.6212}, {160, 0.5033}, {604, 0.4586}, {898, 0.4495}, {810, 0.4407}}},
-	{"alibi", "testdata/falcon/alibi", []struct {
+	{"alibi", testfix.Path("testdata/falcon/alibi"), []struct {
 		id    int
 		logit float32
 	}{{918, 0.5195}, {90, 0.4580}, {503, 0.4341}, {468, 0.4253}, {701, 0.4085}}},

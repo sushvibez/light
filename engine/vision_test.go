@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/base64"
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"os"
 	"strings"
@@ -15,7 +16,7 @@ import (
 // output and the greedy reply equals transformers' 16 tokens
 // (models/testdata/qwen35-vision/vl.json).
 func TestQwen35ImageChat(t *testing.T) {
-	const dir = "../models/testdata/qwen35-vision/"
+	var dir = testfix.Path("../models/testdata/qwen35-vision/")
 	raw, err := os.ReadFile(dir + "vl.json")
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +53,7 @@ func TestQwen35ImageChat(t *testing.T) {
 
 // OpenAI content parts decode into text and images.
 func TestMessageContentParts(t *testing.T) {
-	png, err := os.ReadFile("../models/testdata/qwen35-vision/image.png")
+	png, err := os.ReadFile(testfix.Path("../models/testdata/qwen35-vision/image.png"))
 	if err != nil {
 		t.Fatal(err)
 	}

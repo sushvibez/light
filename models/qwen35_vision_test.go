@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/binary"
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"math"
@@ -32,7 +33,7 @@ func readF32File(t *testing.T, path string) []float32 {
 // on the processor's patches of a synthetic 320 x 256 image
 // (scripts/verify/ref_qwen35_vision.py), on the CPU and WebGPU.
 func TestQwen35VisionMatchesTransformers(t *testing.T) {
-	const dir = "testdata/qwen35-vision/"
+	var dir = testfix.Path("testdata/qwen35-vision/")
 	raw, err := os.ReadFile(dir + "meta.json")
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +92,7 @@ func TestQwen35VisionMatchesTransformers(t *testing.T) {
 // interleaved MRoPE) against transformers F32 (scripts/verify/ref_qwen35_vl.py):
 // MRoPE position ids equal, prefill top-5, and 16 greedy tokens.
 func TestQwen35ImageChatMatchesTransformers(t *testing.T) {
-	const dir = "testdata/qwen35-vision/"
+	var dir = testfix.Path("testdata/qwen35-vision/")
 	raw, err := os.ReadFile(dir + "vl.json")
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +195,7 @@ func lastLogitsRow(t *testing.T, logits *tensor.Tensor) []float32 {
 // is resized (antialiased bicubic) to the same grid with every pixel
 // within one uint8 level.
 func TestQwen35ImagePatches(t *testing.T) {
-	const dir = "testdata/qwen35-vision/"
+	var dir = testfix.Path("testdata/qwen35-vision/")
 	cfg := Qwen35ImageConfig{PatchSize: 16, TemporalPatchSize: 2, MergeSize: 2, MinPixels: 65536, MaxPixels: 16777216}
 	load := func(name string) image.Image {
 		f, err := os.Open(dir + name)

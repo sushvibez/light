@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"math"
 	"testing"
@@ -21,7 +22,7 @@ import (
 // the masked video's latents, clip 0's first guided prediction, the joined
 // latents, the video and its repaint.
 func TestCatV2TONTinyMatchesReference(t *testing.T) {
-	const dir = "../diffusion/testdata/catv2ton-tiny/"
+	var dir = testfix.Path("../diffusion/testdata/catv2ton-tiny/")
 	ref, meta, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

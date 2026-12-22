@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,7 +94,7 @@ func breezeTeacherForced(m *BreezeTTS, h *tensor.Tensor, frame []int64) ([]float
 // CFG against the plain prompt, and the codec's audio in one pass and
 // chunked.
 func TestBreezeTTSMatchesReference(t *testing.T) {
-	dir := filepath.Join("testdata", "breeze-tts-tiny")
+	dir := filepath.Join(testfix.Path("testdata/breeze-tts-tiny"))
 	meta, ref := loadBreezeTTSRef(t, dir)
 	for _, dev := range codecDevices() {
 		t.Run(dev.Kind().String(), func(t *testing.T) {

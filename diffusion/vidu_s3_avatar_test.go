@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -15,7 +16,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const viduAvatarDir = "testdata/vidu-s3-avatar-tiny/"
+var viduAvatarDir = testfix.Path("testdata/vidu-s3-avatar-tiny/")
 
 func viduAvatarLoad(t *testing.T, name string) map[string]*tensor.Tensor {
 	t.Helper()
@@ -159,7 +160,7 @@ func TestViduS3AvatarAudioMatchesReference(t *testing.T) {
 // decode (25 frames; five are kept). The VAE is the Editing reference's
 // (testdata/vidu-s3-tiny). CPU and WebGPU.
 func TestViduS3AvatarMatchesReference(t *testing.T) {
-	const vaeDir = "testdata/vidu-s3-tiny/"
+	var vaeDir = testfix.Path("testdata/vidu-s3-tiny/")
 	raw, err := os.ReadFile(vaeDir + "cases.json")
 	if err != nil {
 		t.Fatal(err)

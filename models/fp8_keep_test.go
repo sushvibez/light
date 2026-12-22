@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -63,7 +64,7 @@ func checkFP8Linear(t *testing.T, l *nn.Linear, scaled bool) {
 // equal to F32 rounding, on the CPU, WebGPU and CUDA; and against diffusers
 // on the dequantized weights (scripts/verify/ref_fp8_tiny.py).
 func TestFlux3TransformerKeepFP8MatchesDequantized(t *testing.T) {
-	raw, err := os.ReadFile("testdata/flux3-tiny/ref.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/flux3-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestZImageTransformerKeepFP8MatchesDequantized(t *testing.T) {
 	}
 	for _, dev := range fp8TestDevices() {
 		t.Run(dev.String(), func(t *testing.T) {
-			kept, err := LoadZImageTransformerOpts("testdata/zimage-tiny-fp8", dev, ZImageTransformerLoadOptions{KeepFP8: true})
+			kept, err := LoadZImageTransformerOpts(testfix.Path("testdata/zimage-tiny-fp8"), dev, ZImageTransformerLoadOptions{KeepFP8: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,13 +176,13 @@ func TestZImageTransformerKeepFP8MatchesDequantized(t *testing.T) {
 			if kept.Layers[0].Mod.B.DType() != dtype.F32 {
 				t.Errorf("bias %v", kept.Layers[0].Mod.B.DType())
 			}
-			deq, err := LoadZImageTransformer("testdata/zimage-tiny-fp8", dev)
+			deq, err := LoadZImageTransformer(testfix.Path("testdata/zimage-tiny-fp8"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var k16 *ZImageTransformer
 			if err := nn.WithWeightStorage16Mixed(dtype.BF16, func() (err error) {
-				k16, err = LoadZImageTransformerOpts("testdata/zimage-tiny-fp8", dev, ZImageTransformerLoadOptions{KeepFP8: true})
+				k16, err = LoadZImageTransformerOpts(testfix.Path("testdata/zimage-tiny-fp8"), dev, ZImageTransformerLoadOptions{KeepFP8: true})
 				return
 			}); err != nil {
 				t.Fatal(err)

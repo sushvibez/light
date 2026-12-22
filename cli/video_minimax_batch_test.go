@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,7 @@ func TestVideoCommandMiniMaxH3Batch(t *testing.T) {
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
 	}
-	pipe := "../diffusion/testdata/minimax-h3-tiny-pipe"
+	pipe := testfix.Path("../diffusion/testdata/minimax-h3-tiny-pipe")
 	dir := testtmp.Dir(t)
 	base := []string{"-device", "cpu", "-width", "64", "-height", "32", "-steps", "3", "-tokenizer", tj}
 	run := func(args ...string) (string, error) {

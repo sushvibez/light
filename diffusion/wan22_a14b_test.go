@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -100,7 +101,7 @@ func meanMaxDiff(t *testing.T, got, want *tensor.Tensor) (mean, max float64) {
 // the video; the experts loaded together and in turn. On the CPU, WebGPU
 // and CUDA when present.
 func TestWan22A14BTinyMatchesDiffusers(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/wan22-a14b-tiny.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan22-a14b-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func intsToInt64(v []int) []int64 {
 // with one block resident and with none, against diffusers on the
 // dequantized weights (F32 compute); streamed runs equal the resident one.
 func TestWan22A14BTinyFP8Streamed(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/wan22-a14b-tiny.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan22-a14b-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,8 +266,8 @@ func mustCPU(t *testing.T, x *tensor.Tensor) *tensor.Tensor {
 // frames, last image]), the latents after every step, the result and the
 // video, on the CPU, WebGPU and CUDA when present.
 func TestWan22A14BFirstLastTinyMatchesDiffusers(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/wan22-a14b-tiny.ref.safetensors",
-		"testdata/wan22-a14b-flf.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan22-a14b-tiny.ref.safetensors"),
+		testfix.Path("testdata/wan22-a14b-flf.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

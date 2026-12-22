@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -20,7 +21,7 @@ import (
 // encoder, three backbone chunks, three refiner chunks with the decoded
 // frames fed back, and the LightVAE streaming decode. CPU and WebGPU.
 func TestViduS3EditMatchesReference(t *testing.T) {
-	const dir = "testdata/vidu-s3-tiny/"
+	var dir = testfix.Path("testdata/vidu-s3-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
 		t.Fatal(err)

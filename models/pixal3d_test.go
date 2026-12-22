@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 // pixal3dTiny is the tiny Pixal3D written by scripts/verify/ref_pixal3d.py
 // (Pixal3D's own classes and NAF's, CPU, F32 from BF16 / F16-rounded flow
 // and decoder weights).
-const pixal3dTiny = "testdata/pixal3d-tiny"
+var pixal3dTiny = testfix.Path("testdata/pixal3d-tiny")
 
 func pixal3dRef(t *testing.T) map[string]*tensor.Tensor {
 	t.Helper()

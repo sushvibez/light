@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,7 @@ import (
 // downsample_type: the loader takes diffusers' defaults instead of indexing
 // an empty list (it panicked on the real checkpoint).
 func TestLTX2VAEConfigDefaults(t *testing.T) {
-	src := "../diffusion/testdata/ltx2-tiny-pipe/vae"
+	src := testfix.Path("../diffusion/testdata/ltx2-tiny-pipe/vae")
 	raw, err := os.ReadFile(filepath.Join(src, "config.json"))
 	if err != nil {
 		t.Skip(err)

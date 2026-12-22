@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -22,7 +23,7 @@ import (
 // and two slots) and its FP8 path (weights kept at 8 bits) compute what
 // the resident F32 model computes, on every device.
 func TestFlux2StreamedAndFP8MatchResident(t *testing.T) {
-	src := "../diffusion/testdata/flux2-tiny-pipe/transformer"
+	src := testfix.Path("../diffusion/testdata/flux2-tiny-pipe/transformer")
 	// An FP8 copy: 2-D weights cast to F8E4M3 (exact when widened back).
 	f, err := os.Open(filepath.Join(src, "diffusion_pytorch_model.safetensors"))
 	if err != nil {

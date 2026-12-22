@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +19,7 @@ import (
 // heads in the DeltaNet layers; partial RoPE over 4 of 16 dims; untied head;
 // norm weights and decay parameters perturbed away from their init values.
 // The 70-token prompt makes the chunked delta rule cross a 64-token block.
-const qwen35TinyDir = "testdata/qwen35/tiny"
+var qwen35TinyDir = testfix.Path("testdata/qwen35/tiny")
 
 var (
 	qwen35TinyRef = []struct {

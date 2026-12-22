@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"os"
 	"path/filepath"
@@ -125,7 +126,7 @@ func TestVideoCommandMiniMaxH3FP8(t *testing.T) {
 	}
 	dir := testtmp.Dir(t)
 	pipe, lib := filepath.Join(dir, "pipe"), filepath.Join(dir, "lib")
-	copyTree(t, "../diffusion/testdata/minimax-h3-tiny-pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/minimax-h3-tiny-pipe"), pipe)
 	t.Setenv("LIGHT_MODELS_DIR", lib)
 	t.Setenv("LIGHT_CONVERTED_DIRS", filepath.Join(lib, "converted"))
 	run := func(name string, extra ...string) ([]byte, string) {

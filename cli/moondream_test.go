@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 // pre-tokenizer; returns the folder and the tokenizer path.
 func moondreamTinyDir(t *testing.T) (string, string) {
 	t.Helper()
-	const td = "../models/testdata/moondream-tiny/"
+	var td = testfix.Path("../models/testdata/moondream-tiny/")
 	dir := testtmp.Dir(t)
 	w, err := os.ReadFile(td + "model.safetensors")
 	if err != nil {
@@ -89,7 +90,7 @@ func moondreamTinyDir(t *testing.T) (string, string) {
 // on the tiny weights (random, so only the output shape is checked).
 func TestVisionMoondreamCommand(t *testing.T) {
 	dir, tp := moondreamTinyDir(t)
-	img := "../models/testdata/moondream-tiny/image.png"
+	img := testfix.Path("../models/testdata/moondream-tiny/image.png")
 	base := []string{"-device", "cpu", "-model", dir, "-tokenizer", tp, "-max-tokens", "6"}
 	for _, task := range [][]string{{"-task", "caption"}, {"-task", "query", "-text", "what is 1234"}} {
 		out := runLight(t, cmdVision, append(append(append([]string{}, base...), task...), img)...)

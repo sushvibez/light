@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -19,7 +20,7 @@ func TestFluxStreamedBF16MatchesResident(t *testing.T) {
 	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)
 	}
-	dir := "../diffusion/testdata/flux-tiny-pipe/transformer"
+	dir := testfix.Path("../diffusion/testdata/flux-tiny-pipe/transformer")
 	for _, dev := range devs {
 		for _, slots := range []int{1, 2} { // 2: the next block uploads in the background
 			t.Run(fmt.Sprintf("%s/slots=%d", dev, slots), func(t *testing.T) {

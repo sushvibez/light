@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -84,7 +85,7 @@ func TestUMT5TinyMatchesTransformers(t *testing.T) {
 		devs = append(devs, g)
 	}
 	for _, dev := range devs {
-		m, err := LoadT5EncoderFromHF("testdata/umt5-tiny", dev, dtype.F32)
+		m, err := LoadT5EncoderFromHF(testfix.Path("testdata/umt5-tiny"), dev, dtype.F32)
 		if err != nil {
 			t.Fatal(err)
 		}

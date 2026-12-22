@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"slices"
 	"testing"
 
@@ -18,7 +19,7 @@ import (
 // voxels: the torso, both subdivide blocks, out_layer, and the mesh
 // (vertices, faces and colours in TRELLIS's order).
 func TestTrellisMeshTinyMatchesReference(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/trellis-tiny-mesh.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/trellis-tiny-mesh.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestTrellisMeshTinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			dec, err := LoadTrellisSLatMeshDecoder("testdata/trellis-tiny/ckpts/slat_dec_mesh_tiny_fp16", dev)
+			dec, err := LoadTrellisSLatMeshDecoder(testfix.Path("testdata/trellis-tiny/ckpts/slat_dec_mesh_tiny_fp16"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,13 +107,13 @@ func trellisMeshCmp(t *testing.T, name string, verts []float32, faces []int32, c
 // The mesh decoder with 16-bit weight storage (as `light trellis` loads
 // it): the outputs stay close to the F32 run's.
 func TestTrellisMeshTinyStorage16(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/trellis-tiny-mesh.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/trellis-tiny-mesh.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var dec *TrellisSLatMeshDecoder
 	if err := nn.WithWeightStorage16(dtype.F16, func() (err error) {
-		dec, err = LoadTrellisSLatMeshDecoder("testdata/trellis-tiny/ckpts/slat_dec_mesh_tiny_fp16", device.CPU())
+		dec, err = LoadTrellisSLatMeshDecoder(testfix.Path("testdata/trellis-tiny/ckpts/slat_dec_mesh_tiny_fp16"), device.CPU())
 		return
 	}); err != nil {
 		t.Fatal(err)

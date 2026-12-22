@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"net/http"
 	"net/http/httptest"
@@ -136,8 +137,8 @@ func TestQwen4Chat(t *testing.T) {
 func tinyQwen4(t *testing.T, src string) string {
 	t.Helper()
 	dir := testtmp.Dir(t)
-	for from, to := range map[string]string{"../models/testdata/qwen4/" + src + "/config.json": "config.json",
-		"../models/testdata/qwen4/" + src + "/model.safetensors": "model.safetensors"} {
+	for from, to := range map[string]string{testfix.Path("../models/testdata/qwen4/") + src + "/config.json": "config.json",
+		testfix.Path("../models/testdata/qwen4/") + src + "/model.safetensors": "model.safetensors"} {
 		b, err := os.ReadFile(from)
 		if err != nil {
 			t.Fatal(err)

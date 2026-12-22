@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -62,7 +63,7 @@ func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
 	}
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/minimax-h3-tiny.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/minimax-h3-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestMiniMaxH3PipelineTinyMatchesDiffusers(t *testing.T) {
 	for _, rn := range runs {
 		dev := rn.dev
 		t.Run(rn.name, func(t *testing.T) {
-			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, rn.o)
+			p, err := LoadMiniMaxH3(testfix.Path("testdata/minimax-h3-tiny-pipe"), dev, rn.o)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +170,7 @@ func TestMiniMaxH3Ref2VATinyMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
 	}
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/minimax-h3-ref2va.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/minimax-h3-ref2va.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,8 +193,8 @@ func TestMiniMaxH3Ref2VATinyMatchesDiffusers(t *testing.T) {
 	for i := range 2 * len(devs) {
 		dev, seq := devs[i/2], i%2 == 1
 		t.Run(fmt.Sprintf("%s/sequential=%v", dev, seq), func(t *testing.T) {
-			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, MiniMaxH3LoadOptions{TokenizerJSON: tj, Ref: true, Sequential: seq,
-				Transformer: "testdata/minimax-h3-tiny-pipe/transformer"})
+			p, err := LoadMiniMaxH3(testfix.Path("testdata/minimax-h3-tiny-pipe"), dev, MiniMaxH3LoadOptions{TokenizerJSON: tj, Ref: true, Sequential: seq,
+				Transformer: testfix.Path("testdata/minimax-h3-tiny-pipe/transformer")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -235,7 +236,7 @@ func TestMiniMaxH3Ref2VATinyMatchesDiffusers(t *testing.T) {
 // The ref2va layout against build_ref2va_packed_sequence's (positions,
 // video and audio row order) for the tiny request.
 func TestMiniMaxH3Ref2VALayout(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/minimax-h3-ref2va.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/minimax-h3-ref2va.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

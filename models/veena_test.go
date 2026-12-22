@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,7 +101,7 @@ func TestVeenaMatchesReference(t *testing.T) {
 					t.Fatalf("level %d codes %v, want %v", lv, codes[lv], w)
 				}
 			}
-			codec, err := LoadSNAC(filepath.Join("testdata", "snac-tiny", "dw"), dev)
+			codec, err := LoadSNAC(filepath.Join(testfix.Path("testdata/snac-tiny"), "dw"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

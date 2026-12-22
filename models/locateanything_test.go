@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"reflect"
@@ -13,7 +14,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const laDir = "testdata/locateanything-tiny/"
+var laDir = testfix.Path("testdata/locateanything-tiny/")
 
 func laDevices() []device.Device {
 	devs := []device.Device{device.CPU()}

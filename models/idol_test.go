@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -116,7 +117,7 @@ func TestIdolTinyMatchesSDK(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadIdol("testdata/idol-tiny", dev)
+			m, err := LoadIdol(testfix.Path("testdata/idol-tiny"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

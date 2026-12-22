@@ -3,6 +3,7 @@ package diffusion
 import (
 	"bytes"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"strings"
 	"testing"
 
@@ -52,10 +53,10 @@ func TestFlux2EncoderTrimmedAndStreamedBitIdentical(t *testing.T) {
 		ids    []int64
 	}
 	encs := []enc{
-		{"klein", "testdata/flux2-tiny-pipe/text_encoder", []int{1, 2, 3}, 4, ids},
-		{"dev", "testdata/flux2dev-tiny-pipe/text_encoder", []int{1, 2}, 3, devIDs},
+		{"klein", testfix.Path("testdata/flux2-tiny-pipe/text_encoder"), []int{1, 2, 3}, 4, ids},
+		{"dev", testfix.Path("testdata/flux2dev-tiny-pipe/text_encoder"), []int{1, 2}, 3, devIDs},
 	}
-	fp8 := makeFP8Encoder(t, "testdata/flux2-tiny-pipe/text_encoder")
+	fp8 := makeFP8Encoder(t, testfix.Path("testdata/flux2-tiny-pipe/text_encoder"))
 	encs = append(encs, enc{"klein-fp8", fp8, []int{1, 2, 3}, 4, ids})
 	for _, dev := range testDevices() {
 		for _, e := range encs {
@@ -162,7 +163,7 @@ func TestFlux2StreamedEncoderPipelineTiny(t *testing.T) {
 		for _, s16 := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%v/storage16=%v", dev, s16), func(t *testing.T) {
 				o := Flux2LoadOptions{TokenizerJSON: tj, Storage16: s16, Layers: []int{1, 2, 3}}
-				ref, err := LoadFlux2("testdata/flux2-tiny-pipe", dev, o)
+				ref, err := LoadFlux2(testfix.Path("testdata/flux2-tiny-pipe"), dev, o)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -175,7 +176,7 @@ func TestFlux2StreamedEncoderPipelineTiny(t *testing.T) {
 				so := o
 				so.StreamEncoder = true
 				var notes bytes.Buffer
-				p, err := LoadFlux2("testdata/flux2-tiny-pipe", dev, so)
+				p, err := LoadFlux2(testfix.Path("testdata/flux2-tiny-pipe"), dev, so)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -240,11 +241,11 @@ func TestFlux2PromptCacheSequential(t *testing.T) {
 		t.Skip(err)
 	}
 	cpu := device.CPU()
-	p, err := LoadFlux2("testdata/flux2-tiny-pipe", cpu, Flux2LoadOptions{TokenizerJSON: tj, Sequential: true})
+	p, err := LoadFlux2(testfix.Path("testdata/flux2-tiny-pipe"), cpu, Flux2LoadOptions{TokenizerJSON: tj, Sequential: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := LoadFlux2("testdata/flux2-tiny-pipe", cpu, Flux2LoadOptions{TokenizerJSON: tj, Sequential: true})
+	fresh, err := LoadFlux2(testfix.Path("testdata/flux2-tiny-pipe"), cpu, Flux2LoadOptions{TokenizerJSON: tj, Sequential: true})
 	if err != nil {
 		t.Fatal(err)
 	}

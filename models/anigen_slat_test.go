@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -73,7 +74,7 @@ func TestAniGenSLatTinyMatchesReference(t *testing.T) {
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
 			ref, up, cmp := anigenRefCmp(t, "testdata/anigen-slat.safetensors", dev)
-			m, err := LoadAniGenSLatFlow("testdata/anigen-tiny/slat_flow", dev)
+			m, err := LoadAniGenSLatFlow(testfix.Path("testdata/anigen-tiny/slat_flow"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

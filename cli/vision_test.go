@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"image/png"
 	"io"
@@ -33,7 +34,7 @@ func runLight(t *testing.T, f func([]string) error, args ...string) string {
 // light classify on the tiny CLIP (models/testdata/clip-tiny/clip).
 func TestClassifyCommandTiny(t *testing.T) {
 	out := runLight(t, cmdClassify, "-device", "cpu", "-labels", "cat,dog,cot", "-template", "{}",
-		"../models/testdata/clip-tiny/clip", "../models/testdata/vision-pre/a.png")
+		testfix.Path("../models/testdata/clip-tiny/clip"), testfix.Path("../models/testdata/vision-pre/a.png"))
 	t.Log("\n" + out)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "dog") {
@@ -45,7 +46,7 @@ func TestClassifyCommandTiny(t *testing.T) {
 // the first ten ImageNet labels).
 func TestClassifyCommandTorchvisionTiny(t *testing.T) {
 	out := runLight(t, cmdClassify, "-device", "cpu", "-model", "resnet18", "-k", "3",
-		"-weights", "../models/testdata/torchvision-tiny/resnet18.pth", "../models/testdata/vision-pre/a.png")
+		"-weights", testfix.Path("../models/testdata/torchvision-tiny/resnet18.pth"), testfix.Path("../models/testdata/vision-pre/a.png"))
 	t.Log("\n" + out)
 	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 3 {
 		t.Fatalf("unexpected output:\n%s", out)
@@ -56,8 +57,8 @@ func TestClassifyCommandTorchvisionTiny(t *testing.T) {
 func TestDepthCommandTiny(t *testing.T) {
 	o := testtmp.Dir(t) + "/d.png"
 	for _, deep := range []string{"-16bit=false", "-16bit"} {
-		runLight(t, cmdDepth, "-device", "cpu", deep, "-o", o, "-model", "../models/testdata/depth-tiny/relative",
-			"../models/testdata/vision-pre/a.png")
+		runLight(t, cmdDepth, "-device", "cpu", deep, "-o", o, "-model", testfix.Path("../models/testdata/depth-tiny/relative"),
+			testfix.Path("../models/testdata/vision-pre/a.png"))
 		f, err := os.Open(o)
 		if err != nil {
 			t.Fatal(err)
@@ -76,8 +77,8 @@ func TestDepthCommandTiny(t *testing.T) {
 // light segment on the tiny SAM: a mask and an overlay PNG at the image's size.
 func TestSegmentCommandTiny(t *testing.T) {
 	dir := testtmp.Dir(t)
-	out := runLight(t, cmdSegment, "-device", "cpu", "-model", "../models/testdata/sam-tiny", "-point", "20,15", "-neg", "40,30",
-		"-box", "5,6,50,40", "-o", dir+"/m_mask.png", "../models/testdata/vision-pre/a.png")
+	out := runLight(t, cmdSegment, "-device", "cpu", "-model", testfix.Path("../models/testdata/sam-tiny"), "-point", "20,15", "-neg", "40,30",
+		"-box", "5,6,50,40", "-o", dir+"/m_mask.png", testfix.Path("../models/testdata/vision-pre/a.png"))
 	t.Log(out)
 	for _, p := range []string{"/m_mask.png", "/m_overlay.png"} {
 		f, err := os.Open(dir + p)

@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -76,15 +77,15 @@ func TestResidencyModesMatch(t *testing.T) {
 	tj, tjErr := hub.Download("black-forest-labs/FLUX.2-klein-4B", "main", "tokenizer/tokenizer.json")
 	cases := []residencyCase{
 		{"flux1", func(seq, hc bool) (residencyPipeline, error) {
-			p, err := LoadFluxOpts("testdata/flux-tiny-pipe", cpu, FluxLoadOptions{Sequential: seq, HostCache: hc})
+			p, err := LoadFluxOpts(testfix.Path("testdata/flux-tiny-pipe"), cpu, FluxLoadOptions{Sequential: seq, HostCache: hc})
 			return flux1Res{p}, err
 		}},
 		{"flux2", func(seq, hc bool) (residencyPipeline, error) {
-			p, err := LoadFlux2("testdata/flux2-tiny-pipe", cpu, Flux2LoadOptions{TokenizerJSON: tj, Sequential: seq, HostCache: hc})
+			p, err := LoadFlux2(testfix.Path("testdata/flux2-tiny-pipe"), cpu, Flux2LoadOptions{TokenizerJSON: tj, Sequential: seq, HostCache: hc})
 			return flux2Res{p}, err
 		}},
 		{"zimage", func(seq, hc bool) (residencyPipeline, error) {
-			p, err := LoadZImage("testdata/zimage-tiny-pipe", cpu, ZImageLoadOptions{TokenizerJSON: tj, Sequential: seq, HostCache: hc})
+			p, err := LoadZImage(testfix.Path("testdata/zimage-tiny-pipe"), cpu, ZImageLoadOptions{TokenizerJSON: tj, Sequential: seq, HostCache: hc})
 			return zimageRes{p}, err
 		}},
 	}

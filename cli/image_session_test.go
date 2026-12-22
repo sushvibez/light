@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"io"
 	"os"
 	"path/filepath"
@@ -119,7 +120,7 @@ func tinyFlux2(t *testing.T, dir string) string {
 		t.Skip(err)
 	}
 	pipe := filepath.Join(dir, "flux2")
-	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/flux2-tiny-pipe"), pipe)
 	if err := os.MkdirAll(filepath.Join(pipe, "tokenizer"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +199,7 @@ func TestImageSessionTinyFlux2(t *testing.T) {
 // one-shot run with that seed; -out is -o.
 func TestImageSessionTinyFlux1(t *testing.T) {
 	dir := testtmp.Dir(t)
-	pipe := "../diffusion/testdata/flux-tiny-pipe"
+	pipe := testfix.Path("../diffusion/testdata/flux-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "2", "-width", "32", "-height", "32", "-guidance", "3.5"}
 	shot := func(name string, extra ...string) []byte {
 		return oneShot(t, filepath.Join(dir, name+".png"), append(append(append([]string{}, flags...), extra...), pipe, tinyPrompt)...)
@@ -270,7 +271,7 @@ func TestImageSessionTinyFlux1(t *testing.T) {
 // is the one-shot image-to-image run.
 func TestImageSessionTinySD(t *testing.T) {
 	dir := testtmp.Dir(t)
-	pipe := "../models/testdata/sd-tiny-pipe"
+	pipe := testfix.Path("../models/testdata/sd-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "2", "-width", "48", "-height", "32"}
 	a := oneShot(t, filepath.Join(dir, "a.png"), append(append([]string{}, flags...), "-seed", "0", pipe, tinyPrompt)...)
 	b := oneShot(t, filepath.Join(dir, "b.png"), append(append([]string{}, flags...), "-seed", "0", pipe, tinyPrompt)...)
@@ -303,7 +304,7 @@ func TestImageSessionTinySD(t *testing.T) {
 // init-image commands.
 func TestImageSessionTinySD3(t *testing.T) {
 	dir := testtmp.Dir(t)
-	pipe := "../diffusion/testdata/sd3-tiny-pipe"
+	pipe := testfix.Path("../diffusion/testdata/sd3-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "3", "-width", "32", "-height", "24", "-seed", "2"}
 	out := filepath.Join(dir, "s.png")
 	stem := strings.TrimSuffix(out, ".png")

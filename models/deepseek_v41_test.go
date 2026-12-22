@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -48,7 +49,7 @@ func TestDeepseekV41TinyMatchesReference(t *testing.T) {
 			// from the checkpoint as the router picks them).
 			for _, slots := range []int{0, 3} {
 				t.Setenv("LIGHT_EXPERT_SLOTS", fmt.Sprint(slots))
-				m, err := LoadDeepseekV41("testdata/deepseek-v41-tiny", dev)
+				m, err := LoadDeepseekV41(testfix.Path("testdata/deepseek-v41-tiny"), dev)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -127,7 +128,7 @@ func TestDeepseekV41CacheMatchesFullForward(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadDeepseekV41("testdata/deepseek-v41-tiny", dev)
+			m, err := LoadDeepseekV41(testfix.Path("testdata/deepseek-v41-tiny"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

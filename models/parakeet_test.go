@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,7 +70,7 @@ type parakeetRef struct {
 // scripts/verify/ref_parakeet.py.
 func TestNeMoLogMelMatchesReference(t *testing.T) {
 	var pm parakeetRef
-	pref := loadASRRef(t, filepath.Join("testdata", "parakeet-tiny"), &pm)
+	pref := loadASRRef(t, filepath.Join(testfix.Path("testdata/parakeet-tiny")), &pm)
 	var im indicRef
 	iref := loadASRRef(t, filepath.Join("testdata", "indicconformer-tiny"), &im)
 	samples := refF32(t, pref, "audio")
@@ -100,7 +101,7 @@ func TestNeMoLogMelMatchesReference(t *testing.T) {
 // on CPU and WebGPU: encoder output on the reference features, greedy ids
 // from those and from Light's own features.
 func TestParakeetMatchesReference(t *testing.T) {
-	dir := filepath.Join("testdata", "parakeet-tiny")
+	dir := filepath.Join(testfix.Path("testdata/parakeet-tiny"))
 	var meta parakeetRef
 	ref := loadASRRef(t, dir, &meta)
 	mel := refF32(t, ref, "mel16")

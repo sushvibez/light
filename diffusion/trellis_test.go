@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"math"
@@ -13,7 +14,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const trellisTiny = "../models/testdata/trellis-tiny"
+var trellisTiny = testfix.Path("../models/testdata/trellis-tiny")
 
 func trellisReadPNG(t *testing.T, path string) image.Image {
 	t.Helper()

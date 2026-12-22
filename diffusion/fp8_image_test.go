@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -74,7 +75,7 @@ func TestFlux3PipelineTinyFP8(t *testing.T) {
 	for _, dev := range fp8PipeDevices() {
 		gen := func(t *testing.T, o Flux3LoadOptions) (*Flux3, []float32) {
 			o.TokenizerJSON, o.Components = tj, comp
-			p, err := LoadFlux3("testdata/flux3-tiny-pipe", dev, o)
+			p, err := LoadFlux3(testfix.Path("testdata/flux3-tiny-pipe"), dev, o)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,11 +143,11 @@ func TestZImagePipelineTinyFP8(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	comp := map[string]string{"transformer": "testdata/zimage-tiny-pipe-fp8"}
+	comp := map[string]string{"transformer": testfix.Path("testdata/zimage-tiny-pipe-fp8")}
 	for _, dev := range fp8PipeDevices() {
 		gen := func(t *testing.T, o ZImageLoadOptions) (*ZImage, []float32) {
 			o.TokenizerJSON, o.Components = tj, comp
-			p, err := LoadZImage("testdata/zimage-tiny-pipe", dev, o)
+			p, err := LoadZImage(testfix.Path("testdata/zimage-tiny-pipe"), dev, o)
 			if err != nil {
 				t.Fatal(err)
 			}

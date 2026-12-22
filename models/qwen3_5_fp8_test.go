@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,7 +17,7 @@ import (
 // `scripts/verify/ref_qwen35_fp8.py --make`. Reference: transformers 5.21
 // loading the same files through its FP8 support (dequantize on load), F32,
 // CPU, the 70-token ids of TestQwen35TinyMatchesTransformers.
-const qwen35TinyFP8Dir = "testdata/qwen35/tiny-fp8"
+var qwen35TinyFP8Dir = testfix.Path("testdata/qwen35/tiny-fp8")
 
 var (
 	qwen35TinyFP8Ref = []struct {

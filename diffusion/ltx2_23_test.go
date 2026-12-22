@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"slices"
 	"testing"
@@ -49,7 +50,7 @@ type ltx23Ref struct {
 // with CFG 3 / 7, STG 1 / 1, modality guidance 3 and rescale 0.7, on the
 // CPU and WebGPU.
 func TestLTX23PipelineTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/ltx2.3-tiny.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/ltx2.3-tiny.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestLTX23PipelineTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadLTX2("testdata/ltx2.3-tiny-pipe", dev, LTX2LoadOptions{})
+			p, err := LoadLTX2(testfix.Path("testdata/ltx2.3-tiny-pipe"), dev, LTX2LoadOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +216,7 @@ func TestLTX23DistilledTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadLTX2("testdata/ltx2.3-tiny-pipe", dev, LTX2LoadOptions{})
+			p, err := LoadLTX2(testfix.Path("testdata/ltx2.3-tiny-pipe"), dev, LTX2LoadOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

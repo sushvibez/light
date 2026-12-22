@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/color"
 	"math"
@@ -23,8 +24,8 @@ func heliosTinyPipe(t *testing.T, kind string) string {
 	t.Helper()
 	dir, md := testtmp.Dir(t), "../models/testdata"
 	for dst, src := range map[string]string{
-		"model_index.json":                                "testdata/helios-tiny/" + kind + "/model_index.json",
-		"scheduler/scheduler_config.json":                 "testdata/helios-tiny/" + kind + "/scheduler/scheduler_config.json",
+		"model_index.json":                                testfix.Path("testdata/helios-tiny/") + kind + "/model_index.json",
+		"scheduler/scheduler_config.json":                 testfix.Path("testdata/helios-tiny/") + kind + "/scheduler/scheduler_config.json",
 		"text_encoder/config.json":                        md + "/umt5-tiny/config.json",
 		"text_encoder/model.safetensors":                  md + "/umt5-tiny/model.safetensors",
 		"transformer/config.json":                         md + "/helios-tiny/transformer/config.json",
@@ -93,7 +94,7 @@ func heliosReplay(t *testing.T, drawn *tensor.Tensor) (func(int) []float32, *[]f
 // the distilled model's) against diffusers (scripts/verify/ref_helios.py):
 // timesteps, sigmas and the samples after each step.
 func TestHeliosSchedulersMatchDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/helios-tiny/sched.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/helios-tiny/sched.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestHeliosSchedulersMatchDiffusers(t *testing.T) {
 	worst := 0.0
 	for _, r := range runs {
 		name := fmt.Sprintf("%s stage %d steps %d amplify %v", r.Name, r.Stage, r.Steps, r.Amplify)
-		s, err := LoadHeliosScheduler("testdata/helios-tiny/" + r.Name + "/scheduler")
+		s, err := LoadHeliosScheduler(testfix.Path("testdata/helios-tiny/") + r.Name + "/scheduler")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +173,7 @@ func TestHeliosSchedulersMatchDiffusers(t *testing.T) {
 // heliosRefChol is torch's factor of the block noise covariance.
 func heliosRefChol(t *testing.T) (L [4][4]float32) {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/helios-tiny/block_cholesky.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/helios-tiny/block_cholesky.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestHeliosPipelineTinyMatchesDiffusers(t *testing.T) {
 		{"distilled", "i2v", HeliosOptions{Image: heliosPicture(0, 100, 80), SecondChunkFrame: true}, WanLoadOptions{}},
 		{"distilled", "v2v", HeliosOptions{Video: video(69)}, WanLoadOptions{}},
 	} {
-		ref, _, err := safetensors.LoadFiles([]string{"testdata/helios-tiny/" + c.kind + "_" + c.mode + ".safetensors"}, device.CPU())
+		ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/helios-tiny/") + c.kind + "_" + c.mode + ".safetensors"}, device.CPU())
 		if err != nil {
 			t.Fatal(err)
 		}

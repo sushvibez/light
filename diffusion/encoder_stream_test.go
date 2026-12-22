@@ -3,6 +3,7 @@ package diffusion
 import (
 	"bytes"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"strings"
 	"testing"
 
@@ -30,8 +31,8 @@ func TestZImageFlux3EncoderTrimmedAndStreamedBitIdentical(t *testing.T) {
 		padPos int64 // -1: HiddenStates (Z-Image), else HiddenStatesPadPos (FLUX 3)
 	}
 	encs := []enc{
-		{"zimage", "testdata/zimage-tiny-pipe/text_encoder", []int{2}, -1},
-		{"flux3", "testdata/flux3-tiny-pipe/text_encoder", []int{1, 2}, 1},
+		{"zimage", testfix.Path("testdata/zimage-tiny-pipe/text_encoder"), []int{2}, -1},
+		{"flux3", testfix.Path("testdata/flux3-tiny-pipe/text_encoder"), []int{1, 2}, 1},
 	}
 	for _, e := range encs[:2] {
 		encs = append(encs, enc{e.name + "-fp8", makeFP8Encoder(t, e.dir), e.layers, e.padPos})
@@ -173,7 +174,7 @@ func streamCases(t *testing.T) []streamCase {
 			if zerr != nil {
 				t.Skip(zerr)
 			}
-			p, err := LoadZImage("testdata/zimage-tiny-pipe", dev, ZImageLoadOptions{TokenizerJSON: zt, Storage16: s16, StreamEncoder: stream, Sequential: seq})
+			p, err := LoadZImage(testfix.Path("testdata/zimage-tiny-pipe"), dev, ZImageLoadOptions{TokenizerJSON: zt, Storage16: s16, StreamEncoder: stream, Sequential: seq})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -186,7 +187,7 @@ func streamCases(t *testing.T) []streamCase {
 			}
 			// three stacked states (the tiny transformer takes 3 x 16), the deepest
 			// layer 2 of 3: the encoder is trimmed to 2
-			p, err := LoadFlux3("testdata/flux3-tiny-pipe", dev, Flux3LoadOptions{TokenizerJSON: ft, Storage16: s16, StreamEncoder: stream, Sequential: seq, Layers: []int{0, 1, 2}})
+			p, err := LoadFlux3(testfix.Path("testdata/flux3-tiny-pipe"), dev, Flux3LoadOptions{TokenizerJSON: ft, Storage16: s16, StreamEncoder: stream, Sequential: seq, Layers: []int{0, 1, 2}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -292,15 +293,15 @@ func TestPromptCacheSequentialZImageFlux3(t *testing.T) {
 // The footprints weigh the trimmed encoder (Z-Image: 2 of 3 layers; FLUX 3
 // with its default layers up to 32: all 3 tiny layers, no vision tower).
 func TestZImageFlux3Footprint(t *testing.T) {
-	z, err := ZImageFootprint("testdata/zimage-tiny-pipe", ZImageLoadOptions{Storage16: true, KeepFP8: true})
+	z, err := ZImageFootprint(testfix.Path("testdata/zimage-tiny-pipe"), ZImageLoadOptions{Storage16: true, KeepFP8: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := Flux3Footprint("testdata/flux3-tiny-pipe", Flux3LoadOptions{Storage16: true, KeepFP8: true})
+	f, err := Flux3Footprint(testfix.Path("testdata/flux3-tiny-pipe"), Flux3LoadOptions{Storage16: true, KeepFP8: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f2, err := Flux3Footprint("testdata/flux3-tiny-pipe", Flux3LoadOptions{Storage16: true, KeepFP8: true, Layers: []int{1}})
+	f2, err := Flux3Footprint(testfix.Path("testdata/flux3-tiny-pipe"), Flux3LoadOptions{Storage16: true, KeepFP8: true, Layers: []int{1}})
 	if err != nil {
 		t.Fatal(err)
 	}

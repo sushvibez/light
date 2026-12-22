@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -23,13 +24,15 @@ import (
 // merged and deepstack vision features (the tower runs on the Go patches,
 // whose SHA-256 equals the processor's), the MRoPE positions, the prefill's
 // last logits and 8 greedy decode steps' logits, on the CPU, WebGPU and CUDA.
-func TestQwen3VLMatchesTransformers(t *testing.T) { testQwen3VLTiny(t, "testdata/qwen3vl-tiny/", true) }
+func TestQwen3VLMatchesTransformers(t *testing.T) {
+	testQwen3VLTiny(t, testfix.Path("testdata/qwen3vl-tiny/"), true)
+}
 
 // The same on a tiny Qwen3-VL-MoE (qwen3_vl_moe: 8 experts top-2 on
 // decoder layers 1 and 3, the experts in the hub's transposed layout), on
 // the CPU and CUDA: the Llama MoE router's ops.TopK has no WebGPU path.
 func TestQwen3VLMoEMatchesTransformers(t *testing.T) {
-	testQwen3VLTiny(t, "testdata/qwen3vl-moe-tiny/", false)
+	testQwen3VLTiny(t, testfix.Path("testdata/qwen3vl-moe-tiny/"), false)
 }
 
 func testQwen3VLTiny(t *testing.T, dir string, webgpu bool) {

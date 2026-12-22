@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -38,9 +39,9 @@ func TestFlux2Img2ImgTinyMatchesDiffusers(t *testing.T) {
 		r                           run
 		o                           Flux2Options
 	}{
-		{"klein", "testdata/flux2-tiny-pipe", "black-forest-labs/FLUX.2-klein-4B", "tokenizer/tokenizer.json", ref.Klein,
+		{"klein", testfix.Path("testdata/flux2-tiny-pipe"), "black-forest-labs/FLUX.2-klein-4B", "tokenizer/tokenizer.json", ref.Klein,
 			Flux2Options{Prompt: "a red cube on a blue table", Guidance: 3, MaxSeqLen: 40, Layers: []int{1, 2, 3}}},
-		{"dev", "testdata/flux2dev-tiny-pipe", "mistralai/Mistral-Small-3.1-24B-Instruct-2503", "tokenizer.json", ref.Dev,
+		{"dev", testfix.Path("testdata/flux2dev-tiny-pipe"), "mistralai/Mistral-Small-3.1-24B-Instruct-2503", "tokenizer.json", ref.Dev,
 			Flux2Options{Prompt: "a red cube on a blue table, studio light", Guidance: 4, MaxSeqLen: 96, Layers: []int{1, 2, 3}}},
 	}
 	devs := []device.Device{device.CPU()}

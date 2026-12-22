@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,7 @@ import (
 // their stored values.
 func h3FP8Encoder(t *testing.T) (fp8, wide string) {
 	t.Helper()
-	const src = "testdata/minimax-h3-tiny-pipe"
+	var src = testfix.Path("testdata/minimax-h3-tiny-pipe")
 	fp8, wide = filepath.Join(testtmp.Dir(t), "fp8"), filepath.Join(testtmp.Dir(t), "wide")
 	if _, err := convert.FP8(convert.Options{Source: src, Component: convert.TextEncoder, Out: fp8}); err != nil {
 		t.Fatal(err)
@@ -111,9 +112,9 @@ func TestMiniMaxH3FP8TextEncoder(t *testing.T) {
 				g.Image = kf
 			case "ref2va":
 				g.References, g.RefShortEdge = []MiniMaxH3Reference{{Image: kf}}, 32
-				o.Ref, o.Transformer = true, "testdata/minimax-h3-tiny-pipe/transformer"
+				o.Ref, o.Transformer = true, testfix.Path("testdata/minimax-h3-tiny-pipe/transformer")
 			}
-			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, o)
+			p, err := LoadMiniMaxH3(testfix.Path("testdata/minimax-h3-tiny-pipe"), dev, o)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +174,7 @@ func TestMiniMaxH3FP8TextEncoder(t *testing.T) {
 		}
 	}
 	// Asking for more layers than the folder holds is an error.
-	p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", device.CPU(), MiniMaxH3LoadOptions{TokenizerJSON: tj, TextEncoder: fp8, Sequential: true})
+	p, err := LoadMiniMaxH3(testfix.Path("testdata/minimax-h3-tiny-pipe"), device.CPU(), MiniMaxH3LoadOptions{TokenizerJSON: tj, TextEncoder: fp8, Sequential: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +217,7 @@ func TestMiniMaxH3SkipsReplacedDownloads(t *testing.T) {
 	t.Setenv("HF_HOME", testtmp.Dir(t))
 	t.Setenv("HF_ENDPOINT", srv.URL)
 	t.Setenv("HF_HUB_OFFLINE", "")
-	const pipe = "testdata/minimax-h3-tiny-pipe/"
+	var pipe = testfix.Path("testdata/minimax-h3-tiny-pipe/")
 	_, err := LoadMiniMaxH3("org/h3", device.CPU(), MiniMaxH3LoadOptions{Sequential: true, TextEncoder: pipe + "text_encoder", Transformer: pipe + "transformer"})
 	if err == nil {
 		t.Fatal("the fake repo's empty tokenizer loaded")

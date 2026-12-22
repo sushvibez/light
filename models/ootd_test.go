@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -14,7 +15,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const ootdTiny = "../diffusion/testdata/ootd-tiny/"
+var ootdTiny = testfix.Path("../diffusion/testdata/ootd-tiny/")
 
 // ootdRefInfo is ref.json: the run's settings and the scheduler's schedule.
 type ootdRefInfo struct {

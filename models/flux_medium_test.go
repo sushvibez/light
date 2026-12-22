@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 // ref_flux_medium.py: 128-wide heads, rope axes 16 / 56 / 56, 1024 image
 // and 256 text tokens, guidance) against diffusers, on every device.
 func TestFluxMediumGeometryMatchesDiffusers(t *testing.T) {
-	dir := "testdata/flux-medium"
+	dir := testfix.Path("testdata/flux-medium")
 	if d := os.Getenv("LIGHT_FLUX_MEDIUM_DIR"); d != "" { // e.g. a full-width one made with ref_flux_medium.py <dir> 24 0
 		dir = d
 	}

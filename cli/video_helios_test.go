@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"io"
 	"os"
@@ -19,7 +20,7 @@ import (
 // video with Mid; one progress line per step.
 func TestVideoCommandHeliosTiny(t *testing.T) {
 	dir := testtmp.Dir(t)
-	md, hd := "../models/testdata", "../diffusion/testdata/helios-tiny"
+	md, hd := "../models/testdata", testfix.Path("../diffusion/testdata/helios-tiny")
 	var b strings.Builder // a small Unigram tokenizer: the tiny UMT5 has none
 	b.WriteString(`{"version":"1.0","model":{"type":"Unigram","unk_id":2,"byte_fallback":false,"vocab":[["<pad>",0.0],["</s>",0.0],["<unk>",0.0],["▁",-3.0]`)
 	for _, c := range "abcdefghijklmnopqrstuvwxyz" {

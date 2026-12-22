@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -43,7 +44,7 @@ func refRelDiff(t *testing.T, x *tensor.Tensor, want []float32) float64 {
 // penalty 0.7, where a short hypothesis wins; a second sentence), on the
 // CPU and WebGPU.
 func TestMarianTinyMatchesTransformers(t *testing.T) {
-	const dir = "testdata/marian-tiny"
+	var dir = testfix.Path("testdata/marian-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {
 		t.Fatal(err)

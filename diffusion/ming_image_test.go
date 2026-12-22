@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"io/fs"
 	"math"
 	"net/http"
@@ -21,7 +22,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const mingDir = "testdata/ming-image-tiny"
+var mingDir = testfix.Path("testdata/ming-image-tiny")
 
 // mingRef is scripts/verify/ref_ming_image.py's output.
 type mingRef struct {

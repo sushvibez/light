@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -21,7 +22,7 @@ import (
 // prediction, the final latent and the image, for 5 PLMS steps at guidance
 // 1 (inference.py) and 2 steps at guidance 3.
 func TestStableVITONTinyMatchesReference(t *testing.T) {
-	const dir = "../diffusion/testdata/stableviton-tiny/"
+	var dir = testfix.Path("../diffusion/testdata/stableviton-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
 		t.Fatal(err)

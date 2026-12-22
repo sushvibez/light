@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // padding to the window grid, and frame rate alone with the flow model and
 // classifier-free guidance. CPU and WebGPU.
 func TestSteppeH3MatchesReference(t *testing.T) {
-	const dir = "testdata/steppe-h3/"
+	var dir = testfix.Path("testdata/steppe-h3/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
 		t.Fatal(err)

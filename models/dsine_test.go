@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestDSINETinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			m, err := LoadDSINE("testdata/anigen-dsine/dsine.pt", dev)
+			m, err := LoadDSINE(testfix.Path("testdata/anigen-dsine/dsine.pt"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

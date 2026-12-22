@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -14,15 +15,15 @@ import (
 // RoPE with a top-level rope_theta (the 0.9B config layout), GQA 4 / 2 heads
 // of 24 on a 64-wide model, perturbed norms.
 func TestJais3TinyMatchesTransformers(t *testing.T) {
-	m := checkTinyLMAllDevices(t, "testdata/jais3-tiny")
+	m := checkTinyLMAllDevices(t, testfix.Path("testdata/jais3-tiny"))
 	c := m.Cfg
 	if c.NormGroups != 4 || m.Blocks[0].N1.Groups != 4 || m.FinalNorm.Groups != 4 || c.HeadDim != 24 ||
 		c.RopeScaling == nil || c.RopeScaling.Type != "yarn" || c.RopeBase != 1e6 || c.QKNorm || c.TieEmbed {
 		t.Fatalf("config %+v", c)
 	}
 	// BF16 stays within BF16 noise of F32.
-	ref := loadTinyLMRef(t, "testdata/jais3-tiny")
-	mb, err := LoadCausalLMFromHF("testdata/jais3-tiny", device.CPU(), dtype.BF16)
+	ref := loadTinyLMRef(t, testfix.Path("testdata/jais3-tiny"))
+	mb, err := LoadCausalLMFromHF(testfix.Path("testdata/jais3-tiny"), device.CPU(), dtype.BF16)
 	if err != nil {
 		t.Fatal(err)
 	}

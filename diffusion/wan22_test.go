@@ -1,6 +1,7 @@
 package diffusion
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -55,7 +56,7 @@ func wan22TinyPipe(t *testing.T) string {
 // and fixed prompt ids; and the Lanczos resize of the image processor. On
 // the CPU, WebGPU and CUDA when present.
 func TestWan22PipelineTinyMatchesDiffusers(t *testing.T) {
-	ref, _, err := safetensors.LoadFiles([]string{"testdata/wan22-tiny.ref.safetensors"}, device.CPU())
+	ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan22-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}

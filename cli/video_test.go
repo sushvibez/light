@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"io"
 	"os"
@@ -31,7 +32,7 @@ func TestVideoCommandTiny(t *testing.T) {
 	if err := os.WriteFile(tok, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pipe, err := filepath.Abs("../diffusion/testdata/wan-tiny-pipe")
+	pipe, err := filepath.Abs(testfix.Path("../diffusion/testdata/wan-tiny-pipe"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestReadLTX2Jobs(t *testing.T) {
 	}
 	// -batch takes the repo only.
 	write("{\"prompt\": \"x\"}\n")
-	if err := cmdVideoLTX2([]string{"-batch", p, "../diffusion/testdata/ltx2-tiny-pipe", "extra prompt"}); err == nil || !strings.Contains(err.Error(), "repo only") {
+	if err := cmdVideoLTX2([]string{"-batch", p, testfix.Path("../diffusion/testdata/ltx2-tiny-pipe"), "extra prompt"}); err == nil || !strings.Contains(err.Error(), "repo only") {
 		t.Errorf("-batch with a prompt: %v", err)
 	}
 }
@@ -233,9 +234,9 @@ func TestReadLTX2Jobs(t *testing.T) {
 // pipeline has one (LTX-2.5); LTX-2 and LTX-2.3 keep 121 frames.
 func TestLTX2HasDurationHead(t *testing.T) {
 	for dir, want := range map[string]bool{
-		"../diffusion/testdata/ltx25-tiny-pipe":  true,
-		"../diffusion/testdata/ltx2.3-tiny-pipe": false,
-		"../diffusion/testdata/ltx2-tiny-pipe":   false,
+		testfix.Path("../diffusion/testdata/ltx25-tiny-pipe"):  true,
+		testfix.Path("../diffusion/testdata/ltx2.3-tiny-pipe"): false,
+		testfix.Path("../diffusion/testdata/ltx2-tiny-pipe"):   false,
 	} {
 		if got := ltx2HasDurationHead(dir); got != want {
 			t.Errorf("%s: %v, want %v", dir, got, want)

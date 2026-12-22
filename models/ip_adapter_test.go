@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -93,13 +94,13 @@ func TestIPAdapterTinyMatchesDiffusers(t *testing.T) {
 				var unet *SDUNet
 				if kind == "sdxl" {
 					r = ref.SDXL
-					sd, err := LoadSDXLFromHF("testdata/sdxl-tiny-pipe", dtype.F32, dev)
+					sd, err := LoadSDXLFromHF(testfix.Path("testdata/sdxl-tiny-pipe"), dtype.F32, dev)
 					if err != nil {
 						t.Fatal(err)
 					}
 					gen, unet = func(o SDGenerateOpts) (*tensor.Tensor, error) { return sd.Generate(o, dev) }, sd.UNet
 				} else {
-					sd, err := LoadSD15FromHFWithDType("testdata/sd-tiny-pipe", dtype.F32, dev)
+					sd, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd-tiny-pipe"), dtype.F32, dev)
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 
 // trellis2Tiny is the tiny TRELLIS.2 written by scripts/verify/ref_trellis2.py
 // (TRELLIS.2's own classes, CPU, F32 from BF16 / F16-rounded weights).
-const trellis2Tiny = "../diffusion/testdata/trellis2-tiny"
+var trellis2Tiny = testfix.Path("../diffusion/testdata/trellis2-tiny")
 
 func trellis2Ref(t *testing.T) map[string]*tensor.Tensor {
 	t.Helper()

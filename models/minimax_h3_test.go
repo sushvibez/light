@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"slices"
 	"testing"
@@ -15,9 +16,9 @@ import (
 
 // The tiny MiniMax-H3 fixtures (scripts/verify/ref_minimax_h3.py) live with
 // the pipeline's in diffusion/testdata.
-const (
-	h3TinyDir = "../diffusion/testdata/minimax-h3-tiny-pipe"
-	h3TinyRef = "../diffusion/testdata/minimax-h3-tiny.ref.safetensors"
+var (
+	h3TinyDir = testfix.Path("../diffusion/testdata/minimax-h3-tiny-pipe")
+	h3TinyRef = testfix.Path("../diffusion/testdata/minimax-h3-tiny.ref.safetensors")
 )
 
 func h3Ref(t *testing.T) map[string]*tensor.Tensor {

@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"math"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // TRELLIS.2 checkpoints (BF16 flows, F16 decoders), a tiny DINOv3, the
 // released pipeline.json sampler settings and ref.safetensors, recorded
 // from TRELLIS.2's own pipeline methods with torch.manual_seed(42).
-const trellis2Tiny = "testdata/trellis2-tiny"
+var trellis2Tiny = testfix.Path("testdata/trellis2-tiny")
 
 func trellis2F32(t *testing.T, ref map[string]*tensor.Tensor, name string) []float32 {
 	t.Helper()

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,7 @@ var (
 func TestNemotronTinyMatchesTransformers(t *testing.T) {
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
 	cpu := device.CPU()
-	m, err := LoadCausalLMFromHF("testdata/nemotron/tiny", cpu, dtype.F32)
+	m, err := LoadCausalLMFromHF(testfix.Path("testdata/nemotron/tiny"), cpu, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestNemotronTinyMatchesTransformers(t *testing.T) {
 	}
 	// BF16: the LayerNorm parameters must sit at the activation dtype (the
 	// CUDA kernel requires it), and the logits stay within BF16 noise.
-	mb, err := LoadCausalLMFromHF("testdata/nemotron/tiny", cpu, dtype.BF16)
+	mb, err := LoadCausalLMFromHF(testfix.Path("testdata/nemotron/tiny"), cpu, dtype.BF16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestNemotronTinyMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mg, err := LoadCausalLMFromHF("testdata/nemotron/tiny", gpu, dtype.F32)
+	mg, err := LoadCausalLMFromHF(testfix.Path("testdata/nemotron/tiny"), gpu, dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}

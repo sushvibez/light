@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const h3ImageTD = "testdata/minimax-h3-image-tiny/"
+var h3ImageTD = testfix.Path("testdata/minimax-h3-image-tiny/")
 
 type h3ImageRef struct {
 	t         *testing.T

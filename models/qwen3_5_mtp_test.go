@@ -3,6 +3,7 @@ package models
 import (
 	"errors"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ import (
 // and the head's reference outputs, written by
 // scripts/verify/ref_qwen35_mtp.py (vLLM's / SGLang's definition around
 // transformers' own decoder layer).
-var qwen35MTPTiny = []string{"testdata/qwen35/tiny-mtp", "testdata/qwen35/tiny-mtp-moe"}
+var qwen35MTPTiny = []string{testfix.Path("testdata/qwen35/tiny-mtp"), testfix.Path("testdata/qwen35/tiny-mtp-moe")}
 
 func loadQwen35MTPTiny(t *testing.T, dir string, dev device.Device, dt dtype.DType) *Qwen35 {
 	t.Helper()

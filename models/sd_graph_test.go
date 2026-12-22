@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/color"
 	"math"
@@ -39,9 +40,9 @@ func TestRestyleGraphsCUDA(t *testing.T) {
 	}
 	for _, xl := range []bool{false, true} {
 		for _, dt := range []dtype.DType{dtype.F32, dtype.F16, dtype.BF16} {
-			name, repo, lora := "sd/", "testdata/sd-tiny-pipe", "sd_a"
+			name, repo, lora := "sd/", testfix.Path("testdata/sd-tiny-pipe"), "sd_a"
 			if xl {
-				name, repo, lora = "sdxl/", "testdata/sdxl-tiny-pipe", "sdxl_a"
+				name, repo, lora = "sdxl/", testfix.Path("testdata/sdxl-tiny-pipe"), "sdxl_a"
 			}
 			t.Run(name+dt.String(), func(t *testing.T) {
 				session := func(graphs bool) *Restyler {

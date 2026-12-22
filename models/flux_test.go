@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -40,7 +41,7 @@ func TestFluxTransformerTinyMatchesDiffusers(t *testing.T) {
 		devs = append(devs, g)
 	}
 	for _, dev := range devs {
-		m, err := LoadFluxTransformer("testdata/flux-tiny", dev)
+		m, err := LoadFluxTransformer(testfix.Path("testdata/flux-tiny"), dev)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +96,7 @@ func TestFluxVAETinyMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	cpu := device.CPU()
-	v, err := LoadFluxVAE("testdata/flux-tiny-vae", cpu)
+	v, err := LoadFluxVAE(testfix.Path("testdata/flux-tiny-vae"), cpu)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestVAEEncoderTinyMatchesDiffusers(t *testing.T) {
 		devs = append(devs, g)
 	}
 	for _, dev := range devs {
-		v, err := LoadFluxVAE("testdata/vae-tiny-enc", dev)
+		v, err := LoadFluxVAE(testfix.Path("testdata/vae-tiny-enc"), dev)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +260,7 @@ func TestZImageTransformerTinyMatchesDiffusers(t *testing.T) {
 		devs = append(devs, g)
 	}
 	for _, dev := range devs {
-		m, err := LoadZImageTransformer("testdata/zimage-tiny", dev)
+		m, err := LoadZImageTransformer(testfix.Path("testdata/zimage-tiny"), dev)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +289,7 @@ func TestZImageTransformerTinyMatchesDiffusers(t *testing.T) {
 // against diffusers: text-to-image and editing (reference image tokens),
 // with a timestep and a target timestep, on the CPU and WebGPU.
 func TestFlux3TransformerTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/flux3-tiny/ref.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/flux3-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +312,7 @@ func TestFlux3TransformerTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			m, err := LoadFlux3Transformer("testdata/flux3-tiny/transformer", dev)
+			m, err := LoadFlux3Transformer(testfix.Path("testdata/flux3-tiny/transformer"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -355,7 +356,7 @@ func TestFlux3TransformerTinyMatchesDiffusers(t *testing.T) {
 // mask, 3-axis RoPE with a zero-centred image grid, t = 0 text modulation),
 // on the CPU and WebGPU.
 func TestQwenImage21TransformerTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/qwenimage21-tiny/ref.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/qwenimage21-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +374,7 @@ func TestQwenImage21TransformerTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			m, err := LoadQwenImage21Transformer("testdata/qwenimage21-tiny/transformer", dev)
+			m, err := LoadQwenImage21Transformer(testfix.Path("testdata/qwenimage21-tiny/transformer"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -402,7 +403,7 @@ func TestQwenImage21TransformerTinyMatchesDiffusers(t *testing.T) {
 // A tiny AutoencoderKLQwenImage21 (scripts/verify/ref_qwenimage_vae.py)
 // decoding one frame against diffusers, on the CPU and WebGPU.
 func TestQwenImageVAETinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/qwenimage21-tiny/vae.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/qwenimage21-tiny/vae.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +421,7 @@ func TestQwenImageVAETinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			v, err := LoadQwenImageVAE("testdata/qwenimage21-tiny/vae", dev)
+			v, err := LoadQwenImageVAE(testfix.Path("testdata/qwenimage21-tiny/vae"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

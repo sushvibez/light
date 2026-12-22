@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"io"
@@ -185,7 +186,7 @@ func TestImageCommandTinyFP8Transformer(t *testing.T) {
 // same settings.
 func TestImageCommandTinyInteractive(t *testing.T) {
 	dir := testtmp.Dir(t)
-	pipe := "../diffusion/testdata/flux-tiny-pipe"
+	pipe := testfix.Path("../diffusion/testdata/flux-tiny-pipe")
 	out := filepath.Join(dir, "image.png")
 	taken := filepath.Join(dir, "image_001.png")
 	if err := os.WriteFile(taken, []byte("keep"), 0o644); err != nil {

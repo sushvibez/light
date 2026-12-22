@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"path/filepath"
 	"slices"
@@ -28,8 +29,8 @@ func stepCases(t *testing.T, dev device.Device) []stepCase {
 	return []stepCase{
 		{"qwen4 nvfp4", func(dt dtype.DType) *Qwen35 { return loadQwen4(t, nvDir, dev, dt) }, ids[:14], nvDir},
 		{"qwen3.5", func(dt dtype.DType) *Qwen35 {
-			return loadQwen35MTPTiny(t, filepath.Join("testdata", "qwen35", "tiny-mtp"), dev, dt)
-		}, ids[:14], filepath.Join("testdata", "qwen35", "tiny-mtp")},
+			return loadQwen35MTPTiny(t, filepath.Join(testfix.Path("testdata/qwen35"), "tiny-mtp"), dev, dt)
+		}, ids[:14], filepath.Join(testfix.Path("testdata/qwen35"), "tiny-mtp")},
 	}
 }
 

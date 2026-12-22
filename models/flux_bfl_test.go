@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -15,7 +16,7 @@ import (
 // like the diffusers folder.
 func TestFluxSingleFileMatchesFolder(t *testing.T) {
 	cpu := device.CPU()
-	ref, err := LoadFluxTransformer("../diffusion/testdata/flux-tiny-pipe/transformer", cpu)
+	ref, err := LoadFluxTransformer(testfix.Path("../diffusion/testdata/flux-tiny-pipe/transformer"), cpu)
 	if err != nil {
 		t.Fatal(err)
 	}

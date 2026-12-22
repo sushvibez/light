@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,9 +36,9 @@ type qwen21Ref struct {
 	tok      string
 }
 
-const (
-	qwen21Pipe = "testdata/qwenimage21-tiny-pipe" // encoder, VAE, scheduler
-	qwen21Dir  = "testdata/qwenimage21-tiny"      // transformer, references
+var (
+	qwen21Pipe = testfix.Path("testdata/qwenimage21-tiny-pipe") // encoder, VAE, scheduler
+	qwen21Dir  = testfix.Path("testdata/qwenimage21-tiny")      // transformer, references
 )
 
 func loadQwen21Ref(t *testing.T) *qwen21Ref {

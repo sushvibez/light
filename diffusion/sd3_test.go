@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -97,7 +98,7 @@ func TestSD3PipelineTinyMatchesDiffusers(t *testing.T) {
 	for _, dev := range devs {
 		for _, tr := range []string{"transformer", "transformer_x", "transformer_v3"} {
 			t.Run(fmt.Sprintf("%v/%s", dev, tr), func(t *testing.T) {
-				p, err := LoadSD3("testdata/sd3-tiny-pipe", dev, SD3LoadOptions{Components: map[string]string{"transformer": "testdata/sd3-tiny-pipe/" + tr}})
+				p, err := LoadSD3(testfix.Path("testdata/sd3-tiny-pipe"), dev, SD3LoadOptions{Components: map[string]string{"transformer": testfix.Path("testdata/sd3-tiny-pipe/") + tr}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -130,7 +131,7 @@ func TestSD3PipelineTinyMatchesDiffusers(t *testing.T) {
 					}
 					sigmasEq(t, res.Sigmas, ref.SigmasNoCFG)
 					// The encoders and transformer loaded in turn, 16-bit weights.
-					q, err := LoadSD3("testdata/sd3-tiny-pipe", dev, SD3LoadOptions{Sequential: true, Storage16: true})
+					q, err := LoadSD3(testfix.Path("testdata/sd3-tiny-pipe"), dev, SD3LoadOptions{Sequential: true, Storage16: true})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -200,7 +201,7 @@ func TestSD3Img2ImgTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadSD3("testdata/sd3-tiny-pipe", dev, SD3LoadOptions{})
+			p, err := LoadSD3(testfix.Path("testdata/sd3-tiny-pipe"), dev, SD3LoadOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,7 +26,7 @@ func TestImageRewriteTinyChat(t *testing.T) {
 	}
 	dir := testtmp.Dir(t)
 	pipe := filepath.Join(dir, "pipe")
-	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/flux2-tiny-pipe"), pipe)
 	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))
 	chat := "../engine/testdata/tiny-chat"
 	base := []string{"-device", "cpu", "-rewrite-device", "cpu", "-steps", "2", "-width", "64", "-height", "64", "-guidance", "3",

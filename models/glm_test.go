@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,13 +27,13 @@ var glmTinyCases = []struct {
 	}
 	greedy []int64
 }{
-	{"testdata/glm/tiny-glm", false,
+	{testfix.Path("testdata/glm/tiny-glm"), false,
 		[]struct {
 			id    int
 			logit float32
 		}{{493, 0.4627}, {400, 0.4585}, {98, 0.4524}, {135, 0.4296}, {120, 0.3930}},
 		[]int64{493, 120, 98, 400, 493, 120, 98, 400}},
-	{"testdata/glm/tiny-glm4", true,
+	{testfix.Path("testdata/glm/tiny-glm4"), true,
 		[]struct {
 			id    int
 			logit float32

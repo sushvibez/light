@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -116,7 +117,7 @@ func TestTrellisTinyMatchesReference(t *testing.T) {
 				}
 				return x
 			}
-			dino, err := LoadDINOv2("testdata/trellis-tiny/dinov2", dev)
+			dino, err := LoadDINOv2(testfix.Path("testdata/trellis-tiny/dinov2"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -137,7 +138,7 @@ func TestTrellisTinyMatchesReference(t *testing.T) {
 			}
 			trellisCmp(t, "dinov2 tokens", tok, ref.DINOv2.Tokens, 1e-4)
 
-			flow, err := LoadTrellisFlow("testdata/trellis-tiny/ckpts/ss_flow_tiny_fp16", dev)
+			flow, err := LoadTrellisFlow(testfix.Path("testdata/trellis-tiny/ckpts/ss_flow_tiny_fp16"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +159,7 @@ func TestTrellisTinyMatchesReference(t *testing.T) {
 			}
 			trellisCmp(t, "sampled latent", z, ref.Sample.Latent, 1e-4)
 
-			dec, err := LoadTrellisSSDecoder("testdata/trellis-tiny/ckpts/ss_dec_tiny_fp16", dev)
+			dec, err := LoadTrellisSSDecoder(testfix.Path("testdata/trellis-tiny/ckpts/ss_dec_tiny_fp16"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +195,7 @@ func TestTrellisTinyMatchesReference(t *testing.T) {
 // The pos_emb buffer stored in the checkpoint equals TrellisPosEmbed (the
 // fallback for checkpoints without it).
 func TestTrellisPosEmbed(t *testing.T) {
-	hf, _, err := safetensors.LoadFiles([]string{"testdata/trellis-tiny/ckpts/ss_flow_tiny_fp16.safetensors"}, device.CPU())
+	hf, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/trellis-tiny/ckpts/ss_flow_tiny_fp16.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,10 +220,10 @@ func TestTrellisTinyStorage16(t *testing.T) {
 	var flow *TrellisFlow
 	var dec *TrellisSSDecoder
 	if err := nn.WithWeightStorage16(dtype.F16, func() (err error) {
-		if flow, err = LoadTrellisFlow("testdata/trellis-tiny/ckpts/ss_flow_tiny_fp16", dev); err != nil {
+		if flow, err = LoadTrellisFlow(testfix.Path("testdata/trellis-tiny/ckpts/ss_flow_tiny_fp16"), dev); err != nil {
 			return err
 		}
-		dec, err = LoadTrellisSSDecoder("testdata/trellis-tiny/ckpts/ss_dec_tiny_fp16", dev)
+		dec, err = LoadTrellisSSDecoder(testfix.Path("testdata/trellis-tiny/ckpts/ss_dec_tiny_fp16"), dev)
 		return err
 	}); err != nil {
 		t.Fatal(err)

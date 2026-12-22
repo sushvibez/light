@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"os"
 	"slices"
@@ -67,7 +68,7 @@ func (a ltx2Arr) tensor(t *testing.T, dev device.Device) *tensor.Tensor {
 // without, and the same through image-to-video: every stage's latents,
 // the video and the waveform, on the CPU and WebGPU.
 func TestLTX2TwoStageTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/ltx2-tiny-upsample.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/ltx2-tiny-upsample.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestLTX2TwoStageTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadLTX2("testdata/ltx2-tiny-pipe", dev, LTX2LoadOptions{})
+			p, err := LoadLTX2(testfix.Path("testdata/ltx2-tiny-pipe"), dev, LTX2LoadOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +108,7 @@ func TestLTX2TwoStageTinyMatchesDiffusers(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(t, "upsampler x2", up, ref.Up2, 1e-5)
-			u15, err := models.LoadLTX2LatentUpsampler("testdata/ltx2-tiny-upsampler-x1.5", dev)
+			u15, err := models.LoadLTX2LatentUpsampler(testfix.Path("testdata/ltx2-tiny-upsampler-x1.5"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,7 +194,7 @@ func TestLTX2TemporalTwoStageTinyMatchesDiffusers(t *testing.T) {
 	for _, f := range []struct {
 		path string
 		dst  any
-	}{{"testdata/ltx2-upsample-tiny/temporal.json", &ref}, {"testdata/ltx2-tiny-upsample.json", &base}} {
+	}{{testfix.Path("testdata/ltx2-upsample-tiny/temporal.json"), &ref}, {testfix.Path("testdata/ltx2-tiny-upsample.json"), &base}} {
 		raw, err := os.ReadFile(f.path)
 		if err != nil {
 			t.Fatal(err)
@@ -213,7 +214,7 @@ func TestLTX2TemporalTwoStageTinyMatchesDiffusers(t *testing.T) {
 			t.Logf("%s: max diff %.3g over %d values", name, md, len(want.Data))
 		}
 	}
-	const upDir = "testdata/ltx2-upsample-tiny/temporal_upsampler"
+	var upDir = testfix.Path("testdata/ltx2-upsample-tiny/temporal_upsampler")
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
 			u, err := models.LoadLTX2LatentUpsampler(upDir, dev)
@@ -228,7 +229,7 @@ func TestLTX2TemporalTwoStageTinyMatchesDiffusers(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(t, "temporal upsampler", y, ref.UpOut, 1e-5)
-			p, err := LoadLTX2("testdata/ltx2-tiny-pipe", dev, LTX2LoadOptions{TemporalUpsampler: upDir})
+			p, err := LoadLTX2(testfix.Path("testdata/ltx2-tiny-pipe"), dev, LTX2LoadOptions{TemporalUpsampler: upDir})
 			if err != nil {
 				t.Fatal(err)
 			}

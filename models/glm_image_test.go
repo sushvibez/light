@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -13,7 +14,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const glmImageFixture = "../diffusion/testdata/glm-image-tiny"
+var glmImageFixture = testfix.Path("../diffusion/testdata/glm-image-tiny")
 
 func glmImageRef(t *testing.T) map[string]*tensor.Tensor {
 	t.Helper()

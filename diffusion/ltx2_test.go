@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -90,7 +91,7 @@ func ltx2MaxDiff(t *testing.T, got *tensor.Tensor, want []float32) float64 {
 // 0.7 from the recorded noise: video and audio latents, the video and the
 // waveform, on the CPU and WebGPU.
 func TestLTX2PipelineTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/ltx2-tiny-pipe.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/ltx2-tiny-pipe.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestLTX2PipelineTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadLTX2("testdata/ltx2-tiny-pipe", dev, LTX2LoadOptions{})
+			p, err := LoadLTX2(testfix.Path("testdata/ltx2-tiny-pipe"), dev, LTX2LoadOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +246,7 @@ func TestLTX2PipelineTinyMatchesDiffusers(t *testing.T) {
 // scripts/verify/make_ltx2_fp8_real.py writes) kept at 8 bits matches the
 // same copy widened at load, and stays near the BF16 / F32 reference.
 func TestLTX2TinyStreamedAndFP8(t *testing.T) {
-	raw, err := os.ReadFile("testdata/ltx2-tiny-pipe.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/ltx2-tiny-pipe.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +258,7 @@ func TestLTX2TinyStreamedAndFP8(t *testing.T) {
 	F, h, w := (ref.Frames-1)/4+1, ref.Height/8, ref.Width/8
 	gen := func(o LTX2LoadOptions) *LTX2Result {
 		t.Helper()
-		p, err := LoadLTX2("testdata/ltx2-tiny-pipe", dev, o)
+		p, err := LoadLTX2(testfix.Path("testdata/ltx2-tiny-pipe"), dev, o)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,7 +280,7 @@ func TestLTX2TinyStreamedAndFP8(t *testing.T) {
 	}
 	// FP8 copy of the transformer.
 	dir := testtmp.Dir(t)
-	src, _, err := safetensors.LoadFiles([]string{"testdata/ltx2-tiny-pipe/transformer/diffusion_pytorch_model.safetensors"}, device.CPU())
+	src, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/ltx2-tiny-pipe/transformer/diffusion_pytorch_model.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +321,7 @@ func TestLTX2TinyStreamedAndFP8(t *testing.T) {
 		t.Fatal(err)
 	}
 	fh.Close()
-	cfg, _ := os.ReadFile("testdata/ltx2-tiny-pipe/transformer/config.json")
+	cfg, _ := os.ReadFile(testfix.Path("testdata/ltx2-tiny-pipe/transformer/config.json"))
 	os.WriteFile(filepath.Join(dir, "config.json"), cfg, 0o644)
 	kept := gen(LTX2LoadOptions{Transformer: dir, KeepFP8: true})
 	widened := gen(LTX2LoadOptions{Transformer: dir})

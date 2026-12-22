@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -20,7 +21,7 @@ import (
 // audio, and image-to-video with audio and guidance 2. Tokenizers: the
 // cached Qwen-Image-Edit-2509 processor and openai/clip-vit-large-patch14.
 func TestKandinsky6TinyPipeMatchesDiffusers(t *testing.T) {
-	const dir = "testdata/kandinsky6-tiny-pipe"
+	var dir = testfix.Path("testdata/kandinsky6-tiny-pipe")
 	qtok, err := hub.Download("Qwen/Qwen-Image-Edit-2509", "main", "processor/tokenizer.json")
 	if err != nil {
 		t.Skipf("qwen tokenizer: %v", err)
@@ -83,7 +84,7 @@ func TestKandinsky6TinyPipeMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		p, err := LoadKandinsky6(dir, dev, Kandinsky6LoadOptions{Components: map[string]string{
-			"text_encoder": "testdata/qwenimage-edit-tiny-pipe/text_encoder",
+			"text_encoder": testfix.Path("testdata/qwenimage-edit-tiny-pipe/text_encoder"),
 			"tokenizer":    filepath.Dir(qtok),
 			"tokenizer_2":  filepath.Dir(cv),
 		}})

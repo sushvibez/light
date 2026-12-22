@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const krea2Fixture = "../diffusion/testdata/krea2-tiny"
+var krea2Fixture = testfix.Path("../diffusion/testdata/krea2-tiny")
 
 func krea2Tensors(t *testing.T, name string) map[string]*tensor.Tensor {
 	t.Helper()

@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -17,7 +18,7 @@ import (
 // positions, all four reassemble factors), and the processor + model +
 // post_process_depth_estimation on a 61 x 47 PNG.
 func TestDepthAnythingTinyMatchesTransformers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/depth-tiny/ref.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/depth-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +31,7 @@ func TestDepthAnythingTinyMatchesTransformers(t *testing.T) {
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open("testdata/vision-pre/a.png")
+	f, err := os.Open(testfix.Path("testdata/vision-pre/a.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestDepthAnythingTinyMatchesTransformers(t *testing.T) {
 		r := ref[name]
 		for _, dev := range testDevices() {
 			t.Run(fmt.Sprintf("%s/%v", name, dev), func(t *testing.T) {
-				m, err := LoadDepthAnything("testdata/depth-tiny/"+name, dev)
+				m, err := LoadDepthAnything(testfix.Path("testdata/depth-tiny/")+name, dev)
 				if err != nil {
 					t.Fatal(err)
 				}

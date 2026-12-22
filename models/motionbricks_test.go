@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -17,7 +18,7 @@ import (
 // target. It checks the token count, the root path, the pose tokens, the
 // decoder output and the motion of the generated frames. CPU and WebGPU.
 func TestMotionBricksMatchesReference(t *testing.T) {
-	const dir = "testdata/motionbricks-tiny/"
+	var dir = testfix.Path("testdata/motionbricks-tiny/")
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
 		devs = append(devs, g)

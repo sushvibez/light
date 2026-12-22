@@ -4,6 +4,7 @@ import (
 	"github.com/sushvibez/light/convert"
 	"github.com/sushvibez/light/diffusion"
 	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	"math"
@@ -68,7 +69,7 @@ func TestStepProgress(t *testing.T) {
 
 // The tiny FluxPipeline through GenerateImage on the CPU reports every step.
 func TestGenerateImageFluxTinySteps(t *testing.T) {
-	repo := "../diffusion/testdata/flux-tiny-pipe"
+	repo := testfix.Path("../diffusion/testdata/flux-tiny-pipe")
 	if _, err := os.Stat(repo + "/model_index.json"); err != nil {
 		t.Skip(err)
 	}
@@ -93,7 +94,7 @@ func TestGenerateImageFluxTinySteps(t *testing.T) {
 // image, strength 0 leaves it alone, a missing file and a pipeline without
 // LoRA support are refused before anything loads.
 func TestGenerateImageFluxTinyLoras(t *testing.T) {
-	repo, lora := "../diffusion/testdata/flux-tiny-pipe", "../diffusion/testdata/flux-tiny-lora.safetensors"
+	repo, lora := testfix.Path("../diffusion/testdata/flux-tiny-pipe"), "../diffusion/testdata/flux-tiny-lora.safetensors"
 	for _, p := range []string{repo + "/model_index.json", lora} {
 		if _, err := os.Stat(p); err != nil {
 			t.Skip(err)
@@ -113,7 +114,7 @@ func TestGenerateImageFluxTinyLoras(t *testing.T) {
 	if _, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "x", Device: "cpu", Loras: []LoraSpec{{Path: "/no/such/lora.safetensors"}}}); err == nil || !strings.Contains(err.Error(), "lora") {
 		t.Errorf("missing LoRA file: %v", err)
 	}
-	if z := "../diffusion/testdata/zimage-tiny-pipe"; fileExists(z + "/model_index.json") {
+	if z := testfix.Path("../diffusion/testdata/zimage-tiny-pipe"); fileExists(z + "/model_index.json") {
 		if _, err := GenerateImage(ImageOptions{Repo: z, Prompt: "x", Device: "cpu", Loras: []LoraSpec{{Path: lora}}}); err != nil && strings.Contains(err.Error(), "LoRAs apply to") {
 			t.Errorf("Z-Image takes LoRAs now: %v", err) // (the tiny pipe has no tokenizer, so the run itself stops later)
 		}
@@ -124,7 +125,7 @@ func TestGenerateImageFluxTinyLoras(t *testing.T) {
 // transformer in the converted folders it is the one loaded (the picture
 // moves by FP8's rounding); with none there the 16-bit weights run.
 func TestGenerateImageFluxTinyFP8(t *testing.T) {
-	repo := "../diffusion/testdata/flux-tiny-pipe"
+	repo := testfix.Path("../diffusion/testdata/flux-tiny-pipe")
 	if _, err := os.Stat(repo + "/model_index.json"); err != nil {
 		t.Skip(err)
 	}
@@ -196,7 +197,7 @@ func TestGenerateImageFluxTinyFP8(t *testing.T) {
 // step progress, the seed, the negative prompt under guidance, the
 // converted FP8 components, a LoRA; a reference image is refused.
 func TestGenerateImageKrea2Tiny(t *testing.T) {
-	repo := "../diffusion/testdata/krea2-tiny/pipe"
+	repo := testfix.Path("../diffusion/testdata/krea2-tiny/pipe")
 	dir := testtmp.Dir(t)
 	t.Setenv("LIGHT_CONVERTED_DIRS", dir)
 	run := func(o ImageOptions) *ImageResult {
@@ -228,7 +229,7 @@ func TestGenerateImageKrea2Tiny(t *testing.T) {
 	if a, b := run(ImageOptions{Guidance: 3}), run(ImageOptions{Guidance: 3, Negative: "blurry"}); slices.Equal(a.Image.Pix, b.Image.Pix) || slices.Equal(a.Image.Pix, base.Image.Pix) {
 		t.Error("guidance or the negative prompt changes nothing")
 	}
-	if slices.Equal(run(ImageOptions{Loras: []LoraSpec{{Path: "../diffusion/testdata/krea2-tiny/lora.orig.safetensors"}}}).Image.Pix, base.Image.Pix) {
+	if slices.Equal(run(ImageOptions{Loras: []LoraSpec{{Path: testfix.Path("../diffusion/testdata/krea2-tiny/lora.orig.safetensors")}}}).Image.Pix, base.Image.Pix) {
 		t.Error("the LoRA changes nothing")
 	}
 	for _, c := range []string{convert.Transformer, convert.TextEncoder} {
@@ -261,7 +262,7 @@ func TestGenerateImageQwenImage21Tiny(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo, dir := filepath.Join(testtmp.Dir(t), "pipe"), testtmp.Dir(t)
-	if err := os.CopyFS(repo, os.DirFS("../diffusion/testdata/qwenimage21-tiny-pipe")); err != nil {
+	if err := os.CopyFS(repo, os.DirFS(testfix.Path("../diffusion/testdata/qwenimage21-tiny-pipe"))); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(repo, "processor"), 0o755); err != nil {
@@ -299,7 +300,7 @@ func TestGenerateImageQwenImage21Tiny(t *testing.T) {
 	if slices.Equal(init.Image.Pix, base.Image.Pix) || slices.Equal(edit.Image.Pix, base.Image.Pix) || slices.Equal(edit.Image.Pix, init.Image.Pix) {
 		t.Error("an init image and a reference image do not act as such")
 	}
-	if _, err := GenerateImage(ImageOptions{Repo: "../diffusion/testdata/krea2-tiny/pipe", Prompt: "x", Device: "cpu", NoShiftTerminal: true}); err == nil {
+	if _, err := GenerateImage(ImageOptions{Repo: testfix.Path("../diffusion/testdata/krea2-tiny/pipe"), Prompt: "x", Device: "cpu", NoShiftTerminal: true}); err == nil {
 		t.Error("Krea 2 took NoShiftTerminal")
 	}
 	for _, c := range []string{convert.Transformer, convert.TextEncoder} {
@@ -323,7 +324,7 @@ func TestGenerateImageQwenImage21Tiny(t *testing.T) {
 // The tiny MiniMax-H3-Image through GenerateImage: 6 steps, generated at the
 // model's 2048 x 2048 pixels and resized to the size asked for.
 func TestGenerateImageMiniMaxH3Tiny(t *testing.T) {
-	repo := "../diffusion/testdata/minimax-h3-image-tiny/pipe"
+	repo := testfix.Path("../diffusion/testdata/minimax-h3-image-tiny/pipe")
 	last := [2]int{}
 	res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red cube", Width: 96, Height: 64, Device: "cpu",
 		OnStep: func(step, total int) { last = [2]int{step, total} }})
@@ -341,7 +342,7 @@ func TestGenerateImageMiniMaxH3Tiny(t *testing.T) {
 // The tiny Ming-Image through GenerateImage: no model_index.json, generated
 // at one of the model's sizes and resized; the catalog lists it.
 func TestGenerateImageMingTiny(t *testing.T) {
-	repo := "../diffusion/testdata/ming-image-tiny/repo"
+	repo := testfix.Path("../diffusion/testdata/ming-image-tiny/repo")
 	last := [2]int{}
 	res, err := GenerateImage(ImageOptions{Repo: repo, Prompt: "a red cube", Width: 96, Height: 64, Steps: 2, Device: "cpu",
 		OnStep: func(step, total int) { last = [2]int{step, total} }})

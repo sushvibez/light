@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -31,7 +32,7 @@ func TestTripoSplatConditioningMatchesUpstream(t *testing.T) {
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open("testdata/triposplat-pipe/object.png")
+	f, err := os.Open(testfix.Path("testdata/triposplat-pipe/object.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,10 +66,10 @@ func TestTripoSplatConditioningMatchesUpstream(t *testing.T) {
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
 			p := &IdolPipeline{Dev: dev}
-			if p.DINO, err = models.LoadDINOv3Files([]string{"testdata/triposplat-pipe/dinov3.safetensors"}, dcfg, dev); err != nil {
+			if p.DINO, err = models.LoadDINOv3Files([]string{testfix.Path("testdata/triposplat-pipe/dinov3.safetensors")}, dcfg, dev); err != nil {
 				t.Fatal(err)
 			}
-			if p.VAE, err = models.LoadFluxVAEEncoderFile("testdata/triposplat-pipe/vae.safetensors", vcfg, models.TripoSplatVAEBNEps, dev); err != nil {
+			if p.VAE, err = models.LoadFluxVAEEncoderFile(testfix.Path("testdata/triposplat-pipe/vae.safetensors"), vcfg, models.TripoSplatVAEBNEps, dev); err != nil {
 				t.Fatal(err)
 			}
 			f1, f2, err := p.Condition(ref.Pixels, ref.Size, ref.Eps)

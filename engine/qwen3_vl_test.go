@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"math"
 	"os"
@@ -19,7 +20,7 @@ import (
 // into the prefill, and the prefill and 8 decode steps match transformers'
 // logits.
 func TestQwen3VLImagePath(t *testing.T) {
-	const dir = "../models/testdata/qwen3vl-tiny/"
+	var dir = testfix.Path("../models/testdata/qwen3vl-tiny/")
 	raw, err := os.ReadFile(dir + "ref.json")
 	if err != nil {
 		t.Fatal(err)

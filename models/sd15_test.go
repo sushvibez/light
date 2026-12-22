@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -27,7 +28,7 @@ func TestSD15MatchesDiffusers(t *testing.T) {
 	}
 	requireHostMemGB(t, 8)
 	releaseModelMemory(t)
-	raw, err := os.ReadFile("testdata/sd15/ref.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/sd15/ref.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestSD15MatchesDiffusers(t *testing.T) {
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open("testdata/sd15/init.png")
+	f, err := os.Open(testfix.Path("testdata/sd15/init.png"))
 	if err != nil {
 		t.Fatal(err)
 	}

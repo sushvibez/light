@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -77,7 +78,7 @@ func utf32(t *tensor.Tensor) string {
 // decoder logits, greedy generation, the tokenizer and form extraction.
 // CPU and WebGPU.
 func TestMirageMatchesReference(t *testing.T) {
-	const dir = "testdata/mirage-tiny/"
+	var dir = testfix.Path("testdata/mirage-tiny/")
 	ref, _, err := safetensors.LoadFiles([]string{dir + "ref.safetensors"}, device.CPU())
 	if err != nil {
 		t.Fatal(err)

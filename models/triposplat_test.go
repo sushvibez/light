@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -120,7 +121,7 @@ func TestTripoSplatTinyMatchesUpstream(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadTripoSplat("testdata/triposplat-tiny/flow.safetensors", "testdata/triposplat-tiny/decoder.safetensors",
+			m, err := LoadTripoSplat(testfix.Path("testdata/triposplat-tiny/flow.safetensors"), testfix.Path("testdata/triposplat-tiny/decoder.safetensors"),
 				tripoSplatTinyConfig(), dev)
 			if err != nil {
 				t.Fatal(err)

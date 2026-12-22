@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"strings"
 	"testing"
@@ -12,11 +13,11 @@ import (
 // weights when LIGHT_MIRAGE_DIR holds config.json, mirage.safetensors and
 // mirage.cact.
 func TestVisionMirageCommand(t *testing.T) {
-	dirs := []string{"../models/testdata/mirage-tiny"}
+	dirs := []string{testfix.Path("../models/testdata/mirage-tiny")}
 	if d := os.Getenv("LIGHT_MIRAGE_DIR"); d != "" {
 		dirs = append(dirs, d)
 	}
-	img := "../models/testdata/vision-pre/a.png"
+	img := testfix.Path("../models/testdata/vision-pre/a.png")
 	for i, dir := range dirs {
 		if !isMirage(dir) {
 			t.Fatalf("%s: not taken for a Mirage folder", dir)

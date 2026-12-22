@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +18,7 @@ import (
 func tinyMTPChat(t *testing.T) string {
 	t.Helper()
 	dir := testtmp.Dir(t)
-	for _, f := range []string{"../models/testdata/qwen35/tiny-mtp/config.json", "../models/testdata/qwen35/tiny-mtp/model.safetensors",
+	for _, f := range []string{testfix.Path("../models/testdata/qwen35/tiny-mtp/config.json"), testfix.Path("../models/testdata/qwen35/tiny-mtp/model.safetensors"),
 		"testdata/tiny-chat/tokenizer.json", "testdata/tiny-chat/tokenizer_config.json"} {
 		b, err := os.ReadFile(f)
 		if err != nil {

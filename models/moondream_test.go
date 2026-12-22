@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -30,7 +31,7 @@ func TestMoondreamTiling(t *testing.T) {
 // the image embeddings, prompt logits, greedy caption / query tokens and
 // detect / point objects, on CPU and WebGPU.
 func TestMoondreamTinyMatchesReference(t *testing.T) {
-	const dir = "testdata/moondream-tiny"
+	var dir = testfix.Path("testdata/moondream-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {
 		t.Fatal(err)

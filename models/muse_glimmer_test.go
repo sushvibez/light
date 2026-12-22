@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"slices"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 // sliding, sliding, sliding, full (NoPE); window 6 on an 18-token prompt;
 // 4 × 24 heads on a 64-wide model; norm weights perturbed so the (1 + w)
 // sandwich norms, the plain-w final norm and the weightless norms all matter.
-const museGlimmerTinyDir = "testdata/muse_glimmer/tiny"
+var museGlimmerTinyDir = testfix.Path("testdata/muse_glimmer/tiny")
 
 var (
 	museGlimmerTinyIDs = []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}

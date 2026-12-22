@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -38,7 +39,7 @@ func TestLTX23GridTinyMatchesDiffusers(t *testing.T) {
 	const F, H, W, A, L = 7, 16, 24, 51, 32
 	for _, dev := range ltx2Devices(t) {
 		t.Run(dev.String(), func(t *testing.T) {
-			tr, err := models.LoadLTX2Transformer("testdata/ltx2.3-grid-transformer", dev)
+			tr, err := models.LoadLTX2Transformer(testfix.Path("testdata/ltx2.3-grid-transformer"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

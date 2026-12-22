@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"math"
@@ -20,7 +21,7 @@ import (
 // inpainting mask / masked-image latents and the ControlNet residuals; on
 // the CPU and WebGPU.
 func TestSDEditTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/sd-edit.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/sd-edit.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestSDEditTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run("sd/"+dev.String(), func(t *testing.T) {
-			const repo = "testdata/sd-tiny-pipe"
+			var repo = testfix.Path("testdata/sd-tiny-pipe")
 			sd, err := LoadSD15FromHFWithDType(repo, dtype.F32, dev)
 			if err != nil {
 				t.Fatal(err)
@@ -213,7 +214,7 @@ func TestSDEditTinyMatchesDiffusers(t *testing.T) {
 			check(t, "controlnet mid residual", mid, s.ControlMid, 1e-5)
 		})
 		t.Run("sdxl/"+dev.String(), func(t *testing.T) {
-			const repo = "testdata/sdxl-tiny-pipe"
+			var repo = testfix.Path("testdata/sdxl-tiny-pipe")
 			sd, err := LoadSDXLFromHF(repo, dtype.F32, dev)
 			if err != nil {
 				t.Fatal(err)

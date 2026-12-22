@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,7 +30,7 @@ type krea2Ref struct {
 	t         map[string]*tensor.Tensor
 }
 
-const krea2Dir = "testdata/krea2-tiny"
+var krea2Dir = testfix.Path("testdata/krea2-tiny")
 
 func loadKrea2Ref(t *testing.T) *krea2Ref {
 	t.Helper()

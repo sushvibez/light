@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"slices"
 	"testing"
@@ -26,7 +27,7 @@ var (
 	minimaxTinyGreedy = []int64{105, 54, 347, 227, 269, 349, 321, 29}
 )
 
-const minimaxTinyDir = "testdata/minimax/tiny"
+var minimaxTinyDir = testfix.Path("testdata/minimax/tiny")
 
 func TestMiniMaxTinyMatchesTransformers(t *testing.T) {
 	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}

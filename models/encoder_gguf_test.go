@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ func writeEncoderGGUF(t *testing.T, dir string, q dtype.DType) string {
 // hidden states at layers 1 and 2 against the F32 checkpoint's, and the
 // F32 GGUF (nothing quantized) equal to them, on the CPU and WebGPU.
 func TestEncoderGGUFHiddenStates(t *testing.T) {
-	dir := "testdata/qwen3-enc-tiny"
+	dir := testfix.Path("testdata/qwen3-enc-tiny")
 	ids := []int64{3, 17, 250, 9, 411, 77, 2, 128, 5, 300, 64, 1}
 	devs := []device.Device{device.CPU()}
 	if g, err := device.WebGPU(0); err == nil {
@@ -114,7 +115,7 @@ func TestEncoderGGUFHiddenStates(t *testing.T) {
 // dev's encoder fixture) written at F32 gives the checkpoint's hidden
 // states exactly.
 func TestEncoderGGUFMistralRoundTrip(t *testing.T) {
-	dir := "../diffusion/testdata/flux2dev-tiny-pipe/text_encoder"
+	dir := testfix.Path("../diffusion/testdata/flux2dev-tiny-pipe/text_encoder")
 	if _, err := os.Stat(dir); err != nil {
 		t.Skip(err)
 	}

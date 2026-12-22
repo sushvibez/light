@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -46,7 +47,7 @@ type hidreamRefCase struct {
 // text to image and editing, each with the full model's UniPC sampler and
 // the Dev model's Flash / flow-match Euler ones.
 func TestHiDreamO1TinyMatchesReference(t *testing.T) {
-	const dir = "testdata/hidream-o1-tiny"
+	var dir = testfix.Path("testdata/hidream-o1-tiny")
 	raw, err := os.ReadFile(dir + "/ref.json")
 	if err != nil {
 		t.Fatal(err)

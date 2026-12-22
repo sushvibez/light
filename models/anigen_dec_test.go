@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestAniGenSLatDecoderTinyMatchesReference(t *testing.T) {
 				}
 				cmp(name, x, tol)
 			}
-			m, err := LoadAniGenSLatDecoder("testdata/anigen-tiny/slat_dae", dev)
+			m, err := LoadAniGenSLatDecoder(testfix.Path("testdata/anigen-tiny/slat_dae"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

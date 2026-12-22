@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 // the routed experts streamed through 2 slots (LIGHT_EXPERT_SLOTS).
 func TestStatefulLMsThroughKVCache(t *testing.T) {
 	for _, slots := range []string{"", "2"} {
-		for _, dir := range []string{"testdata/glm5-tiny", "testdata/deepseek-v41-tiny", "testdata/kimi-k31-tiny"} {
+		for _, dir := range []string{testfix.Path("testdata/glm5-tiny"), testfix.Path("testdata/deepseek-v41-tiny"), testfix.Path("testdata/kimi-k31-tiny")} {
 			t.Run(dir+"/slots="+slots, func(t *testing.T) {
 				t.Setenv("LIGHT_EXPERT_SLOTS", slots)
 				testStatefulLM(t, dir)

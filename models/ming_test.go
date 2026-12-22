@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const mingDir = "../diffusion/testdata/ming-image-tiny"
+var mingDir = testfix.Path("../diffusion/testdata/ming-image-tiny")
 
 func mingRef(t *testing.T) map[string]*tensor.Tensor {
 	t.Helper()

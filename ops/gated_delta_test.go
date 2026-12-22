@@ -1,6 +1,7 @@
 package ops_test
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"path/filepath"
 	"testing"
@@ -14,7 +15,7 @@ import (
 // Golden fixtures from scripts/verify/ref_gated_delta.py: transformers'
 // torch_recurrent_gated_delta_rule / torch_chunk_gated_delta_rule and
 // causal_conv1d_fn on seeded random inputs.
-const gatedDeltaDir = "testdata/gated_delta"
+var gatedDeltaDir = testfix.Path("testdata/gated_delta")
 
 func gdLoadNpz(t *testing.T, name string) map[string]*tensor.Tensor {
 	t.Helper()

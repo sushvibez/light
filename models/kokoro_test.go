@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -97,7 +98,7 @@ func TestKokoroTinyMatchesReference(t *testing.T) {
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		t.Fatal(err)
 	}
-	harT, err := npy.ReadFile("testdata/kokoro-tiny/har.npy", device.CPU())
+	harT, err := npy.ReadFile(testfix.Path("testdata/kokoro-tiny/har.npy"), device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +109,11 @@ func TestKokoroTinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			m, err := LoadKokoroFromHF("testdata/kokoro-tiny", dev)
+			m, err := LoadKokoroFromHF(testfix.Path("testdata/kokoro-tiny"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
-			voice, err := LoadKokoroVoice("testdata/kokoro-tiny", "tiny")
+			voice, err := LoadKokoroVoice(testfix.Path("testdata/kokoro-tiny"), "tiny")
 			if err != nil {
 				t.Fatal(err)
 			}

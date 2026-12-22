@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -19,7 +20,7 @@ import (
 // masks and post_process_masks for a two-point (one negative), a box and
 // a box + point prompt, multimask and single.
 func TestSAMTinyMatchesTransformers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/sam-tiny/ref.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/sam-tiny/ref.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestSAMTinyMatchesTransformers(t *testing.T) {
 		LowRes     []float32 `json:"low_res"`
 		MasksShape []int     `json:"masks_shape"`
 	}
-	f, err := os.Open("testdata/vision-pre/a.png")
+	f, err := os.Open(testfix.Path("testdata/vision-pre/a.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestSAMTinyMatchesTransformers(t *testing.T) {
 	}
 	for _, dev := range testDevices() {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadSAM("testdata/sam-tiny", dev)
+			m, err := LoadSAM(testfix.Path("testdata/sam-tiny"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

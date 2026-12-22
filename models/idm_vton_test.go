@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	_ "image/png"
 	"math"
@@ -21,7 +22,7 @@ import (
 // Resampler's tokens, the first step's garment features and guided noise
 // prediction, and the image. CPU and WebGPU.
 func TestIDMVTONTinyMatchesReference(t *testing.T) {
-	raw, err := os.ReadFile("../diffusion/testdata/idm-vton-tiny.json")
+	raw, err := os.ReadFile(testfix.Path("../diffusion/testdata/idm-vton-tiny.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestIDMVTONTinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range testDevices() {
 		t.Run(dev.String(), func(t *testing.T) {
-			m, err := LoadIDMVTON(IDMVTONLoadOptions{Repo: "../diffusion/testdata/idm-vton-tiny", Base: "testdata/sdxl-tiny-pipe"}, dev)
+			m, err := LoadIDMVTON(IDMVTONLoadOptions{Repo: testfix.Path("../diffusion/testdata/idm-vton-tiny"), Base: testfix.Path("testdata/sdxl-tiny-pipe")}, dev)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 // -o; a row that fails is counted and the others still run.
 func TestImageBatchTinySD(t *testing.T) {
 	dir := testtmp.Dir(t)
-	pipe := "../models/testdata/sd-tiny-pipe"
+	pipe := testfix.Path("../models/testdata/sd-tiny-pipe")
 	flags := []string{"-device", "cpu", "-steps", "2", "-width", "48", "-height", "32"}
 	with := func(extra ...string) []string { return append(append([]string{}, flags...), extra...) }
 	named := filepath.Join(dir, "named.png")

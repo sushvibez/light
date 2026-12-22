@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -82,7 +83,7 @@ func TestFlux2DevPipelineTinyMatchesDiffusers(t *testing.T) {
 	for _, r := range runs {
 		dev := r.dev
 		t.Run(fmt.Sprintf("%v/encoder-%v/seq=%v", dev, r.enc, r.seq), func(t *testing.T) {
-			p, err := LoadFlux2("testdata/flux2dev-tiny-pipe", dev, Flux2LoadOptions{TokenizerJSON: tj, EncoderDevice: r.enc, Sequential: r.seq})
+			p, err := LoadFlux2(testfix.Path("testdata/flux2dev-tiny-pipe"), dev, Flux2LoadOptions{TokenizerJSON: tj, EncoderDevice: r.enc, Sequential: r.seq})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -35,7 +36,7 @@ func TestDINOv3TinyMatchesTransformers(t *testing.T) {
 		r := ref[name]
 		for _, dev := range devs {
 			t.Run(fmt.Sprintf("%s/%v", name, dev), func(t *testing.T) {
-				m, err := LoadDINOv3("testdata/dinov3-tiny/"+name, dev)
+				m, err := LoadDINOv3(testfix.Path("testdata/dinov3-tiny/")+name, dev)
 				if err != nil {
 					t.Fatal(err)
 				}

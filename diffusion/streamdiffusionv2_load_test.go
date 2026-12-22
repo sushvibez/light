@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"image"
 	"image/color"
@@ -33,7 +34,7 @@ func TestStreamDiffusionV2LoadAndStream(t *testing.T) {
 	if err := os.WriteFile(tok, []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const pipe = "testdata/wan-tiny-pipe"
+	var pipe = testfix.Path("testdata/wan-tiny-pipe")
 	o := StreamDiffusionV2LoadOptions{Generator: pipe + "/transformer/diffusion_pytorch_model.safetensors", WanRepo: pipe}
 	o.Wan.TokenizerJSON = tok
 	p, err := LoadStreamDiffusionV2(device.CPU(), o)

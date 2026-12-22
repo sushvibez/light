@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"testing"
@@ -40,7 +41,7 @@ func TestKimiK31TinyMatchesReference(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadKimiK31("testdata/kimi-k31-tiny", dev)
+			m, err := LoadKimiK31(testfix.Path("testdata/kimi-k31-tiny"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +89,7 @@ func TestKimiK31CacheMatchesFullForward(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
-			m, err := LoadKimiK31("testdata/kimi-k31-tiny", dev)
+			m, err := LoadKimiK31(testfix.Path("testdata/kimi-k31-tiny"), dev)
 			if err != nil {
 				t.Fatal(err)
 			}

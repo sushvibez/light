@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"github.com/sushvibez/light/internal/testtmp"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ func TestDetectCommandTorchvisionTiny(t *testing.T) {
 	img := writeTestPNG(t, dir, "in.png", 90, 70)
 	for _, arch := range []string{"ssd300_vgg16", "ssdlite320_mobilenet_v3_large", "keypointrcnn_resnet50_fpn",
 		"fasterrcnn_mobilenet_v3_large_fpn", "fasterrcnn_mobilenet_v3_large_320_fpn", "maskrcnn_resnet50_fpn"} {
-		const td = "../models/testdata/tv-det-tiny/"
+		var td = testfix.Path("../models/testdata/tv-det-tiny/")
 		mb, err := os.ReadFile(td + arch + ".json")
 		if err != nil {
 			t.Fatal(err)

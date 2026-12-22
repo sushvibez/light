@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"image/png"
 	"math"
@@ -57,7 +58,7 @@ type restyleRef struct {
 
 func loadRestyleRef(t *testing.T) *restyleRef {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/sd-restyle.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/sd-restyle.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +145,7 @@ func restyleT(t *testing.T, v []float32, dims []int, dev device.Device) *tensor.
 
 func restyleLoRA(t *testing.T, name string) *SDLoRA {
 	t.Helper()
-	l, err := LoadSDLoRA("testdata/sd-restyle-loras/" + name + ".safetensors")
+	l, err := LoadSDLoRA(testfix.Path("testdata/sd-restyle-loras/") + name + ".safetensors")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestSDLoRALiveMixesMatchDiffusers(t *testing.T) {
 	lat := []int{1, 4, H / 2, W / 2}
 	for _, dev := range restyleDevices() {
 		t.Run("sd/"+dev.String(), func(t *testing.T) {
-			sd, err := LoadSD15FromHFWithDType("testdata/sd-tiny-pipe", dtype.F32, dev)
+			sd, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd-tiny-pipe"), dtype.F32, dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +204,7 @@ func TestSDLoRALiveMixesMatchDiffusers(t *testing.T) {
 			eval("merged "+fmtW(m.W), m)
 		})
 		t.Run("sdxl/"+dev.String(), func(t *testing.T) {
-			sd, err := LoadSDXLFromHF("testdata/sdxl-tiny-pipe", dtype.F32, dev)
+			sd, err := LoadSDXLFromHF(testfix.Path("testdata/sdxl-tiny-pipe"), dtype.F32, dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -308,7 +309,7 @@ func TestSDRestyleTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range restyleDevices() {
 		t.Run("sd2-turbo-layout/"+dev.String(), func(t *testing.T) {
-			sd, err := LoadSD15FromHFWithDType("testdata/sd2-tiny-pipe", dtype.F32, dev)
+			sd, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd2-tiny-pipe"), dtype.F32, dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -327,11 +328,11 @@ func TestSDRestyleTinyMatchesDiffusers(t *testing.T) {
 			})
 		})
 		t.Run("samplers/"+dev.String(), func(t *testing.T) {
-			sd, err := LoadSD15FromHFWithDType("testdata/sd-tiny-pipe", dtype.F32, dev)
+			sd, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd-tiny-pipe"), dtype.F32, dev)
 			if err != nil {
 				t.Fatal(err)
 			}
-			xl, err := LoadSDXLFromHF("testdata/sdxl-tiny-pipe", dtype.F32, dev)
+			xl, err := LoadSDXLFromHF(testfix.Path("testdata/sdxl-tiny-pipe"), dtype.F32, dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -363,8 +364,8 @@ func TestSDRestyleTinyMatchesDiffusers(t *testing.T) {
 				key, repo string
 				xl        bool
 				loras     [2]string
-			}{{"sd", "testdata/sd-tiny-pipe", false, [2]string{"sd_a", "sd_b"}},
-				{"sdxl", "testdata/sdxl-tiny-pipe", true, [2]string{"sdxl_a", "sdxl_b"}}} {
+			}{{"sd", testfix.Path("testdata/sd-tiny-pipe"), false, [2]string{"sd_a", "sd_b"}},
+				{"sdxl", testfix.Path("testdata/sdxl-tiny-pipe"), true, [2]string{"sdxl_a", "sdxl_b"}}} {
 				cn, err := loadSDControlNetDir(c.repo, "controlnet", dtype.F32, dev)
 				if err != nil {
 					t.Fatal(err)
@@ -465,15 +466,15 @@ func TestSDSamplerSchedules(t *testing.T) {
 func TestSDWeightDTypes(t *testing.T) {
 	for _, load := range []func(dtype.DType) error{
 		func(dt dtype.DType) error {
-			_, err := LoadSD15FromHFWithDType("testdata/sd-tiny-pipe", dt, device.CPU())
+			_, err := LoadSD15FromHFWithDType(testfix.Path("testdata/sd-tiny-pipe"), dt, device.CPU())
 			return err
 		},
 		func(dt dtype.DType) error {
-			_, err := LoadSDXLFromHF("testdata/sdxl-tiny-pipe", dt, device.CPU())
+			_, err := LoadSDXLFromHF(testfix.Path("testdata/sdxl-tiny-pipe"), dt, device.CPU())
 			return err
 		},
 		func(dt dtype.DType) error {
-			_, err := LoadSDControlNet("testdata/sd-tiny-pipe/controlnet", dt, device.CPU())
+			_, err := LoadSDControlNet(testfix.Path("testdata/sd-tiny-pipe/controlnet"), dt, device.CPU())
 			return err
 		},
 	} {
@@ -497,9 +498,9 @@ func TestSDWeightDTypes(t *testing.T) {
 	lat := []int{1, 4, H / 2, W / 2}
 	init, depth := restylePNG(t, "sd-edit-init.png"), restylePNG(t, "sd-restyle-depth.png")
 	for _, xl := range []bool{false, true} {
-		key, repo := "sd", "testdata/sd-tiny-pipe"
+		key, repo := "sd", testfix.Path("testdata/sd-tiny-pipe")
 		if xl {
-			key, repo = "sdxl", "testdata/sdxl-tiny-pipe"
+			key, repo = "sdxl", testfix.Path("testdata/sdxl-tiny-pipe")
 		}
 		for _, dt := range []dtype.DType{dtype.F32, dtype.BF16, dtype.F16} {
 			tol := map[dtype.DType]float64{dtype.F32: 1e-4, dtype.BF16: 0.03, dtype.F16: 5e-3}[dt]

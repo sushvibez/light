@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"io"
 	"os"
@@ -266,7 +267,7 @@ func TestImageCommandTinyFlux2StreamedSession(t *testing.T) {
 	}
 	dir := testtmp.Dir(t)
 	pipe := filepath.Join(dir, "pipe")
-	copyTree(t, "../diffusion/testdata/flux2-tiny-pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/flux2-tiny-pipe"), pipe)
 	copyTree(t, filepath.Dir(tj), filepath.Join(pipe, "tokenizer"))
 	layers := []int{1, 2, 3}
 	sz, err := diffusion.Flux2Footprint(pipe, diffusion.Flux2LoadOptions{Storage16: true, KeepFP8: true, Layers: layers})
@@ -334,11 +335,11 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 		footprint func(string) (diffusion.PipelineSizes, error)
 		layers    int
 	}{
-		{"zimage", "../diffusion/testdata/zimage-tiny-pipe", zerr, zt, "tokenizer", []string{"-width", "64", "-height", "64", "-guidance", "2"},
+		{"zimage", testfix.Path("../diffusion/testdata/zimage-tiny-pipe"), zerr, zt, "tokenizer", []string{"-width", "64", "-height", "64", "-guidance", "2"},
 			func(p string) (diffusion.PipelineSizes, error) {
 				return diffusion.ZImageFootprint(p, diffusion.ZImageLoadOptions{Storage16: true, KeepFP8: true})
 			}, 2},
-		{"flux3", "../diffusion/testdata/flux3-tiny-pipe", ferr, ft, "text_encoder", []string{"-width", "48", "-height", "64", "-text-layers", "0,1,2"},
+		{"flux3", testfix.Path("../diffusion/testdata/flux3-tiny-pipe"), ferr, ft, "text_encoder", []string{"-width", "48", "-height", "64", "-text-layers", "0,1,2"},
 			func(p string) (diffusion.PipelineSizes, error) {
 				return diffusion.Flux3Footprint(p, diffusion.Flux3LoadOptions{Storage16: true, KeepFP8: true, Layers: []int{0, 1, 2}})
 			}, 2},
@@ -415,7 +416,7 @@ func TestImageCommandTinyZImageFlux3StreamedSession(t *testing.T) {
 // images equal the one-shot runs (loading in turn, blocks streamed);
 // `light convert` and -fp8; -guidance; the flags Krea 2 does not take.
 func TestImageCommandTinyKrea2(t *testing.T) {
-	const pipe = "../diffusion/testdata/krea2-tiny/pipe"
+	var pipe = testfix.Path("../diffusion/testdata/krea2-tiny/pipe")
 	dir := testtmp.Dir(t)
 	sz, err := diffusion.Krea2Footprint(pipe, diffusion.Krea2LoadOptions{Storage16: true, KeepFP8: true})
 	if err != nil {
@@ -472,7 +473,7 @@ func TestImageCommandTinyKrea2(t *testing.T) {
 	if same(run("-seed", "0", "-guidance", "3", "-negative", "blurry"), base) {
 		t.Error("-guidance 3 changes nothing")
 	}
-	if same(run("-seed", "0", "-lora", "../diffusion/testdata/krea2-tiny/lora.peft.safetensors:0.7"), base) {
+	if same(run("-seed", "0", "-lora", testfix.Path("../diffusion/testdata/krea2-tiny/lora.peft.safetensors:0.7")), base) {
 		t.Error("-lora changes nothing")
 	}
 	conv := filepath.Join(dir, "conv")
@@ -507,7 +508,7 @@ func qwen21TinyPipe(t *testing.T) string {
 		t.Fatal(err)
 	}
 	pipe := filepath.Join(testtmp.Dir(t), "pipe")
-	copyTree(t, "../diffusion/testdata/qwenimage21-tiny-pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/qwenimage21-tiny-pipe"), pipe)
 	if err := os.MkdirAll(filepath.Join(pipe, "processor"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +629,7 @@ func TestImageCommandTinyQwenImage21(t *testing.T) {
 	if !bytes.Equal(run("-seed", "0", "-transformer", filepath.Join(conv, "transformer"), "-text-encoder", filepath.Join(conv, "text-encoder"), "-stream-encoder"), fp8) {
 		t.Error("the folders named, with a streamed encoder, give another image than -fp8")
 	}
-	ref := "../diffusion/testdata/qwenimage21-tiny/ref"
+	ref := testfix.Path("../diffusion/testdata/qwenimage21-tiny/ref")
 	edit := run("-seed", "0", "-output-resolution", "256", "-image", ref+"1.png")
 	if bytes.Equal(edit, base) || bytes.Equal(run("-seed", "0", "-output-resolution", "256", "-image", ref+"1.png", "-image", ref+"2.png"), edit) {
 		t.Error("a reference image changes nothing")
@@ -656,7 +657,7 @@ func TestImageCommandTinyQwenImage21(t *testing.T) {
 func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 	dir := testtmp.Dir(t)
 	pipe, lib := filepath.Join(dir, "pipe"), filepath.Join(dir, "lib")
-	copyTree(t, "../diffusion/testdata/minimax-h3-image-tiny/pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/minimax-h3-image-tiny/pipe"), pipe)
 	t.Setenv("LIGHT_MODELS_DIR", lib)
 	t.Setenv("LIGHT_CONVERTED_DIRS", filepath.Join(lib, "converted"))
 	args := []string{"-device", "cpu", "-width", "96", "-height", "64", "-min-area", "1024"}
@@ -677,7 +678,7 @@ func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 	if b := base.Bounds(); b.Dx() != 96 || b.Dy() != 64 || !strings.Contains(log, "not licensed for use in the EU") || !strings.Contains(log, "step 6") {
 		t.Errorf("size %v, log:\n%s", b, log)
 	}
-	refs := []string{"-image", "../diffusion/testdata/minimax-h3-image-tiny/image1.png", "-image", "../diffusion/testdata/minimax-h3-image-tiny/image2.png"}
+	refs := []string{"-image", testfix.Path("../diffusion/testdata/minimax-h3-image-tiny/image1.png"), "-image", testfix.Path("../diffusion/testdata/minimax-h3-image-tiny/image2.png")}
 	if im, log, err := one(refs...); err != nil || same(im, base) {
 		t.Errorf("-image changes nothing (%v)\n%s", err, log)
 	}
@@ -700,7 +701,7 @@ func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 	if err != nil || strings.Count(log, "matched by source") != 2 || same(im, base) {
 		t.Errorf("-fp8: %v\n%s", err, log)
 	}
-	for _, bad := range [][]string{{"-guidance", "3"}, {"-negative", "x"}, {"-steps", "8"}, {"-strength", "0.5"}, {"-text-layers", "3"}, {"-lora", "../diffusion/testdata/krea2-tiny/lora.orig.safetensors"}} {
+	for _, bad := range [][]string{{"-guidance", "3"}, {"-negative", "x"}, {"-steps", "8"}, {"-strength", "0.5"}, {"-text-layers", "3"}, {"-lora", testfix.Path("../diffusion/testdata/krea2-tiny/lora.orig.safetensors")}} {
 		if _, _, err := one(bad...); err == nil {
 			t.Errorf("%v was accepted", bad)
 		}
@@ -716,7 +717,7 @@ func TestImageCommandTinyMiniMaxH3Image(t *testing.T) {
 func TestImageCommandTinyMingImage(t *testing.T) {
 	dir := testtmp.Dir(t)
 	repo, lib := filepath.Join(dir, "repo"), filepath.Join(dir, "lib")
-	copyTree(t, "../diffusion/testdata/ming-image-tiny/repo", repo)
+	copyTree(t, testfix.Path("../diffusion/testdata/ming-image-tiny/repo"), repo)
 	t.Setenv("LIGHT_MODELS_DIR", lib)
 	t.Setenv("LIGHT_CONVERTED_DIRS", filepath.Join(lib, "converted"))
 	args := []string{"-device", "cpu", "-width", "96", "-height", "32", "-steps", "2"}
@@ -761,9 +762,9 @@ func TestImageCommandTinyMingImage(t *testing.T) {
 	if err != nil || strings.Count(log, "matched by source") != 2 || same(im, base) {
 		t.Errorf("-fp8: %v\n%s", err, log)
 	}
-	for _, bad := range [][]string{{"-image", "../diffusion/testdata/minimax-h3-image-tiny/image1.png"}, {"-negative", "x"}, {"-strength", "0.5"}, {"-mask", "x.png"},
+	for _, bad := range [][]string{{"-image", testfix.Path("../diffusion/testdata/minimax-h3-image-tiny/image1.png")}, {"-negative", "x"}, {"-strength", "0.5"}, {"-mask", "x.png"},
 		{"-text-layers", "3"}, {"-stream"}, {"-host-cache"}, {"-control", "x.png"}, {"-height", "960"},
-		{"-lora", "../diffusion/testdata/krea2-tiny/lora.orig.safetensors"}} {
+		{"-lora", testfix.Path("../diffusion/testdata/krea2-tiny/lora.orig.safetensors")}} {
 		if _, _, err := one(prompt, bad...); err == nil {
 			t.Errorf("%v was accepted", bad)
 		}
@@ -786,7 +787,7 @@ func TestImageCommandTinyQwenImageEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipe, dir := filepath.Join(testtmp.Dir(t), "pipe"), testtmp.Dir(t)
-	copyTree(t, "../diffusion/testdata/qwenimage-edit-tiny-pipe", pipe)
+	copyTree(t, testfix.Path("../diffusion/testdata/qwenimage-edit-tiny-pipe"), pipe)
 	if err := os.WriteFile(filepath.Join(pipe, "processor", "tokenizer.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -827,7 +828,7 @@ func TestImageCommandTinyQwenImageEdit(t *testing.T) {
 	if _, err := os.Stat(lout); err != nil {
 		t.Errorf("lora: %v", err)
 	}
-	if err := cmdImage(append(append([]string{}, base...), "-shift", "3", "../diffusion/testdata/flux-fill-tiny-pipe", "x")); err == nil || !strings.Contains(err.Error(), "-shift") {
+	if err := cmdImage(append(append([]string{}, base...), "-shift", "3", testfix.Path("../diffusion/testdata/flux-fill-tiny-pipe"), "x")); err == nil || !strings.Contains(err.Error(), "-shift") {
 		t.Errorf("-shift on another pipeline: %v", err)
 	}
 }

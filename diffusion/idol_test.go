@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"image/png"
 	"math"
 	"os"
@@ -30,7 +31,7 @@ func TestIdolConditioningMatchesSDK(t *testing.T) {
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open("testdata/idol-pipe/object.png")
+	f, err := os.Open(testfix.Path("testdata/idol-pipe/object.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,10 +62,10 @@ func TestIdolConditioningMatchesSDK(t *testing.T) {
 	for _, dev := range devs {
 		t.Run(fmt.Sprint(dev), func(t *testing.T) {
 			p := &IdolPipeline{Dev: dev}
-			if p.DINO, err = models.LoadDINOv3("testdata/idol-pipe/dinov3", dev); err != nil {
+			if p.DINO, err = models.LoadDINOv3(testfix.Path("testdata/idol-pipe/dinov3"), dev); err != nil {
 				t.Fatal(err)
 			}
-			if p.VAE, err = models.LoadFluxVAE("testdata/idol-pipe/vae", dev); err != nil {
+			if p.VAE, err = models.LoadFluxVAE(testfix.Path("testdata/idol-pipe/vae"), dev); err != nil {
 				t.Fatal(err)
 			}
 			f1, f2, err := p.Condition(ref.Pixels, ref.Size, ref.Eps)

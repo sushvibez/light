@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -216,7 +217,7 @@ func TestQwen35GGUFTiny(t *testing.T) {
 			dt   dtype.DType
 			tol  float64
 		}{{"tiny-llamacpp-f32.gguf", dtype.F32, 1e-4}, {"tiny-llamacpp-q8_0.gguf", dtype.Q8_0, 2e-2}} {
-			p := filepath.Join("testdata", "qwen35", f.file)
+			p := filepath.Join(testfix.Path("testdata/qwen35"), f.file)
 			if _, err := os.Stat(p); err == nil {
 				cases = append(cases, fixture{f.file, f.dt, f.tol, func(*testing.T) string { return p }})
 			}

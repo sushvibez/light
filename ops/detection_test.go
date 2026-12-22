@@ -3,6 +3,7 @@ package ops_test
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -78,7 +79,7 @@ type detectionRef struct {
 }
 
 func loadDetectionRef(t *testing.T) *detectionRef {
-	raw, err := os.ReadFile("testdata/detection_ops.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/detection_ops.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

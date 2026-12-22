@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"math"
 	"os"
@@ -16,7 +17,7 @@ import (
 
 // Reference: scripts/verify/ref_qwen25_omni.py (transformers 5.21, F32,
 // CPU) with tiny random weights in testdata/qwen25-omni-tiny/model.
-const qwen25OmniTiny = "testdata/qwen25-omni-tiny/"
+var qwen25OmniTiny = testfix.Path("testdata/qwen25-omni-tiny/")
 
 type qwen25OmniCase struct {
 	IDs             []int64   `json:"ids"`

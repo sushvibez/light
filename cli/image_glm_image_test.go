@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 // -batch rows equal to the one-shot runs; the flags it does not take are
 // refused.
 func TestImageCommandTinyGLMImage(t *testing.T) {
-	const pipe = "../diffusion/testdata/glm-image-tiny/pipe"
+	var pipe = testfix.Path("../diffusion/testdata/glm-image-tiny/pipe")
 	dir := testtmp.Dir(t)
 	flags := []string{"-device", "cpu", "-steps", "2", "-seed", "3"}
 	defer func(w io.Writer) { imageMsg = w }(imageMsg)

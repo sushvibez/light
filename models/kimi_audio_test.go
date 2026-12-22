@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"slices"
@@ -22,7 +23,7 @@ import (
 // the DiT's KV cache trimmed to 200 frames, the vocoder cross-fades) with
 // the reference's starting noise. CPU and WebGPU.
 func TestKimiAudioDetokenizerMatchesReference(t *testing.T) {
-	const dir = "testdata/kimi-audio-tiny/"
+	var dir = testfix.Path("testdata/kimi-audio-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +127,7 @@ func TestKimiAudioDetokenizerMatchesReference(t *testing.T) {
 // logits of a prefill and greedy generation (text only, and text + audio).
 // CPU and WebGPU.
 func TestKimiAudioMatchesReference(t *testing.T) {
-	const dir = "testdata/kimi-audio-tiny/"
+	var dir = testfix.Path("testdata/kimi-audio-tiny/")
 	raw, err := os.ReadFile(dir + "cases.json")
 	if err != nil {
 		t.Fatal(err)

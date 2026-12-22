@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 // the denoised latents and the decoded video, on the CPU and WebGPU; the
 // clip also goes through the video writer.
 func TestWanPipelineTinyMatchesDiffusers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/wan-tiny-pipe.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/wan-tiny-pipe.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestWanPipelineTinyMatchesDiffusers(t *testing.T) {
 	}
 	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
-			p, err := LoadWan("testdata/wan-tiny-pipe", dev, WanLoadOptions{})
+			p, err := LoadWan(testfix.Path("testdata/wan-tiny-pipe"), dev, WanLoadOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

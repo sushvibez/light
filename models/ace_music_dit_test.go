@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 
 func aceNpy(t *testing.T, name string) *tensor.Tensor {
 	t.Helper()
-	x, err := npy.ReadFile("testdata/ace-music-tiny/dit-case/"+name+".npy", device.CPU())
+	x, err := npy.ReadFile(testfix.Path("testdata/ace-music-tiny/dit-case/")+name+".npy", device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func aceInts(t *testing.T, name string) []int64 {
 // forward, and a 3-step midpoint window that continues a 10-row reference
 // with a 4-row redo blend.
 func TestAceMusicDiTTinyMatchesReference(t *testing.T) {
-	d, err := LoadAceMusicDiT("testdata/ace-music-tiny/dit", device.CPU(), dtype.F32)
+	d, err := LoadAceMusicDiT(testfix.Path("testdata/ace-music-tiny/dit"), device.CPU(), dtype.F32)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestAceMusicDiTTinyMatchesReference(t *testing.T) {
 		Sampler             string
 		ForwardT            float64 `json:"forward_t"`
 	}
-	raw, err := os.ReadFile("testdata/ace-music-tiny/dit-case/case.json")
+	raw, err := os.ReadFile(testfix.Path("testdata/ace-music-tiny/dit-case/case.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

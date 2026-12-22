@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-const tvTinyDir = "testdata/torchvision-tiny"
+var tvTinyDir = testfix.Path("testdata/torchvision-tiny")
 
 type tvTinyRef struct {
 	Arch       string    `json:"arch"`

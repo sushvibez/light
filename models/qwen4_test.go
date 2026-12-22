@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -24,16 +25,16 @@ import (
 // (scripts/verify/ref_qwen4.py): six layers, two of them attention with an
 // indexer budget of 24 tokens (the prompt has 71) and two with n-gram
 // embeddings; tiny in BF16, tiny-fp8 with FP8 experts and n-gram table.
-const (
-	qwen4Tiny    = "testdata/qwen4/tiny"
-	qwen4TinyFP8 = "testdata/qwen4/tiny-fp8"
+var (
+	qwen4Tiny    = testfix.Path("testdata/qwen4/tiny")
+	qwen4TinyFP8 = testfix.Path("testdata/qwen4/tiny-fp8")
 )
 
 var qwen4Tags = map[string]string{qwen4Tiny: "bf16.", qwen4TinyFP8: "fp8."}
 
 func qwen4Ref(t *testing.T) map[string]*tensor.Tensor {
 	t.Helper()
-	f, err := os.Open("testdata/qwen4/ref.safetensors")
+	f, err := os.Open(testfix.Path("testdata/qwen4/ref.safetensors"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +565,7 @@ func qwen4Tensors(cfg Qwen35Config, v Qwen35VisionConfig, pad int) map[string][]
 // more. The n-gram hash constants and sizes come out of the configs alone.
 func TestQwen4CheckpointTensors(t *testing.T) {
 	for _, dir := range []string{"tiny", "tiny-fp8", "Qwen4-35B-A3B", "Qwen4-35B-A3B-FP8", "Qwen3.8-Flash-Next"} {
-		dir := "testdata/qwen4/" + dir
+		dir := testfix.Path("testdata/qwen4/") + dir
 		cfg, err := fetchQwen35Config(dir)
 		if err != nil {
 			t.Fatal(err)

@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -117,7 +118,7 @@ func TestMiniMaxH3FewStepTrajectories(t *testing.T) {
 	if err != nil {
 		t.Skipf("MiniMax-H3 tokenizer: %v", err)
 	}
-	in, _, err := safetensors.LoadFiles([]string{"testdata/minimax-h3-tiny.ref.safetensors"}, device.CPU())
+	in, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/minimax-h3-tiny.ref.safetensors")}, device.CPU())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func TestMiniMaxH3FewStepTrajectories(t *testing.T) {
 				continue
 			}
 			low := k%2 == 0
-			p, err := LoadMiniMaxH3("testdata/minimax-h3-tiny-pipe", dev, MiniMaxH3LoadOptions{TokenizerJSON: tj,
+			p, err := LoadMiniMaxH3(testfix.Path("testdata/minimax-h3-tiny-pipe"), dev, MiniMaxH3LoadOptions{TokenizerJSON: tj,
 				Loras: []FluxLoRA{{Path: h3LoRATestDir + pr.file, Scale: 1}}, PiBase: h3LoRATestDir + "pi-h3-base.safetensors",
 				StreamBlocks: low, HostAdaLN: low})
 			if err != nil {

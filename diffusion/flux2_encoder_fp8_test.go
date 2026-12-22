@@ -2,6 +2,7 @@ package diffusion
 
 import (
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"math"
 	"os"
 	"path/filepath"
@@ -152,7 +153,7 @@ func TestFlux2EncoderFP8TinyKeptMatchesDequantized(t *testing.T) {
 	ids := []int64{151644, 872, 198, 64, 2518, 23739, 389, 264, 6303, 1965, 151645, 198, 151643, 151643}
 	layers := []int{1, 2, 3}
 	for _, perRow := range []bool{false, true} {
-		dir := makeFP8EncoderScaled(t, "testdata/flux2-tiny-pipe/text_encoder", perRow)
+		dir := makeFP8EncoderScaled(t, testfix.Path("testdata/flux2-tiny-pipe/text_encoder"), perRow)
 		for _, dev := range testDevices() {
 			t.Run(fmt.Sprintf("%v/per-row=%v", dev, perRow), func(t *testing.T) {
 				var kept *models.Llama
@@ -209,10 +210,10 @@ func TestFlux2PipelineFP8TextEncoderTiny(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	dir := makeFP8Encoder(t, "testdata/flux2-tiny-pipe/text_encoder")
+	dir := makeFP8Encoder(t, testfix.Path("testdata/flux2-tiny-pipe/text_encoder"))
 	gen := func(t *testing.T, dev device.Device, o Flux2LoadOptions) (*Flux2, *Flux2Result) {
 		o.TokenizerJSON, o.Storage16 = tj, true
-		p, err := LoadFlux2("testdata/flux2-tiny-pipe", dev, o)
+		p, err := LoadFlux2(testfix.Path("testdata/flux2-tiny-pipe"), dev, o)
 		if err != nil {
 			t.Fatal(err)
 		}

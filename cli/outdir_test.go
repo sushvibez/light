@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,7 +19,7 @@ func TestOutputFolderMade(t *testing.T) {
 	if err := os.WriteFile(csv, []byte("prompt,o\na fox,\na bear,"+row+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const pipe = "../models/testdata/sd-tiny-pipe"
+	var pipe = testfix.Path("../models/testdata/sd-tiny-pipe")
 	args := func(out string, rest ...string) []string {
 		return append([]string{"-device", "cpu", "-steps", "1", "-width", "32", "-height", "32", "-o", out}, rest...)
 	}
