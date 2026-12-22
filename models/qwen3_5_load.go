@@ -255,20 +255,23 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 	if err != nil {
 		return nil, err
 	}
-	prefix := ""
-	for _, p := range []string{"model.language_model.", "language_model.model.", "model."} {
+	prefix, found := "", false
+	// "": a bare Qwen3_5TextModel (a pipeline's text encoder, e.g. IFM/PAN2), no LM head.
+	for _, p := range []string{"model.language_model.", "language_model.model.", "model.", ""} {
 		if _, ok := hf[p+"embed_tokens.weight"]; ok {
-			prefix = p
+			prefix, found = p, true
 			break
 		}
 	}
-	if prefix == "" {
-		return nil, fmt.Errorf("LoadQwen35FromHF: no embed_tokens.weight under model., model.language_model. or language_model.model.")
+	if !found {
+		return nil, fmt.Errorf("LoadQwen35FromHF: no embed_tokens.weight under model., model.language_model., language_model.model. or the top level")
 	}
 	headMod := "lm_head"
 	if prefix == "language_model.model." {
 		headMod = "language_model.lm_head"
 	}
+	_, hasHead := hf[headMod+".weight"]
+	headless := prefix == "" && !hasHead && !cfg.TieEmbed
 	r := newQwen35Reader(cfg, hf, meta, dev)
 	act := r.act
 	var emb *tensor.Tensor
@@ -334,7 +337,9 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 	if err != nil {
 		return nil, err
 	}
-	if cfg.TieEmbed {
+	if headless {
+		m.LMHead = nil // hidden states only (HiddenAfter)
+	} else if cfg.TieEmbed {
 		if err := m.LMHead.SetWeight(m.TokenEmb.Weight); err != nil {
 			return nil, err
 		}
@@ -795,7 +800,7 @@ func applyQwen35LoRA(m *Qwen35, repo string, dev device.Device) error {
 		return err
 	}
 	lin := map[string]*nn.Linear{}
-	if !m.Cfg.TieEmbed {
+	if !m.Cfg.TieEmbed && m.LMHead != nil {
 		lin["lm_head"] = m.LMHead
 	}
 	for i, b := range m.Blocks {

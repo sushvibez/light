@@ -114,19 +114,25 @@ func isMiniMaxH3Video(args []string) bool {
 // pipelineClassOf is the class in repo's model_index.json ("" when there is
 // none to read).
 func pipelineClassOf(repo string) string {
-	idx := filepath.Join(repo, "model_index.json")
-	if st, err := os.Stat(repo); err != nil || !st.IsDir() {
-		if !strings.Contains(repo, "/") {
-			return ""
+	var raw []byte
+	for _, name := range []string{"model_index.json", "modular_model_index.json"} { // modular pipelines (PAN 2) ship the second
+		idx := filepath.Join(repo, name)
+		if st, err := os.Stat(repo); err != nil || !st.IsDir() {
+			if !strings.Contains(repo, "/") {
+				return ""
+			}
+			p, err := hub.Download(repo, "main", name)
+			if err != nil {
+				continue
+			}
+			idx = p
 		}
-		p, err := hub.Download(repo, "main", "model_index.json")
-		if err != nil {
-			return ""
+		if b, err := os.ReadFile(idx); err == nil {
+			raw = b
+			break
 		}
-		idx = p
 	}
-	raw, err := os.ReadFile(idx)
-	if err != nil {
+	if raw == nil {
 		return ""
 	}
 	var m struct {

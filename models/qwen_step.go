@@ -125,6 +125,9 @@ func (m *Qwen35) checkStep() error {
 	if e := m.TokenEmb; e.Packed != nil || e.Weight == nil || e.Weight.DType() != dtype.BF16 || !e.Weight.Device().SameAs(dev) {
 		return errors.New("the embedding table is packed")
 	}
+	if m.LMHead == nil {
+		return errors.New("no LM head")
+	}
 	if err := plain(m.LMHead); err != nil {
 		return fmt.Errorf("LM head: %w", err)
 	}

@@ -379,7 +379,7 @@ func (m *Qwen35) Parameters() []*tensor.Tensor {
 // linears lists the model's Linears (the tied head excluded).
 func (m *Qwen35) linears() []*nn.Linear {
 	var ls []*nn.Linear
-	if !m.Cfg.TieEmbed {
+	if !m.Cfg.TieEmbed && m.LMHead != nil {
 		ls = append(ls, m.LMHead)
 	}
 	if m.Mixer != nil {
@@ -552,6 +552,9 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 		}
 	}
 	defer region("head")()
+	if m.LMHead == nil {
+		return nil, fmt.Errorf("Qwen35: this checkpoint has no LM head (a text encoder): use HiddenAfter")
+	}
 	if m.Mixer != nil {
 		if h, _, err = m.mixStreams(m.Mixer, h); err != nil {
 			return nil, err
