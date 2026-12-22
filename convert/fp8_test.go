@@ -2,6 +2,7 @@ package convert
 
 import (
 	"bytes"
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,12 +43,13 @@ func raw(t *testing.T, x *tensor.Tensor) []byte {
 // wrote with PyTorch (the fixtures): the same tensors, FP8 codes and scales,
 // bit for bit.
 func TestFP8MatchesTorchFixtures(t *testing.T) {
+	testfix.Need(t)
 	for _, name := range []string{"zimage-tiny-pipe", "flux3-tiny-pipe"} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := os.Stat(td + name + "-fp8"); err != nil {
+			if _, err := os.Stat(testfix.Path(td + name + "-fp8")); err != nil {
 				t.Skip(err)
 			}
-			want := loadDir(t, td+name+"-fp8")
+			want := loadDir(t, testfix.Path(td+name+"-fp8"))
 			scale := "off" // the fixture decides: it was made with or without --no-scale
 			for k := range want {
 				if strings.HasSuffix(k, ".weight_scale") {
@@ -55,7 +57,7 @@ func TestFP8MatchesTorchFixtures(t *testing.T) {
 				}
 			}
 			out := filepath.Join(testtmp.Dir(t), "out")
-			res, err := FP8(Options{Source: td + name, Out: out, Scale: scale})
+			res, err := FP8(Options{Source: testfix.Path(td + name), Out: out, Scale: scale})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,10 +89,10 @@ func TestFP8MatchesTorchFixtures(t *testing.T) {
 				t.Error("no FP8 tensors")
 			}
 			f, ok := Inspect(out)
-			if !ok || f.Component != Transformer || f.Scaled != res.Scaled || f.Source != td+name {
+			if !ok || f.Component != Transformer || f.Scaled != res.Scaled || f.Source != testfix.Path(td+name) {
 				t.Errorf("Inspect: %+v %v", f, ok)
 			}
-			if _, err := FP8(Options{Source: td + name, Out: out}); err == nil || !strings.Contains(err.Error(), "-force") {
+			if _, err := FP8(Options{Source: testfix.Path(td + name), Out: out}); err == nil || !strings.Contains(err.Error(), "-force") {
 				t.Errorf("second conversion into the same folder: %v", err)
 			}
 			if _, err := FP8(Options{Source: out, Out: filepath.Join(testtmp.Dir(t), "again")}); err == nil || !strings.Contains(err.Error(), "already FP8") {
@@ -103,7 +105,7 @@ func TestFP8MatchesTorchFixtures(t *testing.T) {
 // Sharding, the plain cast FLUX.2 takes, and the text encoder's rules
 // (embedding kept, config files copied, an index for the shards).
 func TestFP8Flux2TransformerAndEncoder(t *testing.T) {
-	src := td + "flux2-tiny-pipe"
+	src := testfix.Path(td + "flux2-tiny-pipe")
 	if _, err := os.Stat(src); err != nil {
 		t.Skip(err)
 	}
@@ -180,7 +182,7 @@ func TestFP8Flux2TransformerAndEncoder(t *testing.T) {
 	if _, _, ok := Match(src, Transformer, []Found{anon}); ok {
 		t.Error("a folder cast from another repo matched")
 	}
-	if _, _, ok := Match(td+"zimage-tiny-pipe", Transformer, []Found{{Path: anon.Path, Component: Transformer}}); ok {
+	if _, _, ok := Match(testfix.Path(td+"zimage-tiny-pipe"), Transformer, []Found{{Path: anon.Path, Component: Transformer}}); ok {
 		t.Error("a FLUX.2 transformer matched Z-Image by config")
 	}
 }

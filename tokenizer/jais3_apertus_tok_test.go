@@ -1,6 +1,7 @@
 package tokenizer
 
 import (
+	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,5 +64,6 @@ func TestJais3TokenizerMatchesHF(t *testing.T) {
 }
 
 func TestApertus15TokenizerMatchesHF(t *testing.T) {
-	checkTokRef(t, filepath.Join("..", "models", "testdata", "apertus15-tiny", "tokenizer.json"), apertus15TokRef)
+	testfix.Need(t)
+	checkTokRef(t, testfix.Path("../models/testdata/apertus15-tiny/tokenizer.json"), apertus15TokRef)
 }

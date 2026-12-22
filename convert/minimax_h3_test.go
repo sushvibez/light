@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/sushvibez/light/internal/testfix"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +25,7 @@ import (
 // first and the last, and returns the repo's files by name.
 func shardedH3(t *testing.T) map[string][]byte {
 	t.Helper()
-	pipe := td + "minimax-h3-tiny-pipe/"
+	pipe := testfix.Path(td + "minimax-h3-tiny-pipe/")
 	files := map[string][]byte{}
 	for _, n := range []string{"model_index.json", "text_encoder/config.json", "text_encoder/preprocessor_config.json"} {
 		b, err := os.ReadFile(pipe + n)
@@ -73,6 +74,7 @@ func shardedH3(t *testing.T) map[string][]byte {
 // conversion that stopped half way goes on without fetching the first file
 // again. The result is the folder's conversion, tensor for tensor.
 func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
+	testfix.Need(t)
 	files := shardedH3(t)
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	var fetched []string
@@ -101,7 +103,7 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 	t.Setenv("HF_HUB_OFFLINE", "")
 
 	local := filepath.Join(testtmp.Dir(t), "local")
-	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Component: TextEncoder, Out: local}); err != nil {
+	if _, err := FP8(Options{Source: testfix.Path(td + "minimax-h3-tiny-pipe"), Component: TextEncoder, Out: local}); err != nil {
 		t.Fatal(err)
 	}
 	want := loadDir(t, local)
@@ -197,7 +199,7 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 	if _, err := FP8(o); err == nil || !strings.Contains(err.Error(), "-force") {
 		t.Errorf("converting again: %v", err)
 	}
-	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Component: TextEncoder, Out: testtmp.Dir(t), DeleteSource: true}); err == nil {
+	if _, err := FP8(Options{Source: testfix.Path(td + "minimax-h3-tiny-pipe"), Component: TextEncoder, Out: testtmp.Dir(t), DeleteSource: true}); err == nil {
 		t.Error("deleting a folder's files was accepted")
 	}
 }
@@ -205,9 +207,10 @@ func TestFP8MiniMaxH3TextEncoder(t *testing.T) {
 // MiniMax-H3-Image: the DiT is converted from transformer_diffusers, and the
 // text encoder counts as MiniMax-H3's, whichever repo is named.
 func TestFP8MiniMaxH3Image(t *testing.T) {
+	testfix.Need(t)
 	const video, img = "MiniMaxAI/MiniMax-H3", "MiniMaxAI/MiniMax-H3-Image"
 	out := filepath.Join(testtmp.Dir(t), "tr")
-	res, err := FP8(Options{Source: td + "minimax-h3-image-tiny/pipe", Out: out})
+	res, err := FP8(Options{Source: testfix.Path(td + "minimax-h3-image-tiny/pipe"), Out: out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,11 +252,12 @@ func TestFP8MiniMaxH3Image(t *testing.T) {
 // as scripts/verify/make_minimax_h3_fp8_real.py does; its fixture is that
 // script's output.
 func TestFP8MiniMaxH3Transformer(t *testing.T) {
+	testfix.Need(t)
 	out := filepath.Join(testtmp.Dir(t), "out")
-	if _, err := FP8(Options{Source: td + "minimax-h3-tiny-pipe", Out: out}); err != nil {
+	if _, err := FP8(Options{Source: testfix.Path(td + "minimax-h3-tiny-pipe"), Out: out}); err != nil {
 		t.Fatal(err)
 	}
-	got, want := loadDir(t, out), loadDir(t, td+"minimax-h3-tiny-fp8")
+	got, want := loadDir(t, out), loadDir(t, testfix.Path(td+"minimax-h3-tiny-fp8"))
 	if len(got) != len(want) {
 		t.Fatalf("%d tensors, the script wrote %d", len(got), len(want))
 	}
