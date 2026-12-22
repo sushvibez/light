@@ -22,7 +22,8 @@ import (
 // its folder; LIGHT_MUSE15_DEVICE=cuda runs on the GPU). The image path in
 // F32 on the reference's patches is held to its F32 features; Light's own
 // patches to the reference's; the expanded prompt ids to the processor's;
-// and the greedy reply in BF16 to transformers' BF16 generate().
+// and the greedy reply (BF16 text model, F32 image path) to transformers'
+// generate() in the same setting.
 func TestMuseGlimmer15RealImage(t *testing.T) {
 	dir := os.Getenv("LIGHT_MUSE15_REF")
 	if dir == "" {
@@ -101,16 +102,15 @@ func TestMuseGlimmer15RealImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := tensor.MustSlice[float32](f)
-	for _, c := range []struct {
-		file  string
-		limit float64
-	}{{"features.f32", 1e-3}, {"features_bf16.f32", 5e-2}} {
-		r, w := relMax(got, readF32File(t, filepath.Join(dir, c.file)))
-		t.Logf("features vs %s: rel %.2e, max |diff| %.3g", c.file, r, w)
-		if r > c.limit {
-			t.Errorf("features vs %s: rel %.2e (limit %g)", c.file, r, c.limit)
-		}
+	r, w := relMax(got, readF32File(t, filepath.Join(dir, "features.f32")))
+	t.Logf("features vs the F32 reference: rel %.2e, max |diff| %.3g", r, w)
+	if r > 1e-3 {
+		t.Errorf("features: rel %.2e (limit 1e-3)", r)
 	}
+	// The released BF16 image path is itself about 20 % from its F32 run
+	// (the late layers amplify rounding), so it is only reported.
+	r, _ = relMax(got, readF32File(t, filepath.Join(dir, "features_bf16.f32")))
+	t.Logf("features vs the BF16 reference: rel %.2e", r)
 
 	text, st, err := m.Generate(t.Context(), msgs, GenOpts{Temperature: 0, MaxTokens: len(ref.Greedy)}, nil)
 	if err != nil {

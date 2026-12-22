@@ -58,10 +58,13 @@ type MuseGlimmerVision struct {
 	TextHidden int
 	TextEps    float64
 
-	PatchEmbed     *nn.Linear
-	PosTable       *tensor.Tensor // (PosEmbHeight·PosEmbWidth, D), on the CPU
-	LnPre, LnPost  *nn.LayerNorm
-	Blocks         []*museVisionBlock
+	PatchEmbed    *nn.Linear
+	PosTable      *tensor.Tensor // (PosEmbHeight·PosEmbWidth, D), on the CPU
+	LnPre, LnPost *nn.LayerNorm
+	Blocks        []*museVisionBlock
+	// Trace, when set, receives the tower's state at named points
+	// (embed, ln_pre, layer.<i> in window order, ln_post) for debugging.
+	Trace          func(name string, t *tensor.Tensor)
 	AdapterFC1     *nn.Linear
 	AdapterFC2     *nn.Linear
 	Projection     *nn.Linear
@@ -195,25 +198,26 @@ func museAxisTaps(i, n, side int) (taps [2]int, w [2]float32) {
 	return taps, w
 }
 
-// positions is the resampled position table for every patch, raster order
-// per frame: (N, D).
+// positions is the resampled position table for every patch, (N, D). As
+// transformers 5.27 does (grid_thw[:, [0, 2, 1]]), the table is sampled
+// for a width × height grid scanned in the image's raster order: raster
+// index k takes table row k / h of w and column k % h of h.
 func (m *MuseGlimmerVision) positions(grid [][3]int, dev device.Device) (*tensor.Tensor, error) {
 	D, side := m.Cfg.HiddenSize, m.Cfg.PosEmbHeight
 	var out []float32
 	for _, g := range grid {
-		frame := make([]float32, g[1]*g[2]*D)
-		for r := range g[1] {
-			ht, hw := museAxisTaps(r, g[1], side)
-			for cl := range g[2] {
-				wt, ww := museAxisTaps(cl, g[2], side)
-				dst := frame[(r*g[2]+cl)*D : (r*g[2]+cl+1)*D]
-				for a := range 2 {
-					for b := range 2 {
-						wgt := hw[a] * ww[b]
-						src := m.posTableValues[(ht[a]*side+wt[b])*D:]
-						for j := range D {
-							dst[j] += src[j] * wgt
-						}
+		gh, gw := g[1], g[2]
+		frame := make([]float32, gh*gw*D)
+		for k := range gh * gw {
+			ht, hw := museAxisTaps(k/gh, gw, side)
+			wt, ww := museAxisTaps(k%gh, gh, side)
+			dst := frame[k*D : (k+1)*D]
+			for a := range 2 {
+				for b := range 2 {
+					wgt := hw[a] * ww[b]
+					src := m.posTableValues[(ht[a]*side+wt[b])*D:]
+					for j := range D {
+						dst[j] += src[j] * wgt
 					}
 				}
 			}
@@ -262,9 +266,11 @@ func (m *MuseGlimmerVision) Forward(pixels *tensor.Tensor, grid [][3]int) (*tens
 	if h, err = ops.Add(h, pos); err != nil {
 		return nil, err
 	}
+	m.trace("embed", h)
 	if h, err = m.LnPre.Forward(h); err != nil {
 		return nil, err
 	}
+	m.trace("ln_pre", h)
 	order, windows := qwen25Windows(grid, 1, c.PosEmbHeight)
 	if h, err = permuteRows(h, order, 1); err != nil {
 		return nil, err
@@ -384,6 +390,7 @@ func (m *MuseGlimmerVision) Forward(pixels *tensor.Tensor, grid [][3]int) (*tens
 		if h, err = ops.Add(h, f); err != nil {
 			return nil, err
 		}
+		m.trace(fmt.Sprintf("layer.%d", i), h)
 	}
 	back := make([]int, len(order))
 	for i, o := range order {
@@ -395,6 +402,7 @@ func (m *MuseGlimmerVision) Forward(pixels *tensor.Tensor, grid [][3]int) (*tens
 	if h, err = m.LnPost.Forward(h); err != nil {
 		return nil, err
 	}
+	m.trace("ln_post", h)
 	// Pixel shuffle: each merge×merge block's rows, channel-interleaved
 	// (feature j·merge² + p is channel j of block row p).
 	mg := c.MergeSize
@@ -598,4 +606,10 @@ func MuseGlimmerImagePatches(img image.Image, c MuseGlimmerVisionConfig, maxToke
 		}
 	}
 	return out, [3]int{1, gh, gw}, nil
+}
+
+func (m *MuseGlimmerVision) trace(name string, t *tensor.Tensor) {
+	if m.Trace != nil {
+		m.Trace(name, t)
+	}
 }
