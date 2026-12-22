@@ -64,6 +64,7 @@ type Model struct {
 	gemma4Vision *models.Gemma4Vision
 	llava        *models.Llava
 	pali         *models.PaliGemmaVision
+	muse         *models.MuseGlimmerVision
 	// modelType is config.json's model_type ("" for GGUF files): it picks
 	// the image path of the wrappers whose decoder is a plain Llama.
 	modelType string

@@ -2,6 +2,8 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
+	"image/png"
 	"os"
 	"testing"
 
@@ -56,5 +58,47 @@ func TestMuseGlimmerVisionTinyMatchesTransformers(t *testing.T) {
 	t.Logf("rel %.2e, max |diff| %.2e", rel, worst)
 	if worst > 1e-4 {
 		t.Errorf("max |diff| %.2e (limit 1e-4)", worst)
+	}
+}
+
+// The preprocessing matches transformers' MuseGlimmerImageProcessor
+// (Lanczos resize, [-1, 1] scaling, raster patches repeated in time).
+func TestMuseGlimmerImagePatchesMatchTransformers(t *testing.T) {
+	dir := "testdata/muse-glimmer-image/"
+	var cases []struct {
+		MaxTokens int `json:"max_tokens"`
+		Grid      [3]int
+	}
+	raw, err := os.ReadFile(dir + "case.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(dir + "image.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := MuseGlimmerVisionConfig{PatchSize: 14, PatchTemporal: 2, MergeSize: 2}
+	for _, c := range cases {
+		got, grid, err := MuseGlimmerImagePatches(img, cfg, c.MaxTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if grid != c.Grid {
+			t.Fatalf("max %d: grid %v, want %v", c.MaxTokens, grid, c.Grid)
+		}
+		want, _ := aceReadF32(t, fmt.Sprintf("%spixels_%d.npy", dir, c.MaxTokens))
+		rel, worst := aceRel(got, want)
+		t.Logf("max %d tokens: grid %v, rel %.2e, max |diff| %.3g", c.MaxTokens, grid, rel, worst)
+		if worst > 2.5/127.5 {
+			t.Errorf("max %d: max |diff| %.3g (over two levels)", c.MaxTokens, worst)
+		}
 	}
 }

@@ -1,14 +1,21 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
+	"image"
 	"math"
+	"os"
+	"sort"
+	"strings"
 
 	"github.com/sushvibez/light/autograd"
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 )
 
@@ -445,4 +452,150 @@ func museRMSNoScale(x *tensor.Tensor, eps float64) (*tensor.Tensor, error) {
 	}
 	n := &nn.RMSNorm{Weight: ones, Eps: eps}
 	return n.Forward(x)
+}
+
+// LoadMuseGlimmerVisionFromHF loads the image path of a Muse Glimmer 1.5
+// checkpoint (model.vision_tower.*, model.vision_adapter.*,
+// model.vision_projection.*) at F32 on dev, reading only the shards that
+// hold them.
+func LoadMuseGlimmerVisionFromHF(repo string, dev device.Device) (*MuseGlimmerVision, error) {
+	cp, err := hub.Download(repo, "main", "config.json")
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(cp)
+	if err != nil {
+		return nil, err
+	}
+	var c struct {
+		MuseGlimmerVisionTop
+		Text struct {
+			HiddenSize int     `json:"hidden_size"`
+			RMSNormEps float64 `json:"rms_norm_eps"`
+		} `json:"text_config"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, fmt.Errorf("%s config.json: %w", repo, err)
+	}
+	if c.Vision.HiddenSize == 0 {
+		return nil, fmt.Errorf("%s: no vision_config", repo)
+	}
+	vision := func(name string) bool {
+		return strings.HasPrefix(name, "model.vision_tower.") || strings.HasPrefix(name, "model.vision_adapter.") ||
+			strings.HasPrefix(name, "model.vision_projection.")
+	}
+	var paths []string
+	if ip, err := hub.Download(repo, "main", "model.safetensors.index.json"); err == nil {
+		ib, err := os.ReadFile(ip)
+		if err != nil {
+			return nil, err
+		}
+		var ix struct {
+			WeightMap map[string]string `json:"weight_map"`
+		}
+		if err := json.Unmarshal(ib, &ix); err != nil {
+			return nil, fmt.Errorf("%s index: %w", repo, err)
+		}
+		seen := map[string]bool{}
+		var files []string
+		for name, f := range ix.WeightMap {
+			if vision(name) && !seen[f] {
+				seen[f] = true
+				files = append(files, f)
+			}
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			p, err := hub.Download(repo, "main", f)
+			if err != nil {
+				return nil, err
+			}
+			paths = append(paths, p)
+		}
+	} else if paths, err = hub.DownloadModelSafetensors(repo, "main"); err != nil {
+		return nil, err
+	}
+	hf, _, err := safetensors.LoadFiles(paths, device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	if c.Text.RMSNormEps == 0 {
+		c.Text.RMSNormEps = 1e-6
+	}
+	return newMuseGlimmerVision(c.MuseGlimmerVisionTop, c.Text.HiddenSize, c.Text.RMSNormEps, hf, "model.", dev)
+}
+
+// MuseGlimmerImageSize is the image processor's smart_resize: the patch
+// grid (in units of patch × merge pixels) closest to the image's aspect
+// ratio within maxTokens such units, in pixels.
+func MuseGlimmerImageSize(h, w, unit, maxTokens int) (rh, rw int) {
+	ih, iw := float64(h)/float64(unit), float64(w)/float64(unit)
+	ratio := 1.0
+	if ih > 0 {
+		ratio = iw / ih
+	}
+	if ih*iw > float64(maxTokens) {
+		ih = math.Sqrt(float64(maxTokens) / ratio)
+		iw = ih * ratio
+	}
+	type cand struct{ h, w int }
+	var cs []cand
+	seen := map[cand]bool{}
+	for _, a := range []int{int(math.Floor(ih)), int(math.Ceil(ih))} {
+		for _, b := range []int{int(math.Floor(iw)), int(math.Ceil(iw))} {
+			c := cand{a, b}
+			if !seen[c] && a >= 1 && b >= 1 && a*b <= maxTokens {
+				seen[c] = true
+				cs = append(cs, c)
+			}
+		}
+	}
+	if len(cs) == 0 {
+		cs = []cand{{max(1, int(math.Round(ih))), max(1, int(math.Round(iw)))}}
+	}
+	// min() keeps the first of equal keys; Python's set order is not
+	// defined, so ties (equal aspect errors) are rare and broken by order.
+	best, bestErr := cs[0], math.Inf(1)
+	for _, c := range cs {
+		if e := math.Abs(float64(c.h)/float64(c.w) - float64(h)/float64(w)); e < bestErr {
+			best, bestErr = c, e
+		}
+	}
+	return best.h * unit, best.w * unit
+}
+
+// MuseGlimmerImagePatches is MuseGlimmerImageProcessor for one image: RGB,
+// resized (Lanczos) to the smart_resize grid of at most maxTokens merged
+// tokens, scaled to [-1, 1], cut into patch × patch patches in raster order,
+// each repeated over the temporal patch. It returns the rows (N, PatchDim)
+// and the grid (1, h, w) in patches.
+func MuseGlimmerImagePatches(img image.Image, c MuseGlimmerVisionConfig, maxTokens int) ([]float32, [3]int, error) {
+	if maxTokens <= 0 {
+		maxTokens = 4096
+	}
+	rgb, w, h := rgbBytes(img)
+	P, T := c.PatchSize, c.PatchTemporal
+	rh, rw := MuseGlimmerImageSize(h, w, P*c.MergeSize, maxTokens)
+	if rh != h || rw != w {
+		rgb = ResizeRGBLanczos(rgb, w, h, rw, rh)
+	}
+	gh, gw := rh/P, rw/P
+	dim := c.PatchDim()
+	out := make([]float32, gh*gw*dim)
+	for py := range gh {
+		for px := range gw {
+			o := out[(py*gw+px)*dim:]
+			for t := range T {
+				for ch := range 3 {
+					for y := range P {
+						for x := range P {
+							v := rgb[((py*P+y)*rw+px*P+x)*3+ch]
+							o[((t*3+ch)*P+y)*P+x] = (float32(v) - 127.5) / 127.5
+						}
+					}
+				}
+			}
+		}
+	}
+	return out, [3]int{1, gh, gw}, nil
 }
