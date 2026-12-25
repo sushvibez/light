@@ -42,6 +42,7 @@ behind each row are in its commits.
 | Mistral 7B | ✅ Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
 | Granite 3.x, 4.0 (attention) | ✅ Verified | granite-4.0-micro matches transformers; Mamba layers not supported. |
 | Ministral 3 (text) | ✅ Verified | The 3B FP8 checkpoint matches transformers. |
+| Mistral 5 Nano (NemoChonk) | Partial | The tokenizer (tekken.json v15), its chat template with reasoning effort (low / high / max) and the params.json layout (40 blocks: Gated DeltaProduct, NoPE sparse attention, latent shortcut MoE, wide residual, MTP) match the release's code; the model is not ported: its only reference (Mistral's vLLM fork) needs CUDA. |
 | Mixtral | ✅ Verified | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter. Real Isotonic/TinyMixtral-4x248M-MoE matches transformers per layer (relative 2e-6, despite near-tied routings) and over 32 greedy tokens, on CPU and CUDA. |
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. The Q4_K_M GGUF gives llama.cpp's greedy text on CUDA but for one near-tie in each of two prompts (top two 0.07 and 0.03 apart), and all the tokens after it. |
@@ -375,6 +376,7 @@ behind each row are in its commits.
 
 - [x] BPE byte-level (GPT-2 / Llama-3 / Qwen), special tokens from `added_tokens` (+ `lstrip` / `rstrip`); `Split` pre-tokenizers with `Removed` + `invert` (GPT-4o / Phi-4)
 - [x] BPE SentencePiece-style (Llama-2 / Mistral / Phi-3: Prepend `▁` normalizer, rune-level merges, `<0xNN>` byte fallback) — auto-detected from `tokenizer.json`; ids identical to HF on Phi-3.5
+- [x] Mistral Tekken (`tokenizer.LoadTekken`, tekken.json; v15's right-aligned digit groups) with the v15 chat template (`chattemplate.MistralV15`, reasoning effort); ids equal mistral-common 2.0.0rc1 on the full Mistral 5 vocabulary and on chat requests
 - [x] CLIP tokenizer (SD 1.5)
 - [x] WordPiece + BERT normalizer + `[CLS]`/`[SEP]` post-processor (exact match vs HF on bge-small)
 - [x] Unigram / SentencePiece (Viterbi, byte fallback); raw SentencePiece `.model` protobuf (`tokenizer.LoadSentencePieceModel`, verified vs the sentencepiece package)

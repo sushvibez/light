@@ -23,16 +23,6 @@ const GLM4PreTokenPattern = reLlama3
 // to their ids (matched atomically by Encode, verbatim in Decode; use
 // EncodePlain for tiktoken's encode_ordinary).
 func LoadTiktoken(r io.Reader, pattern string, specials map[string]int32) (*BPE, error) {
-	var enc [256]rune
-	dec := map[rune]byte{}
-	buildByteEncoder(&enc, dec)
-	byteLevel := func(raw string) string {
-		var sb strings.Builder
-		for i := 0; i < len(raw); i++ {
-			sb.WriteRune(enc[raw[i]])
-		}
-		return sb.String()
-	}
 	ranks := map[string]int32{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<16), 1<<20)
@@ -59,8 +49,24 @@ func LoadTiktoken(r io.Reader, pattern string, specials map[string]int32) (*BPE,
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
+	return newRankedBPE(ranks, 0, pattern, specials)
+}
+
+// newRankedBPE builds the byte-level BPE of tiktoken mergeable ranks (raw
+// token bytes -> rank); a token's id is its rank plus offset.
+func newRankedBPE(ranks map[string]int32, offset int32, pattern string, specials map[string]int32) (*BPE, error) {
 	if len(ranks) == 0 {
 		return nil, fmt.Errorf("tiktoken: no tokens")
+	}
+	var enc [256]rune
+	dec := map[rune]byte{}
+	buildByteEncoder(&enc, dec)
+	byteLevel := func(raw string) string {
+		var sb strings.Builder
+		for i := 0; i < len(raw); i++ {
+			sb.WriteRune(enc[raw[i]])
+		}
+		return sb.String()
 	}
 	vocab := make(map[string]int32, len(ranks))
 	type merge struct {
@@ -69,7 +75,7 @@ func LoadTiktoken(r io.Reader, pattern string, specials map[string]int32) (*BPE,
 	}
 	var ms []merge
 	for raw, rank := range ranks {
-		vocab[byteLevel(raw)] = rank
+		vocab[byteLevel(raw)] = rank + offset
 		for i := 1; i < len(raw); i++ {
 			ra, okA := ranks[raw[:i]]
 			rb, okB := ranks[raw[i:]]
