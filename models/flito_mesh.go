@@ -77,7 +77,7 @@ func (l *flitoLoader) linFrom(name string, w []float32, out, in int, b *tensor.T
 	if l.err != nil {
 		return nil
 	}
-	t, err := tensor.New(w, []int{out, in}, device.CPU())
+	t, err := tensor.New(w, []int{out, in}, l.dev) // on the device: NewLinearTied keeps the tensor as it is
 	var lin *nn.Linear
 	if err == nil {
 		lin, err = nn.NewLinearTied(t, false, l.dev)
@@ -285,6 +285,31 @@ func (m *FLiToMeshDecoder) stages(tokens *tensor.Tensor, cells [][3]int32) (*fli
 	s.Feats = o.lin(m.Out, s.Up2)
 	s.Fine = g
 	return s, o.err
+}
+
+// FLiToMeshFeatures are the mesh decoder's outputs at one object's cells.
+type FLiToMeshFeatures struct {
+	Perceived []float32  // the perceiver's output at the cells (N × width)
+	Coords    [][3]int32 // the cubes of the 4·Grid³ grid, in the decoder's order
+	Feats     []float32  // FlexiCubes' inputs at the cubes (len(Coords) × 101)
+}
+
+// Features runs the decoder on the unnormalised latent tokens (1, L, 32) at
+// the occupied cells (sdf_mesh.network_features) and returns its outputs.
+func (m *FLiToMeshDecoder) Features(tokens *tensor.Tensor, cells [][3]int32) (*FLiToMeshFeatures, error) {
+	s, err := m.stages(tokens, cells)
+	if err != nil {
+		return nil, err
+	}
+	p, err := flitoHost(s.Perceived)
+	if err != nil {
+		return nil, err
+	}
+	f, err := flitoHost(s.Feats)
+	if err != nil {
+		return nil, err
+	}
+	return &FLiToMeshFeatures{Perceived: p, Coords: s.Fine.Coords, Feats: f}, nil
 }
 
 // Mesh decodes FLiTo's unnormalised latent tokens (1, L, 32) at the

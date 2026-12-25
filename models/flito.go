@@ -512,7 +512,21 @@ func (m *FLiToGenerator) Sample(x, cond *tensor.Tensor, steps int) (*tensor.Tens
 	if steps < 1 {
 		steps = 1
 	}
-	for i := range steps {
+	x, err := m.SampleSteps(x, cond, steps, 0, steps)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Affine(x, float64(m.Cfg.LatentStd), float64(m.Cfg.LatentMean))
+}
+
+// SampleSteps runs Euler steps [from, to) of a steps-step Sample from the
+// normalised state x at time from/steps and returns the normalised state at
+// to/steps.
+func (m *FLiToGenerator) SampleSteps(x, cond *tensor.Tensor, steps, from, to int) (*tensor.Tensor, error) {
+	if steps < 1 || from < 0 || to > steps || from > to {
+		return nil, fmt.Errorf("flito: steps [%d, %d) of %d", from, to, steps)
+	}
+	for i := from; i < to; i++ {
 		t0, t1 := float32(i)/float32(steps), float32(i+1)/float32(steps)
 		u, err := m.Forward(x, t0, t1, cond)
 		if err == nil {
@@ -525,5 +539,5 @@ func (m *FLiToGenerator) Sample(x, cond *tensor.Tensor, steps int) (*tensor.Tens
 			return nil, err
 		}
 	}
-	return ops.Affine(x, float64(m.Cfg.LatentStd), float64(m.Cfg.LatentMean))
+	return x, nil
 }
