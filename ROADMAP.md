@@ -20,9 +20,8 @@ Analysis open-weights arena where listed (Qwen-Image 911, FLUX.1 dev 808).
 | 3 | BitDance-14B | Autoregressive with binary tokens and a small diffusion head | GenEval 0.86, DPG 88.3 (about Qwen-Image) | Qwen3-14B (in Light), binary tokenizer, binary diffusion head | Apache 2.0 |
 | 4 | Lumina-DiMOO | Masked discrete diffusion on LLaDA | GenEval 0.88, editing and understanding | LLaDA (in Light), its VQ tokenizer | Apache 2.0 |
 | 5 | Helios (14B: Base, Mid, Distilled) | Causal video on Wan | Minute-long video; the distilled one at 17 to 19 FPS on an H100 | Done, verified on real weights (Base, Mid, Distilled) | Apache 2.0 (all three repos and the code) |
-| 6 | LongLive-H3 | Causal few-step MiniMax-H3 (LoRAs) | Streams the top open video model | H3 (in Light), causal attention, the LoRAs | H3 licence |
-| 7 | NextStep-1.1 (+ Large-Edit) | Autoregressive with a flow head | Best of its kind per its paper | 14B decoder, 157M flow head, its VAE | Apache 2.0 |
-| 8 | Emu3.5-Image | Pure next-token image generation, 34B | Claims Nano Banana level; slow | Its VQ tokenizer, the 34B decoder | Apache 2.0 |
+| 6 | NextStep-1.1 (+ Large-Edit) | Autoregressive with a flow head | Best of its kind per its paper | 14B decoder, 157M flow head, its VAE | Apache 2.0 |
+| 7 | Emu3.5-Image | Pure next-token image generation, 34B | Claims Nano Banana level; slow | Its VQ tokenizer, the 34B decoder | Apache 2.0 |
 
 Held: HunyuanImage 3.0 (80B, licence excludes EU / UK / KR); GANs, Meissonic,
 Switti (below SDXL). Already in Light and at the top of the arena, waiting
