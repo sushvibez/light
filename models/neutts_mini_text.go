@@ -15,7 +15,7 @@ import (
 // units, each cut into SentencePiece (unigram) pieces with a marker before
 // every word; the Qwen tokenizer only sizes the frame budget. The release's
 // normaliser (ICU-based, per language: numbers, dates, money, abbreviations;
-// Chinese to pinyin, Japanese to kana) runs before this: NeuTTSMiniNormalise
+// with its own G2P for Chinese and MeCab for Japanese) runs before this: NeuTTSMiniNormalise
 // covers the parts of it that need no tables (see its comment).
 
 // ntUnigram is the runtime's UnigramTokenizer (SentencePiece's unigram
@@ -377,7 +377,7 @@ var (
 // whitespace collapsed, whole numbers (English only) written out, and a
 // full stop at the end when the text has no closing punctuation. The
 // release also reads dates, times, money, units, abbreviations and
-// acronyms, and turns Chinese into pinyin and Japanese into kana: give
+// acronyms in each language, and has its own Chinese and Japanese front ends: give
 // such text already written out ("three dollars", "Doctor Smith").
 func NeuTTSMiniNormalise(text, iso string) string {
 	t := ntQuoteMap(text)
