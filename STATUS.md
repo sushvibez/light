@@ -131,7 +131,7 @@ behind each row are in its commits.
 | FLUX.1 Fill (inpainting) | ✅ Verified | Matches diffusers on the real weights. |
 | FLUX.1-dev + XLabs IP-Adapter v2 | ✅ Verified | Matches diffusers on the real weights, true CFG included. |
 | FLUX.2 (dev, klein) | ✅ Verified | Text to image and multi-reference editing match diffusers. |
-| FLUX 3 Image Klein | Done | Real weights: text encoder matches F32 to 3e-7; one teacher-forced step at 3.1x the first step's error (bar 3x), so not yet marked verified. |
+| FLUX 3 Image Klein | ✅ Verified | Real weights: text encoder matches F32 to 6e-7; fed the reference's inputs, every step's velocity is 0.25-1.4% from the transformer run at F32, closer than diffusers' own BF16 run (1.3-2.8%, part of it from rounding the timestep to BF16). 1024x1024, 8 steps on a 16 GB card: 2.7 s a step, 28.5 s an image, 15.5 GB peak. |
 | Z-Image (Turbo) | ✅ Verified | Matches diffusers, with LoRAs. |
 | Qwen-Image 2.1 | ✅ Verified | Real weights: text encoder matches F32 to 2e-6, each step within 1.9x the first step's error, final image 1.3% off the BF16 reference. |
 | HiDream-O1-Image (full and Dev) | ✅ Verified | Text to image and editing match the authors' code on the real weights of both models (the full model's UniPC with CFG, Dev's Flash and Euler samplers). |

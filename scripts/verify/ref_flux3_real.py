@@ -16,6 +16,16 @@ latents after every step, with the latents and model output each step
 started from, and the image. REF_TEXT_F32=1 adds prompt_embeds_f32 from
 the text encoder loaded again at F32 (Flux3TextEncoderStep's own function,
 the default layers 4, 8, ..., 32).
+
+REF_V_F32=1 (the default; 0 skips it) adds an F32 yardstick for the
+teacher-forced steps: every transformer call of the run is recorded, and
+after the run the transformer is loaded again at F32 and called on the same
+inputs (the BF16 latents each step started from, the BF16 prompt states)
+with the exact timesteps, F32 sigma, where the pipeline rounds them to BF16
+with the latents. ref_vf32.safetensors then holds v<i>_f32 (that output, in
+v<i>'s layout) and v<i>_f32_tbf16 (the same with the pipeline's rounded
+timesteps), and ref.json's v_f32 the BF16 run's own error against them per
+step: what diffusers' BF16 arithmetic and timestep rounding cost each step.
 """
 import os, sys, time
 
@@ -49,6 +59,17 @@ try:
 except Exception as e:  # the ids are a side check
     print("ids:", e)
 
+# Every transformer call: its keyword inputs and output, on the host.
+calls = []
+v_f32 = os.environ.get("REF_V_F32", "1") != "0"
+
+
+def _pre(mod, args, kw):
+    if v_f32:
+        calls.append({"kw": {k: (v.detach().cpu().clone() if torch.is_tensor(v) else v) for k, v in kw.items()}})
+
+
+hook = pipe.transformer.register_forward_pre_hook(_pre, with_kwargs=True)
 rec = c.Steps(getattr(pipe, "scheduler", None) or FlowMatchEulerDiscreteScheduler)
 t0 = time.time()
 state = pipe(prompt=c.PROMPT, height=H, width=W, num_inference_steps=STEPS, latents=noise.to("cuda", torch.bfloat16),
@@ -56,7 +77,9 @@ state = pipe(prompt=c.PROMPT, height=H, width=W, num_inference_steps=STEPS, late
 c.sync()
 gen_s = time.time() - t0
 rec.restore()
-print("steps recorded", len(rec.xs))
+hook.remove()
+print("steps recorded", len(rec.xs), "transformer calls", len(calls))
+timesteps = state.get("timesteps")
 embeds = state.get("prompt_embeds")
 c.save(out_dir, {"noise": noise, "ids": ids, "prompt_embeds": embeds, "image": c.image_pt(state.get("images"))},
        dict(model="flux3", repo=repo, prompt=c.PROMPT, width=W, height=H, steps=STEPS, guidance=0.0, seed=c.SEED,
@@ -65,6 +88,9 @@ c.save(out_dir, {"noise": noise, "ids": ids, "prompt_embeds": embeds, "image": c
 if c.text_f32():
     try:
         from diffusers.modular_pipelines.flux3.encoders import Flux3TextEncoderStep
+        pipe.text_encoder.to("cpu")  # room for the F32 copy on a 48 GB card
+        pipe.transformer.to("cpu")
+        torch.cuda.empty_cache()
         te = c.load_f32(pipe.text_encoder, os.path.join(local, "text_encoder"))
         with torch.no_grad():
             e32 = Flux3TextEncoderStep._get_qwen3_vl_prompt_embeds(te, pipe.tokenizer, c.PROMPT, device="cuda", max_sequence_length=8192,
@@ -74,5 +100,57 @@ if c.text_f32():
         c.save_extra(out_dir, {"prompt_embeds_f32": e32}, dict(
             text_encoder=c.dtype_name(te), out_dtype=c.dtype_name(e32.dtype),
             bf16_vs_f32=((embeds.float() - e32.float()).norm() / e32.float().norm()).item()))
+        del te
     except Exception as e:  # the F32 pass is extra
         c.text_f32_skipped(out_dir, f"failed: {e!r}")
+
+
+def rel(a, b):
+    a, b = a.float().flatten(), b.float().flatten()
+    return ((a - b).norm() / b.norm().clamp_min(1e-30)).item()
+
+
+if v_f32:
+    stale = os.path.join(out_dir, "ref_vf32.safetensors")
+    if os.path.exists(stale):
+        os.remove(stale)
+    try:
+        if len(calls) != len(rec.vs) or timesteps is None:
+            raise ValueError(f"{len(calls)} transformer calls for {len(rec.vs)} steps, timesteps {timesteps is not None}")
+        cls = type(pipe.transformer)
+        pipe.text_encoder.to("cpu")
+        pipe.transformer.to("cpu")
+        torch.cuda.empty_cache()
+        tr = cls.from_pretrained(os.path.join(local, "transformer"), torch_dtype=torch.float32).to("cuda").eval()
+        ts = timesteps.float().cpu()
+        out, rows = {}, []
+        with torch.no_grad():
+            for i, call in enumerate(calls):
+                kw = {k: (v.to("cuda", torch.float32) if torch.is_tensor(v) and v.is_floating_point() else
+                          v.to("cuda") if torch.is_tensor(v) else v) for k, v in call["kw"].items()}
+                v = rec.vs[i]
+                res = {}
+                for tag, exact in (("", True), ("_tbf16", False)):
+                    if exact:
+                        t1 = ts[i + 1] if i + 1 < len(ts) else torch.zeros(())
+                        kw["timestep"] = (ts[i] / 1000).expand(kw["timestep"].shape[0]).to("cuda")
+                        kw["target_timestep"] = (t1 / 1000).expand(kw["target_timestep"].shape[0]).to("cuda")
+                    else:
+                        kw["timestep"] = call["kw"]["timestep"].to("cuda", torch.float32)
+                        kw["target_timestep"] = call["kw"]["target_timestep"].to("cuda", torch.float32)
+                    o = tr(**kw)[0].float().cpu()
+                    if o.numel() != v.numel():
+                        raise ValueError(f"step {i}: transformer output {tuple(o.shape)}, model output {tuple(v.shape)}")
+                    o = o.reshape(v.shape).contiguous()
+                    out[f"v{i}_f32{tag}"] = o
+                    res["bf16_vs_f32" + tag] = rel(v, o)
+                res["tbf16_vs_f32"] = rel(out[f"v{i}_f32_tbf16"], out[f"v{i}_f32"])
+                res["timestep"], res["timestep_bf16"] = float(ts[i] / 1000), float(call["kw"]["timestep"].float()[0])
+                rows.append(res)
+                print(f"v_f32 step {i + 1}: " + ", ".join(f"{k} {v:.4g}" for k, v in res.items()), flush=True)
+        from safetensors.torch import save_file
+        save_file(out, os.path.join(out_dir, "ref_vf32.safetensors"))
+        c._update_json(out_dir, "v_f32", rows)
+    except Exception as e:  # the yardstick is extra
+        print("REF_V_F32 failed:", repr(e), flush=True)
+        c._update_json(out_dir, "v_f32", {"skipped": repr(e)})

@@ -71,6 +71,12 @@ const (
 	// whatever the first step's.
 	realTeacherFactor   = 3.0
 	realTolTeacherFloor = 1e-2
+	// With an F32 yardstick (v<i>_f32: the reference's transformer at F32
+	// on the same inputs, exact timesteps), each step's velocity is held
+	// to that instead: Light's error against it may be at most
+	// realTeacherF32Factor times the BF16 reference's own error against
+	// it at that step, which replaces the factor-of-the-first-step bar.
+	realTeacherF32Factor = 1.0
 	// realVelocityConvention: a first-step velocity error above this
 	// means the two sides' model outputs are not the same quantity (a
 	// sign or scale convention): the teacher bar then uses the step's
@@ -160,7 +166,11 @@ func newImageReal(t *testing.T, name, refEnv, pipeEnv string) *imageReal {
 	if r.ref, _, err = safetensors.LoadFiles([]string{filepath.Join(dir, "ref.safetensors")}, device.CPU()); err != nil {
 		t.Fatal(err)
 	}
-	if f := filepath.Join(dir, "ref_f32.safetensors"); fileExists(f) {
+	for _, name := range []string{"ref_f32.safetensors", "ref_vf32.safetensors"} {
+		f := filepath.Join(dir, name)
+		if !fileExists(f) {
+			continue
+		}
 		extra, _, err := safetensors.LoadFiles([]string{f}, device.CPU())
 		if err != nil {
 			t.Fatal(err)
@@ -717,6 +727,7 @@ func (r *imageReal) compareTeacher(n int, pre, out, vel map[int][]float32, sourc
 		return
 	}
 	bar := math.Max(realTeacherFactor*e1, realTolTeacherFloor)
+	yard := r.teacherF32(n, vel, sum)
 	worst, worstAt := 0.0, first
 	for i := range n {
 		if e, ok := errs[i]; ok && e > worst {
@@ -724,7 +735,7 @@ func (r *imageReal) compareTeacher(n int, pre, out, vel map[int][]float32, sourc
 		}
 	}
 	for i := range n {
-		if e, ok := errs[i]; ok && !(e <= bar) {
+		if e, ok := errs[i]; ok && !(e <= bar) && !yard {
 			r.t.Errorf("teacher: step %d %s error %.3g > %.3g (%g x step %d's %.3g, at least %g): more than BF16 drift",
 				i+1, metric, e, bar, realTeacherFactor, first+1, e1, realTolTeacherFloor)
 		}
@@ -739,6 +750,46 @@ func (r *imageReal) compareTeacher(n int, pre, out, vel map[int][]float32, sourc
 		metric, first+1, e1, worstAt+1, worst, worst/math.Max(e1, 1e-30), bar, worstOut)
 	sum["metric"], sum["step1"], sum["worst"], sum["worst_step"], sum["bar"], sum["worst_latents"] =
 		metric, e1, worst, worstAt+1, bar, worstOut
+}
+
+// teacherF32 holds every teacher-forced step's velocity to the reference's
+// F32 yardstick (v<i>_f32), when the reference made one: Light's relative
+// RMS against it at most realTeacherF32Factor times the BF16 reference's
+// own (v<i> against v<i>_f32). It reports whether the yardstick was there
+// for every step (the first-step-factor bar is then information only).
+func (r *imageReal) teacherF32(n int, vel map[int][]float32, sum map[string]any) bool {
+	r.t.Helper()
+	worst, worstAt := 0.0, -1
+	for i := range n {
+		w, ref := r.refF32(fmt.Sprintf("v%d_f32", i)), r.refF32(fmt.Sprintf("v%d", i))
+		if w == nil || ref == nil || len(w) != len(vel[i]) || len(ref) != len(w) {
+			if i == 0 {
+				return false
+			}
+			r.t.Errorf("teacher: step %d has no F32 yardstick while step 1 has", i+1)
+			return false
+		}
+		light, _ := signBlindRel(vel[i], w)
+		theirs, _, _ := relRMS(ref, w)
+		wt := -1.0 // none
+		if tb := r.refF32(fmt.Sprintf("v%d_f32_tbf16", i)); len(tb) == len(w) {
+			wt, _, _ = relRMS(tb, w)
+		}
+		bar := realTeacherF32Factor * theirs
+		r.results["teacher/v"+strconv.Itoa(i)+"_f32"] = map[string]float64{"light": light, "reference_bf16": theirs,
+			"reference_f32_bf16_timestep": wt, "bar": bar}
+		r.t.Logf("teacher: step %d velocity from F32: Light %.3g, diffusers' BF16 %.3g (F32 with its BF16 timestep %.3g)",
+			i+1, light, theirs, wt)
+		if !(light <= bar) {
+			r.t.Errorf("teacher: step %d velocity %.3g from the F32 yardstick > %.3g (%g x diffusers' BF16 %.3g)",
+				i+1, light, bar, realTeacherF32Factor, theirs)
+		}
+		if ratio := light / math.Max(theirs, 1e-30); ratio > worst {
+			worst, worstAt = ratio, i
+		}
+	}
+	sum["f32_worst_ratio"], sum["f32_worst_step"] = worst, worstAt+1
+	return true
 }
 
 // signBlindRel is the relative RMS of g against w or against -w, whichever

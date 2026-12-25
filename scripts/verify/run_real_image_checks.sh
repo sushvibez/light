@@ -58,6 +58,11 @@
 #                      step's velocities differ by more than 25% (the two
 #                      write different quantities), the bar takes the update
 #                      (latents after minus before) instead.
+#   teacher, F32       where the reference also replays its transformer at
+#                      F32 on each step's inputs (FLUX 3: REF_V_F32, on by
+#                      default; v<i>_f32), that yardstick replaces the 3x
+#                      bar: Light's velocity may be no further from it than
+#                      the reference's own BF16 velocity is, at every step.
 #   free / cond-forced last step 8e-2 and image 8e-2: information only.
 # REF_TEXT_F32=1 (the default here) adds an F32 text encoder pass to the
 # Qwen-Image, FLUX 3 and Krea 2 references (ref_f32.safetensors; the
