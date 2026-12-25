@@ -54,9 +54,9 @@ func TestDescribe(t *testing.T) {
 	if a := by["image"].Args; len(a) != 2 || a[0].Kind != "repo" || a[1].Kind != "prompt" || !a[1].Optional {
 		t.Errorf("light image arguments: %+v", a)
 	}
-	// light video: the Wan, LTX-2, MiniMax-H3, Kandinsky 6, Vidu S3 and Helios flag sets, by variant; a
+	// light video: the Wan, LTX-2, MiniMax-H3, Kandinsky 6, PAN 2, Vidu S3 and Helios flag sets, by variant; a
 	// flag shared verbatim is listed once, one that differs once per variant.
-	if v := by["video"].Variants; !slices.Equal(v, []string{"wan", "ltx2", "minimax-h3", "kandinsky6", "vidu-s3", "helios"}) {
+	if v := by["video"].Variants; !slices.Equal(v, []string{"wan", "ltx2", "minimax-h3", "kandinsky6", "pan2", "vidu-s3", "helios"}) {
 		t.Errorf("light video variants %v", v)
 	}
 	variantFlag := func(cmd, name, variant string) *FlagInfo {

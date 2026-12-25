@@ -71,11 +71,15 @@ func NewVAEEncoderWith(cfg VAEDecoderConfig, quantConv bool, wdt dtype.DType, de
 	if e.NormOut, err = nn.NewGroupNormWithDType(top, 32, 1e-6, wdt, dev); err != nil {
 		return nil, err
 	}
-	if e.ConvOut, err = nn.NewConv2dUninit(top, 2*cfg.LatentChannels, 3, 3, [2]int{1, 1}, [2]int{1, 1}, true, wdt, dev); err != nil {
+	zc := 2 * cfg.LatentChannels
+	if cfg.SingleZ {
+		zc = cfg.LatentChannels
+	}
+	if e.ConvOut, err = nn.NewConv2dUninit(top, zc, 3, 3, [2]int{1, 1}, [2]int{1, 1}, true, wdt, dev); err != nil {
 		return nil, err
 	}
 	if quantConv {
-		if e.QuantConv, err = nn.NewConv2dUninit(2*cfg.LatentChannels, 2*cfg.LatentChannels, 1, 1, [2]int{1, 1}, [2]int{0, 0}, true, wdt, dev); err != nil {
+		if e.QuantConv, err = nn.NewConv2dUninit(zc, zc, 1, 1, [2]int{1, 1}, [2]int{0, 0}, true, wdt, dev); err != nil {
 			return nil, err
 		}
 	}
