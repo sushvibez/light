@@ -479,7 +479,8 @@ func LoadCausalLMFromHF(repo string, dev device.Device, weightDT dtype.DType) (*
 		return loadLlama3(repo, dev, weightDT)
 	case "phi", "starcoder2", "stablelm", "olmo2", "mpt":
 		return loadCandleFamily(repo, hf.ModelType, dev, weightDT)
-	case "qwen2", "qwen2_5", "qwen3", "qwen3_moe", "mellum", "sdar", "mimo", "qwen3_vl", "qwen2_5_vl", "Dream":
+	case "qwen2", "qwen2_5", "qwen3", "qwen3_moe", "mellum", "sdar", "mimo", "qwen3_vl", "qwen2_5_vl", "Dream",
+		"Emu3": // Emu3.5's decoder: Qwen3's layout (q / k norms), its own model_type
 		return loadQwen2(repo, dev, weightDT)
 	case "qwen3_vl_moe":
 		return loadQwen3VLMoE(repo, dev, weightDT)

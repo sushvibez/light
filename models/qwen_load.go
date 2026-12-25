@@ -236,7 +236,7 @@ func fetchQwenConfig(repo string) (LlamaConfig, error) {
 		TieEmbed:            hf.TieWordEmbed,
 		PartialRotary:       hf.PartialRotary,
 		QKVBias:             qkvBias,
-		QKNorm:              hf.ModelType == "qwen3" || hf.ModelType == "qwen3_moe" || hf.ModelType == "mellum" || hf.ModelType == "sdar" || vl,
+		QKNorm:              hf.ModelType == "qwen3" || hf.ModelType == "qwen3_moe" || hf.ModelType == "mellum" || hf.ModelType == "sdar" || hf.ModelType == "Emu3" || vl,
 		NumExperts:          hf.NumExperts,
 		NumExpertsPerTok:    hf.NumExpertsPerTok,
 		MoEIntermediateSize: hf.MoEIntermediateSize,

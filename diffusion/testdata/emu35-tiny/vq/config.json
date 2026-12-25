@@ -1,0 +1,27 @@
+{
+  "architectures": [
+    "Emu3p5VisionVQModel"
+  ],
+  "model_type": "Emu3p5VisionVQ",
+  "attn_resolutions": [
+    16
+  ],
+  "ch": 32,
+  "ch_mult": [
+    2,
+    1,
+    1,
+    1,
+    1
+  ],
+  "codebook_size": 64,
+  "double_z": false,
+  "dropout": 0.0,
+  "embed_dim": 256,
+  "in_channels": 3,
+  "num_res_blocks": 1,
+  "out_ch": 3,
+  "resolution": 256,
+  "z_channels": 8,
+  "torch_dtype": "float32"
+}
