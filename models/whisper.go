@@ -528,6 +528,8 @@ type TranscribeOpts struct {
 	MaxTokens int    // default 224 (half the context, as OpenAI does); 512 for Qwen3-ASR
 	Prompt    string // Qwen3-ASR: system-prompt context / hotwords; Canary-Qwen: the user turn
 	Decoder   string // IndicConformer only: "ctc" (default) or "rnnt"
+	Mode      string // Cohere Transcribe 2: "verbatim" (default, keeps disfluencies) or "clean"
+	Words     bool   // Cohere Transcribe 2: word timestamps
 }
 
 // Prompt builds the decoder prefix for opts:

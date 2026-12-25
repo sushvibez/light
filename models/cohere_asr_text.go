@@ -387,6 +387,10 @@ func isChineseOrJapaneseChar(r rune) bool {
 		(r >= 0x31F0 && r <= 0x31FF) || (r >= 0xFF66 && r <= 0xFF9F)
 }
 
+// CohereNoSpaceText reports whether text is mostly Chinese characters or
+// kana (joined without spaces when the language was detected).
+func CohereNoSpaceText(text string) bool { return cohereNoSpace("", text) }
+
 // cohereNoSpace reports whether text in lang is written without spaces:
 // Chinese and Japanese, or (lang "") mostly Chinese characters or kana.
 func cohereNoSpace(lang, text string) bool {

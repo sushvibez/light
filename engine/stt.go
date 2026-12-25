@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,9 @@ type Transcriber struct {
 	Parakeet *models.Parakeet       // Family "parakeet_tdt" / "parakeet_rnnt" / "parakeet_ctc"
 	Indic    *models.IndicConformer // Family "indicconformer"
 	Canary   *models.CanaryQwen     // Family "canary_qwen"
-	Tok      *tokenizer.BPE         // nil for IndicConformer (vocab.json per language)
+	Cohere   *models.CohereASR      // Family "cohere_asr_v2" (Cohere Transcribe 2)
+	CohereTk *models.CohereASRTokens
+	Tok      *tokenizer.BPE // nil for IndicConformer (vocab.json per language)
 	Filters  [][]float32
 	Mel      audio.NeMoMelConfig // Parakeet / IndicConformer / Canary-Qwen front end
 	LoadTime time.Duration
@@ -39,15 +42,16 @@ type Transcriber struct {
 
 // TranscribeResult is one transcription with timings.
 type TranscribeResult struct {
-	Text      string  `json:"text"`
-	Language  string  `json:"language,omitempty"`
-	AudioSec  float64 `json:"audio_sec"`
-	MelMS     float64 `json:"mel_ms"`
-	EncodeMS  float64 `json:"encode_ms"`
-	DecodeMS  float64 `json:"decode_ms"`
-	Tokens    int     `json:"tokens"`
-	Chunks    int     `json:"chunks"`
-	RealTimeX float64 `json:"real_time_x"` // audio seconds per wall second
+	Text      string                 `json:"text"`
+	Language  string                 `json:"language,omitempty"`
+	Words     []models.CohereASRWord `json:"words,omitempty"`
+	AudioSec  float64                `json:"audio_sec"`
+	MelMS     float64                `json:"mel_ms"`
+	EncodeMS  float64                `json:"encode_ms"`
+	DecodeMS  float64                `json:"decode_ms"`
+	Tokens    int                    `json:"tokens"`
+	Chunks    int                    `json:"chunks"`
+	RealTimeX float64                `json:"real_time_x"` // audio seconds per wall second
 }
 
 // LoadTranscriber loads a speech-to-text repo or folder (see Transcriber).
@@ -72,6 +76,19 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 			return nil, err
 		}
 		tr.Mel = tr.Indic.MelConfig()
+		tr.Filters = tr.Mel.NeMoFilterBank()
+		tr.Spec.Family = modelType
+		tr.LoadTime = time.Since(t0)
+		return tr, nil
+	}
+	if modelType == "cohere_asr_v2" {
+		if tr.CohereTk, err = models.LoadCohereASRTokens(spec.Repo); err != nil {
+			return nil, err
+		}
+		if err = loadWeights(false, 0, func() (err error) { tr.Cohere, err = models.LoadCohereASR(spec.Repo, dev); return }); err != nil {
+			return nil, err
+		}
+		tr.Mel = tr.CohereTk.Features.MelConfig()
 		tr.Filters = tr.Mel.NeMoFilterBank()
 		tr.Spec.Family = modelType
 		tr.LoadTime = time.Since(t0)
@@ -174,6 +191,9 @@ func (t *Transcriber) TranscribeWAV(path string, opts models.TranscribeOpts) (*T
 func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
 	if t.Qwen != nil {
 		return t.transcribeQwen(samples, rate, opts)
+	}
+	if t.Cohere != nil {
+		return t.transcribeCohere(samples, rate, opts)
 	}
 	if t.Parakeet != nil || t.Indic != nil || t.Canary != nil {
 		return t.transcribeConformer(samples, rate, opts)
@@ -338,6 +358,94 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 	return res, nil
 }
 
+// transcribeCohere is CohereAsrV2Processor + generate: 16 kHz audio, cut at
+// its quietest points into chunks of at most 35 s when longer than 30 s;
+// per chunk the dithered log-mel, the encoder, greedy decoding after the
+// prompt (opts.Language or detection, opts.Mode verbatim or clean), and with
+// opts.Words the word times of the transcript (CTC forced alignment refined
+// by the word boundary head). Chunk texts are joined with a space, or none
+// for Chinese and Japanese.
+func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
+	start := time.Now()
+	tk := t.CohereTk
+	prompt, err := tk.Prompt(opts.Language, opts.Mode)
+	if err != nil {
+		return nil, err
+	}
+	s16, err := audio.Resample(samples, rate, tk.Features.SamplingRate)
+	if err != nil {
+		return nil, err
+	}
+	res := &TranscribeResult{AudioSec: float64(len(s16)) / float64(tk.Features.SamplingRate), Language: opts.Language}
+	chunks, _ := models.CohereASRSplit(len(s16), s16, tk.Features)
+	minLen := 2 * tk.Features.Hop // two feature frames
+	hopSec := float64(tk.Features.Hop) / float64(tk.Features.SamplingRate)
+	var texts, errs []string
+	offset := 0.0
+	for _, c := range chunks {
+		piece := s16[c.Start:c.End]
+		if len(piece) < minLen {
+			piece = append(slices.Clone(piece), make([]float32, minLen-len(piece))...)
+		}
+		t0 := time.Now()
+		mel, frames, err := models.CohereASRFeatures(piece, t.Filters, tk.Features)
+		if err != nil {
+			return nil, err
+		}
+		res.MelMS += ms(time.Since(t0))
+		t1 := time.Now()
+		enc, err := t.Cohere.Encode(mel, frames)
+		if err != nil {
+			return nil, err
+		}
+		res.EncodeMS += ms(time.Since(t1))
+		t2 := time.Now()
+		ids, err := t.Cohere.Generate(enc.Out, prompt, opts.MaxTokens, nil)
+		if err != nil {
+			return nil, err
+		}
+		res.DecodeMS += ms(time.Since(t2))
+		res.Tokens += len(ids)
+		res.Chunks++
+		text := tk.Decode(ids)
+		if text != "" {
+			texts = append(texts, text)
+		}
+		if opts.Words {
+			ctc, err := t.Cohere.WordTimestampLogits(enc)
+			if err != nil {
+				return nil, err
+			}
+			wb, err := t.Cohere.WordBoundaryLogits(enc, mel, frames)
+			if err != nil {
+				return nil, err
+			}
+			words, _, msg := tk.AlignRow(text, opts.Language, ctc, t.Cohere.Cfg.Align.Vocab, wb, frames)
+			for _, w := range words {
+				w.Start = math.Round((offset+w.Start)*100) / 100
+				w.End = math.Round((offset+w.End)*100) / 100
+				res.Words = append(res.Words, w)
+			}
+			if msg != "" {
+				errs = append(errs, msg)
+			}
+		}
+		offset += float64(frames) * hopSec
+	}
+	sep := " "
+	if lang := strings.ToLower(opts.Language); lang == "zh" || lang == "ja" || ((lang == "" || lang == "auto") && models.CohereNoSpaceText(strings.Join(texts, ""))) {
+		sep = ""
+	}
+	res.Text = strings.Join(texts, sep)
+	if len(errs) > 0 {
+		fmt.Fprintf(os.Stderr, "word timestamps: %s\n", strings.Join(errs, " "))
+	}
+	if wall := time.Since(start).Seconds(); wall > 0 {
+		res.RealTimeX = res.AudioSec / wall
+	}
+	return res, nil
+}
+
 // qwen3ASRMinSamples mirrors the feature extractor's min_length.
 const qwen3ASRMinSamples = 8000
 
@@ -477,6 +585,8 @@ func (t *Transcriber) Describe() string {
 		n = t.Indic.ParamCount()
 	} else if t.Canary != nil {
 		n = t.Canary.ParamCount()
+	} else if t.Cohere != nil {
+		n = t.Cohere.ParamCount()
 	}
 	return fmt.Sprintf("%s (%.0fM params)", t.Spec.ID, float64(n)/1e6)
 }

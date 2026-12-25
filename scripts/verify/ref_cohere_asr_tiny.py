@@ -316,6 +316,9 @@ for lang, text in TEXTS.items():
     aligned[lang + "_ctc"] = proc.align_word_timestamps(
         text, P.CohereAsrV2AlignmentLogits(word_timestamp_logits=align.word_timestamp_logits), mask, language=lang)
 aligned["auto"] = proc.align_word_timestamps(TEXTS["zh"], align, mask, language=None)
+generated = proc.decode(seq, skip_special_tokens=True)
+generated = generated[0] if isinstance(generated, list) else generated
+aligned["generated"] = proc.align_word_timestamps(generated, align, mask, language="en")
 words = {lang: proc._map_to_ctc_labels(text, lang == "zh") for lang, text in TEXTS.items()}
 
 # normalizers of both tokenizers (the full release ones) on harder strings

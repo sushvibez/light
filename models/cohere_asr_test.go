@@ -239,8 +239,11 @@ func TestCohereASRTokensAndAlignment(t *testing.T) {
 			lang, boundary = l, nil
 		}
 		text := meta.Texts[lang]
-		if key == "auto" {
+		switch key {
+		case "auto":
 			lang, text = "", meta.Texts["zh"]
+		case "generated": // too many labels for the frames: all unaligned
+			lang, text = "en", meta.Text
 		}
 		words, unaligned, msg := tk.AlignRow(text, lang, ctc, m.Cfg.Align.Vocab, boundary, T)
 		if len(words) != len(want.Chunks) || len(unaligned) != len(want.Unaligned) || (msg != "") != (want.Error != nil) {

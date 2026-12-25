@@ -602,6 +602,53 @@
    ],
    "unaligned_words": [],
    "alignment_error": null
+  },
+  "generated": {
+   "text": "realized realized realized realized realized realized realized realized realized realized",
+   "chunks": [],
+   "unaligned_words": [
+    {
+     "text": "realized",
+     "index": 0
+    },
+    {
+     "text": "realized",
+     "index": 1
+    },
+    {
+     "text": "realized",
+     "index": 2
+    },
+    {
+     "text": "realized",
+     "index": 3
+    },
+    {
+     "text": "realized",
+     "index": 4
+    },
+    {
+     "text": "realized",
+     "index": 5
+    },
+    {
+     "text": "realized",
+     "index": 6
+    },
+    {
+     "text": "realized",
+     "index": 7
+    },
+    {
+     "text": "realized",
+     "index": 8
+    },
+    {
+     "text": "realized",
+     "index": 9
+    }
+   ],
+   "alignment_error": "20 frames are too few for 80 CTC labels with 0 adjacent repeats, even with each frame split in two."
   }
  },
  "norm_cases": [
