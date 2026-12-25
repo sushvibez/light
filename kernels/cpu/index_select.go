@@ -22,7 +22,7 @@ func init() {
 	for _, dt := range []dtype.DType{
 		dtype.F16, dtype.BF16, dtype.F8E4M3, dtype.U8, dtype.I8, dtype.U16, dtype.I16, dtype.U32, dtype.U64,
 		dtype.Q4_0, dtype.Q4_1, dtype.Q5_0, dtype.Q5_1, dtype.Q8_0, dtype.Q8_1,
-		dtype.Q2_K, dtype.Q3_K, dtype.Q4_K, dtype.Q5_K, dtype.Q6_K, dtype.Q8_K,
+		dtype.Q2_K, dtype.Q3_K, dtype.Q4_K, dtype.Q5_K, dtype.Q6_K, dtype.Q8_K, dtype.FV5, dtype.FV5B,
 	} {
 		reg(dt, indexSelectBytesKernel)
 	}

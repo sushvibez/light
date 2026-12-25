@@ -36,6 +36,12 @@ const (
 	Q6_K
 	Q8_K
 
+	// Fermion five-value ternary (llama.cpp fermion-fv5 fork, ggml types 43
+	// and 44). FV5: 256-element blocks of f32 s_lo, f32 s_hi and three
+	// bit-planes, values {0, ±s_lo, ±s_hi}. FV5B: f32 scale + 256 int8.
+	FV5
+	FV5B
+
 	numDTypes // sentinel; must stay last
 )
 
@@ -45,6 +51,7 @@ var names = [numDTypes]string{
 	"U8", "I8", "U16", "I16", "U32", "I32", "U64", "I64", "F8E4M3",
 	"Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0", "Q8_1",
 	"Q2_K", "Q3_K", "Q4_K", "Q5_K", "Q6_K", "Q8_K",
+	"FV5", "FV5B",
 }
 
 // blockInfo[dt] = [elements per block, bytes per block].
@@ -57,6 +64,7 @@ var blockInfo = [numDTypes][2]int{
 	{1, 1},                                                     // F8E4M3
 	{32, 18}, {32, 20}, {32, 22}, {32, 24}, {32, 34}, {32, 36}, // Q4_0..Q8_1
 	{256, 84}, {256, 110}, {256, 144}, {256, 176}, {256, 210}, {256, 292}, // Q2K..Q8K
+	{256, 104}, {256, 260}, // FV5, FV5B
 }
 
 // Size returns bytes per scalar element. For quantized dtypes, where storage

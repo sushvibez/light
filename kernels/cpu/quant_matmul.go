@@ -10,6 +10,7 @@ import (
 	"github.com/sushvibez/light/internal/parallel"
 	"github.com/sushvibez/light/internal/registry"
 	"github.com/sushvibez/light/internal/simd"
+	"github.com/sushvibez/light/quant"
 )
 
 // Quantized matmuls on the CPU without expanding the weight: each worker
@@ -85,6 +86,9 @@ var ggufDecoders = map[dtype.DType]blockDecoder{
 			}
 		}
 	}},
+	// Fermion five-value ternary (bit-planes) and its int8 rows.
+	dtype.FV5:  {256, quant.FV5BlockBytes, quant.DecodeFV5Block},
+	dtype.FV5B: {256, quant.FV5BBlockBytes, quant.DecodeFV5BBlock},
 }
 
 // scaleMinK4 unpacks Q4_K's 6-bit (scale, min) pair j (light/quant's
@@ -153,6 +157,16 @@ func matmulQCPU(ctx *registry.Context) error {
 	xs := asSlice[float32](x)[x.Offset():]
 	_, fast := ggufAVX2[w.DType()]
 	fast = fast && decodeAVX2
+	if fast && M == 1 && w.DType() == dtype.FV5 {
+		// Decode-shaped: dot each packed row with x, nothing stored.
+		o := asSlice[float32](out)
+		parallel.For(N, max(1, 16384/(K+1)), func(lo, hi int) {
+			for n := lo; n < hi; n++ {
+				o[n] = fv5DotAVX2(&raw[n*rowBytes], &xs[0], K/256)
+			}
+		})
+		return nil
+	}
 	rowsTimesX(xs, asSlice[float32](out), M, K, N, func(n int, dst []float32) {
 		r := raw[n*rowBytes:]
 		if fast {
@@ -170,7 +184,7 @@ func matmulQCPU(ctx *registry.Context) error {
 }
 
 // ggufAVX2 lists the formats decodeRowAVX2 handles.
-var ggufAVX2 = map[dtype.DType]bool{dtype.Q8_0: true, dtype.Q4_0: true, dtype.Q5_0: true, dtype.Q4_K: true, dtype.Q6_K: true}
+var ggufAVX2 = map[dtype.DType]bool{dtype.Q8_0: true, dtype.Q4_0: true, dtype.Q5_0: true, dtype.Q4_K: true, dtype.Q6_K: true, dtype.FV5: true}
 
 // int4MatMulCPU is ops.MatMulInt4's kernel on the CPU for any M: x (M, K)
 // F32 times quant.Int4 (codes U32 (N, K/8), scales / zeros F32 (N, K/G))
@@ -244,6 +258,9 @@ func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 			}
 			q6KBlockAVX2(&blk[0], &blk[128], &sc[0], &dst[b*256])
 		}
+		return true
+	case dtype.FV5:
+		fv5RowAVX2(&raw[0], &dst[0], K/256)
 		return true
 	}
 	return false

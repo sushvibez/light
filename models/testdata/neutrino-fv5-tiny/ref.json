@@ -1,0 +1,40 @@
+{
+ "prompt": "<|im_start|>user\nExplain why the sky is blue.<|im_end|>\n<|im_start|>assistant\n",
+ "prompt_ids": [
+  1,
+  274,
+  262,
+  203,
+  41,
+  92,
+  297,
+  82,
+  268,
+  293,
+  277,
+  278,
+  276,
+  279,
+  18,
+  2,
+  203,
+  1,
+  282,
+  302,
+  305,
+  88,
+  203
+ ],
+ "greedy_ids": [
+  192,
+  220,
+  11,
+  161,
+  63,
+  22,
+  122,
+  149
+ ],
+ "greedy_text": "\ufffd\u001b'\ufffd[2\ufffd\ufffd",
+ "min_greedy_gap": 0.26725196838378906
+}

@@ -33,6 +33,7 @@ behind each row are in its commits.
 | GPT-2 large, xl | ✅ Verified | The engine loads model_type gpt2 (KV cache, n_inner, activation and attention-scale options); greedy text matches transformers: gpt2-large on CUDA, gpt2-xl on CPU (F32, 32 tokens). |
 | Qwen2, Qwen2.5 | ✅ Verified | Matches transformers, including GGUF, GPTQ and AWQ weights. |
 | Qwen3 (dense) | ✅ Verified | Checked as the decoder inside Qwen3-ASR and SDAR. |
+| Neutrino-8B (FV5 GGUF) | Done | The GGUF packs of the llama.cpp fork fermion-fv5 load as released: FV5 five-value ternary linears and FV5B int8 embedding / head stay packed on the CPU (AVX2 kernels on the bit-planes, about Q4_K's speed), dequantized to F16 on GPUs. On tiny weights in the release layout, values equal the fork's dequantizer bit for bit, logits are within 2e-5 of transformers on the same weights, and the tokenizer, chat template and 8 greedy tokens match. |
 | Qwen3-MoE | ✅ Verified | Qwen3-30B-A3B-Instruct-2507 on CUDA in BF16: all 32 greedy tokens equal transformers'. Both expert layouts match on tiny weights. |
 | Qwen3.5, 3.6, 3.8 text | ✅ Verified | 0.8B, 9B and 27B match transformers, with image input. |
 | Qwen4-35B-A3B | ✅ Verified | Real NVFP4 Qwen4-35B-A3B (4-bit experts, BF16 dense) on CUDA matches transformers: same top-1, last logits within 1.06 of 19.5, 21 of 24 greedy tokens (bar 8). RTX 5090, decode step in fused kernels: 174 tok/s, 247 with MTP (206 and 280 with `LIGHT_DECODE_INT8=1`, a little less exact), prefill 4,800 tok/s at 16K and 5,000 at 64K. |
@@ -367,7 +368,7 @@ behind each row are in its commits.
 ### Loaders
 
 - [x] safetensors single-file + **sharded** (`model.safetensors.index.json`; reads HF Python cache layout `refs/<rev>` + `snapshots/<sha>/`), read + write, direct-to-device, `F8_E4M3`
-- [x] GGUF (read + minimal write; all 12 GGML dtypes); llama / qwen2 / qwen3 / mistral / qwen3moe via `LoadLlamaGGUF`, `qwen35`, `muse-glimmer`, Moshi; `LoadChatModelGGUF` dispatch on `general.architecture`
+- [x] GGUF (read + minimal write; all 12 GGML dtypes, plus the fermion-fv5 fork's FV5 / FV5B); llama / qwen2 / qwen3 / mistral / qwen3moe via `LoadLlamaGGUF`, `qwen35`, `muse-glimmer`, Moshi; `LoadChatModelGGUF` dispatch on `general.architecture`
 - [x] NumPy `.npy` / `.npz` read + write (`light/npy`: all NumPy numeric dtypes, Fortran order, stored or deflated members, lazy `Npz.Get`)
 - [x] PyTorch `.pth` / `.pt` / `.bin` (`light/pth`: pickle VM for protocols 2–5, `_rebuild_tensor_v2` / `_rebuild_parameter` / `_rebuild_from_type_v2`, strided and offset views gathered contiguous, state dicts, checkpoint dicts by key, pickled `nn.Module` trees flattened to dotted names)
 - [x] GPTQ (gptq / gptq_v2, ordered groups and act-order `desc_act`) and AWQ (GEMM) 4-bit checkpoints, converted once at load to Light's `quant.Int4` layout; real Qwen2.5-0.5B (GPTQ, AWQ) and TinyLlama (act-order GPTQ) match their dequantized weights on CPU and CUDA (F32, BF16); all-zero exporter biases dropped
