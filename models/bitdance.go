@@ -167,8 +167,10 @@ func (w *bdWeights) linear(name string, start, n int) (*nn.Linear, error) {
 	return l, nil
 }
 
-// biasDT: a linear's bias is added in the weight's type (nn.Linear).
-func (w *bdWeights) biasDT() dtype.DType { return w.wdt }
+// biasDT: the head and the projector run F32 activations (16-bit weights
+// are widened inside the matmul, whose output is F32), so their biases are
+// F32 at any weight type.
+func (w *bdWeights) biasDT() dtype.DType { return dtype.F32 }
 
 // conv builds a convolution (stride, padding) from name.weight / .bias.
 func (w *bdWeights) conv(name string, stride, pad int) (*nn.Conv2d, error) {

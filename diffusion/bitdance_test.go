@@ -154,3 +154,25 @@ func TestBitDancePipelineTiny(t *testing.T) {
 		})
 	}
 }
+
+// TestBitDanceHeadBF16Tiny runs the head with 16-bit weight storage (as on
+// GPUs) and F32 activations: the fixture's weights are BF16, so the result
+// is the F32 run's. Its biases are added to F32 matmul outputs (they were
+// kept at BF16 and the first add failed).
+func TestBitDanceHeadBF16Tiny(t *testing.T) {
+	r := loadBitDanceRef(t)
+	h, err := models.LoadBitDanceHead(bitdanceDir, device.CPU(), dtype.BF16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := h.Forward(r.t["head.x"], r.f32(t, "head.t"), r.t["head.c"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bitdanceClose(t, "head forward (BF16 weights)", tensor.MustSlice[float32](out), r.f32(t, "head.out"), 1e-5)
+	x, err := h.Sample(r.t["head.c"], 4, 3, models.BitDanceNoise(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bitdanceClose(t, "head sample (BF16 weights)", x, r.f32(t, "head.sample")[:len(x)], 1e-5)
+}
