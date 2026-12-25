@@ -1,0 +1,102 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
+)
+
+type cogVideoXFlags struct {
+	fs                    *flag.FlagSet
+	dev, encDev, out, neg *string
+	sched                 *string
+	width, height, frames *int
+	steps                 *int
+	fps, guidance         *float64
+	dynamic, bf16         *bool
+	seed                  *int64
+}
+
+func newCogVideoXFlags() *cogVideoXFlags {
+	fs := flag.NewFlagSet("video", flag.ContinueOnError)
+	f := &cogVideoXFlags{fs: fs,
+		dev:      fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)"),
+		encDev:   fs.String("encoder-device", "", "device for the T5-XXL text encoder (default: -device)"),
+		out:      fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH), .avi or .gif"),
+		neg:      fs.String("negative", "", "negative prompt (default: empty, as the pipeline's)"),
+		sched:    fs.String("scheduler", "", "ddim or dpm (default: the pipeline's, DDIM for CogVideoX-5b)"),
+		width:    fs.Int("width", 720, "width in pixels, a multiple of 16"),
+		height:   fs.Int("height", 480, "height in pixels, a multiple of 16"),
+		frames:   fs.Int("frames", 49, "frames, 4k + 1 (49 is 6 s at 8 fps)"),
+		fps:      fs.Float64("fps", 8, "frame rate of the file"),
+		steps:    fs.Int("steps", 50, "denoising steps"),
+		guidance: fs.Float64("guidance", 6, "classifier-free guidance (1: none)"),
+		dynamic:  fs.Bool("dynamic-cfg", true, "the pipeline's use_dynamic_cfg (guidance ramped up over the steps), as CogVideo's 5B demo runs it"),
+		seed:     fs.Int64("seed", 0, "noise seed"),
+		bf16:     fs.Bool("bf16", true, "on a GPU, keep T5 and the transformer in BF16 (BF16 matmuls), as diffusers runs them; false: F32"),
+	}
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <zai-org/CogVideoX-5b or folder> <prompt>\n\nText to video with CogVideoX-5B (CogVideoX licence): a 5B expert\ntransformer with full 3D attention, conditioned on T5-XXL, and its 3D VAE.\n\nflags:")
+		fs.PrintDefaults()
+	}
+	return f
+}
+
+// isCogVideoXVideo reports whether `light video` args name a CogVideoX
+// pipeline.
+func isCogVideoXVideo(args []string) bool {
+	if describing != nil {
+		return false
+	}
+	f := newCogVideoXFlags()
+	f.fs.SetOutput(io.Discard)
+	f.fs.Usage = func() {}
+	if err := f.fs.Parse(args); err != nil || f.fs.NArg() < 1 {
+		return false
+	}
+	return pipelineClassOf(f.fs.Arg(0)) == diffusion.CogVideoXClass
+}
+
+// cmdVideoCogVideoX is `light video` for CogVideoX.
+func cmdVideoCogVideoX(args []string) error {
+	f := newCogVideoXFlags()
+	if err := parseFlags(f.fs, args); err != nil {
+		return err
+	}
+	if f.fs.NArg() != 2 {
+		f.fs.Usage()
+		return errors.New("need a pipeline repo and a prompt")
+	}
+	repo, prompt := f.fs.Arg(0), f.fs.Arg(1)
+	d, err := engine.PickDevice(*f.dev)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	p, err := diffusion.LoadCogVideoX(repo, d)
+	if err != nil {
+		return err
+	}
+	if *f.encDev != "" {
+		if p.EncoderDev, err = engine.PickDevice(*f.encDev); err != nil {
+			return err
+		}
+	}
+	p.Storage16 = p.Storage16 && *f.bf16
+	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(start).Seconds())
+	gen := time.Now()
+	r, err := p.Generate(diffusion.CogVideoXOptions{Prompt: prompt, Negative: *f.neg, Width: *f.width, Height: *f.height,
+		Frames: *f.frames, Steps: *f.steps, Guidance: *f.guidance, StaticCFG: !*f.dynamic, Scheduler: *f.sched,
+		Seed: uint64(*f.seed), OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i, n) }})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "\ngenerated in %.1f s\n", time.Since(gen).Seconds())
+	return diffusion.SaveWanVideo(*f.out, r.Video, *f.fps)
+}
