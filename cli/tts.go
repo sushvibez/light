@@ -58,9 +58,10 @@ func cmdTTS(args []string) error {
 	model := fs.String("model", "", "same as -repo")
 	refAudio := fs.String("ref-audio", "", "IndicF5: a WAV of the voice to clone (up to 15 s used; default: the model card's Punjabi example clip)")
 	refText := fs.String("ref-text", "", "IndicF5: the transcript of -ref-audio (required with it)")
+	ref := fs.String("ref", "", "NeuTTS Mini 1: same as -ref-audio (a WAV of the voice to clone; its transcript in -ref-text)")
 	style := fs.String("style", "", "indic-speak: a style or emotion for the speaker (e.g. ANGER, HAPPY, or a short phrase); Caramel-2: the tone (normal, thinking, happy, excited, serious, shout)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nWith -repo ai4bharat/IndicF5 (11 Indian languages, 24 kHz; F5-TTS flow\nmatching) the voice is cloned from -ref-audio and its transcript -ref-text\n(default: the model card's Punjabi clip); -speed and -seed apply.\n\nWith -repo bodhan-ai/indic-speak (22 Indian languages and English; a\nLlama-3.2-3B decoder writing SNAC codes, decoded by its own Vocos) -voice\nis the speaker (default Kavya) and -style an optional style; -seed and\n-greedy apply.\n\nWith -repo BreezeBlue/Breeze-TTS-2 (English and Chinese, 24 kHz; a T5Gemma 2\ntext encoder, Qwen3 backbone and depth decoder writing Qwen3-TTS 12 Hz codes)\n-description is the voice instruction (voice design), -cfg its guidance and\n-voice a speaker token S0..S9; -seed and -greedy apply.\n\nWith -repo naklecha/caramel-2 (expressive English, 48 kHz; credit: Cloudy,\nhttps://cloudy.so) -voice is female or male, -style a tone (normal,\nthinking, happy, excited, serious, shout) and <p:200> / <p:500> / <p:900>\nin the text are pauses; -seed applies.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nWith -repo ai4bharat/IndicF5 (11 Indian languages, 24 kHz; F5-TTS flow\nmatching) the voice is cloned from -ref-audio and its transcript -ref-text\n(default: the model card's Punjabi clip); -speed and -seed apply.\n\nWith -repo bodhan-ai/indic-speak (22 Indian languages and English; a\nLlama-3.2-3B decoder writing SNAC codes, decoded by its own Vocos) -voice\nis the speaker (default Kavya) and -style an optional style; -seed and\n-greedy apply.\n\nWith -repo BreezeBlue/Breeze-TTS-2 (English and Chinese, 24 kHz; a T5Gemma 2\ntext encoder, Qwen3 backbone and depth decoder writing Qwen3-TTS 12 Hz codes)\n-description is the voice instruction (voice design), -cfg its guidance and\n-voice a speaker token S0..S9; -seed and -greedy apply.\n\nWith -repo naklecha/caramel-2 (expressive English, 48 kHz; credit: Cloudy,\nhttps://cloudy.so) -voice is female or male, -style a tone (normal,\nthinking, happy, excited, serious, shout) and <p:200> / <p:500> / <p:900>\nin the text are pauses; -seed applies.\n\nWith -model neuphonic/neutts-mini-1 (9 languages, 24 kHz; gated: accept its\nterms on the model page) -voice is a stock voice (-voices lists them;\ndefault amelia) or an .mtv file with -ref-text its transcript; -ref (or\n-ref-audio) clones a voice from a WAV with -ref-text; -lang picks the\nlanguage (default: the voice's); -seed applies. Word timings are printed.\nNumbers are written out in English only: give dates, money and units as words.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -71,6 +72,26 @@ func cmdTTS(args []string) error {
 	}
 	if *cfg != 0 && !models.IsBreezeTTSRepo(*repo) {
 		return fmt.Errorf("-cfg is Breeze TTS 2's")
+	}
+	if *ref != "" {
+		*refAudio = *ref
+	}
+	if models.IsNeuTTSMiniRepo(*repo) {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		switch {
+		case *voices:
+			return neuttsListVoices()
+		case *phon || *desc != "" || *greedy || *style != "" || (set["speed"] && *speed != 1):
+			return fmt.Errorf("NeuTTS Mini 1 reads the text as written: -voice, -ref and -ref-text pick the voice, -lang the language, -seed the draw")
+		case *refAudio != "" && *refText == "":
+			return fmt.Errorf("-ref needs -ref-text: what the recording says")
+		}
+		r := neuttsReq{lang: *lang, refAudio: *refAudio, refText: *refText, seed: *seed}
+		if set["voice"] {
+			r.voice = *voice
+		}
+		return cmdTTSNeuTTS(fs, *repo, *out, r)
 	}
 	if models.IsCaramelRepo(*repo) {
 		set := map[string]bool{}
