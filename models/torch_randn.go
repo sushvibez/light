@@ -64,3 +64,25 @@ func (t *aceLoopTable) slice(start, n int) []float32 {
 	}
 	return t.rows[start*t.width : need]
 }
+
+// torchRandnN is torch.randn(n) on a CPU generator seeded with seed, for
+// any n ≥ 16: blocks of 16 as fill, and when n is not a multiple of 16 the
+// last 16 values recomputed from 16 fresh uniforms (ATen's normal_fill).
+func torchRandnN(seed uint32, n int) []float32 {
+	if n < 16 {
+		panic("torchRandnN: n < 16 takes ATen's scalar path, not modelled")
+	}
+	g := newTorchRandn(seed)
+	out := make([]float32, n)
+	g.fill(out[:n/16*16])
+	if n%16 != 0 {
+		// The remaining uniforms are drawn for every element first, then
+		// the tail block is redrawn: draw the n%16 uniforms the bulk loop
+		// consumed for the leftover elements, then 16 new ones.
+		for range n % 16 {
+			g.mt.next()
+		}
+		g.fill(out[n-16:])
+	}
+	return out
+}
