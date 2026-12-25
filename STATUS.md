@@ -320,7 +320,7 @@ behind each row are in its commits.
 - [x] Gated delta rule (`ops.GatedDeltaRule`: recurrent + chunked forms, carried state, in-kernel q/k L2 norm; CPU, CUDA recurrent + chunked prefill kernel)
 - [x] Lightning attention (MiniMax, chunked block algorithm from existing ops)
 - [x] TransformerBlock (pre-norm)
-- [x] BF16 inference path (weights, activations, KV cache, scores, LM head; norms stay F32; BF16 Linear + bias rounds once)
+- [x] BF16 inference path (weights, activations, KV cache, LM head; norms stay F32; BF16 Linear + bias rounds once); the Llama family's unfused attention (prompts under the flash threshold) keeps scores, softmax and the value product in F32 as SDPA does (Qwen2.5-7B prefill logits 1.5 % off F32 instead of 15 to 30 %; `LlamaConfig.BF16Scores` opts out)
 - [x] Speculative decoding (`models.SpecGreedy` with an MTP draft head; output equals greedy)
 - [x] Qwen3.5 / 3.8 MTP head and speculative decoding (`models.Qwen35.Speculate`; `-spec off|auto|1|2|3` on `run` and `serve`, `/set spec`, `light bench -spec`), off by default; head = reference on tiny checkpoints, F32 output equals plain decoding on Qwen3.5-0.8B (CPU); CUDA not run yet
 - [x] Block-diffusion decoding (`Llama.ForwardDiffusion`, `GenerateDiffusion`)
