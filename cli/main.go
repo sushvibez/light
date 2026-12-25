@@ -84,6 +84,7 @@ func init() {
 		{"forecast", "-horizon N [-quantiles] [-json] [file]", "forecast time series from CSV / JSON (stdin or a file) with TimesFM 2.5 / 2.0: point and quantile forecasts", cmdForecast, []Positional{{Name: "file", Kind: "text", Optional: true, Help: "a CSV or JSON file of series (default: stdin)"}}},
 		{"segment", "-point x,y | -box .. <image> | -model deeplabv3_resnet50 -weights f.pth <image>", "promptable segmentation into a mask PNG + overlay (SAM), or semantic classes (torchvision FCN, DeepLab v3, LRASPP)", cmdSegment, []Positional{{Name: "image", Kind: "image"}}},
 		{"detect", "-model maskrcnn_resnet50_fpn -weights f.pth <image>", "COCO object detection as JSON (+ mask PNGs, keypoints): torchvision Faster / Mask / Keypoint R-CNN, RetinaNet, FCOS, SSD, SSDlite", cmdDetect, []Positional{{Name: "image", Kind: "image"}}},
+		{"flow", "-model raft_large -weights f.pth <frame1> <frame2>", "optical flow between two frames as a colour PNG (+ .npy / .flo): torchvision RAFT large / small", cmdFlow, []Positional{{Name: "frame1", Kind: "image"}, {Name: "frame2", Kind: "image"}}},
 		{"commands", "[-json]", "every command with its flags (JSON: what Light Studio builds its forms from)", cmdCommands, nil},
 	}
 }
