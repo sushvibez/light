@@ -138,14 +138,19 @@ func loadWhisperEncoderWeights(m *Whisper, hf map[string]*tensor.Tensor, prefix 
 	return nil
 }
 
-// LoadWeights fills the tokenizer from a GLM-4-Voice tokenizer checkpoint
-// (tensors under "model.encoder."; layers past QuantizePosition and the
-// final layer norm are not used).
+// LoadWeights fills the tokenizer from a GLM-4-Voice tokenizer checkpoint:
+// the released WhisperVQEncoder's own tensor names (conv1.weight, ...), or
+// the same under "model.encoder." as a full WhisperVQ model saves them.
+// Layers past QuantizePosition and the final layer norm are not used.
 func (q *WhisperVQ) LoadWeights(hf map[string]*tensor.Tensor) error {
-	if err := loadWhisperEncoderWeights(q.Enc, hf, "model.encoder.", false); err != nil {
+	prefix := "model.encoder."
+	if _, ok := hf["conv1.weight"]; ok {
+		prefix = ""
+	}
+	if err := loadWhisperEncoderWeights(q.Enc, hf, prefix, false); err != nil {
 		return err
 	}
-	if err := copyExactCast(q.Codebook, hf, "model.encoder.codebook.weight"); err != nil {
+	if err := copyExactCast(q.Codebook, hf, prefix+"codebook.weight"); err != nil {
 		return err
 	}
 	cb, err := q.Codebook.To(device.CPU())

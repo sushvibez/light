@@ -132,7 +132,7 @@ func NewKimiAudio(cfg KimiAudioConfig, wcfg kimiWhisperConfig, vqCfg WhisperVQCo
 		VocabSize: cfg.VocabSize, HiddenSize: D, IntermediateSize: cfg.IntermediateSize,
 		NumLayers: cfg.NumHiddenLayers + cfg.MimoLayers, NumHeads: cfg.NumAttentionHeads, NumKVHeads: cfg.NumKeyValueHeads,
 		HeadDim: D / cfg.NumAttentionHeads, MaxPosition: cfg.MaxPositions, RopeBase: cfg.RopeTheta, RmsEps: cfg.RMSNormEps,
-		QKVBias: true, WeightDType: weightDT, SkipInit: true,
+		QKVBias: true, WeightDType: weightDT, SkipInit: true, F32Scores: true,
 	}, dev)
 	if err != nil {
 		return nil, err
