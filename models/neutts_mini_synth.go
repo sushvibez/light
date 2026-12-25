@@ -140,6 +140,11 @@ type NeuTTSMiniAudio struct {
 // voice v. iso is a language code of the model's list. The same seed gives
 // the release's audio.
 func (e *NeuTTSMiniTTS) Synthesize(v *NeuTTSMiniOpenVoice, norm, iso string, seed uint64) (*NeuTTSMiniAudio, error) {
+	return e.synthesize(v, norm, iso, seed, nil)
+}
+
+// synthesize is Synthesize, teacher-forced when force is set.
+func (e *NeuTTSMiniTTS) synthesize(v *NeuTTSMiniOpenVoice, norm, iso string, seed uint64, force *ntForce) (*NeuTTSMiniAudio, error) {
 	m := e.Model
 	if m.LangIndex(iso) < 0 {
 		return nil, fmt.Errorf("neutts: language %q isn't one of the model's (%s)", iso, strings.Join(m.HP.Languages, ", "))
@@ -158,7 +163,7 @@ func (e *NeuTTSMiniTTS) Synthesize(v *NeuTTSMiniOpenVoice, norm, iso string, see
 		return nil, fmt.Errorf("neutts: the text is too long: about %.0f s of speech, and one request speaks at most %.0f s: split it",
 			pr.typicalFrames*spf/sr, capf*spf/sr)
 	}
-	r, err := m.generate(pr, v.NeuTTSMiniVoice, newNtDraws(seed), nil)
+	r, err := m.generateForced(pr, v.NeuTTSMiniVoice, newNtDraws(seed), nil, force)
 	if err != nil {
 		return nil, err
 	}

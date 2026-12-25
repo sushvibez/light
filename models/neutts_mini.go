@@ -11,6 +11,7 @@ import (
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/gguf"
+	"github.com/sushvibez/light/internal/simd"
 	"github.com/sushvibez/light/quant"
 	"github.com/sushvibez/light/tensor"
 	"github.com/sushvibez/light/tokenizer"
@@ -531,25 +532,7 @@ func ntLinear(out, x []float32, n, I int, w []float32, O int, b []float32) {
 	wg.Wait()
 }
 
-func ntDot(a, b []float32) float32 {
-	b = b[:len(a)]
-	var s0, s1, s2, s3, s4, s5, s6, s7 float32
-	i := 0
-	for ; i+8 <= len(a); i += 8 {
-		s0 += a[i] * b[i]
-		s1 += a[i+1] * b[i+1]
-		s2 += a[i+2] * b[i+2]
-		s3 += a[i+3] * b[i+3]
-		s4 += a[i+4] * b[i+4]
-		s5 += a[i+5] * b[i+5]
-		s6 += a[i+6] * b[i+6]
-		s7 += a[i+7] * b[i+7]
-	}
-	for ; i < len(a); i++ {
-		s0 += a[i] * b[i]
-	}
-	return ((s0 + s4) + (s1 + s5)) + ((s2 + s6) + (s3 + s7))
-}
+func ntDot(a, b []float32) float32 { return simd.Dot(a, b) }
 
 // ntLayerNorm is ggml_norm (population variance) with an optional affine.
 func ntLayerNorm(out, x []float32, w, b []float32, eps float32) {
@@ -1307,7 +1290,21 @@ type ntResult struct {
 // prompt, the voice's stream and the speech so far), the voice-dropped
 // branch (no voice) and, when the text guidance is on, the text-dropped
 // branch; the reference gap; then a frame or an event per step.
+// ntForce teacher-forces generate: the events and fed-back frames are the
+// given stream's and frames' (another run's), while each frame Light draws
+// itself goes to Own and each drawn event that differs is counted.
+type ntForce struct {
+	Stream []int32
+	X      []float32
+	Own    []float32 // Light's own frames, one per forced frame
+	Differ int       // drawn events that differ from the forced ones
+}
+
 func (m *NeuTTSMini) generate(pr *ntPrompt, voice *NeuTTSMiniVoice, draws *ntDraws, trace func(step int, z []float32)) (*ntResult, error) {
+	return m.generateForced(pr, voice, draws, trace, nil)
+}
+
+func (m *NeuTTSMini) generateForced(pr *ntPrompt, voice *NeuTTSMiniVoice, draws *ntDraws, trace func(step int, z []float32), force *ntForce) (*ntResult, error) {
 	S := m.Set
 	X := m.HP.XDim
 	if pr.nUnits <= 0 {
@@ -1499,6 +1496,19 @@ func (m *NeuTTSMini) generate(pr *ntPrompt, voice *NeuTTSMiniVoice, draws *ntDra
 			draws.q(q)
 			c = ntDraw(lg, al, q)
 		}
+		if force != nil {
+			want := int32(ntEOS)
+			if p := len(res.stream); p < len(force.Stream) {
+				want = force.Stream[p]
+				if want == -1 {
+					want = ntFrame
+				}
+			}
+			if int32(c) != want {
+				force.Differ++
+				c = int(want)
+			}
+		}
 		if c == ntEOS {
 			res.eos = true
 			break
@@ -1507,6 +1517,12 @@ func (m *NeuTTSMini) generate(pr *ntPrompt, voice *NeuTTSMiniVoice, draws *ntDra
 		var el ntElem
 		if c == ntFrame {
 			x := m.flow(zg, x0)
+			if force != nil {
+				force.Own = append(force.Own, x...)
+				if len(force.X) >= (nfr+1)*X {
+					x = force.X[nfr*X : (nfr+1)*X]
+				}
+			}
 			res.x = append(res.x, x...)
 			res.stream = append(res.stream, -1)
 			nfr++
