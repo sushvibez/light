@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -61,6 +62,7 @@ func cmdRun(args []string) error {
 	effort := fs.String("effort", "", "how much to reason, for models with levels (Qwen4: xhigh, high, low, off)")
 	spec := fs.String("spec", "", specUsage)
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
+	loops := fs.Int("loops", 0, "loop count of a looped model (Nemotron Dory2.0: 1-4, default the config's; also LIGHT_DORY_LOOPS)")
 	var imagePaths stringList
 	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2, Moondream 2)")
 	var audioPaths stringList
@@ -77,6 +79,9 @@ func cmdRun(args []string) error {
 	if fs.NArg() < 1 {
 		fs.Usage()
 		return errors.New("missing model")
+	}
+	if *loops > 0 {
+		os.Setenv(models.Dory2LoopsEnv, strconv.Itoa(*loops))
 	}
 	// Moondream 2 answers one question (about one -image, or none) with its
 	// own pipeline: its sampling defaults unless -temp / -top-p are given.
