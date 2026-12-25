@@ -11,7 +11,8 @@ writes
         s_lo > s_hi, tiny, large) and their values from the fork's NumPy
         dequantizer (gguf-py/gguf/quants.py FV5 / FV5B, copied below).
     models/testdata/neutrino-fv5-tiny/model.gguf + ref.safetensors
-        a random Qwen3ForCausalLM (hidden 256, 2 layers) whose linears are
+        a random Qwen3ForCausalLM (hidden 256, 2 layers, heads of 128 as in
+        Neutrino-0.6B: wider than hidden / heads) whose linears are
         five-value rows (FV5) and whose embedding / LM head are int8 rows
         (FV5B), as in the Neutrino-8B pack; tokenizer.ggml.* metadata from a
         small byte-level BPE with Qwen's ChatML specials and the given chat
@@ -203,7 +204,7 @@ def tiny_model(template):
     torch.manual_seed(11)
     H, I, L = 256, 512, 2
     cfg = Qwen3Config(vocab_size=V, hidden_size=H, intermediate_size=I, num_hidden_layers=L,
-                      num_attention_heads=4, num_key_value_heads=2, head_dim=64, rope_theta=1e6,
+                      num_attention_heads=4, num_key_value_heads=2, head_dim=128, rope_theta=1e6,
                       rms_norm_eps=1e-6, max_position_embeddings=4096, tie_word_embeddings=False,
                       eos_token_id=ids["<|im_end|>"], bos_token_id=None)
     m = Qwen3ForCausalLM(cfg).eval()
@@ -216,8 +217,8 @@ def tiny_model(template):
         ("qwen3.block_count", 4, L), ("qwen3.context_length", 4, 4096), ("qwen3.embedding_length", 4, H),
         ("qwen3.feed_forward_length", 4, I), ("qwen3.attention.head_count", 4, 4),
         ("qwen3.attention.head_count_kv", 4, 2), ("qwen3.rope.freq_base", 6, 1e6),
-        ("qwen3.attention.layer_norm_rms_epsilon", 6, 1e-6), ("qwen3.attention.key_length", 4, 64),
-        ("qwen3.attention.value_length", 4, 64), ("general.file_type", 4, 42),
+        ("qwen3.attention.layer_norm_rms_epsilon", 6, 1e-6), ("qwen3.attention.key_length", 4, 128),
+        ("qwen3.attention.value_length", 4, 128), ("general.file_type", 4, 42),
         ("tokenizer.ggml.model", 8, "gpt2"), ("tokenizer.ggml.pre", 8, "qwen2"),
         ("tokenizer.ggml.tokens", 9, (8, tokens)),
         ("tokenizer.ggml.token_type", 9, (5, [3 if t in specials else 1 for t in tokens])),

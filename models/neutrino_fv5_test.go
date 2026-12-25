@@ -11,7 +11,7 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-// neutrinoFV5Tiny is a random Qwen3 (hidden 256, 2 layers, vocab 320) laid
+// neutrinoFV5Tiny is a random Qwen3 (hidden 256, 2 layers, vocab 320, heads of 128) laid
 // out like the Neutrino-8B GGUF pack: linears FV5, token_embd / output FV5B,
 // norms F32, the release's chat template and a byte-level BPE in the
 // metadata. ref.safetensors: transformers F32 logits of the same model with
@@ -33,7 +33,7 @@ func TestNeutrinoFV5TinyGGUF(t *testing.T) {
 	if !ok {
 		t.Fatalf("loader returned %T", lm)
 	}
-	if !m.Cfg.QKNorm || m.Cfg.TieEmbed || m.Cfg.NumLayers != 2 || m.Cfg.VocabSize != 320 || m.Cfg.HeadDim != 64 {
+	if !m.Cfg.QKNorm || m.Cfg.TieEmbed || m.Cfg.NumLayers != 2 || m.Cfg.VocabSize != 320 || m.Cfg.HeadDim != 128 {
 		t.Fatalf("config %+v", m.Cfg)
 	}
 	// The packed weights stay packed: no F32 copy of any matrix.

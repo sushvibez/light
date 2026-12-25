@@ -314,6 +314,10 @@ func llamaConfigFromGGUF(g *gguf.File, arch string) (LlamaConfig, error) {
 	}
 	if v, ok := g.Int64(key("rope.dimension_count")); ok {
 		cfg.HeadDim = int(v)
+	} else if v, ok := g.Int64(key("attention.key_length")); ok {
+		// Qwen3-0.6B-shaped files (16 heads of 128 over a hidden of 1024)
+		// carry the head width only here.
+		cfg.HeadDim = int(v)
 	} else {
 		cfg.HeadDim = cfg.HiddenSize / cfg.NumHeads
 	}
