@@ -307,8 +307,21 @@ type FLiToSampler struct {
 // returns the unnormalised latents (x · LatentStd + LatentMean). With
 // guidance the velocity is uncond + s (cond - uncond).
 func (m *FLiToFMGenerator) Sample(x, cond *tensor.Tensor, s FLiToSampler) (*tensor.Tensor, error) {
+	x, err := m.SampleSteps(x, cond, s, 0, s.Steps)
+	if err != nil {
+		return nil, err
+	}
+	return ops.Affine(x, float64(m.Cfg.LatentStd), float64(m.Cfg.LatentMean))
+}
+
+// SampleSteps runs integrator steps [from, to) of Sample from the
+// normalised state x at ts[from] and returns the normalised state at ts[to].
+func (m *FLiToFMGenerator) SampleSteps(x, cond *tensor.Tensor, s FLiToSampler, from, to int) (*tensor.Tensor, error) {
 	if s.Steps < 1 {
 		return nil, fmt.Errorf("flito: %d sampler steps", s.Steps)
+	}
+	if from < 0 || to > s.Steps || from > to {
+		return nil, fmt.Errorf("flito: steps [%d, %d) of %d", from, to, s.Steps)
 	}
 	if s.Method != "euler" && s.Method != "heun" {
 		return nil, fmt.Errorf("flito: sampler %q (want euler or heun)", s.Method)
@@ -342,7 +355,7 @@ func (m *FLiToFMGenerator) Sample(x, cond *tensor.Tensor, s FLiToSampler) (*tens
 		return ops.Add(vu, d)
 	}
 	ts := flitoLinspace(m.Cfg.TEps, 1, s.Steps+1)
-	for i := range s.Steps {
+	for i := from; i < to; i++ {
 		h := ts[i+1] - ts[i]
 		d, err := vel(ts[i], x)
 		if err != nil {
@@ -373,7 +386,7 @@ func (m *FLiToFMGenerator) Sample(x, cond *tensor.Tensor, s FLiToSampler) (*tens
 		}
 		x = xn
 	}
-	return ops.Affine(x, float64(m.Cfg.LatentStd), float64(m.Cfg.LatentMean))
+	return x, nil
 }
 
 // flitoLinspace is torch.linspace(a, b, n) in F32: the first half from a
