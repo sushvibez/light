@@ -155,6 +155,9 @@ func cmdImage(args []string) error {
 	if diffusion.IsBitDance(repo) {
 		return runBitDance(repo, prompt, d, *out, *width, *height, *steps, *guidance, *seed, *f32)
 	}
+	if diffusion.IsNextStep(repo) {
+		return runNextStep(repo, prompt, *negative, refs, d, *out, *width, *height, *steps, *guidance, *shift, *seed, *f32)
+	}
 	// How the two-model pipelines hold their text encoder and transformer.
 	plan := memPlan{start: diffusion.Resident, msg: os.Stderr, swap: d.Kind() == device.KindCUDA,
 		auto: interactive && !keepSet && !*hostCache && !*streamEnc}
