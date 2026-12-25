@@ -31,6 +31,7 @@ type ConformerConfig struct {
 	Bias                bool // attention and feed-forward linears carry biases
 	ConvBias            bool // conv module convolutions carry biases
 	ScaleInput          bool // multiply the subsampled input by sqrt(Hidden) (xscaling)
+	SubsamplingSiLU     bool // SiLU after the subsampling convs (Cohere ASR v2); ReLU otherwise
 }
 
 // SubsampledLen is the encoder frame count for `frames` feature frames.
@@ -172,7 +173,7 @@ func (w *conformerWeights) layerNorm(name string, d int) (*nn.LayerNorm, error) 
 // prefix ("encoder."). A missing conv.norm (BatchNorm folded into the
 // depthwise conv, as ONNX exports do) is allowed.
 func loadConformer(cfg ConformerConfig, hf map[string]*tensor.Tensor, prefix string, dev device.Device) (*Conformer, error) {
-	D, H, C := cfg.Hidden, cfg.Heads, cfg.SubsamplingChannels
+	D, H := cfg.Hidden, cfg.Heads
 	if D%H != 0 {
 		return nil, fmt.Errorf("conformer: hidden %d not divisible by %d heads", D, H)
 	}
@@ -188,55 +189,10 @@ func loadConformer(cfg ConformerConfig, hf map[string]*tensor.Tensor, prefix str
 	if cfg.ScaleInput {
 		m.xscale = math.Sqrt(float64(D))
 	}
-	k := cfg.SubsamplingKernel
-	sp := prefix + "subsampling."
+	if err := m.loadSubsampling(w, prefix+"subsampling."); err != nil {
+		return nil, err
+	}
 	var err error
-	if m.Sub0W, err = w.tensor(sp+"layers.0.weight", C, 1, k, k); err != nil {
-		return nil, err
-	}
-	if m.Sub0B, err = w.tensor(sp+"layers.0.bias", C); err != nil {
-		return nil, err
-	}
-	for i := 1; i < cfg.stages(); i++ {
-		s := &conformerSubDW{kSize: k}
-		dw, err := w.host(fmt.Sprintf("%slayers.%d.weight", sp, 3*i-1), C*k*k)
-		if err != nil {
-			return nil, err
-		}
-		for t := range k * k {
-			col := make([]float32, C)
-			for c := range C {
-				col[c] = dw[c*k*k+t]
-			}
-			tt, err := tensor.New(col, []int{C, 1, 1}, dev)
-			if err != nil {
-				return nil, err
-			}
-			s.Taps = append(s.Taps, tt)
-		}
-		if name := fmt.Sprintf("%slayers.%d.bias", sp, 3*i-1); w.has(name) {
-			if s.Bias, err = w.tensor(name, C, 1, 1); err != nil {
-				return nil, err
-			}
-		}
-		if s.PW, err = w.tensor(fmt.Sprintf("%slayers.%d.weight", sp, 3*i), C, C, 1, 1); err != nil {
-			return nil, err
-		}
-		if name := fmt.Sprintf("%slayers.%d.bias", sp, 3*i); w.has(name) {
-			if s.PWB, err = w.tensor(name, C); err != nil {
-				return nil, err
-			}
-		}
-		m.SubDW = append(m.SubDW, s)
-	}
-	freq := cfg.NumMelBins
-	for range cfg.stages() {
-		freq = (freq+2*((k-1)/2)-k)/2 + 1
-	}
-	if m.SubOut, err = w.linear(sp+"linear", C*freq, D, true); err != nil {
-		return nil, err
-	}
-	K := cfg.ConvKernel
 	for i := range cfg.Layers {
 		p := fmt.Sprintf("%slayers.%d.", prefix, i)
 		l := &conformerLayer{}
@@ -259,7 +215,6 @@ func loadConformer(cfg ConformerConfig, hf map[string]*tensor.Tensor, prefix str
 			{&l.Q, "self_attn.q_proj", D, D, cfg.Bias}, {&l.K, "self_attn.k_proj", D, D, cfg.Bias},
 			{&l.V, "self_attn.v_proj", D, D, cfg.Bias}, {&l.O, "self_attn.o_proj", D, D, cfg.Bias},
 			{&l.Pos, "self_attn.relative_k_proj", D, D, false},
-			{&l.PW1, "conv.pointwise_conv1", D, 2 * D, cfg.ConvBias}, {&l.PW2, "conv.pointwise_conv2", D, D, cfg.ConvBias},
 		} {
 			if *f.dst, err = w.linear(p+f.name, f.in, f.out, f.bias); err != nil {
 				return nil, err
@@ -271,55 +226,7 @@ func loadConformer(cfg ConformerConfig, hf map[string]*tensor.Tensor, prefix str
 		if l.BiasV, err = w.tensor(p+"self_attn.bias_v", H, 1, HD); err != nil {
 			return nil, err
 		}
-		// Depthwise conv with the eval-mode BatchNorm folded in:
-		// y = (conv(x) + b - mean) * g / sqrt(var + eps) + beta.
-		dw, err := w.host(p+"conv.depthwise_conv.weight", D*K)
-		if err != nil {
-			return nil, err
-		}
-		bias := make([]float32, D)
-		if name := p + "conv.depthwise_conv.bias"; w.has(name) {
-			if bias, err = w.host(name, D); err != nil {
-				return nil, err
-			}
-		}
-		if w.has(p + "conv.norm.running_mean") {
-			g, err := w.host(p+"conv.norm.weight", D)
-			if err != nil {
-				return nil, err
-			}
-			beta, err := w.host(p+"conv.norm.bias", D)
-			if err != nil {
-				return nil, err
-			}
-			mean, err := w.host(p+"conv.norm.running_mean", D)
-			if err != nil {
-				return nil, err
-			}
-			vr, err := w.host(p+"conv.norm.running_var", D)
-			if err != nil {
-				return nil, err
-			}
-			for c := range D {
-				s := float64(g[c]) / math.Sqrt(float64(vr[c])+1e-5)
-				for j := range K {
-					dw[c*K+j] = float32(float64(dw[c*K+j]) * s)
-				}
-				bias[c] = float32((float64(bias[c])-float64(mean[c]))*s + float64(beta[c]))
-			}
-		}
-		for j := range K {
-			col := make([]float32, D)
-			for c := range D {
-				col[c] = dw[c*K+j]
-			}
-			tt, err := tensor.New(col, []int{D}, dev)
-			if err != nil {
-				return nil, err
-			}
-			l.DW = append(l.DW, tt)
-		}
-		if l.DWB, err = tensor.New(bias, []int{D}, dev); err != nil {
+		if err := w.convModule(l, p+"conv.", "norm", D, cfg.ConvKernel, cfg.ConvBias); err != nil {
 			return nil, err
 		}
 		m.Layers = append(m.Layers, l)
@@ -329,6 +236,127 @@ func loadConformer(cfg ConformerConfig, hf map[string]*tensor.Tensor, prefix str
 	}
 	m.nParams = w.n
 	return m, nil
+}
+
+// loadSubsampling reads the 8x depthwise-separable conv subsampling under sp
+// (transformers' "subsampling.layers.N" or NeMo's "pre_encode.conv.N": the
+// first conv at 0, then depthwise / pointwise pairs at 3i-1 / 3i, then
+// "linear" or "out" for the projection).
+func (m *Conformer) loadSubsampling(w *conformerWeights, sp string) error {
+	cfg := m.Cfg
+	C, D, k := cfg.SubsamplingChannels, cfg.Hidden, cfg.SubsamplingKernel
+	conv, out := "layers.", "linear"
+	if w.has(sp + "conv.0.weight") {
+		conv, out = "conv.", "out"
+	}
+	var err error
+	if m.Sub0W, err = w.tensor(sp+conv+"0.weight", C, 1, k, k); err != nil {
+		return err
+	}
+	if m.Sub0B, err = w.tensor(sp+conv+"0.bias", C); err != nil {
+		return err
+	}
+	for i := 1; i < cfg.stages(); i++ {
+		s := &conformerSubDW{kSize: k}
+		dw, err := w.host(fmt.Sprintf("%s%s%d.weight", sp, conv, 3*i-1), C*k*k)
+		if err != nil {
+			return err
+		}
+		for t := range k * k {
+			col := make([]float32, C)
+			for c := range C {
+				col[c] = dw[c*k*k+t]
+			}
+			tt, err := tensor.New(col, []int{C, 1, 1}, w.dev)
+			if err != nil {
+				return err
+			}
+			s.Taps = append(s.Taps, tt)
+		}
+		if name := fmt.Sprintf("%s%s%d.bias", sp, conv, 3*i-1); w.has(name) {
+			if s.Bias, err = w.tensor(name, C, 1, 1); err != nil {
+				return err
+			}
+		}
+		if s.PW, err = w.tensor(fmt.Sprintf("%s%s%d.weight", sp, conv, 3*i), C, C, 1, 1); err != nil {
+			return err
+		}
+		if name := fmt.Sprintf("%s%s%d.bias", sp, conv, 3*i); w.has(name) {
+			if s.PWB, err = w.tensor(name, C); err != nil {
+				return err
+			}
+		}
+		m.SubDW = append(m.SubDW, s)
+	}
+	freq := cfg.NumMelBins
+	for range cfg.stages() {
+		freq = (freq+2*((k-1)/2)-k)/2 + 1
+	}
+	m.SubOut, err = w.linear(sp+out, C*freq, D, true)
+	return err
+}
+
+// convModule reads a Conformer conv module under p (pointwise_conv1,
+// depthwise_conv, the BatchNorm named bn, pointwise_conv2) into l, the
+// eval-mode BatchNorm folded into the depthwise conv:
+// y = (conv(x) + b - mean) * g / sqrt(var + eps) + beta. A missing
+// BatchNorm (folded already, as ONNX exports do) is allowed.
+func (w *conformerWeights) convModule(l *conformerLayer, p, bn string, D, K int, bias bool) error {
+	var err error
+	if l.PW1, err = w.linear(p+"pointwise_conv1", D, 2*D, bias); err != nil {
+		return err
+	}
+	if l.PW2, err = w.linear(p+"pointwise_conv2", D, D, bias); err != nil {
+		return err
+	}
+	dw, err := w.host(p+"depthwise_conv.weight", D*K)
+	if err != nil {
+		return err
+	}
+	b := make([]float32, D)
+	if name := p + "depthwise_conv.bias"; w.has(name) {
+		if b, err = w.host(name, D); err != nil {
+			return err
+		}
+	}
+	if bp := p + bn + "."; w.has(bp + "running_mean") {
+		g, err := w.host(bp+"weight", D)
+		if err != nil {
+			return err
+		}
+		beta, err := w.host(bp+"bias", D)
+		if err != nil {
+			return err
+		}
+		mean, err := w.host(bp+"running_mean", D)
+		if err != nil {
+			return err
+		}
+		vr, err := w.host(bp+"running_var", D)
+		if err != nil {
+			return err
+		}
+		for c := range D {
+			s := float64(g[c]) / math.Sqrt(float64(vr[c])+1e-5)
+			for j := range K {
+				dw[c*K+j] = float32(float64(dw[c*K+j]) * s)
+			}
+			b[c] = float32((float64(b[c])-float64(mean[c]))*s + float64(beta[c]))
+		}
+	}
+	for j := range K {
+		col := make([]float32, D)
+		for c := range D {
+			col[c] = dw[c*K+j]
+		}
+		tt, err := tensor.New(col, []int{D}, w.dev)
+		if err != nil {
+			return err
+		}
+		l.DW = append(l.DW, tt)
+	}
+	l.DWB, err = tensor.New(b, []int{D}, w.dev)
+	return err
 }
 
 // Encode runs the encoder on (NumMelBins × frames) row-major features
@@ -375,11 +403,15 @@ func (m *Conformer) Encode(mel []float32, frames int) (*tensor.Tensor, error) {
 func (m *Conformer) subsample(x *tensor.Tensor) (*tensor.Tensor, error) {
 	k := m.Cfg.SubsamplingKernel
 	p := (k - 1) / 2
+	act := ops.Relu
+	if m.Cfg.SubsamplingSiLU {
+		act = ops.SiLU
+	}
 	x, err := ops.Conv2d(x, m.Sub0W, m.Sub0B, [2]int{2, 2}, [2]int{p, p})
 	if err != nil {
 		return nil, err
 	}
-	if x, err = ops.Relu(x); err != nil {
+	if x, err = act(x); err != nil {
 		return nil, err
 	}
 	for _, s := range m.SubDW {
@@ -389,7 +421,7 @@ func (m *Conformer) subsample(x *tensor.Tensor) (*tensor.Tensor, error) {
 		if x, err = ops.Conv2d(x, s.PW, s.PWB, [2]int{1, 1}, [2]int{0, 0}); err != nil {
 			return nil, err
 		}
-		if x, err = ops.Relu(x); err != nil {
+		if x, err = act(x); err != nil {
 			return nil, err
 		}
 	}
