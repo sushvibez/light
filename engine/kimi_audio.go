@@ -48,6 +48,17 @@ func kimiAudioSpecials(base int32) map[string]int32 {
 	return out
 }
 
+// loadKimiAudioTokenizer reads tiktoken.model with the special tokens
+// after its base ranks (num_base_tokens of config.json).
+func loadKimiAudioTokenizer(path string, base int32) (*tokenizer.BPE, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return tokenizer.LoadTiktoken(f, kimiAudioPattern, kimiAudioSpecials(base))
+}
+
 // IsKimiAudio reports whether repo (a Hub id or a local folder) is a
 // Kimi-Audio checkpoint: its config.json names MoonshotKimiaForCausalLM.
 // A Hub id is only looked up when it names Kimi-Audio.
@@ -93,13 +104,7 @@ func LoadKimiAudio(spec Spec, speech bool) (*KimiAudio, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(tp)
-	if err != nil {
-		return nil, err
-	}
-	k.Tok, err = tokenizer.LoadTiktoken(f, kimiAudioPattern, kimiAudioSpecials(int32(k.Model.Cfg.NumBaseTokens)))
-	f.Close()
-	if err != nil {
+	if k.Tok, err = loadKimiAudioTokenizer(tp, int32(k.Model.Cfg.NumBaseTokens)); err != nil {
 		return nil, err
 	}
 	if speech {

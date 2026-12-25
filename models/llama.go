@@ -34,6 +34,13 @@ type LlamaConfig struct {
 	WeightDType      dtype.DType  // BF16 for mixed-precision inference; defaults to F32
 	SkipInit         bool         // skip Kaiming/uniform random init (loader will fill); turns model construction from minutes into seconds for 3B+ models
 	RopeScaling      *RopeScaling // optional frequency scaling (Llama 3.1/3.2 "llama3"); nil = plain RoPE on RopeBase
+	// F32Scores: with BF16 activations, the unfused attention (prompts under
+	// the flash threshold, forwards without a cache) takes Q, K and V to F32
+	// for the scores, the softmax and the value product, as flash attention
+	// keeps them. Scores rounded to BF16 put Kimi-Audio's Qwen2-7B decoder
+	// 10 % (relative RMS) off its F32 logits; with F32 scores it is 3 %, as
+	// the release's own BF16 run.
+	F32Scores bool
 	// Per-layer-type RoPE (Mellum 2.1: YaRN on full layers, plain RoPE on
 	// sliding ones). When SlidingRopeBase > 0, layers that use SlidingWindow
 	// rotate with SlidingRopeBase / SlidingRopeScaling, and RopeBase /
@@ -1869,6 +1876,18 @@ func (m *Llama) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior, window, la
 	NH, KH, HD := cfg.NumHeads, cfg.NumKVHeads, cfg.HeadDim
 	g := NH / KH
 	var err error
+	f32Scores := cfg.F32Scores && q.DType() == dtype.BF16 && !q.RequiresGrad()
+	if f32Scores {
+		for _, x := range []**tensor.Tensor{&q, &k, &v} {
+			c, err := (*x).Contiguous()
+			if err != nil {
+				return nil, err
+			}
+			if *x, err = ops.Cast(c, dtype.F32); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// GQA without materialising repeated K / V: query heads kh·g .. kh·g+g−1
 	// share KV head kh, so folding the group into the row axis, q (B, NH, T,
 	// HD) → (B·KH, g·T, HD), lets one batched matmul per KV head serve all
@@ -1932,6 +1951,11 @@ func (m *Llama) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior, window, la
 		if err != nil {
 			return nil, err
 		}
+		if f32Scores && mask.DType() != dtype.F32 {
+			if mask, err = ops.Cast(mask, dtype.F32); err != nil {
+				return nil, err
+			}
+		}
 		scores, err = autograd.Add(scores, mask)
 		if err != nil {
 			return nil, err
@@ -1945,7 +1969,11 @@ func (m *Llama) attend(q, k, v *tensor.Tensor, B, T, totalT, kvPrior, window, la
 	if err != nil {
 		return nil, err
 	}
-	return autograd.MatMul(attn, v) // (B*KH, g*T, HD) == (B*NH, T, HD)
+	out, err := autograd.MatMul(attn, v) // (B*KH, g*T, HD) == (B*NH, T, HD)
+	if err != nil || !f32Scores {
+		return out, err
+	}
+	return ops.Cast(out, dtype.BF16)
 
 }
 
