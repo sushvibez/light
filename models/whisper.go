@@ -530,6 +530,7 @@ type TranscribeOpts struct {
 	Decoder   string // IndicConformer only: "ctc" (default) or "rnnt"
 	Mode      string // Cohere Transcribe 2: "verbatim" (default, keeps disfluencies) or "clean"
 	Words     bool   // Cohere Transcribe 2: word timestamps
+	AlignText string // Cohere Transcribe 2: time the words of this text instead of transcribing
 }
 
 // Prompt builds the decoder prefix for opts:

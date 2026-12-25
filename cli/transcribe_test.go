@@ -82,4 +82,34 @@ func TestTranscribeCommandCohereTiny(t *testing.T) {
 	if strings.TrimSpace(out) == "" {
 		t.Error("no text in clean mode")
 	}
+	// forced alignment of a given text: the processor's times for it
+	var words []struct {
+		Text  string  `json:"text"`
+		Start float64 `json:"start"`
+		End   float64 `json:"end"`
+	}
+	out = runLight(t, cmdTranscribe, "-model", dir, "-device", "cpu", "-language", "de", "-json", "-align", "Die Straße ist schön", wav)
+	var al struct {
+		Words *[]struct {
+			Text  string  `json:"text"`
+			Start float64 `json:"start"`
+			End   float64 `json:"end"`
+		} `json:"words"`
+	}
+	al.Words = &words
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &al); err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		text       string
+		start, end float64
+	}{{"Die", 0, 0.17}, {"Straße", 0.19, 0.31}, {"ist", 0.46, 0.54}, {"schön", 0.67, 0.93}}
+	if len(words) != len(want) {
+		t.Fatalf("words %+v, want %v", words, want)
+	}
+	for i, w := range want {
+		if words[i].Text != w.text || math.Abs(words[i].Start-w.start) > 1e-9 || math.Abs(words[i].End-w.end) > 1e-9 {
+			t.Errorf("word %d: %+v, want %v", i, words[i], w)
+		}
+	}
 }

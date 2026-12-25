@@ -34,7 +34,8 @@ Speech-to-text of WAV files (any rate, mono or mixed down) with:
                                 14 languages (ar de el en es fr it ja ko nl pl
                                 pt vi zh; -language optional, detected when
                                 absent), -mode verbatim or clean, -timestamps
-                                for word times
+                                for word times, -align "text" to time the
+                                words of a given text
 
 Examples:
   light transcribe clip.wav
@@ -52,6 +53,7 @@ func cmdTranscribe(args []string) error {
 	decoder := fs.String("decoder", "ctc", "IndicConformer decoder: ctc or rnnt")
 	prompt := fs.String("prompt", "", "Qwen3-ASR context / hotwords; Canary-Qwen user turn (holds <|audioplaceholder|>, else appended)")
 	mode := fs.String("mode", "", "Cohere Transcribe 2 transcript: verbatim (default, keeps fillers and repetitions) or clean")
+	alignText := fs.String("align", "", "Cohere Transcribe 2: time the words of this text (forced alignment, audio up to 30 s) instead of transcribing")
 	maxTokens := fs.Int("max-tokens", 0, "most tokens to decode per chunk (0: the model's default)")
 	words := fs.Bool("timestamps", false, "Cohere Transcribe 2: word start and end times")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
@@ -73,7 +75,7 @@ func cmdTranscribe(args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "%s loaded in %.1fs\n", tr.Describe(), tr.LoadTime.Seconds())
-	opts := models.TranscribeOpts{Language: *lang, Decoder: *decoder, Prompt: *prompt, Mode: *mode, Words: *words, MaxTokens: *maxTokens}
+	opts := models.TranscribeOpts{Language: *lang, Decoder: *decoder, Prompt: *prompt, Mode: *mode, Words: *words, MaxTokens: *maxTokens, AlignText: *alignText}
 	enc := json.NewEncoder(os.Stdout)
 	for _, f := range files {
 		res, err := tr.TranscribeWAV(f, opts)

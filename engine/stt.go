@@ -364,7 +364,8 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 // prompt (opts.Language or detection, opts.Mode verbatim or clean), and with
 // opts.Words the word times of the transcript (CTC forced alignment refined
 // by the word boundary head). Chunk texts are joined with a space, or none
-// for Chinese and Japanese.
+// for Chinese and Japanese. opts.AlignText skips decoding and times the
+// words of that text (forced alignment; audio up to 30 s).
 func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
 	start := time.Now()
 	tk := t.CohereTk
@@ -378,6 +379,9 @@ func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.
 	}
 	res := &TranscribeResult{AudioSec: float64(len(s16)) / float64(tk.Features.SamplingRate), Language: opts.Language}
 	chunks, _ := models.CohereASRSplit(len(s16), s16, tk.Features)
+	if opts.AlignText != "" && len(chunks) > 1 {
+		return nil, fmt.Errorf("cohere_asr_v2: aligning a given text over audio split into chunks (over %.0f s) is not supported yet", tk.Features.MaxClipSec-tk.Features.OverlapSec)
+	}
 	minLen := 2 * tk.Features.Hop // two feature frames
 	hopSec := float64(tk.Features.Hop) / float64(tk.Features.SamplingRate)
 	var texts, errs []string
@@ -399,19 +403,22 @@ func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.
 			return nil, err
 		}
 		res.EncodeMS += ms(time.Since(t1))
-		t2 := time.Now()
-		ids, err := t.Cohere.Generate(enc.Out, prompt, opts.MaxTokens, nil)
-		if err != nil {
-			return nil, err
+		text := opts.AlignText
+		if text == "" {
+			t2 := time.Now()
+			ids, err := t.Cohere.Generate(enc.Out, prompt, opts.MaxTokens, nil)
+			if err != nil {
+				return nil, err
+			}
+			res.DecodeMS += ms(time.Since(t2))
+			res.Tokens += len(ids)
+			text = tk.Decode(ids)
 		}
-		res.DecodeMS += ms(time.Since(t2))
-		res.Tokens += len(ids)
 		res.Chunks++
-		text := tk.Decode(ids)
-		if text != "" {
+		if text = strings.TrimSpace(text); text != "" {
 			texts = append(texts, text)
 		}
-		if opts.Words {
+		if opts.Words || opts.AlignText != "" {
 			ctc, err := t.Cohere.WordTimestampLogits(enc)
 			if err != nil {
 				return nil, err
@@ -420,7 +427,10 @@ func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.
 			if err != nil {
 				return nil, err
 			}
-			words, _, msg := tk.AlignRow(text, opts.Language, ctc, t.Cohere.Cfg.Align.Vocab, wb, frames)
+			words, unaligned, msg := tk.AlignRow(text, opts.Language, ctc, t.Cohere.Cfg.Align.Vocab, wb, frames)
+			if len(unaligned) > 0 {
+				msg = fmt.Sprintf("%d words not timed. %s", len(unaligned), msg)
+			}
 			for _, w := range words {
 				w.Start = math.Round((offset+w.Start)*100) / 100
 				w.End = math.Round((offset+w.End)*100) / 100
