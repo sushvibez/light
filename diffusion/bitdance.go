@@ -92,6 +92,10 @@ type BitDanceOptions struct {
 	// OnHead (tests) sees step i's head conditions (G·P·D, the conditional
 	// rows first) and its sampled vectors (P·Z) before the sign.
 	OnHead func(i int, cond, pred []float32)
+	// Bits (tests), when set and returning non-nil, replaces step i's
+	// chosen bits (P·Z values of ±1) before they are kept and fed back:
+	// teacher forcing from a reference run.
+	Bits func(i int) []float32
 }
 
 // BitDanceResult is a generated image with its bits.
@@ -249,6 +253,14 @@ func (p *BitDance) GenerateBits(o BitDanceOptions) (*BitDanceResult, error) {
 				b[j] = 1
 			case v < 0:
 				b[j] = -1
+			}
+		}
+		if o.Bits != nil {
+			if f := o.Bits(i); f != nil {
+				if len(f) != len(b) {
+					return nil, fmt.Errorf("bitdance step %d: %d forced bits, want %d", i, len(f), len(b))
+				}
+				b = f
 			}
 		}
 		bits = append(bits, b...)
