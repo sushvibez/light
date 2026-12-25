@@ -1210,6 +1210,20 @@ func F5RefText(s string) string {
 // 1-byte last character, as there). It returns the audio of genText and
 // its mel (mel, frames) row-major.
 func (m *IndicF5) Generate(refAudio []float32, refText, genText string, o IndicF5Options) ([]float32, []float32, int, error) {
+	rms := f5RMS(refAudio)
+	audio := refAudio
+	if tr := f32(o.TargetRMS); rms < tr {
+		audio = make([]float32, len(refAudio))
+		for i, v := range refAudio {
+			audio[i] = v * tr / rms
+		}
+	}
+	return m.generate(audio, rms, refText, genText, o)
+}
+
+// generate is Generate on the reference already brought to the target RMS
+// (and resampled), rms its RMS before that.
+func (m *IndicF5) generate(audio []float32, rms float32, refText, genText string, o IndicF5Options) ([]float32, []float32, int, error) {
 	if refText == "" {
 		return nil, nil, 0, fmt.Errorf("indicf5: the reference audio's transcript is empty")
 	}
@@ -1217,15 +1231,7 @@ func (m *IndicF5) Generate(refAudio []float32, refText, genText string, o IndicF
 		refText += " "
 	}
 	hop := m.Vocos.Cfg.HopLength
-	rms := f5RMS(refAudio)
-	audio := refAudio
 	tr := f32(o.TargetRMS)
-	if rms < tr {
-		audio = make([]float32, len(refAudio))
-		for i, v := range refAudio {
-			audio[i] = v * tr / rms
-		}
-	}
 	mel, frames, err := m.Vocos.Mel(audio)
 	if err != nil {
 		return nil, nil, 0, err
@@ -1326,108 +1332,181 @@ func F5ChunkText(text string, maxChars int) []string {
 	return chunks
 }
 
-// f5DBFS is pydub's dBFS of float samples (−Inf for silence).
-func f5DBFS(x []float32) float64 {
-	if len(x) == 0 {
-		return math.Inf(-1)
-	}
-	return 20 * math.Log10(float64(f5RMS(x)))
-}
-
-// F5TrimReference is the part of preprocess_ref_audio_text Light ports:
-// a clip over 15 s is cut at 15 s (F5-TTS first looks for a silence to
-// cut at; not ported), then leading silence (10 ms chunks under −42 dBFS)
-// and trailing silence (1 ms steps) are removed and 50 ms of silence
-// appended.
-func F5TrimReference(x []float32, rate int) []float32 {
-	if n := 15 * rate; len(x) > n {
-		x = x[:n]
-	}
+// F5RemoveSilenceEdges is utils_infer.remove_silence_edges: leading
+// silence cut in 10 ms chunks under −42 dBFS (pydub's
+// detect_leading_silence), then trailing milliseconds at or under −42
+// dBFS, counted off duration_seconds in steps of 0.001 s as there.
+func F5RemoveSilenceEdges(a audio.Segment) audio.Segment {
 	const thr = -42.0
-	ms := max(1, rate/1000)
-	start := 0
-	for start < len(x) && f5DBFS(x[start:min(len(x), start+10*ms)]) < thr {
-		start += 10 * ms
+	a = a.Slice(audio.DetectLeadingSilence(a, thr, 10), a.Len())
+	d := a.DurationSeconds()
+	for i := a.Len() - 1; i >= 0; i-- {
+		if a.At(i).DBFS() > thr {
+			break
+		}
+		d -= 0.001
 	}
-	start = min(start, len(x))
-	x = x[start:]
-	end := len(x)
-	for end > 0 && f5DBFS(x[max(0, end-ms):end]) <= thr {
-		end -= ms
-	}
-	out := make([]float32, max(0, end)+rate/20)
-	copy(out, x[:max(0, end)])
-	return out
+	return a.Slice(0, int(d*1000))
 }
 
-// F5Loudness scales samples to dBFS target (INF5Model's last step, −20),
-// clipped to [−1, 1].
-func F5Loudness(x []float32, target float64) []float32 {
-	d := f5DBFS(x)
-	if math.IsInf(d, 0) || math.IsNaN(d) {
-		return x
+// F5PreprocessRef is preprocess_ref_audio_text's clip handling (IndicF5's
+// copy of utils_infer, clip_short on): the clip rebuilt from its
+// split_on_silence pieces (1 s silences under −50 dBFS, 1 s kept around
+// them) stopping before the piece that takes it past 15 s once it holds
+// over 6 s; if that is still over 15 s, the same with 100 ms silences
+// under −40 dBFS; if still over 15 s, cut at 15 s. Then the edges'
+// silence is removed and 50 ms of silence appended. Joins go through
+// pydub's AudioSegment.silent (11025 Hz), so a clip at a lower rate comes
+// back at 11025 Hz, as there.
+func F5PreprocessRef(a audio.Segment) (audio.Segment, error) {
+	build := func(minSil int, thresh float64) (audio.Segment, error) {
+		w := audio.Silent(0, 11025)
+		for _, s := range audio.SplitOnSilence(a, minSil, thresh, 1000, 10) {
+			if w.Len() > 6000 {
+				j, err := audio.Append(w, s)
+				if err != nil {
+					return w, err
+				}
+				if j.Len() > 15000 {
+					break
+				}
+			}
+			var err error
+			if w, err = audio.Append(w, s); err != nil {
+				return w, err
+			}
+		}
+		return w, nil
 	}
-	g := float32(math.Pow(10, (target-d)/20))
-	out := make([]float32, len(x))
-	for i, v := range x {
-		out[i] = min(max(v*g, -1), 1)
+	w, err := build(1000, -50)
+	if err != nil {
+		return w, err
 	}
-	return out
+	if w.Len() > 15000 {
+		if w, err = build(100, -40); err != nil {
+			return w, err
+		}
+	}
+	if w.Len() > 15000 {
+		w = w.Slice(0, 15000)
+	}
+	return audio.Append(F5RemoveSilenceEdges(w), audio.Silent(50, 11025))
 }
 
-// Speak is IndicF5's inference (INF5Model.forward without its final
-// silence removal): the reference clip (mono at refRate) trimmed and
-// resampled to 24 kHz, its transcript, the text split into chunks sized by
-// the reference's characters per second, each chunk generated with seed
-// o.Seed + i and cross-faded over 0.15 s, then loudness set to −20 dBFS.
+// F5CrossFade is infer_batch_process's join of the chunks' audio: each
+// next wave cross-faded over min(0.15 s, both lengths) with numpy's
+// linspace ramps. Ramped samples are float64 there (and the whole wave
+// once any is), so the result is float64 with double reporting whether
+// numpy's would be.
+func F5CrossFade(waves [][]float32, rate int) (out []float64, double bool) {
+	for _, v := range waves[0] {
+		out = append(out, float64(v))
+	}
+	for _, w := range waves[1:] {
+		cf := min(int(0.15*float64(rate)), len(out), len(w))
+		if cf <= 0 {
+			for _, v := range w {
+				out = append(out, float64(v))
+			}
+			continue
+		}
+		double = true
+		base := len(out) - cf
+		var step float64
+		if cf > 1 {
+			step = 1 / float64(cf-1)
+		}
+		for j := range cf {
+			fo, fi := float64(j)*-step+1, float64(j)*step // np.linspace: i·step + start
+			if cf > 1 && j == cf-1 {
+				fo, fi = 0, 1
+			}
+			out[base+j] = out[base+j]*fo + float64(w[j])*fi
+		}
+		for _, v := range w[cf:] {
+			out = append(out, float64(v))
+		}
+	}
+	return out, double
+}
+
+// F5CleanOutput is INF5Model.forward's last steps: the wave written as
+// 16-bit PCM by soundfile, split_on_silence (1 s silences under −50
+// dBFS, 500 ms kept) and the pieces joined, then a gain to −20 dBFS with
+// pydub's apply_gain. It returns the 16-bit samples over 32768.
+func F5CleanOutput(wave []float64, double bool, rate int) ([]float32, error) {
+	var q []int32
+	if double {
+		q = audio.SoundfilePCM16Double(wave)
+	} else {
+		w := make([]float32, len(wave))
+		for i, v := range wave {
+			w[i] = float32(v)
+		}
+		q = audio.SoundfilePCM16(w)
+	}
+	seg := audio.Segment{Samples: q, Channels: 1, Rate: rate, Width: 2}
+	out := audio.Silent(0, 11025)
+	for _, s := range audio.SplitOnSilence(seg, 1000, -50, 500, 10) {
+		var err error
+		if out, err = audio.Append(out, s); err != nil {
+			return nil, err
+		}
+	}
+	return out.ApplyGain(-20 - out.DBFS()).Float(), nil
+}
+
+// Speak is IndicF5's inference (INF5Model.forward with remove_sil): the
+// reference clip (mono at refRate, taken as 16-bit PCM) cleaned up as
+// preprocess_ref_audio_text does, its transcript, the text split into
+// chunks sized by the reference's characters per second, the reference
+// brought to the target RMS and resampled to 24 kHz with torchaudio's
+// sinc resampler, each chunk generated with seed o.Seed + i and
+// cross-faded over 0.15 s, then F5CleanOutput's silence removal and −20
+// dBFS.
 func (m *IndicF5) Speak(ref []float32, refRate int, refText, text string, o IndicF5Options) ([]float32, error) {
 	if strings.TrimSpace(refText) == "" {
 		return nil, fmt.Errorf("indicf5: give the reference audio's transcript (the model clones that clip's voice)")
 	}
-	ref = F5TrimReference(ref, refRate)
+	seg, err := F5PreprocessRef(audio.SegmentFromFloat(ref, refRate))
+	if err != nil {
+		return nil, err
+	}
+	ref, refRate = seg.Float(), seg.Rate
 	refText = F5RefText(refText)
 	sec := float64(len(ref)) / float64(refRate)
-	if sec <= 0 {
+	rms := f5RMS(ref)
+	if rms == 0 {
 		return nil, fmt.Errorf("indicf5: the reference audio is silent")
 	}
 	maxChars := int(float64(len(refText)) / sec * (25 - sec))
 	chunks := F5ChunkText(text, maxChars)
+	if tr := f32(o.TargetRMS); rms < tr {
+		scaled := make([]float32, len(ref))
+		for i, v := range ref {
+			scaled[i] = v * tr / rms
+		}
+		ref = scaled
+	}
 	sr := m.Vocos.Cfg.SampleRate
 	if refRate != sr {
-		var err error
-		if ref, err = audio.Resample(ref, refRate, sr); err != nil {
+		if ref, err = audio.ResampleSinc(ref, refRate, sr); err != nil {
 			return nil, err
 		}
 	}
-	var out []float32
+	waves := make([][]float32, len(chunks))
 	seed := o.Seed
 	for i, c := range chunks {
 		o.Seed = seed + uint64(i)
-		w, _, _, err := m.Generate(ref, refText, c, o)
-		if err != nil {
+		if waves[i], _, _, err = m.generate(ref, rms, refText, c, o); err != nil {
 			return nil, err
 		}
-		if i == 0 {
-			out = w
-			continue
-		}
-		cf := min(int(0.15*float64(sr)), len(out), len(w))
-		if cf <= 0 {
-			out = append(out, w...)
-			continue
-		}
-		base := len(out) - cf
-		for j := range cf {
-			fo, fi := 1.0, 0.0
-			if cf > 1 {
-				fi = float64(j) / float64(cf-1)
-				fo = 1 - fi
-			}
-			out[base+j] = float32(float64(out[base+j])*fo + float64(w[j])*fi)
-		}
-		out = append(out, w[cf:]...)
 	}
-	return F5Loudness(out, -20), nil
+	if len(waves) == 0 {
+		return nil, fmt.Errorf("indicf5: no text to speak")
+	}
+	wave, double := F5CrossFade(waves, sr)
+	return F5CleanOutput(wave, double, sr)
 }
 
 func (m *IndicF5) upload(x []float32, dims ...int) (*tensor.Tensor, error) {
