@@ -1,0 +1,119 @@
+{
+ "voice_text": "hello world",
+ "voice_norm": "hello world.",
+ "clone_text": "the world is",
+ "clone_norm": "the world is.",
+ "clone_sr": 16000,
+ "clone_warnings": 17,
+ "cases": [
+  {
+   "voice": "voice",
+   "text": "hello world, this is a test.",
+   "norm": "hello world, this is a test.",
+   "lang": "en",
+   "seed": 1,
+   "samples": 2190,
+   "words": [
+    [
+     "hello",
+     0.0,
+     0.5
+    ],
+    [
+     "world,",
+     0.52,
+     0.54
+    ],
+    [
+     "this",
+     0.56,
+     0.5800000000000001
+    ],
+    [
+     "is",
+     0.6000000000000001,
+     1.1
+    ],
+    [
+     "a",
+     2.12,
+     2.14
+    ],
+    [
+     "test.",
+     2.16,
+     3.18
+    ]
+   ],
+   "cut_short": 0
+  },
+  {
+   "voice": "voice",
+   "text": "the test is in the world!",
+   "norm": "the test is in the world!",
+   "lang": "en",
+   "seed": 42,
+   "samples": 2310,
+   "words": [
+    [
+     "the",
+     0.0,
+     0.5
+    ],
+    [
+     "test",
+     1.0,
+     1.62
+    ],
+    [
+     "is",
+     1.6400000000000001,
+     2.14
+    ],
+    [
+     "in",
+     2.16,
+     2.66
+    ],
+    [
+     "the",
+     2.68,
+     3.18
+    ],
+    [
+     "world!",
+     3.68,
+     4.180000000000001
+    ]
+   ],
+   "cut_short": 0
+  },
+  {
+   "voice": "clone",
+   "text": "hello the world.",
+   "norm": "hello the world.",
+   "lang": "en",
+   "seed": 7,
+   "samples": 1760,
+   "words": [
+    [
+     "hello",
+     0.0,
+     0.5
+    ],
+    [
+     "the",
+     1.0,
+     2.02
+    ],
+    [
+     "world.",
+     2.52,
+     3.02
+    ]
+   ],
+   "cut_short": 0
+  }
+ ],
+ "telemetry_enabled": 0
+}
