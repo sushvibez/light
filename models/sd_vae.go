@@ -147,6 +147,7 @@ type VAEDecoderConfig struct {
 	LayersPerBlock int   // the decoder runs LayersPerBlock+1 resnets per block
 	PostQuantConv  bool  // use_post_quant_conv (false for Flux / SD3)
 	NoMidAttention bool  // mid_block_add_attention false (GLM-Image)
+	SingleZ        bool  // the encoder outputs the latent only (VQModel's double_z False), not mean and log-variance
 }
 
 // VAEDecoderSD15 is the SD 1.x decoder (also SD 2.x and SDXL's layout).
