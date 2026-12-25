@@ -74,6 +74,7 @@ behind each row are in its commits.
 | Energraft-EBT-Qwen3-1.7B | ✅ Verified | Energy-refined tokens match the release's code. |
 | Nemotron | ✅ Verified | Nemotron-4-Mini 4B matches transformers. |
 | Nemotron-H | Done | The Mamba-2 hybrid matches transformers on tiny weights. |
+| Nemotron Dory2.0 4B | Done | The looped gated delta product / attention model matches the release's vLLM code on tiny weights at 1 to 4 loops (every position, cached decode with per-loop and last-loop KV); the loop count is a runtime option (`light run -loops`); tokenizer and chat template match transformers on the real files. |
 | Jais 3 (0.9B, 3.7B, 7B, 32B) | ✅ Verified | Dense K2-Horizon (grouped RMSNorm, YaRN); real Jais-3-0.9B (F32) and -7B (16-bit weights) give the remote code's greedy text on CUDA for an English and an Arabic prompt (32 tokens); tokenizer and chat template match. 3.7B and 32B not run (their repos are no longer on the Hub, only GGUF copies); MoVA and 375B MoE not ported. |
 | Apertus, Apertus 1.5 (text) | ✅ Verified | xIELU MLP and Q/K norm match transformers on tiny weights; 1.5 loads text-only with its pruned head; tokenizer and chat template match. Apertus-v1.5-8B gives transformers' 32 greedy tokens in F32 on CUDA. |
 | MiMo-7B | ✅ Verified | Matches transformers, with speculative decoding through its MTP head. |
