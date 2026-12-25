@@ -116,3 +116,35 @@ func TestNeuTTSMiniNormalise(t *testing.T) {
 		}
 	}
 }
+
+func TestNeuTTSMiniTinyMakeVoice(t *testing.T) {
+	e := ntOpenTiny(t)
+	cf := ntReadCases(t)
+	enc, err := LoadNeuTTSMiniEncoder(filepath.Join(ntTinyDir, "neutts-voice-encoder.gguf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := aceReadF32(t, filepath.Join(ntTinyDir, "clone.wav.npy"))
+	got, warn, err := e.MakeVoice(enc, rec, cf.CloneSR, cf.CloneNorm, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := ReadNeuTTSMiniVoice(filepath.Join(ntTinyDir, "clone.mtv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("frames %d (want %d), warnings %d (want %d), stream %v", got.Frames, want.Frames, warn, cf.CloneWarnings, got.Stream)
+	if got.Frames != want.Frames || int(warn) != cf.CloneWarnings {
+		t.Fatalf("stream %v, want %v", got.Stream, want.Stream)
+	}
+	for i := range want.Stream {
+		if got.Stream[i] != want.Stream[i] {
+			t.Fatalf("stream %v, want %v", got.Stream, want.Stream)
+		}
+	}
+	rel, worst := aceRel(got.Y, want.Y)
+	t.Logf("latents rel %.2e, max %.2e", rel, worst)
+	if rel > 1e-5 {
+		t.Errorf("latents differ (rel %.2e)", rel)
+	}
+}
