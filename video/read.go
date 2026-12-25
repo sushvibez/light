@@ -13,7 +13,7 @@ import (
 // ReadFrames decodes a video file with ffmpeg (on PATH) at fps frames a
 // second (each output frame takes the source frame at or before its time,
 // ffmpeg's fps=<fps>:round=up, as Vidu S3 reads its sources), at its own
-// size, at most max frames (0: all).
+// size, at most max frames (0: all). fps 0 keeps the source's frames.
 func ReadFrames(path string, fps float64, max int) ([]image.Image, error) {
 	bin, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -32,7 +32,10 @@ func ReadFrames(path string, fps float64, max int) ([]image.Image, error) {
 		return nil, fmt.Errorf("video: %s: first frame: %w", path, err)
 	}
 	w, h := im.Bounds().Dx(), im.Bounds().Dy()
-	args := []string{"-v", "error", "-i", path, "-an", "-vf", "fps=" + strconv.FormatFloat(fps, 'f', -1, 64) + ":round=up"}
+	args := []string{"-v", "error", "-i", path, "-an"}
+	if fps > 0 {
+		args = append(args, "-vf", "fps="+strconv.FormatFloat(fps, 'f', -1, 64)+":round=up")
+	}
 	if max > 0 {
 		args = append(args, "-frames:v", strconv.Itoa(max))
 	}
