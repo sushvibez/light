@@ -17,9 +17,9 @@ import (
 
 // Torchvision's Kinetics-400 video classifiers (torchvision.models.video):
 // the ResNet-3D family (r3d_18, mc3_18, r2plus1d_18: VideoResNet with
-// Conv3DSimple, Conv3DNoTemporal or Conv2Plus1D blocks) and S3D
-// (torchvision_s3d.go), loaded
-// from the state_dict files torchvision downloads. Kernel shapes and widths
+// Conv3DSimple, Conv3DNoTemporal or Conv2Plus1D blocks), S3D
+// (torchvision_s3d.go) and the Video Swin Transformer
+// (torchvision_swin3d.go), loaded from the state_dict files torchvision downloads. Kernel shapes and widths
 // come from the tensors: a convolution's stride (in the first block of a
 // stage) and padding (k / 2) apply along each axis its kernel spans, as
 // torchvision's builders set them. BatchNorm3d (eval) is folded into the
@@ -34,8 +34,10 @@ var tvKinetics400Raw string
 var TVKinetics400Classes = strings.Split(strings.TrimSpace(strings.ReplaceAll(tvKinetics400Raw, "\r", "")), "\n")
 
 // TVVideoTransform is torchvision's VideoClassification preset: every
-// frame resized to exactly Resize (H, W; bilinear, no antialiasing, on the
-// uint8 frames cast to F32 and rounded back), center cropped to Crop (H,
+// frame resized to exactly Resize (H, W), or with its shorter side to
+// Resize[0] when Resize[1] is 0 (resize_size=(s,); the longer side
+// truncated as torchvision does), bilinear without antialiasing on the
+// uint8 frames cast to F32 and rounded back; center cropped to Crop (H,
 // W), scaled to [0, 1] and normalised with Mean / Std; the clip as (3, T,
 // H, W).
 type TVVideoTransform struct {
@@ -196,11 +198,12 @@ func (t TVVideoTransform) Apply(frames [][]uint8, w, h int) []float32 {
 	ch, cw := t.Crop[0], t.Crop[1]
 	T := len(frames)
 	out := make([]float32, 3*T*ch*cw)
+	rh, rw := t.ResizedSize(w, h)
 	for fi, rgb := range frames {
 		fw, fh := w, h
-		if t.Resize[0] > 0 && (t.Resize[0] != h || t.Resize[1] != w) {
-			rgb = tvResizeBilinearNoAA(rgb, w, h, t.Resize[1], t.Resize[0])
-			fw, fh = t.Resize[1], t.Resize[0]
+		if rh != h || rw != w {
+			rgb = tvResizeBilinearNoAA(rgb, w, h, rw, rh)
+			fw, fh = rw, rh
 		}
 		rgb = tvCenterCropRect(rgb, fw, fh, cw, ch)
 		for c := range 3 {
@@ -211,6 +214,31 @@ func (t TVVideoTransform) Apply(frames [][]uint8, w, h int) []float32 {
 		}
 	}
 	return out
+}
+
+// ResizedSize is the (H, W) a w x h frame is resized to (w, h when the
+// preset does not resize).
+func (t TVVideoTransform) ResizedSize(w, h int) (int, int) {
+	switch {
+	case t.Resize[0] <= 0:
+		return h, w
+	case t.Resize[1] > 0:
+		return t.Resize[0], t.Resize[1]
+	}
+	s := t.Resize[0]
+	if w <= h {
+		return int(float64(s*h) / float64(w)), s
+	}
+	return s, int(float64(s*w) / float64(h))
+}
+
+// String describes the preset's resize and crop.
+func (t TVVideoTransform) String() string {
+	r := fmt.Sprintf("resize %dx%d", t.Resize[0], t.Resize[1])
+	if t.Resize[1] == 0 {
+		r = fmt.Sprintf("resize short side %d", t.Resize[0])
+	}
+	return fmt.Sprintf("%s, crop %dx%d", r, t.Crop[0], t.Crop[1])
 }
 
 // tvResizeBilinearNoAA is F.resize(antialias=False) on a uint8 image

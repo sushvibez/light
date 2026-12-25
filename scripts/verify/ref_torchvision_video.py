@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
 """Tiny torchvision video classifier references for models/torchvision_video_test.go.
 
-    python -I scripts/verify/ref_torchvision_video.py
+    python -I scripts/verify/ref_torchvision_video.py [name ... | preprocess]
 
 Builds torchvision.models.video networks with weights=None at reduced widths
 (VideoResNet from torchvision's own BasicBlock and Conv3DSimple /
 Conv3DNoTemporal / Conv2Plus1D builders with stage widths 4..32 and one
 block a stage; S3D from its own TemporalSeparableConv and
-SepInceptionBlock3D with every width divided by 16), seeds them, randomises
-every BatchNorm3d, and writes into models/testdata/torchvision-video-tiny/:
+SepInceptionBlock3D with every width divided by 16; SwinTransformer3d at
+width 4 with the release's window and with a smaller one, odd clip sizes),
+seeds them, randomises every BatchNorm3d, LayerNorm and relative position
+bias table, and writes into models/testdata/torchvision-video-tiny/:
 
   <name>.pth    the state_dict as torch.save writes it
   <name>.json   {"arch", "input_shape", "logits"}: eval logits for the
                 input x[i] = float32(sin(0.7 i + 0.3) * cos(0.013 i))
   preprocess.json  VideoClassification on seeded uint8 frames (an upscale
-                and a downscale, odd crops)
+                and a downscale, odd crops, shorter side resizes)
+
+With names, only those models (or "preprocess") are rebuilt.
 
 Torchvision 0.29.2, CPU, F32. Nothing is downloaded.
 """
-import json, os
+import json, os, sys
 from functools import partial
 
 import numpy as np
@@ -27,6 +31,7 @@ from torch import nn
 import importlib
 vr = importlib.import_module("torchvision.models.video.resnet")
 vs = importlib.import_module("torchvision.models.video.s3d")
+vw = importlib.import_module("torchvision.models.video.swin_transformer")
 from torchvision.ops.misc import Conv3dNormActivation
 from torchvision.transforms._presets import VideoClassification
 
@@ -56,7 +61,14 @@ def randomise(m, seed):
                 mod.running_var.copy_(torch.rand(n, generator=g) + 0.5)
             elif isinstance(mod, nn.Linear):
                 mod.weight.normal_(0, 0.2, generator=g)
-                mod.bias.normal_(0, 0.1, generator=g)
+                if mod.bias is not None:
+                    mod.bias.normal_(0, 0.1, generator=g)
+            elif isinstance(mod, nn.LayerNorm):
+                n = mod.weight.numel()
+                mod.weight.copy_(torch.rand(n, generator=g) + 0.5)
+                mod.bias.copy_(torch.randn(n, generator=g) * 0.1)
+            elif isinstance(mod, vw.ShiftedWindowAttention3d):
+                mod.relative_position_bias_table.normal_(0, 0.5, generator=g)
 
 
 class TinyVideoResNet(vr.VideoResNet):
@@ -121,6 +133,11 @@ class TinyS3D(nn.Module):
     forward = vs.S3D.forward
 
 
+def tiny_swin3d(window, depths, heads):
+    return vw.SwinTransformer3d(patch_size=[2, 4, 4], embed_dim=4, depths=depths, num_heads=heads,
+                                window_size=window, stochastic_depth_prob=0.0, num_classes=NUM_CLASSES)
+
+
 C3, NT, P1 = vr.Conv3DSimple, vr.Conv3DNoTemporal, vr.Conv2Plus1D
 MODELS = {
     # name: (arch, builder, input shape)
@@ -131,31 +148,48 @@ MODELS = {
     "r3d_18_deep": ("r3d_18", lambda: TinyVideoResNet([C3] * 4, [2, 2, 1, 1], False), [1, 3, 5, 24, 40]),
     # 24 frames: T after the features = 3, so the (2, 7, 7) pool slides
     "s3d": ("s3d", TinyS3D, [1, 3, 24, 224, 224]),
+    # the release's (8, 7, 7) window: tokens 8 x 16 x 18 (padded, shifted in
+    # H and W), windows shrinking to the size in later stages
+    "swin3d_t": ("swin3d_t", lambda: tiny_swin3d([8, 7, 7], [2, 2, 2, 2], [1, 2, 2, 4]), [1, 3, 16, 64, 72]),
+    # a (4, 5, 5) window (its bias table is as long as (5, 4, 5)'s), odd clip
+    # sizes padded by the patch embedding, a shift along time too
+    "swin3d_odd": ("swin3d_b", lambda: tiny_swin3d([4, 5, 5], [2, 2], [2, 2]), [1, 3, 13, 50, 60]),
 }
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    names = []
+    only = set(sys.argv[1:])
     for seed, (name, (arch, build, shape)) in enumerate(MODELS.items()):
+        if only and name not in only:
+            continue
         torch.manual_seed(seed)
         m = build()
         randomise(m, seed)
         m.eval()
         with torch.no_grad():
             y = m(tiny_input(shape))
-        torch.save(m.state_dict(), os.path.join(OUT, name + ".pth"))
+        sd = m.state_dict()
+        # relative_position_index is a derived buffer (1.2 MB a block for the
+        # (8, 7, 7) window): swin3d_t keeps none (Light infers the window from
+        # the table), swin3d_odd only the first block's (its table alone is
+        # ambiguous).
+        keep = "features.0.0.attn.relative_position_index" if name == "swin3d_odd" else None
+        sd = {k: v for k, v in sd.items() if not k.endswith("relative_position_index") or k == keep}
+        torch.save(sd, os.path.join(OUT, name + ".pth"))
         with open(os.path.join(OUT, name + ".json"), "w") as f:
             json.dump({"arch": arch, "input_shape": shape, "logits": [f8(v) for v in y.flatten().tolist()]}, f)
-        names.append(name)
         print(name, tuple(y.shape), y.flatten()[:4].tolist())
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
-        json.dump(names, f)
+        json.dump(list(MODELS), f)
+    if only and "preprocess" not in only:
+        return
 
     # VideoClassification on uint8 frames (T, C, H, W), as from read_video.
     g = torch.Generator().manual_seed(7)
     cases = []
-    for (h, w), crop, resize in [((37, 50), (20, 24), (26, 35)), ((45, 60), (21, 27), (30, 41))]:
+    for (h, w), crop, resize in [((37, 50), (20, 24), (26, 35)), ((45, 60), (21, 27), (30, 41)),
+                                 ((37, 50), (20, 24), (29,)), ((61, 45), (22, 21), (26,))]:
         frames = torch.randint(0, 256, (2, h, w, 3), generator=g, dtype=torch.uint8)
         t = VideoClassification(crop_size=crop, resize_size=resize)
         out = t(frames.permute(0, 3, 1, 2))  # channels-last strides, as read_video's TCHW

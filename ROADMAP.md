@@ -55,7 +55,7 @@ comparison only.
 |---|-------|------------|----------------|---------|
 | 2 | LTX-2.5 (encoder, duration head, diffusion decoder, keyframes and motion speed are in) | Video with sound, Gemma 4 text encoder | The decoder's tiled decode for long or large clips; video (multi-frame) conditions and keyframes in the two-stage recipe; the DFR pipelines (keyframes_abs_pos_embedding); the Gemma 4 prompt enhancer | LTX-2 community licence |
 | 6 | TTS and voice: the rest of IndicF5's pipeline (IndicF5 and indic-speak are in) | Chinese text for the F5 vocabulary | Pinyin for Chinese text (convert_char_to_pinyin: jieba's word cut and pypinyin's TONE3 with tone sandhi; the vocabulary has 1295 pinyin tokens): needs jieba's dictionary (about 350k words) and pypinyin's phrase tables, too large to port faithfully as code; Chinese characters go in as they are. The clean-up around the model and torchaudio's resampler are done | IndicF5 MIT but gated |
-| 14 | Torchvision catalogue (classifiers, video ResNet-3D and S3D, FCN / DeepLab v3 / LRASPP, Faster / Mask / Keypoint R-CNN, RetinaNet, FCOS, SSD, SSDlite done) | Video and quantized models | See below | BSD |
+| 14 | Torchvision catalogue (classifiers, video ResNet-3D, S3D and Swin3D, FCN / DeepLab v3 / LRASPP, Faster / Mask / Keypoint R-CNN, RetinaNet, FCOS, SSD, SSDlite done) | Video and quantized models | See below | BSD |
 | 15 | ACE Music V1 Flash (ACE-Music/ACE-Music-V1-Flash) | Song generation: up to 10 min of 48 kHz stereo with vocals in 30 languages; first open model of its kind in Light (the hosted v1 tops the vocal music leaderboard) | Verified on real weights (see STATUS); `light music` writes whole songs. Left: the streaming 30.72 s windows, the DSpark drafter and the INT8 / INT4 / FP8 folders | Community licence: commercial use until USD 500k annual revenue, an "ACE Music" credit, outputs labelled as AI |
 | 16 | Muse Glimmer 1.5 30B (meta-models/Muse-Glimmer-1.5-30B) | New checkpoint of Muse Glimmer (text config unchanged: Light's loader reads it); vision tower and video in the release | Text and images verified (the image path within 2e-5 of transformers in F32; the reply about a photo equals transformers'). Left: video input | Apache 2.0 |
 | 17 | Caramel-2 (naklecha/caramel-2, 1.1B) | Expressive English TTS (two voices, six tones, pauses, 48 kHz), released for Apple MLX only | Verified on real weights (see STATUS). Left: an interactive `light tts` session, the release's best-of-4 candidate scoring, its Opus round trip and LUFS meter in the mastering, streaming vocoder chunks | Apache 2.0 |
@@ -69,7 +69,7 @@ comparison only.
 - Classifiers: done (`light classify -model`); quantized (INT8) variants not ported.
 - Detection (`light detect`; every torchvision.models.detection builder done): YOLOv8 and v11, YOLOX, DETR, pretrained YOLOv5 weights.
 - Segmentation: SAM 2 (FCN, DeepLab v3, LRASPP done: `light segment -model`).
-- Video and flow (R3D-18, MC3-18, R(2+1)D-18, S3D done: `light classify -model r3d_18 <video>`): MViT, Swin3D, RAFT.
+- Video and flow (R3D-18, MC3-18, R(2+1)D-18, S3D, Swin3D done: `light classify -model r3d_18 <video>`): MViT, RAFT.
 - Ops still needed: RoI Pool (no torchvision model uses it), INT8 ops for the quantized models; NMS, RoI Align, anchors, box coding and dilated Conv2d are done.
 
 ### 1.4 Real-time (for a separate voxel engine)
