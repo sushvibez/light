@@ -36,6 +36,10 @@ func Dequantize(src *tensor.Tensor) (*tensor.Tensor, error) {
 		return DequantQ6_K(src)
 	case dtype.Q8_K:
 		return DequantQ8_K(src)
+	case dtype.FV5:
+		return DequantFV5(src)
+	case dtype.FV5B:
+		return DequantFV5B(src)
 	default:
 		return nil, fmt.Errorf("quant.Dequantize: %v is not a quantized dtype", src.DType())
 	}

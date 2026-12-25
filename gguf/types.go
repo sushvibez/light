@@ -56,6 +56,9 @@ const (
 	ggmlI64  uint32 = 27
 	ggmlF64  uint32 = 28
 	ggmlBF16 uint32 = 30
+	// Fermion fork (llama.cpp branch fermion-fv5): appended after Q2_0 = 42.
+	ggmlFV5  uint32 = 43
+	ggmlFV5B uint32 = 44
 )
 
 // ggmlToDType maps a ggml type code to the equivalent light/dtype.DType.
@@ -101,6 +104,10 @@ func ggmlToDType(t uint32) (dtype.DType, error) {
 		return dtype.Q6_K, nil
 	case ggmlQ8_K:
 		return dtype.Q8_K, nil
+	case ggmlFV5:
+		return dtype.FV5, nil
+	case ggmlFV5B:
+		return dtype.FV5B, nil
 	}
 	return 0, fmt.Errorf("gguf: unsupported ggml type %d", t)
 }
@@ -148,6 +155,10 @@ func dtypeToGGML(dt dtype.DType) (uint32, error) {
 		return ggmlQ6_K, nil
 	case dtype.Q8_K:
 		return ggmlQ8_K, nil
+	case dtype.FV5:
+		return ggmlFV5, nil
+	case dtype.FV5B:
+		return ggmlFV5B, nil
 	}
 	return 0, fmt.Errorf("gguf: dtype %v has no ggml equivalent", dt)
 }

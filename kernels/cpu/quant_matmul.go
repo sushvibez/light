@@ -10,6 +10,7 @@ import (
 	"github.com/sushvibez/light/internal/parallel"
 	"github.com/sushvibez/light/internal/registry"
 	"github.com/sushvibez/light/internal/simd"
+	"github.com/sushvibez/light/quant"
 )
 
 // Quantized matmuls on the CPU without expanding the weight: each worker
@@ -85,6 +86,9 @@ var ggufDecoders = map[dtype.DType]blockDecoder{
 			}
 		}
 	}},
+	// Fermion five-value ternary (bit-planes) and its int8 rows.
+	dtype.FV5:  {256, quant.FV5BlockBytes, quant.DecodeFV5Block},
+	dtype.FV5B: {256, quant.FV5BBlockBytes, quant.DecodeFV5BBlock},
 }
 
 // scaleMinK4 unpacks Q4_K's 6-bit (scale, min) pair j (light/quant's
