@@ -1,1 +1,1 @@
-{"num_latent": 16, "dim_latent": 8, "dim_hidden": 32, "num_heads": 4, "blocks": 2, "time_tokens": 2, "dim_cond": 40, "latent_mean": 0.0661, "latent_std": 1.6464}
+{"num_latent": 16, "dim_latent": 8, "dim_hidden": 32, "num_heads": 4, "blocks": 2, "time_tokens": 2, "dim_cond": 40, "latent_mean": 0.0661, "latent_std": 1.6464, "voxel_blocks": 2, "voxel_self": 2, "voxel_heads": 2}

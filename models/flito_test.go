@@ -25,6 +25,9 @@ func TestFLiToTinyMatchesRelease(t *testing.T) {
 		DimCond    int     `json:"dim_cond"`
 		Mean       float32 `json:"latent_mean"`
 		Std        float32 `json:"latent_std"`
+		VBlocks    int     `json:"voxel_blocks"`
+		VSelf      int     `json:"voxel_self"`
+		VHeads     int     `json:"voxel_heads"`
 	}
 	raw, err := os.ReadFile(dir + "/case.json")
 	if err != nil {
@@ -84,4 +87,19 @@ func TestFLiToTinyMatchesRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("sample2", s, 1e-5)
+	vox, err := loadFLiToVoxelDecoder(func(n string) (*tensor.Tensor, error) {
+		t, ok := w[n]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return t, nil
+	}, "pretrained_tokenizer.voxel_decoder.", c.VBlocks, c.VSelf, c.VHeads, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := vox.Forward(ref["sample2"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("ss_latent", ss, 1e-5)
 }

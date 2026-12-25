@@ -39,13 +39,13 @@ sys.path.insert(0, os.path.join(src, "src"))
 
 def shim():
     class Mlp(torch.nn.Module):
-        def __init__(self, in_features, hidden_features=None, out_features=None, act_layer=torch.nn.GELU, drop=0.0, **kw):
+        def __init__(self, in_features, hidden_features=None, out_features=None, act_layer=torch.nn.GELU, drop=0.0, bias=True, **kw):
             super().__init__()
             hidden_features = hidden_features or in_features
             out_features = out_features or in_features
-            self.fc1 = torch.nn.Linear(in_features, hidden_features)
+            self.fc1 = torch.nn.Linear(in_features, hidden_features, bias=bias)
             self.act = act_layer()
-            self.fc2 = torch.nn.Linear(hidden_features, out_features)
+            self.fc2 = torch.nn.Linear(hidden_features, out_features, bias=bias)
 
         def forward(self, x):
             return self.fc2(self.act(self.fc1(x)))
@@ -68,13 +68,17 @@ def shim():
     pp = types.ModuleType("plibs.ppoint")
     pp.PackedPoint = object
     pl.ppoint = pp
-    sys.modules.update({"plibs": pl, "plibs.ppoint": pp})
+    pu = types.ModuleType("plibs.utils")
+    pl.utils = pu
+    sys.modules.update({"plibs": pl, "plibs.ppoint": pp, "plibs.utils": pu})
 
 
 from transformers import Dinov2WithRegistersConfig, Dinov2WithRegistersModel  # noqa: E402  (before the timm stand-in)
 
 shim()
 from lito.models import dit_imf  # noqa: E402
+from lito.models.layers import FinalLayer  # noqa: E402
+from lito.models.vector_decoder import VectorDecoder  # noqa: E402
 
 torch.manual_seed(0)
 os.makedirs(os.path.join(out, "dino"), exist_ok=True)
@@ -139,14 +143,35 @@ with torch.no_grad():
         y = y + (ts[i + 1] - ts[i]) * call(y, float(ts[i]), float(ts[i + 1]))
     s2 = y * STD + MEAN
 
+# --- voxel decoder: point_decoder.SSLatentDecoder's parts (input linear,
+# VectorDecoder with "learned_randn+poszyx" queries, FinalLayer, permute) ---
+VR, VD, VQKV, VH, VB, VS, VSS = 4, 16, 32, 2, 2, 2, 4
+vin = torch.nn.Linear(DL, VD)
+vnet = VectorDecoder(dim_input_token=VD, init_query_q=VR, init_query_h=VR, init_query_w=VR, init_method="learned_randn+poszyx",
+                     dim_output=VD, dim_perceiver=VD, perceiver_num_blocks=VB, perceiver_dim_qkv=VQKV,
+                     perceiver_num_self_attn=VS, perceiver_num_self_heads=VH, perceiver_num_cross_heads=VH,
+                     perceiver_dropout_prob=0.0, perceiver_use_rmsnorm=True, perceiver_mlp_ratio=2,
+                     perceiver_add_write_back=False, upsample_num_blocks=0, upsample_kernel_size=1).eval()
+vfin = FinalLayer(dim_input=VD, dim_output=VSS, dim_cond_feature=0)
+vox = torch.nn.ModuleDict({"input_linear": vin, "net": vnet, "final_layer": vfin}).eval()
+with torch.no_grad():
+    for n, p in vox.named_parameters():
+        p.copy_(torch.randn_like(p) * 0.3)
+        if n.endswith(".scale") or (n.endswith(".weight") and p.ndim == 1):
+            p.add_(1.0)
+    vo = vfin(vnet(input_tokens=vin(s2)))  # (1, q, h, w, dss)
+    ss = vo.permute(0, 4, 1, 2, 3).contiguous()
+
 sd = {"velocity_estimator_ema.module." + k: v.contiguous() for k, v in gen.state_dict().items()}
+sd.update({"pretrained_tokenizer.voxel_decoder." + k: v.contiguous() for k, v in vox.state_dict().items()})
 sd["patch_encoder.learnable_model.weight"] = proj.weight.detach().contiguous()
 sd["patch_encoder.learnable_model.bias"] = proj.bias.detach().contiguous()
 sd["patch_encoder.learnable_paddings"] = pad.detach().contiguous()
 save_file(sd, os.path.join(out, "flito.safetensors"))
-save_file({"rgb": rgb, "alpha": alpha, "cond": cond.contiguous(), "x": x, "call": c1.contiguous(), "sample2": s2.contiguous()},
+save_file({"rgb": rgb, "alpha": alpha, "cond": cond.contiguous(), "x": x, "call": c1.contiguous(), "sample2": s2.contiguous(), "ss_latent": ss},
           os.path.join(out, "case.safetensors"))
 json.dump({"num_latent": NL, "dim_latent": DL, "dim_hidden": DH, "num_heads": NH, "blocks": NB, "time_tokens": NT,
-           "dim_cond": cond.shape[-1], "latent_mean": MEAN, "latent_std": STD},
+           "dim_cond": cond.shape[-1], "latent_mean": MEAN, "latent_std": STD,
+           "voxel_blocks": VB, "voxel_self": VS, "voxel_heads": VH},
           open(os.path.join(out, "case.json"), "w"))
 print("cond", tuple(cond.shape), "call", tuple(c1.shape), float(c1.abs().mean()), "sample2", float(s2.abs().mean()))
