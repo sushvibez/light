@@ -1,0 +1,51 @@
+{
+ "runs": [
+  {
+   "n": 1500,
+   "overlap": 0.5,
+   "batch_size": 1,
+   "starts": [
+    0,
+    200,
+    400,
+    600,
+    800,
+    1000,
+    1100
+   ]
+  },
+  {
+   "n": 1234,
+   "overlap": 0.25,
+   "batch_size": 3,
+   "starts": [
+    0,
+    300,
+    600,
+    834
+   ]
+  },
+  {
+   "n": 300,
+   "overlap": 0.5,
+   "batch_size": 1,
+   "starts": [
+    0
+   ]
+  }
+ ],
+ "sources": [
+  "drums",
+  "bass",
+  "vocals",
+  "piano",
+  "ac_guitar",
+  "e_guitar",
+  "wind",
+  "pitched_perc",
+  "keys",
+  "sitar",
+  "sfx",
+  "strings"
+ ]
+}
