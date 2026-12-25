@@ -2,6 +2,9 @@ package diffusion
 
 import (
 	"encoding/json"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -38,11 +41,11 @@ func TestPAN2RealMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	var meta struct {
-		Pipe, Prompt, Negative       string
-		Width, Height, Frames, Steps int
-		FPS, Guidance                float64
-		Crop                         int
-		NegCrop                      int `json:"neg_crop"`
+		Pipe, Prompt, Negative, Image string
+		Width, Height, Frames, Steps  int
+		FPS, Guidance                 float64
+		Crop                          int
+		NegCrop                       int `json:"neg_crop"`
 	}
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		t.Fatal(err)
@@ -135,6 +138,28 @@ func TestPAN2RealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var first image.Image
+	if meta.Image != "" { // image to video: Light's own conditioning against the release's
+		fi, err := os.Open(meta.Image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, _, err = image.Decode(fi)
+		fi.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, n, err := p.condition(first, noise.Dim(1), F, h, w, meta.Width, meta.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := relRMS("cond", c, f32("cond"))
+		t.Logf("first-frame conditioning (%d latent frame) within %.4g of diffusers'", n, d)
+		if !(d <= 0.02) {
+			t.Errorf("first-frame conditioning %.4g off, bar 0.02", d)
+		}
+		cond = on("cond")
+	}
 	x, err := ops.Concat([]*tensor.Tensor{noise, cond}, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +176,7 @@ func TestPAN2RealMatchesDiffusers(t *testing.T) {
 
 	gen := time.Now()
 	r, err := p.Generate(PAN2Options{Prompt: meta.Prompt, Width: meta.Width, Height: meta.Height, Frames: meta.Frames,
-		FPS: meta.FPS, Steps: meta.Steps, Guidance: float32(meta.Guidance), Latents: noise,
+		FPS: meta.FPS, Steps: meta.Steps, Guidance: float32(meta.Guidance), Latents: noise, Image: first,
 		PromptStates: on("pos_bf16"), NegativeStates: on("neg_bf16")})
 	if err != nil {
 		t.Fatal(err)

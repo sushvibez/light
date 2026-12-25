@@ -1,10 +1,12 @@
 """PAN 2 (IFM/PAN2) on real weights with the release's own diffusers code,
 for diffusion/pan2_real_test.go.
 
-usage: ref_pan2_real.py <IFM/PAN2 folder> <out dir> [steps]
+usage: ref_pan2_real.py <IFM/PAN2 folder> <out dir> [steps] [first frame]
 
 Needs diffusers with PAN 2 (its main branch). Text to video at 832x480,
-33 frames, guidance 2.5, seed 0. Writes <out>/pan2.ref.safetensors,
+33 frames, guidance 2.5, seed 0; with a first frame, image to video (the
+release's resize and centre crop, VAE mode, the given frame taking the
+conditional prediction) and also cond (1, 49, 9, 30, 52). Writes <out>/pan2.ref.safetensors,
 pan2.ref.json, frames.npy (F, H, W, 3) in [0, 1] and pan2_ref.mp4:
 
   ids, neg_ids         the prompt's and default negative's token ids
@@ -31,9 +33,12 @@ from transformers import AutoTokenizer, Qwen3_5TextModel
 
 repo, out = sys.argv[1], sys.argv[2]
 steps = int(sys.argv[3]) if len(sys.argv) > 3 else 30
+image_path = sys.argv[4] if len(sys.argv) > 4 else ""
 os.makedirs(out, exist_ok=True)
 dev = "cuda"
 prompt = "A red fox trots through fresh snow in a pine forest at dawn."
+if image_path:
+    prompt = "The astronaut slowly turns toward the camera and waves, dust drifting around the boots."
 W, H, frames, fps, g, seed = 832, 480, 33, 24.0, 2.5, 0
 system = "You are a helpful assistant. Generate the video with the following instructions."
 skip, max_len = 2, 1536
@@ -90,6 +95,23 @@ gen = torch.Generator("cpu").manual_seed(seed)
 lat = torch.randn((1, 48, F, h, w), generator=gen, dtype=torch.float32).to(dev)
 ref["noise"] = lat.cpu()
 cond = torch.zeros((1, 49, F, h, w), device=dev)
+n_cond = 0
+if image_path:
+    from PIL import Image
+    from diffusers.modular_pipelines.pan2.encoders import resize_and_center_crop
+    from diffusers.video_processor import VideoProcessor
+    vae = AutoencoderKLWan.from_pretrained(os.path.join(repo, "vae"), torch_dtype=torch.bfloat16).to(dev).eval()
+    img = resize_and_center_crop(Image.open(image_path).convert("RGB"), H, W)
+    x = VideoProcessor(vae_scale_factor=16).preprocess(img, height=H, width=W).unsqueeze(2).to(dev, vae.dtype)
+    with torch.no_grad():
+        il = vae.encode(x).latent_dist.mode()
+    m = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1).to(il)
+    s = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1).to(il)
+    il = ((il - m) / s).float()
+    cond[:, :48, :1], cond[:, 48:, :1], n_cond = il, 1.0, il.shape[2]
+    ref["cond"] = cond.cpu()
+    del vae
+    torch.cuda.empty_cache()
 
 with torch.no_grad():
     for i, t in enumerate(sched.timesteps):
@@ -100,6 +122,7 @@ with torch.no_grad():
         if i == 0:
             ref["call1_t"], ref["call1_bf16"] = t.float().reshape(1).cpu(), vp.float().cpu()
         v = vn + g * (vp - vn)
+        v[:, :, :n_cond] = vp[:, :, :n_cond]
         lat = sched.step(v, t, lat, return_dict=False)[0]
         print(f"step {i + 1}/{steps}", flush=True)
 ref["latents"] = lat.float().cpu()
@@ -119,5 +142,5 @@ export_to_video(list(vid), os.path.join(out, "pan2_ref.mp4"), fps=int(fps))
 save_file({k: v.contiguous() for k, v in ref.items()}, os.path.join(out, "pan2.ref.safetensors"))
 with open(os.path.join(out, "pan2.ref.json"), "w") as f:
     json.dump({"pipe": repo, "prompt": prompt, "negative": negative, "width": W, "height": H, "frames": frames,
-               "fps": fps, "steps": steps, "guidance": g, "crop": crop, "neg_crop": ncrop}, f)
+               "fps": fps, "steps": steps, "guidance": g, "image": image_path, "crop": crop, "neg_crop": ncrop}, f)
 print("done", vid.shape)
