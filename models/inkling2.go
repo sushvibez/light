@@ -530,6 +530,14 @@ func (m *Inkling2) Forward(tokens *tensor.Tensor) (*tensor.Tensor, error) {
 // ForwardWithCache returns the logits (B, S, V) of tokens (B, S) following
 // the cache's (nil: none), and extends the cache with them.
 func (m *Inkling2) ForwardWithCache(tokens *tensor.Tensor, c *Inkling2Cache) (*tensor.Tensor, error) {
+	return m.ForwardWithImages(tokens, c, nil, 0)
+}
+
+// ForwardWithImages is ForwardWithCache with image features: the rows of
+// feats (N, D), from Inkling2Vision.Encode, replace the embeddings of the N
+// tokens equal to imageToken, in order (after the embedding norm, as
+// transformers' masked_scatter does). feats nil means text only.
+func (m *Inkling2) ForwardWithImages(tokens *tensor.Tensor, c *Inkling2Cache, feats *tensor.Tensor, imageToken int) (*tensor.Tensor, error) {
 	o := &iop{}
 	cfg := m.Cfg
 	if tokens.Rank() != 2 {
@@ -543,6 +551,9 @@ func (m *Inkling2) ForwardWithCache(tokens *tensor.Tensor, c *Inkling2Cache) (*t
 	flat := o.do(func() (*tensor.Tensor, error) { return tokens.Reshape(B * S) })
 	h := o.reshape(o.do(func() (*tensor.Tensor, error) { return ops.IndexSelect(m.Embed, flat) }), B, S, cfg.HiddenSize)
 	h = m.rms(o, h, m.EmbedNorm)
+	if feats != nil && o.err == nil {
+		h = m.scatterImages(o, h, tokens, feats, imageToken)
+	}
 	var blocks []*tensor.Tensor
 	run := func(ly *ink2Layer, msgs []*tensor.Tensor, slot int) {
 		h, blocks = m.layer(o, ly, h, blocks, msgs, c, slot, P)
@@ -590,4 +601,38 @@ func (m *Inkling2) ForwardWithCache(tokens *tensor.Tensor, c *Inkling2Cache) (*t
 		c.pos += S
 	}
 	return logits, nil
+}
+
+// scatterImages puts the rows of feats in place of the embeddings of h
+// (B, S, D) whose token is imageToken, in order.
+func (m *Inkling2) scatterImages(o *iop, h, tokens, feats *tensor.Tensor, imageToken int) *tensor.Tensor {
+	B, S, D := h.Dim(0), h.Dim(1), h.Dim(2)
+	host, err := tokens.To(device.CPU())
+	if err != nil {
+		o.err = err
+		return nil
+	}
+	ids := tensor.MustSlice[int64](host)
+	idx := make([]int64, B*S)
+	n := 0
+	for i, t := range ids {
+		idx[i] = int64(i)
+		if t == int64(imageToken) {
+			idx[i] = int64(B*S + n)
+			n++
+		}
+	}
+	if feats.Rank() != 2 || feats.Dim(0) != n || feats.Dim(1) != D {
+		o.err = fmt.Errorf("inkling2: %d image tokens, features %v (want (%d, %d))", n, feats.Shape(), n, D)
+		return nil
+	}
+	idxT := o.do(func() (*tensor.Tensor, error) {
+		t, err := tensor.New(idx, []int{B * S}, device.CPU())
+		if err != nil {
+			return nil, err
+		}
+		return t.To(m.dev)
+	})
+	all := o.cat(0, o.reshape(h, B*S, D), feats)
+	return o.reshape(o.do(func() (*tensor.Tensor, error) { return ops.IndexSelect(all, idxT) }), B, S, D)
 }

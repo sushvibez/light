@@ -566,6 +566,25 @@ func LoadInkling2ChatFromHF(repo string, dev device.Device) (CausalLM, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &statefulLM[*Inkling2Cache]{fwd: m.ForwardWithCache, newCache: m.NewCache,
-		layers: len(m.Layers), vocab: m.Cfg.Unpadded, maxCtx: m.Cfg.MaxPos, params: params}, nil
+	return &Inkling2LM{statefulLM: &statefulLM[*Inkling2Cache]{fwd: m.ForwardWithCache, newCache: m.NewCache,
+		layers: len(m.Layers), vocab: m.Cfg.Unpadded, maxCtx: m.Cfg.MaxPos, params: params}, Model: m, Dir: dir}, nil
+}
+
+// Inkling2LM is the engine's Inkling-2 language model: a CausalLM over a
+// KVCache, plus the image path and the snapshot folder the vision tower
+// loads from.
+type Inkling2LM struct {
+	*statefulLM[*Inkling2Cache]
+	Model *Inkling2
+	Dir   string
+}
+
+// ForwardWithImages is ForwardWithCache with image features in place of
+// the imageToken embeddings (Inkling2.ForwardWithImages).
+func (l *Inkling2LM) ForwardWithImages(tokens *tensor.Tensor, kv *KVCache, feats *tensor.Tensor, imageToken int) (*tensor.Tensor, error) {
+	s := *l.statefulLM
+	s.fwd = func(t *tensor.Tensor, c *Inkling2Cache) (*tensor.Tensor, error) {
+		return l.Model.ForwardWithImages(t, c, feats, imageToken)
+	}
+	return s.ForwardWithCache(tokens, kv)
 }

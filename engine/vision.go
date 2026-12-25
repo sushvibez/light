@@ -150,6 +150,9 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	if g, ok := m.LM.(*models.Gemma4); ok {
 		return m.multimodalGemma4(g, msgs, ids, cache)
 	}
+	if l, ok := m.LM.(*models.Inkling2LM); ok {
+		return m.multimodalInkling2(l, msgs, ids, cache)
+	}
 	lm, ok := m.LM.(*models.Qwen35)
 	if !ok || lm.Cfg.ImageTokenID == 0 || len(lm.Cfg.MRoPESection) != 3 {
 		return nil, nil, fmt.Errorf("engine: %s does not take images", m.Spec.ID)
