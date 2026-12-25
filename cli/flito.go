@@ -76,7 +76,9 @@ func cmdFLiTo(args []string) error {
 		return err
 	}
 	if *views > 0 {
-		im := splat.Turntable(flitoSplat(g), splat.Camera{Yaw: 0, Pitch: 0.25, Radius: 2, FOV: 40}, *views, 384, 384,
+		// TRELLIS's render_video camera at twice the distance: FLiTo's grid spans
+		// [-1, 1], TRELLIS's [-0.5, 0.5].
+		im := splat.Turntable(flitoSplat(g), splat.Camera{Yaw: 0, Pitch: 0.25, Radius: 4, FOV: 40}, *views, 384, 384,
 			color.NRGBA{255, 255, 255, 255})
 		if err := savePNG(base+"_views.png", im); err != nil {
 			return err

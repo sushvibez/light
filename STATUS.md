@@ -173,6 +173,7 @@ behind each row are in its commits.
 | RMBG-2.0 cut-outs | ✅ Verified | `light matte -matte briaai/RMBG-2.0`: BiRefNet with RMBG's own patch order and Pillow pipeline; on the real weights the mattes match Bria's code to 2 / 255 at most (CPU and CUDA). Weights non-commercial. |
 | Idol, TripoSplat (image to 3D Gaussians) | ✅ Verified | Match their release code. |
 | TRELLIS-image-large (image to 3D) | ✅ Verified | Gaussians and meshes match the release code. |
+| FLiTo (apple/FLiTo, one-step image to 3D Gaussians) | ✅ Verified | `light flito`; every stage matches the release's own code on the real weights (F32): preprocessing, image tokens, the generator step, the voxel and structure decoders (the same occupied cells), and the degree-3 Gaussians, all within 6e-5. Research licence. |
 | TRELLIS.2 (image to textured 3D mesh) | Done | `light trellis2` matches TRELLIS.2's own code on tiny weights (CPU and WebGPU); vertex PBR colours instead of its baked-texture GLB. |
 | Pixal3D (image to textured 3D mesh, pixel-aligned TRELLIS.2) | Done | `light pixal3d`; tested against Pixal3D's own code (proj-mode flows, projected DINOv3 + NAF features, its cascade rounding) on tiny weights, CPU and WebGPU; the camera field of view is a flag (MoGe-2 estimation not ported); vertex PBR colours as for TRELLIS.2. |
 | AniGen (image to rigged 3D) | ✅ Verified | Matches the release code. |
