@@ -1,0 +1,9 @@
+{
+    "ch_target": 32,
+    "ch_cond": 64,
+    "ch_latent": 128,
+    "depth_latent": 2,
+    "depth_adanln": 1,
+    "parallel_num": 4,
+    "use_swiglu": true
+}

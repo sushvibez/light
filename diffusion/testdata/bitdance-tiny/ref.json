@@ -1,0 +1,23 @@
+{
+ "height": 8,
+ "width": 12,
+ "head_sample": {
+  "cfg": 4.0,
+  "steps": 3,
+  "seed": 7
+ },
+ "runs": {
+  "cfg": {
+   "prompt": "a red fox in the snow",
+   "guidance": 4.0,
+   "steps": 3,
+   "seed": 11
+  },
+  "nocfg": {
+   "prompt": "a cat on a sofa",
+   "guidance": 1.0,
+   "steps": 2,
+   "seed": 5
+  }
+ }
+}
