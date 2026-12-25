@@ -213,6 +213,13 @@ type DiMOOImageOpts struct {
 	Uniform func() float32
 	// OnStep, when set, sees the sequence at the start of each step.
 	OnStep func(step int, seq []int64)
+	// Force (tests), when set, may overwrite the sequence at the start of
+	// each step (teacher forcing from a reference run).
+	Force func(step int, seq []int64)
+	// OnLogits (tests) sees each step's masked positions, their
+	// conditional and unconditional (text) image logits (rows of
+	// Codebook; uncond nil without guidance) and the sampled codes.
+	OnLogits func(step int, masked []int, cond, uncond []float32, sampled []int)
 }
 
 // torchUniform is torch.rand on the CPU in float32 after
@@ -354,6 +361,9 @@ func (d *DiMOOModel) GenerateImage(seq []int64, codeStart int, uncondText, uncon
 	tail := codeStart - 2
 	f32 := func(v float64) float32 { return float32(v) }
 	for step := range o.Steps {
+		if o.Force != nil {
+			o.Force(step, x)
+		}
 		var masked []int
 		for i, t := range x {
 			if t == tok.Mask {
@@ -379,6 +389,7 @@ func (d *DiMOOModel) GenerateImage(seq []int64, codeStart int, uncondText, uncon
 			return nil, err
 		}
 		logits := cond
+		var u1 []float32
 		if guided {
 			un := func(prefix []int64) ([]float32, error) {
 				s := append(append([]int64(nil), prefix...), x[tail:]...)
@@ -388,7 +399,7 @@ func (d *DiMOOModel) GenerateImage(seq []int64, codeStart int, uncondText, uncon
 				}
 				return d.ImageLogits(s, pos)
 			}
-			u1, err := un(uncondText)
+			u1, err = un(uncondText)
 			if err != nil {
 				return nil, err
 			}
@@ -441,6 +452,9 @@ func (d *DiMOOModel) GenerateImage(seq []int64, codeStart int, uncondText, uncon
 			}
 			conf[r] = float32(math.Exp(float64(row[best]-mx)) / sum)
 		}
+		if o.OnLogits != nil {
+			o.OnLogits(step, masked, cond, u1, sampled)
+		}
 		for r, p := range masked {
 			x[p] = int64(sampled[r]) + tok.ImageOffset
 		}
@@ -484,6 +498,11 @@ type DiMOOTextOpts struct {
 	// to; its early stop raises NameError).
 	StopAtEOS bool
 	OnBlock   func(block int, seq []int64)
+	// Force (tests), when set, may overwrite the whole sequence at the
+	// start of each step (teacher forcing); OnStep sees it after each
+	// step's tokens are placed.
+	Force  func(block, step int, seq []int64)
+	OnStep func(block, step int, seq []int64)
 }
 
 // GenerateText is the release's generate_text_understanding: low-confidence
@@ -519,6 +538,9 @@ func (d *DiMOOModel) GenerateText(seq []int64, codeStart int, o DiMOOTextOpts) (
 			}
 		}
 		for s := range steps {
+			if o.Force != nil {
+				o.Force(b, s, x)
+			}
 			k := masked / steps
 			if s < masked%steps {
 				k++
@@ -569,6 +591,9 @@ func (d *DiMOOModel) GenerateText(seq []int64, codeStart int, o DiMOOTextOpts) (
 			sort.SliceStable(cands, func(a, b int) bool { return cands[a].conf > cands[b].conf })
 			for _, c := range cands[:min(k, len(cands))] {
 				x[c.pos] = c.tok
+			}
+			if o.OnStep != nil {
+				o.OnStep(b, s, x)
 			}
 		}
 		if o.OnBlock != nil {
