@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -250,5 +251,26 @@ func TestWriteAlignsForMapping(t *testing.T) {
 		if x.DType() != ts[n].DType() || !x.Shape().Equal(ts[n].Shape()) {
 			t.Errorf("%s: %v %v", n, x.DType(), x.Shape())
 		}
+	}
+}
+
+// A complex64 tensor (torch's rope_phases buffers) loads as its real view:
+// F32 with a trailing axis of 2, real and imaginary parts interleaved.
+func TestLoadComplex64AsRealView(t *testing.T) {
+	var data []byte
+	for _, v := range []float32{1, 2, 3, 4, 5, 6} {
+		data = binary.LittleEndian.AppendUint32(data, math.Float32bits(v))
+	}
+	raw := rawFile(`{"p":{"dtype":"C64","shape":[3],"data_offsets":[0,24]}}`, data)
+	got, _, err := safetensors.Load(bytes.NewReader(raw), device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := got["p"]
+	if p.DType() != dtype.F32 || !slices.Equal(p.Shape().Dims(), []int{3, 2}) {
+		t.Fatalf("p is %v %v, want F32 [3 2]", p.DType(), p.Shape())
+	}
+	if v := tensor.MustSlice[float32](p); !slices.Equal(v, []float32{1, 2, 3, 4, 5, 6}) {
+		t.Errorf("p = %v", v)
 	}
 }
