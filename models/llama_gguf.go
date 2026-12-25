@@ -70,7 +70,7 @@ func loadLlamaGGUFOpts(path string, dev device.Device, o CausalLMOptions, encode
 	}
 
 	// Token embedding → F32 (dequantized on the target device).
-	embRaw, err := g.TensorRowMajor("token_embd.weight", dev)
+	embRaw, err := ggufHostWidened(g, "token_embd.weight", dtype.F32, dev)
 	if err != nil {
 		return nil, err
 	}
@@ -466,14 +466,38 @@ func loadGGUFLinearRows(g *gguf.File, name string, rows []int, dev device.Device
 // loadGGUFLinearWeight reads a weight in (out, in) layout. Quantized
 // formats stay quantized (ops.MatMulQ); F16/BF16 are cast to F32.
 func loadGGUFLinearWeight(g *gguf.File, name string, dev device.Device) (*tensor.Tensor, error) {
-	w, err := g.TensorRowMajor(name, dev)
+	w, err := ggufHostWidened(g, name, dtype.F16, dev)
 	if err != nil {
 		return nil, err
 	}
-	if w.DType().IsQuantized() || w.DType() == dtype.F32 {
+	if w.DType().IsQuantized() || w.DType() == dtype.F32 || g.Tensors[name].DType.IsQuantized() {
 		return w, nil
 	}
 	return ops.Cast(w, dtype.F32)
+}
+
+// ggufHostWidened is g.TensorRowMajor, except that the formats only the CPU
+// has kernels for (the Fermion fork's FV5 / FV5B) are dequantized on the
+// host and stored at dt on any other device: F16 for linears (W16A32,
+// within 2^-11 of the f32 values), F32 for embedding tables.
+func ggufHostWidened(g *gguf.File, name string, dt dtype.DType, dev device.Device) (*tensor.Tensor, error) {
+	info, ok := g.Tensors[name]
+	if !ok || device.IsCPU(dev) || (info.DType != dtype.FV5 && info.DType != dtype.FV5B) {
+		return g.TensorRowMajor(name, dev)
+	}
+	w, err := g.TensorRowMajor(name, device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	if w, err = quant.Dequantize(w); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if dt != dtype.F32 {
+		if w, err = ops.Cast(w, dt); err != nil {
+			return nil, err
+		}
+	}
+	return w.To(dev)
 }
 
 // loadGGUFLinearWeightUnpermuted undoes convert_hf_to_gguf's `permute` on
