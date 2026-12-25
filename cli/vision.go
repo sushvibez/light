@@ -14,6 +14,7 @@ import (
 	"github.com/sushvibez/light/engine"
 	"github.com/sushvibez/light/hub"
 	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/video"
 )
 
 // visionSnapshot returns a local folder for a transformers vision model:
@@ -65,8 +66,10 @@ func cmdClassify(args []string) error {
 	topk := fs.Int("k", 5, "classes to print for -model")
 	heads := fs.Int("heads", 0, "attention heads per layer for a -model ViT with a non-standard width (0: from the architecture)")
 	list := fs.Bool("list", false, "list the torchvision architectures and weights presets, then exit")
+	nFrames := fs.Int("frames", 16, "frames of the clip for a -model video classifier (r3d_18, mc3_18, r2plus1d_18, s3d)")
+	fps := fs.Float64("fps", 15, "frame rate the clip is sampled at for a video classifier (0: the source's frames)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light classify -labels cat,dog,car [flags] <model> <image>\n       light classify -model resnet50 -weights resnet50-11ad3fa6.pth [flags] <image>\n\nZero-shot image classification with a CLIP (e.g. openai/clip-vit-base-patch32) or SigLIP\n(google/siglip-base-patch16-224) model: a Hub repo or a folder. Prints each label's\nprobability (CLIP: softmax over the labels; SigLIP: an independent sigmoid) and logit.\n\nWith -model, an ImageNet classifier from torchvision's catalogue (ResNet, VGG, DenseNet,\nMobileNet, EfficientNet, RegNet, ConvNeXt, ViT, Swin, MaxViT, ...) and its state_dict as\ndownloaded from download.pytorch.org: the preset (resize, crop, mean / std) is the one of\nthe weights enum the file name matches. Prints the top -k classes.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light classify -labels cat,dog,car [flags] <model> <image>\n       light classify -model resnet50 -weights resnet50-11ad3fa6.pth [flags] <image>\n\nZero-shot image classification with a CLIP (e.g. openai/clip-vit-base-patch32) or SigLIP\n(google/siglip-base-patch16-224) model: a Hub repo or a folder. Prints each label's\nprobability (CLIP: softmax over the labels; SigLIP: an independent sigmoid) and logit.\n\nWith -model, an ImageNet classifier from torchvision's catalogue (ResNet, VGG, DenseNet,\nMobileNet, EfficientNet, RegNet, ConvNeXt, ViT, Swin, MaxViT, ...) and its state_dict as\ndownloaded from download.pytorch.org: the preset (resize, crop, mean / std) is the one of\nthe weights enum the file name matches. Prints the top -k classes.\n\nWith a video -model (r3d_18, mc3_18, r2plus1d_18, s3d) the input is a video file (decoded\nwith ffmpeg): its first -frames frames at -fps go through VideoClassification's preset and\nthe top -k of the 400 Kinetics classes are printed.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -83,6 +86,43 @@ func cmdClassify(args []string) error {
 				t := w.Transform
 				fmt.Printf("  %-28s %-40s crop %d resize %d acc@1 %.2f%s\n", w.Name, w.File(), t.Crop, t.Resize, w.Acc1, def)
 			}
+		}
+		for _, a := range models.TVVideoArchs() {
+			fmt.Println(a, "(video, Kinetics-400)")
+			for _, w := range models.TVVideoWeightsFor(a) {
+				t := w.Transform
+				fmt.Printf("  %-28s %-40s crop %dx%d resize %dx%d acc@1 %.2f (default)\n", w.Name, w.File(), t.Crop[0], t.Crop[1], t.Resize[0], t.Resize[1], w.Acc1)
+			}
+		}
+		return nil
+	}
+	if *arch != "" && models.IsTVVideoArch(*arch) {
+		if fs.NArg() != 1 || *weights == "" {
+			fs.Usage()
+			return fmt.Errorf("want -weights and a video with -model %s", *arch)
+		}
+		d, err := engine.PickDevice(*dev)
+		if err != nil {
+			return err
+		}
+		frames, err := video.ReadFrames(fs.Arg(0), *fps, *nFrames)
+		if err != nil {
+			return err
+		}
+		t0 := time.Now()
+		c, err := models.LoadTorchvisionVideo(*arch, *weights, d)
+		if err != nil {
+			return err
+		}
+		t1 := time.Now()
+		res, err := c.Classify(frames, *topk)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "%s (%s, %d frames): loaded in %.1f s, classified in %.2f s on %v\n", *arch, c.Weights.Name,
+			len(frames), t1.Sub(t0).Seconds(), time.Since(t1).Seconds(), d)
+		for _, r := range res {
+			fmt.Printf("%4d %-30s %8.4f  (logit %.4f)\n", r.Class, r.Label, r.Prob, r.Logit)
 		}
 		return nil
 	}
