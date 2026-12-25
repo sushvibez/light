@@ -101,6 +101,15 @@ func readHeader(r io.ReaderAt, size int64) (map[string]tensorInfo, map[string]st
 		if err := json.Unmarshal(msg, &info); err != nil {
 			return nil, nil, 0, 0, fmt.Errorf("safetensors: parse %q: %w", name, err)
 		}
+		// Complex tensors (torch complex64 / complex128 buffers, such as
+		// the rope_phases TRELLIS.2-style flows save) load as their real
+		// view (torch.view_as_real): F32 / F64 with a trailing axis of 2.
+		switch strings.ToUpper(info.DType) {
+		case "C64":
+			info.DType, info.Shape = "F32", append(slices.Clone(info.Shape), 2)
+		case "C128":
+			info.DType, info.Shape = "F64", append(slices.Clone(info.Shape), 2)
+		}
 		tensors[name] = info
 	}
 	dataStart := 8 + headerLen
