@@ -1,0 +1,15 @@
+{
+    "gan_decoder": false,
+    "ddconfig": {
+        "double_z": false,
+        "z_channels": 32,
+        "in_channels": 3,
+        "out_ch": 3,
+        "ch": 32,
+        "ch_mult": [
+            1,
+            2
+        ],
+        "num_res_blocks": 1
+    }
+}
