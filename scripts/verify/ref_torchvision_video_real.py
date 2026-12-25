@@ -23,7 +23,8 @@ from torchvision.models import video as tvv
 FPS, FRAMES = 15, 16
 ENUMS = {"r3d_18": tvv.R3D_18_Weights, "mc3_18": tvv.MC3_18_Weights,
          "r2plus1d_18": tvv.R2Plus1D_18_Weights, "s3d": tvv.S3D_Weights,
-         "swin3d_t": tvv.Swin3D_T_Weights, "swin3d_s": tvv.Swin3D_S_Weights, "swin3d_b": tvv.Swin3D_B_Weights}
+         "swin3d_t": tvv.Swin3D_T_Weights, "swin3d_s": tvv.Swin3D_S_Weights, "swin3d_b": tvv.Swin3D_B_Weights,
+         "mvit_v1_b": tvv.MViT_V1_B_Weights, "mvit_v2_s": tvv.MViT_V2_S_Weights}
 
 
 def read_frames(path):

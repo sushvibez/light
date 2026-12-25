@@ -18,8 +18,8 @@ import (
 // Torchvision's Kinetics-400 video classifiers (torchvision.models.video):
 // the ResNet-3D family (r3d_18, mc3_18, r2plus1d_18: VideoResNet with
 // Conv3DSimple, Conv3DNoTemporal or Conv2Plus1D blocks), S3D
-// (torchvision_s3d.go) and the Video Swin Transformer
-// (torchvision_swin3d.go), loaded from the state_dict files torchvision downloads. Kernel shapes and widths
+// (torchvision_s3d.go), the Video Swin Transformer (torchvision_swin3d.go)
+// and MViT v1 / v2 (torchvision_mvit.go), loaded from the state_dict files torchvision downloads. Kernel shapes and widths
 // come from the tensors: a convolution's stride (in the first block of a
 // stage) and padding (k / 2) apply along each axis its kernel spans, as
 // torchvision's builders set them. BatchNorm3d (eval) is folded into the

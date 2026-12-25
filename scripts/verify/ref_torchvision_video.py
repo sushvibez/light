@@ -8,9 +8,10 @@ Builds torchvision.models.video networks with weights=None at reduced widths
 Conv3DNoTemporal / Conv2Plus1D builders with stage widths 4..32 and one
 block a stage; S3D from its own TemporalSeparableConv and
 SepInceptionBlock3D with every width divided by 16; SwinTransformer3d at
-width 4 with the release's window and with a smaller one, odd clip sizes),
-seeds them, randomises every BatchNorm3d, LayerNorm and relative position
-bias table, and writes into models/testdata/torchvision-video-tiny/:
+width 4 with the release's window and with a smaller one, odd clip sizes;
+MViT v1 / v2 with the builders' 16-block settings at width / 24 on a
+4 x 64 x 64 clip), seeds them, randomises every BatchNorm3d, LayerNorm,
+relative position table and position embedding, and writes into models/testdata/torchvision-video-tiny/:
 
   <name>.pth    the state_dict as torch.save writes it
   <name>.json   {"arch", "input_shape", "logits"}: eval logits for the
@@ -32,6 +33,7 @@ import importlib
 vr = importlib.import_module("torchvision.models.video.resnet")
 vs = importlib.import_module("torchvision.models.video.s3d")
 vw = importlib.import_module("torchvision.models.video.swin_transformer")
+vm = importlib.import_module("torchvision.models.video.mvit")
 from torchvision.ops.misc import Conv3dNormActivation
 from torchvision.transforms._presets import VideoClassification
 
@@ -69,6 +71,12 @@ def randomise(m, seed):
                 mod.bias.copy_(torch.randn(n, generator=g) * 0.1)
             elif isinstance(mod, vw.ShiftedWindowAttention3d):
                 mod.relative_position_bias_table.normal_(0, 0.5, generator=g)
+            elif isinstance(mod, vm.MultiscaleAttention) and mod.rel_pos_h is not None:
+                for t in (mod.rel_pos_h, mod.rel_pos_w, mod.rel_pos_t):
+                    t.normal_(0, 0.5, generator=g)
+            elif isinstance(mod, vm.PositionalEncoding):
+                for t in mod.parameters():
+                    t.normal_(0, 0.5, generator=g)
 
 
 class TinyVideoResNet(vr.VideoResNet):
@@ -138,6 +146,32 @@ def tiny_swin3d(window, depths, heads):
                                 window_size=window, stochastic_depth_prob=0.0, num_classes=NUM_CLASSES)
 
 
+def tiny_mvit(builder, div=24, thw=(4, 64, 64)):
+    """The builder's own 16-block setting with every width divided by div,
+    for a thw clip."""
+    cap = {}
+
+    def grab(block_setting, **kw):
+        cap.update(kw, block_setting=block_setting)
+        raise StopIteration
+
+    orig, vm._mvit = vm._mvit, grab
+    try:
+        builder()
+    except StopIteration:
+        pass
+    finally:
+        vm._mvit = orig
+    bs = [vm.MSBlockConfig(num_heads=c.num_heads, input_channels=c.input_channels // div,
+                           output_channels=c.output_channels // div, kernel_q=c.kernel_q, kernel_kv=c.kernel_kv,
+                           stride_q=c.stride_q, stride_kv=c.stride_kv) for c in cap["block_setting"]]
+    return vm.MViT(spatial_size=thw[1:], temporal_size=thw[0], block_setting=bs,
+                   residual_pool=cap.get("residual_pool", False),
+                   residual_with_cls_embed=cap.get("residual_with_cls_embed", True),
+                   rel_pos_embed=cap.get("rel_pos_embed", False), proj_after_attn=cap.get("proj_after_attn", False),
+                   num_classes=NUM_CLASSES)
+
+
 C3, NT, P1 = vr.Conv3DSimple, vr.Conv3DNoTemporal, vr.Conv2Plus1D
 MODELS = {
     # name: (arch, builder, input shape)
@@ -154,6 +188,10 @@ MODELS = {
     # a (4, 5, 5) window (its bias table is as long as (5, 4, 5)'s), odd clip
     # sizes padded by the patch embedding, a shift along time too
     "swin3d_odd": ("swin3d_b", lambda: tiny_swin3d([4, 5, 5], [2, 2], [2, 2]), [1, 3, 13, 50, 60]),
+    # the releases' 16 blocks and strides at width / 24 on a 4 x 64 x 64 clip
+    # (tokens 2 x 16 x 16, kv pooled to 2 x 2 throughout)
+    "mvit_v2_s": ("mvit_v2_s", lambda: tiny_mvit(vm.mvit_v2_s), [1, 3, 4, 64, 64]),
+    "mvit_v1_b": ("mvit_v1_b", lambda: tiny_mvit(vm.mvit_v1_b), [1, 3, 4, 64, 64]),
 }
 
 
