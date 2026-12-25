@@ -84,7 +84,7 @@ def main() -> None:
     with open(src, encoding="utf-8") as f:
         full = json.load(f)
     tiny_path = os.path.join(out, "tekken_tiny.json")
-    with open(tiny_path, "w", encoding="utf-8") as f:
+    with open(tiny_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(tiny_tekken(full), f, ensure_ascii=False, separators=(",", ":"))
 
     full_tok = MistralTokenizer.from_file(src)
@@ -127,7 +127,7 @@ def main() -> None:
             kw["tools"] = chat["tools"]
         rendered = compiled.render(**kw)
         cases["chats"].append(dict(chat, ids=ids, rendered=rendered))
-    with open(os.path.join(out, "cases.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out, "cases.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(cases, f, ensure_ascii=False, indent=1)
 
 
