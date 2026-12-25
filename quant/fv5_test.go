@@ -1,7 +1,10 @@
 package quant_test
 
 import (
+	"encoding/binary"
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"testing"
 
@@ -125,6 +128,52 @@ func TestFV5MatMulQCPU(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// BenchmarkMatMulQCPU times one decode-shaped (M = 1) and one prefill-shaped
+// (M = 32) 4096 × 4096 matmul_q on the CPU for FV5 and, for scale, Q4_K.
+func BenchmarkMatMulQCPU(b *testing.B) {
+	const N, K = 4096, 4096
+	rng := rand.New(rand.NewPCG(1, 2))
+	// Q4_K: random codes and sub-scales under sane f16 super-scales.
+	qraw := make([]byte, dtype.Q4_K.ByteSize(N*K))
+	for i := range qraw {
+		qraw[i] = byte(rng.Uint32())
+	}
+	for o := 0; o < len(qraw); o += 144 {
+		binary.LittleEndian.PutUint16(qraw[o:], uint16(dtype.HalfFromF32(0.003)))
+		binary.LittleEndian.PutUint16(qraw[o+2:], uint16(dtype.HalfFromF32(0.002)))
+	}
+	q4k, _ := tensor.FromBytes(qraw, dtype.Q4_K, []int{N, K}, device.CPU())
+	raw := make([]byte, dtype.FV5.ByteSize(N*K))
+	for blk := 0; blk < len(raw)/quant.FV5BlockBytes; blk++ {
+		o := raw[blk*quant.FV5BlockBytes:]
+		binary.LittleEndian.PutUint32(o[0:], math.Float32bits(0.01))
+		binary.LittleEndian.PutUint32(o[4:], math.Float32bits(0.03))
+		for j := range 32 {
+			nz := byte(rng.Uint32()) | byte(rng.Uint32()) // ~75 % nonzero
+			neg := byte(rng.Uint32())
+			o[8+j], o[40+j], o[72+j] = nz&^neg, nz&neg, nz&byte(rng.Uint32())&byte(rng.Uint32())
+		}
+	}
+	fv5, _ := tensor.FromBytes(raw, dtype.FV5, []int{N, K}, device.CPU())
+	for _, w := range []*tensor.Tensor{fv5, q4k} {
+		for _, M := range []int{1, 32} {
+			xs := make([]float32, M*K)
+			for i := range xs {
+				xs[i] = float32(rng.NormFloat64())
+			}
+			x, _ := tensor.New(xs, []int{M, K}, device.CPU())
+			b.Run(fmt.Sprintf("%v/M=%d", w.DType(), M), func(b *testing.B) {
+				for b.Loop() {
+					if _, err := ops.MatMulQ(x, w); err != nil {
+						b.Fatal(err)
+					}
+				}
+				b.ReportMetric(float64(w.DType().ByteSize(N*K))*float64(b.N)/b.Elapsed().Seconds()/1e9, "GB/s")
+			})
 		}
 	}
 }
