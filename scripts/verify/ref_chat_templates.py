@@ -30,7 +30,7 @@ import sys
 
 import jinja2
 from huggingface_hub import snapshot_download
-from transformers import AutoTokenizer
+from transformers import AutoTokenizer, PreTrainedTokenizerFast
 import transformers.utils.chat_template_utils as ctu
 
 MODELS = [
@@ -52,6 +52,7 @@ MODELS = [
     # ships the 1.5 chat template with a 656-token vocabulary.
     ("apertus1.5", "swiss-ai/tiny-processor-apertus1p5"),
     ("inkling2", "thinkingmachines/Inkling-2-Mini"),
+    ("dory2", "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16"),
 ]
 
 FILES = ["tokenizer_config.json", "chat_template.jinja", "special_tokens_map.json", "tokenizer.json"]
@@ -119,7 +120,10 @@ def main():
             continue
         snap = snapshot_download(repo, allow_patterns=FILES, cache_dir=cache)
         revision = os.path.basename(snap)
-        tok = AutoTokenizer.from_pretrained(snap)
+        try:
+            tok = AutoTokenizer.from_pretrained(snap)
+        except Exception:  # a model type transformers lacks (dory2): its fast tokenizer directly
+            tok = PreTrainedTokenizerFast.from_pretrained(snap)
         out = os.path.join(out_root, name)
         os.makedirs(out, exist_ok=True)
 
