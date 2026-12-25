@@ -10,6 +10,7 @@ import (
 
 	"github.com/sushvibez/light/diffusion"
 	"github.com/sushvibez/light/engine"
+	"github.com/sushvibez/light/mesh"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/splat"
 )
@@ -28,8 +29,11 @@ func cmdFLiTo(args []string) error {
 	seed := fs.Uint64("seed", 42, "noise seed (Light's generator: the same seed does not give the release's torch noise)")
 	steps := fs.Int("steps", 1, "generator steps (flito_1step is distilled for 1)")
 	views := fs.Int("views", 4, "also render this many turntable views into <name>_views.png (0: none)")
+	meshOut := fs.String("mesh", "", "also write the tokenizer's FlexiCubes mesh (the release demo's SDF mesh), coloured from the Gaussians: .glb, .obj or .ply")
+	meshCells := fs.String("mesh-cells", "finetuned", "the mesh's cells: finetuned (lito_new_ft_voxel.ckpt's voxel decoder, fine-tuned on mesh occupancy, as the demo; 1.1 GB) or original (the Gaussians' cells)")
+	meshVoxel := fs.String("mesh-voxel", "", "checkpoint with the fine-tuned voxel decoder (default lito_new_ft_voxel.ckpt in the repo)")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light flito [flags] <image>\n\nOne image of an object to 3D Gaussians with Apple's FLiTo (research licence, non-commercial): a .ply in the release's 3DGS layout (degree-3 colours, quaternions in x, y, z, w order, the model's own frame). An image without transparency has its background removed by RMBG-2.0 first, as the release does.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light flito [flags] <image>\n\nOne image of an object to 3D Gaussians with Apple's FLiTo (research licence, non-commercial): a .ply in the release's 3DGS layout (degree-3 colours, quaternions in x, y, z, w order, the model's own frame) and, with -mesh, a vertex-coloured triangle mesh in the same frame (z up; a GLB stores linear colours, as the release's). An image without transparency has its background removed by RMBG-2.0 first, as the release does.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -40,6 +44,13 @@ func cmdFLiTo(args []string) error {
 		return fmt.Errorf("want one image")
 	}
 	in := fs.Arg(0)
+	if *meshOut != "" {
+		switch strings.ToLower(ext(*meshOut)) {
+		case ".glb", ".obj", ".ply":
+		default:
+			return fmt.Errorf("-mesh %s: want a .glb, .obj or .ply file", *meshOut)
+		}
+	}
 	if *out == "" {
 		*out = strings.TrimSuffix(in, ext(in)) + ".ply"
 	}
@@ -51,7 +62,8 @@ func cmdFLiTo(args []string) error {
 	if err != nil {
 		return err
 	}
-	o := diffusion.FLiToLoadOptions{Checkpoint: *ckpt, DINOv2: *dino, Trellis: *trellis, Matte: *matte}
+	o := diffusion.FLiToLoadOptions{Checkpoint: *ckpt, DINOv2: *dino, Trellis: *trellis, Matte: *matte,
+		Mesh: *meshOut != "", MeshCells: *meshCells, MeshVoxel: *meshVoxel}
 	if *matte == "none" || diffusion.HasAlpha(img) {
 		o.Matte, o.NoMatte = "", true
 	}
@@ -62,7 +74,7 @@ func cmdFLiTo(args []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "loaded FLiTo in %.1f s\n", time.Since(t0).Seconds())
 	t1 := time.Now()
-	res, err := p.Generate(diffusion.FLiToOptions{Image: img, Seed: *seed, Steps: *steps})
+	res, err := p.Generate(diffusion.FLiToOptions{Image: img, Seed: *seed, Steps: *steps, Mesh: *meshOut != ""})
 	if err != nil {
 		return err
 	}
@@ -70,6 +82,18 @@ func cmdFLiTo(args []string) error {
 	fmt.Fprintf(os.Stderr, "%d occupied voxels, %d Gaussians in %.1f s\n", len(res.Cells), len(g.Opacity), time.Since(t1).Seconds())
 	if err := g.WritePLY(*out); err != nil {
 		return err
+	}
+	if res.Mesh != nil {
+		m := res.Mesh
+		if strings.EqualFold(ext(*meshOut), ".glb") {
+			c := *m
+			c.Colors = models.SRGBToLinear(m.Colors)
+			m = &c
+		}
+		if err := mesh.Write(*meshOut, m); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "wrote %s: %d cells, %d vertices, %d faces\n", *meshOut, res.MeshCells, m.NumVertices(), m.NumFaces())
 	}
 	base := strings.TrimSuffix(*out, ".ply")
 	if err := savePNG(base+"_input.png", res.Input); err != nil {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/mesh"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tensor"
 )
@@ -22,9 +23,11 @@ import (
 type FLiToPipeline struct {
 	Model   *models.FLiTo
 	SSDec   *models.TrellisSSDecoder
-	Matte   *models.BiRefNet // nil: images must come with alpha
-	Size    int              // the conditioning resolution, 518
-	FillPct float64          // the crop's object-to-canvas ratio, 0.8
+	Matte   *models.BiRefNet          // nil: images must come with alpha
+	Mesh    *models.FLiToMeshDecoder  // nil: no meshes
+	MeshVox *models.FLiToVoxelDecoder // the mesh's cells' voxel decoder; nil: the Gaussians' cells
+	Size    int                       // the conditioning resolution, 518
+	FillPct float64                   // the crop's object-to-canvas ratio, 0.8
 	dev     device.Device
 }
 
@@ -35,6 +38,14 @@ type FLiToLoadOptions struct {
 	Trellis    string // TRELLIS-image-large (its ss_dec_conv3d_16l8_fp16), default microsoft/TRELLIS-image-large
 	Matte      string // background remover for images without alpha; default briaai/RMBG-2.0, as the release; empty refuses them
 	NoMatte    bool
+	// Mesh loads the tokenizer's mesh decoder (from Checkpoint). MeshCells
+	// is where its cells come from: "finetuned" (the default, as the demo:
+	// the voxel decoder of lito_new_ft_voxel.ckpt, fine-tuned on mesh
+	// occupancy, from the repo or a local file given as MeshVoxel) or
+	// "original" (the Gaussians' cells).
+	Mesh      bool
+	MeshCells string
+	MeshVoxel string
 }
 
 // LoadFLiToPipeline loads FLiTo from repo (apple/FLiTo or a folder).
@@ -75,6 +86,31 @@ func LoadFLiToPipeline(repo string, dev device.Device, o FLiToLoadOptions) (*FLi
 	if p.SSDec, err = models.LoadTrellisSSDecoder(filepath.Join(tdir, ss), dev); err != nil {
 		return nil, err
 	}
+	if o.Mesh {
+		if p.Mesh, err = models.LoadFLiToMesh(ckpt, models.FLiToMeshDefault, dev); err != nil {
+			return nil, err
+		}
+		switch o.MeshCells {
+		case "", "finetuned":
+			v := o.MeshVoxel
+			if v == "" {
+				v = "lito_new_ft_voxel.ckpt"
+			}
+			if st, err := os.Stat(v); err != nil || st.IsDir() {
+				dir, err := fetchFiles(repo, v)
+				if err != nil {
+					return nil, fmt.Errorf("flito: the mesh's voxel decoder: %w", err)
+				}
+				v = filepath.Join(dir, v)
+			}
+			if p.MeshVox, err = models.LoadFLiToVoxelDecoder(v, dev); err != nil {
+				return nil, err
+			}
+		case "original":
+		default:
+			return nil, fmt.Errorf("flito: mesh cells %q (want finetuned or original)", o.MeshCells)
+		}
+	}
 	if o.Matte != "" {
 		path, err := trellisMattePath(o.Matte)
 		if err != nil {
@@ -91,7 +127,8 @@ func LoadFLiToPipeline(repo string, dev device.Device, o FLiToLoadOptions) (*FLi
 type FLiToOptions struct {
 	Image image.Image
 	Seed  uint64
-	Steps int // generator steps; flito_1step: 1
+	Steps int  // generator steps; flito_1step: 1
+	Mesh  bool // also decode a mesh (needs a pipeline loaded with Mesh)
 }
 
 // FLiToResult is a generation.
@@ -99,6 +136,10 @@ type FLiToResult struct {
 	Input     *image.NRGBA // the 518 x 518 conditioning image (straight alpha)
 	Cells     [][3]float32 // occupied voxel centres in [-1, 1]
 	Gaussians *models.FLiToGaussians
+	// Mesh is the SDF mesh (with Options.Mesh) in the LiTo frame [-1, 1]³,
+	// z up, its vertices coloured (sRGB, 3 channels) from the Gaussians.
+	Mesh      *mesh.Mesh
+	MeshCells int // the mesh decoder's occupied cells
 }
 
 // Generate runs FLiTo on o.Image.
@@ -158,7 +199,50 @@ func (p *FLiToPipeline) Generate(o FLiToOptions) (*FLiToResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FLiToResult{Input: input, Cells: cells, Gaussians: g}, nil
+	res := &FLiToResult{Input: input, Cells: cells, Gaussians: g}
+	if o.Mesh {
+		if err := p.decodeMesh(lat, res); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// decodeMesh is sdf_mesh.SdfMeshDecoder.decode: the cells (the fine-tuned
+// voxel decoder's, or the Gaussians'), the mesh decoder and FlexiCubes,
+// and vertex colours from the Gaussians.
+func (p *FLiToPipeline) decodeMesh(lat *tensor.Tensor, res *FLiToResult) error {
+	if p.Mesh == nil {
+		return fmt.Errorf("flito: the pipeline was loaded without the mesh decoder")
+	}
+	pts := res.Cells
+	if p.MeshVox != nil {
+		ssl, err := p.MeshVox.Forward(lat)
+		if err != nil {
+			return err
+		}
+		logits, err := p.SSDec.Forward(ssl)
+		if err != nil {
+			return err
+		}
+		if pts, err = models.FLiToOccupied(logits); err != nil {
+			return err
+		}
+		if len(pts) == 0 {
+			return fmt.Errorf("flito: the mesh's voxel decoder found no occupied cells")
+		}
+	}
+	cells := models.FLiToCells(pts, p.Mesh.Cfg.Grid)
+	m, err := p.Mesh.Mesh(lat, cells)
+	if err != nil {
+		return err
+	}
+	if m.NumFaces() == 0 {
+		return fmt.Errorf("flito: FlexiCubes found no surface")
+	}
+	m.Colors, m.ColorChannels = models.FLiToVertexColors(m.Vertices, res.Gaussians), 3
+	res.Mesh, res.MeshCells = m, len(cells)
+	return nil
 }
 
 // Preprocess is the release demo's preprocess_image (crop, remove_bg,
