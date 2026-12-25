@@ -65,7 +65,14 @@ UN_OP(relu_f64, double, av > 0.0 ? av : 0.0)
 UN_OP(sigmoid_f32, float, 1.0f / (1.0f + expf(-av)))
 UN_OP(sigmoid_f64, double, 1.0 / (1.0 + exp(-av)))
 
-UN_OP(tanh_f32, float, tanhf(av))
+// tanhf under fast math is tanh.approx.f32 (relative error near 2^-11,
+// which models with tanh softcaps on their logits feel); this stays within
+// a few ulp: tanh|x| = -expm1(-2|x|) / (2 + expm1(-2|x|)).
+__device__ __forceinline__ float tanh_accurate(float x) {
+    float e = expm1f(-2.0f * fabsf(x));
+    return copysignf(-e / (2.0f + e), x);
+}
+UN_OP(tanh_f32, float, tanh_accurate(av))
 UN_OP(tanh_f64, double, tanh(av))
 
 // SiLU = x * sigmoid(x)

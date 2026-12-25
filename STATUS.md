@@ -70,7 +70,7 @@ behind each row are in its commits.
 | GLM-4 | ✅ Verified | GLM-4-9B-0414 matches transformers. |
 | GLM-5.3, GLM-5.3-Flash | ✅ Verified | Tiny and truncated real weights match the reference. |
 | Kimi K3.1 (text) | Done | Matches the reference on tiny weights. |
-| Inkling-2-Mini | Done | Matches transformers on tiny weights (every position, and the cached greedy decode through the loop passes), with the release's NVFP4 and MXFP8 experts kept quantized; image input (processor, vision tower, the engine's image path) too; tokenizer and chat template match transformers on the real files. |
+| Inkling-2-Mini | ✅ Verified | Matches transformers on the real weights (NVFP4 / MXFP8 experts kept quantized), text and an image prompt: same prompt ids through the chat template and processor, prefill and cached-decode logits within 4e-6 relative RMS in F32 (CPU, and CUDA with the exact expert GEMV), the same 32 greedy tokens; `light run` takes images (the vision tower falls back to the CPU on a 24 GB card). |
 | Energraft-EBT-Qwen3-1.7B | ✅ Verified | Energy-refined tokens match the release's code. |
 | Nemotron | ✅ Verified | Nemotron-4-Mini 4B matches transformers. |
 | Nemotron-H | Done | The Mamba-2 hybrid matches transformers on tiny weights. |

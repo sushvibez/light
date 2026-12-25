@@ -2,7 +2,9 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tensor"
 )
@@ -16,6 +18,13 @@ func (m *Model) multimodalInkling2(lm *models.Inkling2LM, msgs []Message, ids []
 	if m.inkling == nil {
 		var v *models.Inkling2Vision
 		err := m.loadTower(func() (err error) { v, err = models.LoadInkling2Vision(lm.Dir, m.Dev); return })
+		if err != nil && device.IsCUDA(m.Dev) && strings.Contains(strings.ToLower(err.Error()), "out of memory") {
+			// The tower (1.3 GB at F32) does not fit beside the language
+			// model (a 24 GB card): it runs on the CPU, its features then
+			// go to the GPU.
+			settle()
+			err = m.loadTower(func() (err error) { v, err = models.LoadInkling2Vision(lm.Dir, device.CPU()); return })
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("engine: vision tower: %w", err)
 		}
@@ -29,11 +38,14 @@ func (m *Model) multimodalInkling2(lm *models.Inkling2LM, msgs []Message, ids []
 		for _, img := range msg.Images {
 			px, rows, cols := models.Inkling2ImagePixels(img, v.Cfg.Tile())
 			t := v.Cfg.Tile()
-			pt, err := tensor.New(px, []int{rows * cols, t, t, 3}, m.Dev)
+			pt, err := tensor.New(px, []int{rows * cols, t, t, 3}, v.Device())
 			if err != nil {
 				return nil, nil, err
 			}
 			f, err := v.Encode(pt, [][2]int{{rows, cols}})
+			if err == nil {
+				f, err = f.To(m.Dev)
+			}
 			if err != nil {
 				return nil, nil, fmt.Errorf("engine: vision tower: %w", err)
 			}

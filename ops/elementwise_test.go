@@ -389,3 +389,40 @@ func TestMaximumMinimumBroadcast(t *testing.T) {
 		expectRow(t, "cuda min "+dt.String(), f32s(t, g2), f32s(t, ac), 0)
 	}
 }
+
+// Tanh on CUDA in F32 within a few ulp of math.Tanh (fast math's
+// tanh.approx.f32 is ~2^-11 off, which softcapped logits feel).
+func TestTanhCUDAAccurate(t *testing.T) {
+	dev := cudaOrSkip(t)
+	var in []float32
+	for x := -12.0; x <= 12; x += 0.0137 {
+		in = append(in, float32(x))
+	}
+	in = append(in, 1e-7, -3e-5, 2e-3, 0, 40, -90)
+	a, err := mkF32(in, len(in)).To(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, err := ops.Tanh(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := y.To(device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tensor.MustSlice[float32](h)
+	worst := 0.0
+	for i, x := range in {
+		w := math.Tanh(float64(x))
+		r := math.Abs(float64(got[i])-w) / math.Max(math.Abs(w), 1e-30)
+		if w == 0 {
+			r = math.Abs(float64(got[i]))
+		}
+		worst = math.Max(worst, r)
+	}
+	t.Logf("tanh on CUDA: worst relative error %.3g over %d inputs", worst, len(in))
+	if !(worst <= 1e-6) {
+		t.Errorf("tanh on CUDA: relative error up to %.3g", worst)
+	}
+}
