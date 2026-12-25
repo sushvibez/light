@@ -73,9 +73,9 @@ class MelSpectrogram(torch.nn.Module):
         self.fb = melscale_fbanks(n_fft // 2 + 1, 0.0, float(sample_rate // 2), n_mels, sample_rate)
 
     def forward(self, wav):
-        spec = torch.stft(wav, self.n_fft, self.hop, self.n_fft, torch.hann_window(self.n_fft), center=True,
+        spec = torch.stft(wav, self.n_fft, self.hop, self.n_fft, torch.hann_window(self.n_fft, device=wav.device), center=True,
                           pad_mode="reflect", normalized=False, onesided=True, return_complex=True).abs()
-        return torch.matmul(spec.transpose(-1, -2), self.fb).transpose(-1, -2)
+        return torch.matmul(spec.transpose(-1, -2), self.fb.to(wav.device)).transpose(-1, -2)
 
 
 def stub(name, **attrs):

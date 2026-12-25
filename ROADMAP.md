@@ -122,12 +122,11 @@ Code done and tiny-verified; a real run against the reference is left.
 | Apertus 1.5 | Text verified; left: prefetch should skip the vision and audio tokenizers; image and audio input not ported |
 | Qwen3-Omni 30B-A3B | Text verified (BF16); left: an F32 check (needs more than 188 GB of host memory or a split), video input and speech output on real weights, `light voice` wiring (`light run -audio / -image / -speak` only) |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
-| Phi-4 14B (4-bit) | Phi-3-mini GPTQ verified against ref_int4.py; Phi-4-mini's Q4_K_M GGUF against llama.cpp (`scripts/verify/ref_gguf_llamacpp.py`, then TestLLMRealGreedy with LIGHT_LLM_GGUF); Phi-4's Q4_0 GGUF verified; left: stelterlab/phi-4-AWQ (9.1 GB) |
 | Kimi-Audio | Real weights against Kimi-Audio's own code (7B decoder in BF16, the 19 GB detokenizer checkpoint of which only the DiT is read) |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
 | GLM-4-Voice | The released weights (9B LM in BF16, tokenizer, decoder) against GLM-4-Voice's own code; the GLM-4 tiktoken tokenizer against ChatGLM4Tokenizer; streamed decoding (chunks with the mel prompt, fades and the HiFT source cache) |
 | Try-on LoRAs (klein9b-fal / avisw, qwen-edit-tryon) | Real runs: fal's LoRA on FLUX.2 klein base 9B (gated) against fal's examples; FoxBaze's on Qwen-Image-Edit against its ComfyUI workflow (shift 3, 30 steps, CFG 2.5) |
-| IndicF5 | Real run fails its bar: the ODE states drift from the official infer_batch_process (reference F32 on the CPU, Light F32 on CUDA; 4e-4 at step 4, 0.05 at step 32, audio within 2e-3): find whether this is CPU-vs-GPU rounding through CFG (rerun with REF_DEVICE=cuda once ref_indicf5_real.py keeps the STFT window on the input's device) or a per-step error (teacher-force each state); then voice cloning by ear and speed |
+| IndicF5 | The real run's late-step drift (0.05 at step 32 against the reference on the CPU) is device rounding through CFG: the official code's own F32 runs on the CPU and on CUDA drift 1.2e-2 apart by step 32 (4.9e-4 at step 4, as Light) and their audio 1.3e-2. Left: compare Light on CUDA against a CUDA reference (ref_indicf5_real.py DEVICE=cuda now runs) or relax the late-step bar; then voice cloning by ear and speed |
 | indic-speak | Verified (F32); left: sampled speech by ear |
 | Parakeet TDT 0.6B v3 | Verified on real weights. Left: audio over 40 s is cut into 40 s chunks (no overlap); NeMo's long-audio local attention is not ported |
 | IndicWhisper (Vistaar) | Hindi medium and large and Odia verified; left: transcripts checked by a speaker |

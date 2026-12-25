@@ -47,7 +47,31 @@ cfg_raw = json.load(open(fetch("config.json")))
 qc = cfg_raw["quantization_config"]
 G = qc["group_size"]
 v2 = qc.get("checkpoint_format") == "gptq_v2"
-f = safe_open(fetch("model.safetensors"), "pt")
+
+
+class Shards:
+    """One checkpoint file, or every shard of model.safetensors.index.json, as one."""
+
+    def __init__(self):
+        try:
+            files = [fetch("model.safetensors")]
+        except Exception:
+            idx = json.load(open(fetch("model.safetensors.index.json")))["weight_map"]
+            files = [fetch(n) for n in sorted(set(idx.values()))]
+        self.where = {}
+        for path in files:
+            h = safe_open(path, "pt")
+            for k in h.keys():
+                self.where[k] = h
+
+    def keys(self):
+        return list(self.where)
+
+    def get_tensor(self, k):
+        return self.where[k].get_tensor(k)
+
+
+f = Shards()
 sd = {}
 for n in f.keys():
     if n.endswith(".qweight"):
