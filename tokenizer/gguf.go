@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/sushvibez/light/gguf"
@@ -335,7 +336,14 @@ const reWS = `\s\p{Z}\x{85}\x{0B}`
 type chainStep struct {
 	re     *regexp.Regexp // pattern with `\s+(?!\S)` rewritten to `\s+`
 	before *regexp.Regexp // anchored alternatives preceding `\s+(?!\S)`, nil when absent
+	// digits3 marks a pattern whose `\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))`
+	// (Tekken v15: digits grouped in threes from the right) was compiled as
+	// `\p{N}+`; split then cuts each digit run into its right-aligned groups.
+	digits3 bool
 }
+
+// digits3Lookahead is Tekken v15's right-aligned digit grouping.
+const digits3Lookahead = `\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))`
 
 // newRegexChain compiles a llama.cpp regex chain for RE2 and returns the
 // splitter: each regex is applied to every piece produced so far; matches
@@ -344,11 +352,18 @@ type chainStep struct {
 // non-whitespace") has no RE2 equivalent: it is compiled as `\s+` and a
 // whitespace-only match of two or more runes that is followed by a
 // non-space is shortened by one rune, unless an earlier alternative of the
-// same pattern already produced that match.
+// same pattern already produced that match. `\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))`
+// is compiled as `\p{N}+` and its matches cut into threes from the right:
+// no other alternative of such a pattern matches a digit, so each digit run
+// is one match of it.
 func newRegexChain(patterns []string) (func(string) []string, error) {
 	steps := make([]chainStep, len(patterns))
 	for i, p := range patterns {
 		var st chainStep
+		if strings.Contains(p, digits3Lookahead) {
+			p = strings.ReplaceAll(p, digits3Lookahead, `\p{N}+`)
+			st.digits3 = true
+		}
 		const la = `\s+(?!\S)`
 		if k := strings.Index(p, la); k >= 0 {
 			if k > 0 {
@@ -408,13 +423,46 @@ func (st chainStep) split(piece string, out []string) []string {
 		if s > pos {
 			out = append(out, piece[pos:s])
 		}
-		out = append(out, piece[s:e])
+		if st.digits3 {
+			out = appendDigitGroups(out, piece[s:e])
+		} else {
+			out = append(out, piece[s:e])
+		}
 		pos = e
 	}
 	if pos < len(piece) {
 		out = append(out, piece[pos:])
 	}
 	return out
+}
+
+// appendDigitGroups appends m whole unless it is a run of four or more
+// \p{N} runes, which it appends as len%3 runes (when not zero) and then
+// groups of three.
+func appendDigitGroups(out []string, m string) []string {
+	n := 0
+	for _, r := range m {
+		if !unicode.IsNumber(r) {
+			return append(out, m)
+		}
+		n++
+	}
+	if n <= 3 {
+		return append(out, m)
+	}
+	first := n % 3
+	if first == 0 {
+		first = 3
+	}
+	i, k := 0, 0
+	for j := range m {
+		if k == first || (k > first && (k-first)%3 == 0) {
+			out = append(out, m[i:j])
+			i = j
+		}
+		k++
+	}
+	return append(out, m[i:])
 }
 
 func isSpaceRune(r rune) bool {
