@@ -81,6 +81,8 @@ func (c glm4vChatGLMConfig) llama() (LlamaConfig, error) {
 		VocabSize: c.PaddedVocab, HiddenSize: c.Hidden, IntermediateSize: c.FFN, NumLayers: c.NumLayers,
 		NumHeads: c.Heads, NumKVHeads: kv, HeadDim: hd, MaxPosition: c.SeqLength, RopeBase: 10000 * ratio,
 		RmsEps: c.Eps, TieEmbed: c.TieWordEmbed, QKVBias: c.QKVBias, PartialRotary: 0.5,
+		// The release runs SDPA, whose BF16 kernels keep the scores in F32.
+		F32Scores: true,
 	}, nil
 }
 
