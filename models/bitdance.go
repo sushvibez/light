@@ -72,6 +72,7 @@ func bitdanceJSON(repo, name string, v any) error {
 type bdWeights struct {
 	hf   map[string]*tensor.Tensor
 	file string
+	tag  string // the model named in errors ("" is bitdance)
 	dev  device.Device
 	wdt  dtype.DType
 }
@@ -91,7 +92,11 @@ func loadBDWeights(repo, file string, dev device.Device, wdt dtype.DType) (*bdWe
 func (w *bdWeights) get(name string) (*tensor.Tensor, error) {
 	t, ok := w.hf[name]
 	if !ok {
-		return nil, fmt.Errorf("bitdance %s: no tensor %q", w.file, name)
+		tag := w.tag
+		if tag == "" {
+			tag = "bitdance"
+		}
+		return nil, fmt.Errorf("%s %s: no tensor %q", tag, w.file, name)
 	}
 	return t, nil
 }

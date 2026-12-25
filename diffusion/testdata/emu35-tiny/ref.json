@@ -1,0 +1,182 @@
+{
+ "special": {
+  "BOS": 151849,
+  "EOS": 151850,
+  "PAD": 151643,
+  "EOL": 151846,
+  "EOF": 151847,
+  "TMS": 151848,
+  "IMG": 151851,
+  "BOI": 151852,
+  "EOI": 151853,
+  "BSS": 151746,
+  "ESS": 151747,
+  "BOG": 151706,
+  "EOG": 151707,
+  "BOC": 151696,
+  "EOC": 151697
+ },
+ "runs": {
+  "text": {
+   "prompt": "<|extra_203|>You are a helpful assistant for t2i task. USER: a red fox in the snow, 2 trees ASSISTANT: <|extra_100|>",
+   "unc_prompt": "<|extra_203|>You are a helpful assistant. USER:  ASSISTANT: <|extra_100|>",
+   "add_boi": false,
+   "seed": 1,
+   "guidance": 5.0,
+   "height": null,
+   "width": null,
+   "max_new_tokens": 4
+  },
+  "t2i": {
+   "prompt": "<|extra_203|>You are a helpful assistant for t2i task. USER: a red fox in the snow, 2 trees ASSISTANT: <|extra_100|>",
+   "unc_prompt": "<|extra_203|>You are a helpful assistant. USER:  ASSISTANT: <|extra_100|>",
+   "add_boi": true,
+   "seed": 2,
+   "guidance": 5.0,
+   "height": 3,
+   "width": 4,
+   "max_new_tokens": 21,
+   "question": "a red fox in the snow, 2 trees"
+  },
+  "auto": {
+   "prompt": "<|extra_203|>You are a helpful assistant for t2i task. USER: a red fox in the snow, 2 trees ASSISTANT: <|extra_100|>",
+   "unc_prompt": "<|extra_203|>You are a helpful assistant. USER:  ASSISTANT: <|extra_100|>",
+   "add_boi": true,
+   "seed": 3,
+   "guidance": 3.0,
+   "height": null,
+   "width": null,
+   "max_new_tokens": 18
+  },
+  "x2i": {
+   "prompt": "<|extra_203|>You are a helpful assistant for x2i task. USER: <|image start|>3*4<|image token|><|visual token 000033|><|visual token 000060|><|visual token 000046|><|visual token 000024|><|extra_200|><|visual token 000033|><|visual token 000016|><|visual token 000046|><|visual token 000031|><|extra_200|><|visual token 000020|><|visual token 000015|><|visual token 000023|><|visual token 000050|><|image end|>make it blue ASSISTANT: <|extra_100|>",
+   "unc_prompt": "<|extra_203|>You are a helpful assistant. USER: <|image start|>3*4<|image token|><|visual token 000033|><|visual token 000060|><|visual token 000046|><|visual token 000024|><|extra_200|><|visual token 000033|><|visual token 000016|><|visual token 000046|><|visual token 000031|><|extra_200|><|visual token 000020|><|visual token 000015|><|visual token 000023|><|visual token 000050|><|image end|> ASSISTANT: <|extra_100|>",
+   "add_boi": true,
+   "seed": 4,
+   "guidance": 3.0,
+   "height": null,
+   "width": null,
+   "max_new_tokens": 20,
+   "image_area": 3072,
+   "question": "make it blue"
+  }
+ },
+ "tokenizer": [
+  {
+   "text": "<|extra_203|>You are a helpful assistant for t2i task. USER: a red fox in the snow, 2 trees ASSISTANT: <|extra_100|>",
+   "ids": [
+    151849,
+    2610,
+    525,
+    264,
+    10950,
+    17847,
+    369,
+    259,
+    17,
+    72,
+    3383,
+    13,
+    13872,
+    25,
+    264,
+    2518,
+    38835,
+    304,
+    279,
+    11794,
+    11,
+    220,
+    17,
+    12408,
+    35560,
+    3846,
+    2821,
+    25,
+    220,
+    151746
+   ]
+  },
+  {
+   "text": "<|extra_203|>You are a helpful assistant. USER:  ASSISTANT: <|extra_100|>",
+   "ids": [
+    151849,
+    2610,
+    525,
+    264,
+    10950,
+    17847,
+    13,
+    13872,
+    25,
+    220,
+    35560,
+    3846,
+    2821,
+    25,
+    220,
+    151746
+   ]
+  },
+  {
+   "text": "55*73",
+   "ids": [
+    20,
+    20,
+    9,
+    22,
+    18
+   ]
+  },
+  {
+   "text": "Hello, world! 123 4567 it's  two  spaces\n\nnew line",
+   "ids": [
+    9707,
+    11,
+    1879,
+    0,
+    220,
+    16,
+    17,
+    18,
+    220,
+    19,
+    20,
+    21,
+    22,
+    432,
+    594,
+    220,
+    1378,
+    220,
+    12621,
+    271,
+    931,
+    1555
+   ]
+  },
+  {
+   "text": "<|image start|>3*4<|image token|><|visual token 000005|><|extra_200|><|image end|>",
+   "ids": [
+    151852,
+    18,
+    9,
+    19,
+    151851,
+    151859,
+    151846,
+    151853
+   ]
+  },
+  {
+   "text": "\u4f60\u597d\uff0c\u4e16\u754c caf\u00e9 \ud83d\ude00",
+   "ids": [
+    108386,
+    3837,
+    99489,
+    51950,
+    90316
+   ]
+  }
+ ]
+}
