@@ -31,7 +31,7 @@ var tvKinetics400Raw string
 
 // TVKinetics400Classes are the 400 Kinetics labels of torchvision's video
 // weights meta["categories"], in class order.
-var TVKinetics400Classes = strings.Split(strings.TrimSpace(tvKinetics400Raw), "\n")
+var TVKinetics400Classes = strings.Split(strings.TrimSpace(strings.ReplaceAll(tvKinetics400Raw, "\r", "")), "\n")
 
 // TVVideoTransform is torchvision's VideoClassification preset: every
 // frame resized to exactly Resize (H, W; bilinear, no antialiasing, on the
