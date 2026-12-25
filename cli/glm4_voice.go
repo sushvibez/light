@@ -73,6 +73,15 @@ func glm4VoiceIDs(ids []int32) []int64 {
 	return out
 }
 
+// glm4VoicePrompt is web_demo.py's first turn as ChatGLM4Tokenizer encodes it:
+// [gMASK]<sop><|system|>\n{system}<|user|>\n{user}<|assistant|>streaming_transcription\n
+func glm4VoicePrompt(tk *tokenizer.BPE, system string, user []int64) []int64 {
+	prompt := []int64{models.GLM4VoiceGMask, models.GLM4VoiceSop}
+	prompt = append(prompt, glm4VoiceIDs(tk.Encode("<|system|>\n"+system+"<|user|>\n"))...)
+	prompt = append(prompt, user...)
+	return append(prompt, glm4VoiceIDs(tk.Encode("<|assistant|>streaming_transcription\n"))...)
+}
+
 // cmdGLM4Voice is one spoken (or typed) turn with GLM-4-Voice: speech
 // tokens in, interleaved text and speech tokens out, decoded to a WAV.
 func cmdGLM4Voice(args []string) error {
@@ -141,11 +150,7 @@ func cmdGLM4Voice(args []string) error {
 		system = glm4VoiceSpeechSystem
 		fmt.Fprintf(os.Stderr, "%d speech tokens\n", len(codes))
 	}
-	// [gMASK]<sop><|system|>\n{system}<|user|>\n{user}<|assistant|>streaming_transcription\n
-	prompt := []int64{models.GLM4VoiceGMask, models.GLM4VoiceSop}
-	prompt = append(prompt, glm4VoiceIDs(tk.Encode("<|system|>\n"+system+"<|user|>\n"))...)
-	prompt = append(prompt, user...)
-	prompt = append(prompt, glm4VoiceIDs(tk.Encode("<|assistant|>streaming_transcription\n"))...)
+	prompt := glm4VoicePrompt(tk, system, user)
 
 	wdt := dtype.BF16
 	if *f32 {
