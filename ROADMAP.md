@@ -109,7 +109,6 @@ Code done and tiny-verified; a real run against the reference is left.
 | FastWan 2.2 | Quality check against FastVideo |
 | Helios (14B) | Real weights verified (text to video, all three). Left: the fused CUDA blocks with the history (never run), speed against diffusers, and -image and -video clips by eye |
 | Kandinsky 6.0 Pro distilled | Clips now look right (the video was returned in [-1, 1]); latents still drift to 16% over 10 steps even with diffusers' prompt encodings, while each forced step is within 0.6%; audio 7% off |
-| Qwen-Image-Edit | A real run from lightx2v's scaled FP8 2511 file (20 GB), with and without the Lightning merge, vs the BF16 output; speed and memory |
 | LocateAnything-3B | Prefill memory and speed at the 25,600-patch limit (replies verified against the release worker: `scripts/verify/ref_ground_real.py`, `cmp_ground_real.py`) |
 | FLUX 3 Image Klein | Real run done: one teacher-forced step at 3.1x the first step's error (bar 3x); rerun or check step 3. Rerun: `REDO_REF=1 bash scripts/verify/run_real_image_checks.sh <cache> <out> flux3`; 16 GB card speed runs of it and Ming-Image still to do (VRAM16=1) |
 | GLM-Image | Real weights verified (text to image, an edit). Left: speed on a 16 GB card with `-encoder-device cpu -stream` (the decoder on the CPU); not ported: FP8 for the decoder, LoRAs |

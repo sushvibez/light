@@ -135,7 +135,7 @@ behind each row are in its commits.
 | Z-Image (Turbo) | ✅ Verified | Matches diffusers, with LoRAs. |
 | Qwen-Image 2.1 | ✅ Verified | Real weights: text encoder matches F32 to 2e-6, each step within 1.9x the first step's error, final image 1.3% off the BF16 reference. |
 | HiDream-O1-Image (full and Dev) | ✅ Verified | Text to image and editing match the authors' code on the real weights of both models (the full model's UniPC with CFG, Dev's Flash and Euler samplers). |
-| Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. FP8: Done, lightx2v's and ComfyUI's scaled FP8 files load with -transformer and stay at 8 bits (tiny weights match diffusers). |
+| Qwen-Image-Edit 2509, 2511 | ✅ Verified | Edits with 1 to 3 pictures match diffusers, with the Lightning LoRA. FP8: lightx2v's and ComfyUI's scaled FP8 files load with -transformer and stay at 8 bits; on the real 2511 weights one transformer pass of lightx2v's FP8 file is 1.5 to 2.2% off BF16 (relative RMS, teacher-forced at sigma 1, 0.6, 0.3), its Lightning-merged file 3.6 to 7.8% off BF16 with the Lightning LoRA, and the 40-step edit is 26.8 dB PSNR from the BF16 one (22.8 dB for the 4-step Lightning pair) at 42 GB peak instead of 61 GB and the same speed (2.9 s a step at about 1 MP; Lightning 4 steps in 15 s). |
 | TwinFlow-Qwen-Image | ✅ Verified | 2-step images match TwinFlow's code on the real weights. |
 | Krea 2 (Turbo, Raw) | ✅ Verified | Real weights: text encoder matches F32 to 1e-6, each step within 2.3x the first step's error. |
 | MiniMax-H3-Image | ✅ Verified | Real weights: each step within 2.1x the first step's error; 6-step drift gives a 13% different image of the same scene. |
