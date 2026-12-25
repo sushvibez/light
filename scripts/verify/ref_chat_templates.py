@@ -51,6 +51,7 @@ MODELS = [
     # Apertus-v1.5-8B is gated; this ungated tokenizer fixture of swiss-ai's
     # ships the 1.5 chat template with a 656-token vocabulary.
     ("apertus1.5", "swiss-ai/tiny-processor-apertus1p5"),
+    ("inkling2", "thinkingmachines/Inkling-2-Mini"),
 ]
 
 FILES = ["tokenizer_config.json", "chat_template.jinja", "special_tokens_map.json", "tokenizer.json"]
