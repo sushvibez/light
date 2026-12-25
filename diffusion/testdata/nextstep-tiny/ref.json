@@ -1,0 +1,70 @@
+{
+ "height": 8,
+ "width": 12,
+ "runs": {
+  "t2i": {
+   "release": "1.1",
+   "prompt": "a red fox in the snow",
+   "negative": "low quality, blurry",
+   "cfg": 3.0,
+   "cfg_img": 1.0,
+   "schedule": "constant",
+   "norm": false,
+   "steps": 3,
+   "shift": 1.0,
+   "seed": 11,
+   "hw": [
+    8,
+    8
+   ]
+  },
+  "t2i_norm": {
+   "release": "1.1",
+   "prompt": "a cat on a sofa",
+   "negative": "",
+   "cfg": 1.0,
+   "cfg_img": 1.0,
+   "schedule": "constant",
+   "norm": true,
+   "steps": 2,
+   "shift": 2.0,
+   "seed": 5,
+   "hw": [
+    8,
+    8
+   ]
+  },
+  "edit": {
+   "release": "edit",
+   "prompt": "<image>add a hat to the dog",
+   "negative": "copy original image.",
+   "cfg": 3.0,
+   "cfg_img": 2.0,
+   "schedule": "constant",
+   "norm": true,
+   "steps": 3,
+   "shift": 3.2,
+   "seed": 42,
+   "hw": [
+    8,
+    12
+   ]
+  },
+  "edit_txt": {
+   "release": "edit",
+   "prompt": "<image>add a red hat",
+   "negative": "copy original image.",
+   "cfg": 3.0,
+   "cfg_img": 1.0,
+   "schedule": "linear",
+   "norm": false,
+   "steps": 2,
+   "shift": 1.0,
+   "seed": 8,
+   "hw": [
+    8,
+    12
+   ]
+  }
+ }
+}

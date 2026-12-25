@@ -1,0 +1,13 @@
+{
+ "tokenizer_class": "PreTrainedTokenizerFast",
+ "bos_token": null,
+ "eos_token": "<|endoftext|>",
+ "pad_token": "[PAD]",
+ "add_bos_token": false,
+ "additional_special_tokens": [
+  "<|image_area|>",
+  "<|begin_of_image|>",
+  "<|end_of_image|>",
+  "<|image_placeholder|>"
+ ]
+}
