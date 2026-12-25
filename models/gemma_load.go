@@ -360,6 +360,8 @@ func LoadChatModelFromHF(repo string, dev device.Device, weightDT dtype.DType) (
 		return LoadDeepseekV41ChatFromHF(repo, dev)
 	case "kimi_k31":
 		return LoadKimiK31ChatFromHF(repo, dev)
+	case "inkling2_loop", "inkling2_loop_text":
+		return LoadInkling2ChatFromHF(repo, dev)
 	case "nemotron_h":
 		return LoadNemotronHFromHF(repo, dev, weightDT)
 	case "mamba":
