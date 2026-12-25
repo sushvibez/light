@@ -185,10 +185,10 @@ func (m *Inkling2) attnRes(o *iop, sources []*tensor.Tensor, q *tensor.Tensor) [
 		return t.Contiguous()
 	})
 	lg := o.affine(o.matmul(o.reshape(st, B*S*n, D), qT), 1/math.Sqrt(float64(D)), 0)
-	lg = o.reshape(lg, B*S, n, nq)
-	p := o.do(func() (*tensor.Tensor, error) { return ops.Softmax(lg, 1) })
-	pT := o.reshape(o.perm(p, 0, 2, 1), B*S, nq, n)
-	mix := o.matmul(pT, st) // (BS, nq, D)
+	// Softmax over the sources on the last axis (the CUDA kernel's only one).
+	lg = o.cont(o.perm(o.reshape(lg, B*S, n, nq), 0, 2, 1)) // (BS, nq, n)
+	p := o.do(func() (*tensor.Tensor, error) { return ops.Softmax(lg, 2) })
+	mix := o.matmul(p, st) // (BS, nq, D)
 	out := make([]*tensor.Tensor, nq)
 	for j := range out {
 		out[j] = o.reshape(o.narrow(mix, 1, j, 1), B, S, D)

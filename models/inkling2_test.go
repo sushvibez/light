@@ -136,3 +136,92 @@ func TestInkling2CacheMatchesReference(t *testing.T) {
 		t.Errorf("chunked logits differ by %.3g", md)
 	}
 }
+
+// The tiny models on CUDA (skipped without it): the text model's full
+// forward and cached decode, and the vision tower's features and the
+// logits with images, against transformers. The attention-residual softmax
+// once ran over a middle axis, which the CUDA kernel rejects.
+func TestInkling2TinyCUDAMatchesReference(t *testing.T) {
+	if !device.CUDAAvailable() {
+		t.Skip("no CUDA")
+	}
+	dev, err := device.CUDA(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := func(x *tensor.Tensor, err error) []float32 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := x.To(device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tensor.MustSlice[float32](h)
+	}
+	ids, prompt, full, dec := ink2Ref(t)
+	m, err := LoadInkling2("testdata/inkling2-tiny", dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toks := func(a []int64) *tensor.Tensor {
+		x, err := tensor.New(a, []int{1, len(a)}, dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	md := ink2MaxDiff(host(m.Forward(toks(ids))), full)
+	t.Logf("full forward on CUDA: max diff %.3g", md)
+	if !(md <= 2e-4) {
+		t.Errorf("full forward on CUDA differs by %.3g", md)
+	}
+	c := m.NewCache()
+	got := host(m.ForwardWithCache(toks(ids[:prompt]), c))
+	for s := prompt; s < len(ids); s++ {
+		got = append(got, host(m.ForwardWithCache(toks(ids[s:s+1]), c))...)
+	}
+	md = ink2MaxDiff(got, dec)
+	t.Logf("cached decode on CUDA: max diff %.3g", md)
+	if !(md <= 2e-4) {
+		t.Errorf("cached decode on CUDA differs by %.3g", md)
+	}
+
+	raw, err := os.ReadFile("testdata/inkling2-vl-tiny.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vr struct {
+		Pixels, Features, Logits []float32
+		Grid                     [][2]int
+		IDs                      []int64
+	}
+	if err := json.Unmarshal(raw, &vr); err != nil {
+		t.Fatal(err)
+	}
+	v, err := LoadInkling2Vision("testdata/inkling2-vl-tiny", dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tile := v.Cfg.Tile()
+	pt, err := tensor.New(vr.Pixels, []int{len(vr.Pixels) / (tile * tile * 3), tile, tile, 3}, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feats, err := v.Encode(pt, vr.Grid)
+	md = ink2MaxDiff(host(feats, err), vr.Features)
+	t.Logf("vision features on CUDA: max diff %.3g", md)
+	if !(md <= 1e-4) {
+		t.Errorf("features on CUDA differ by %.3g", md)
+	}
+	vm, err := LoadInkling2("testdata/inkling2-vl-tiny", dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md = ink2MaxDiff(host(vm.ForwardWithImages(toks(vr.IDs), nil, feats, v.Cfg.ImageToken)), vr.Logits)
+	t.Logf("logits with images on CUDA: max diff %.3g", md)
+	if !(md <= 2e-4) {
+		t.Errorf("logits with images on CUDA differ by %.3g", md)
+	}
+}

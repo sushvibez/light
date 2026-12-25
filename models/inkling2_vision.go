@@ -62,6 +62,9 @@ type Inkling2VisionConfig struct {
 	ImageToken                   int
 }
 
+// Device is where the tower's weights live.
+func (v *Inkling2Vision) Device() device.Device { return v.dev }
+
 // Tile is the side in pixels of the square one image token covers.
 func (c Inkling2VisionConfig) Tile() int { return c.Patch * c.Merge }
 
