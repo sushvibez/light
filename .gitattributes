@@ -10,3 +10,6 @@ internal/jinja/testdata/** -text
 diffusion/testdata/**/*.jinja -text
 # F5-TTS vocab files: one token per line minus its last character, read as is.
 models/testdata/indicf5-tiny/vocab.txt -text
+# Embedded chat templates (go:embed) are rendered byte-for-byte.
+chattemplate/*.jinja -text
+tokenizer/testdata/** -text
