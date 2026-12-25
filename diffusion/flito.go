@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/mesh"
@@ -21,14 +22,17 @@ import (
 // TRELLIS's sparse-structure decoder give the occupied cells of a 64³ grid,
 // and LiTo's Gaussian decoder gives 64 degree-3 Gaussians in each.
 type FLiToPipeline struct {
-	Model   *models.FLiTo
-	SSDec   *models.TrellisSSDecoder
-	Matte   *models.BiRefNet          // nil: images must come with alpha
-	Mesh    *models.FLiToMeshDecoder  // nil: no meshes
-	MeshVox *models.FLiToVoxelDecoder // the mesh's cells' voxel decoder; nil: the Gaussians' cells
-	Size    int                       // the conditioning resolution, 518
-	FillPct float64                   // the crop's object-to-canvas ratio, 0.8
-	dev     device.Device
+	Model *models.FLiTo
+	SSDec *models.TrellisSSDecoder
+	Matte *models.BiRefNet // nil: images must come with alpha
+	// Checkpoint is the generator's checkpoint file (its name picks the
+	// release's sampler).
+	Checkpoint string
+	Mesh       *models.FLiToMeshDecoder  // nil: no meshes
+	MeshVox    *models.FLiToVoxelDecoder // the mesh's cells' voxel decoder; nil: the Gaussians' cells
+	Size       int                       // the conditioning resolution, 518
+	FillPct    float64                   // the crop's object-to-canvas ratio, 0.8
+	dev        device.Device
 }
 
 // FLiToLoadOptions overrides the pipeline's weights.
@@ -79,7 +83,7 @@ func LoadFLiToPipeline(repo string, dev device.Device, o FLiToLoadOptions) (*FLi
 	if err != nil {
 		return nil, fmt.Errorf("flito: TRELLIS structure decoder: %w", err)
 	}
-	p := &FLiToPipeline{Size: 518, FillPct: 0.8, dev: dev}
+	p := &FLiToPipeline{Size: 518, FillPct: 0.8, dev: dev, Checkpoint: ckpt}
 	if p.Model, err = models.LoadFLiTo(ckpt, dino, models.FLiTo1StepConfig, models.FLiToGSDefault, dev); err != nil {
 		return nil, err
 	}
@@ -127,8 +131,48 @@ func LoadFLiToPipeline(repo string, dev device.Device, o FLiToLoadOptions) (*FLi
 type FLiToOptions struct {
 	Image image.Image
 	Seed  uint64
-	Steps int  // generator steps; flito_1step: 1
-	Mesh  bool // also decode a mesh (needs a pipeline loaded with Mesh)
+	// Sampler overrides the checkpoint's recipe (DefaultSampler) where set:
+	// Steps > 0, Method "euler" or "heun" (flow matching only), CFGScale > 0
+	// (flow matching only; 1 or less is no guidance).
+	Sampler models.FLiToSampler
+	Mesh    bool // also decode a mesh (needs a pipeline loaded with Mesh)
+}
+
+// DefaultSampler is the release's sampler for the loaded checkpoint
+// (release.sampler / the exported valid_samplers "q"): the mean-flow
+// generators take Euler steps of the mean velocity (flito_1step 1,
+// flito_4step_mfinit 4), flito_4step_dmdinit 4 Euler steps of the flow
+// without guidance, flito_teacher_fm 25 Heun steps at CFG 3.
+func (p *FLiToPipeline) DefaultSampler() models.FLiToSampler {
+	name := strings.ToLower(filepath.Base(p.Checkpoint))
+	switch {
+	case p.Model.FM == nil && strings.Contains(name, "4step"):
+		return models.FLiToSampler{Method: "euler", Steps: 4, CFGScale: 1}
+	case p.Model.FM == nil:
+		return models.FLiToSampler{Method: "euler", Steps: 1, CFGScale: 1}
+	case strings.Contains(name, "teacher"):
+		return models.FLiToSampler{Method: "heun", Steps: 25, CFGScale: 3}
+	default:
+		return models.FLiToSampler{Method: "euler", Steps: 4, CFGScale: 1}
+	}
+}
+
+// Sampler is DefaultSampler with o's overrides.
+func (p *FLiToPipeline) Sampler(o models.FLiToSampler) (models.FLiToSampler, error) {
+	s := p.DefaultSampler()
+	if o.Steps > 0 {
+		s.Steps = o.Steps
+	}
+	if p.Model.FM == nil && (o.Method != "" && o.Method != "euler" || o.CFGScale > 1) {
+		return s, fmt.Errorf("flito: the mean-flow generator takes Euler steps without guidance")
+	}
+	if o.Method != "" {
+		s.Method = o.Method
+	}
+	if o.CFGScale > 0 {
+		s.CFGScale = o.CFGScale
+	}
+	return s, nil
 }
 
 // FLiToResult is a generation.
@@ -162,21 +206,31 @@ func (p *FLiToPipeline) Generate(o FLiToOptions) (*FLiToResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := p.Model.Generator.Cfg
-	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
-	noise := make([]float32, cfg.NumLatent*cfg.DimLatent)
-	for i := range noise {
-		noise[i] = float32(rng.NormFloat64())
-	}
-	x, err := tensor.New(noise, []int{1, cfg.NumLatent, cfg.DimLatent}, dev)
+	smp, err := p.Sampler(o.Sampler)
 	if err != nil {
 		return nil, err
 	}
-	steps := o.Steps
-	if steps < 1 {
-		steps = 1
+	var nl, dl int
+	if p.Model.FM != nil {
+		nl, dl = p.Model.FM.Cfg.NumLatent, p.Model.FM.Cfg.DimLatent
+	} else {
+		nl, dl = p.Model.Generator.Cfg.NumLatent, p.Model.Generator.Cfg.DimLatent
 	}
-	lat, err := p.Model.Generator.Sample(x, cond, steps)
+	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
+	noise := make([]float32, nl*dl)
+	for i := range noise {
+		noise[i] = float32(rng.NormFloat64())
+	}
+	x, err := tensor.New(noise, []int{1, nl, dl}, dev)
+	if err != nil {
+		return nil, err
+	}
+	var lat *tensor.Tensor
+	if p.Model.FM != nil {
+		lat, err = p.Model.FM.Sample(x, cond, smp)
+	} else {
+		lat, err = p.Model.Generator.Sample(x, cond, smp.Steps)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -202,7 +202,8 @@ func loadFLiToEncoder(dino *DINOv2, get func(string) (*tensor.Tensor, error), de
 // between the two, is loaded separately).
 type FLiTo struct {
 	Encoder   *FLiToEncoder
-	Generator *FLiToGenerator
+	Generator *FLiToGenerator   // the mean-flow generators (flito_1step, flito_4step_mfinit)
+	FM        *FLiToFMGenerator // or the flow-matching ones (flito_teacher_fm, flito_4step_dmdinit)
 	Voxel     *FLiToVoxelDecoder
 	GS        *FLiToGSDecoder
 }
@@ -222,7 +223,9 @@ func countBlocks(names []string, prefix, suffix string) int {
 // the patch encoder's projection and the LiTo tokenizer it was trained
 // against) and pairs it with DINOv2 ViT-L/14 with registers (dinoDir: a
 // facebook/dinov2-with-registers-large folder, the weights torch.hub's
-// dinov2_vitl14_reg has).
+// dinov2_vitl14_reg has). A checkpoint whose generator is the
+// flow-matching DiT (flito_teacher_fm, flito_4step_dmdinit) loads into FM
+// with FLiToTeacherFMConfig's shape; cfg is the mean-flow one's.
 func LoadFLiTo(ckpt, dinoDir string, cfg FLiToGenConfig, gs FLiToGSConfig, dev device.Device) (*FLiTo, error) {
 	f, err := pth.Open(ckpt, "state_dict")
 	if err != nil {
@@ -233,14 +236,20 @@ func LoadFLiTo(ckpt, dinoDir string, cfg FLiToGenConfig, gs FLiToGSConfig, dev d
 	names := f.Names()
 	const gen, vox, gsd = "velocity_estimator_ema.module.", "pretrained_tokenizer.voxel_decoder.", "pretrained_tokenizer.gs_decoder."
 	nGen := countBlocks(names, gen+"shared_blocks.", ".attn_scale")
+	nFM := countBlocks(names, gen+"blocks.", ".scale_shift_table")
 	nVox := countBlocks(names, vox+"net.encoder.blocks.", ".ca_ln.weight")
 	nVoxSelf := countBlocks(names, vox+"net.encoder.blocks.0.ln1_layers.", ".weight")
 	nGS := countBlocks(names, gsd+"perceiver.blocks.", ".ca_ln.weight")
-	if nGen == 0 || nVox == 0 || nGS == 0 {
-		return nil, fmt.Errorf("flito: %s: %d generator, %d voxel-decoder and %d Gaussian-decoder blocks; is it a FLiTo checkpoint?", ckpt, nGen, nVox, nGS)
+	if nGen+nFM == 0 || nVox == 0 || nGS == 0 {
+		return nil, fmt.Errorf("flito: %s: %d generator, %d voxel-decoder and %d Gaussian-decoder blocks; is it a FLiTo checkpoint?", ckpt, nGen+nFM, nVox, nGS)
 	}
 	m := &FLiTo{}
-	if m.Generator, err = loadFLiToGenerator(cfg, get, gen, nGen, dev); err != nil {
+	if nGen > 0 {
+		m.Generator, err = loadFLiToGenerator(cfg, get, gen, nGen, dev)
+	} else {
+		m.FM, err = loadFLiToFMGenerator(FLiToTeacherFMConfig, get, gen, nFM, dev)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if m.Voxel, err = loadFLiToVoxelDecoder(get, vox, nVox, nVoxSelf, 8, dev); err != nil {

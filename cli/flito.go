@@ -22,12 +22,14 @@ func cmdFLiTo(args []string) error {
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "", "output PLY (default: <image name>.ply); the conditioning image is written next to it as <name>_input.png")
 	repo := fs.String("repo", "apple/FLiTo", "FLiTo weights: a Hub repo or a folder")
-	ckpt := fs.String("ckpt", "flito_1step.ckpt", "checkpoint in the repo, or a local .ckpt")
+	ckpt := fs.String("ckpt", "flito_1step.ckpt", "checkpoint in the repo, or a local .ckpt: flito_1step, flito_4step_mfinit, flito_4step_dmdinit or flito_teacher_fm (.ckpt), each sampled with the release's recipe")
 	dino := fs.String("dinov2", "", "DINOv2 encoder (default facebook/dinov2-with-registers-large)")
 	trellis := fs.String("trellis", "", "repo with TRELLIS's sparse-structure decoder (default microsoft/TRELLIS-image-large)")
 	matte := fs.String("matte", "", "background remover for images without transparency (default briaai/RMBG-2.0, as the release); \"none\" refuses such images")
 	seed := fs.Uint64("seed", 42, "noise seed (Light's generator: the same seed does not give the release's torch noise)")
-	steps := fs.Int("steps", 1, "generator steps (flito_1step is distilled for 1)")
+	steps := fs.Int("steps", 0, "generator steps (default the checkpoint's: 1, 4, 4 and 25)")
+	solver := fs.String("solver", "", "flow-matching checkpoints: euler or heun (default the checkpoint's: dmdinit euler, the teacher heun)")
+	cfgScale := fs.Float64("cfg", 0, "flow-matching checkpoints: guidance scale (default the checkpoint's: dmdinit 1, none; the teacher 3)")
 	views := fs.Int("views", 4, "also render this many turntable views into <name>_views.png (0: none)")
 	meshOut := fs.String("mesh", "", "also write the tokenizer's FlexiCubes mesh (the release demo's SDF mesh), coloured from the Gaussians: .glb, .obj or .ply")
 	meshCells := fs.String("mesh-cells", "finetuned", "the mesh's cells: finetuned (lito_new_ft_voxel.ckpt's voxel decoder, fine-tuned on mesh occupancy, as the demo; 1.1 GB) or original (the Gaussians' cells)")
@@ -72,9 +74,18 @@ func cmdFLiTo(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "loaded FLiTo in %.1f s\n", time.Since(t0).Seconds())
+	smp, err := p.Sampler(models.FLiToSampler{Steps: *steps, Method: *solver, CFGScale: float32(*cfgScale)})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "loaded FLiTo in %.1f s; sampling %d %s steps", time.Since(t0).Seconds(), smp.Steps, smp.Method)
+	if smp.CFGScale > 1 {
+		fmt.Fprintf(os.Stderr, " at CFG %g", smp.CFGScale)
+	}
+	fmt.Fprintln(os.Stderr)
 	t1 := time.Now()
-	res, err := p.Generate(diffusion.FLiToOptions{Image: img, Seed: *seed, Steps: *steps, Mesh: *meshOut != ""})
+	res, err := p.Generate(diffusion.FLiToOptions{Image: img, Seed: *seed, Mesh: *meshOut != "",
+		Sampler: models.FLiToSampler{Steps: *steps, Method: *solver, CFGScale: float32(*cfgScale)}})
 	if err != nil {
 		return err
 	}

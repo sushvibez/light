@@ -5,6 +5,8 @@ import (
 	"image/color"
 	"math"
 	"testing"
+
+	"github.com/sushvibez/light/models"
 )
 
 // TestCvAreaTab checks the INTER_AREA weights: each output's weights sum to
@@ -70,5 +72,35 @@ func TestFLiToPreprocessCentres(t *testing.T) {
 	}
 	if out.Bounds().Dx() != S {
 		t.Fatal("image size")
+	}
+}
+
+// Each released checkpoint gets the release's sampler, and the overrides
+// apply only where the generator takes them.
+func TestFLiToDefaultSampler(t *testing.T) {
+	mf := &models.FLiTo{Generator: &models.FLiToGenerator{}}
+	fm := &models.FLiTo{FM: &models.FLiToFMGenerator{}}
+	for _, c := range []struct {
+		ckpt string
+		m    *models.FLiTo
+		want models.FLiToSampler
+	}{
+		{"flito_1step.ckpt", mf, models.FLiToSampler{Method: "euler", Steps: 1, CFGScale: 1}},
+		{"x/flito_4step_mfinit.ckpt", mf, models.FLiToSampler{Method: "euler", Steps: 4, CFGScale: 1}},
+		{"flito_4step_dmdinit.ckpt", fm, models.FLiToSampler{Method: "euler", Steps: 4, CFGScale: 1}},
+		{"flito_teacher_fm.ckpt", fm, models.FLiToSampler{Method: "heun", Steps: 25, CFGScale: 3}},
+	} {
+		p := &FLiToPipeline{Model: c.m, Checkpoint: c.ckpt}
+		if got := p.DefaultSampler(); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.ckpt, got, c.want)
+		}
+	}
+	p := &FLiToPipeline{Model: fm, Checkpoint: "flito_teacher_fm.ckpt"}
+	if got, err := p.Sampler(models.FLiToSampler{Steps: 10, CFGScale: 2}); err != nil || got != (models.FLiToSampler{Method: "heun", Steps: 10, CFGScale: 2}) {
+		t.Errorf("teacher with overrides: %+v, %v", got, err)
+	}
+	p = &FLiToPipeline{Model: mf, Checkpoint: "flito_1step.ckpt"}
+	if _, err := p.Sampler(models.FLiToSampler{CFGScale: 3}); err == nil {
+		t.Error("guidance accepted for the mean-flow generator")
 	}
 }
