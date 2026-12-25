@@ -103,3 +103,68 @@ func TestFLiToTinyMatchesRelease(t *testing.T) {
 	}
 	check("ss_latent", ss, 1e-5)
 }
+
+// TestFLiToGSTinyMatchesRelease checks the Gaussian decoder against
+// scripts/verify/ref_flito_gs.py (the release's point perceiver with its
+// own voxel-window grouping).
+func TestFLiToGSTinyMatchesRelease(t *testing.T) {
+	const dir = "testdata/flito-tiny"
+	var c struct {
+		Blocks    int `json:"blocks"`
+		Self      int `json:"self"`
+		Heads     int `json:"heads"`
+		Expansion int `json:"expansion"`
+		SHDegree  int `json:"sh_degree"`
+	}
+	raw, err := os.ReadFile(dir + "/gs_case.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	cpu := device.CPU()
+	w, _, err := safetensors.LoadFiles([]string{dir + "/gs.safetensors"}, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, _, err := safetensors.LoadFiles([]string{dir + "/gs_case.safetensors"}, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := FLiToGSDefault
+	cfg.Expansion, cfg.SHDegree, cfg.SelfAttnPerBlk, cfg.Heads = c.Expansion, c.SHDegree, c.Self, c.Heads
+	dec, err := loadFLiToGSDecoder(cfg, func(n string) (*tensor.Tensor, error) {
+		t, ok := w[n]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return t, nil
+	}, "pretrained_tokenizer.gs_decoder.", c.Blocks, cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pv := tensor.MustSlice[float32](ref["pts"])
+	pts := make([][3]float32, len(pv)/3)
+	for i := range pts {
+		pts[i] = [3]float32{pv[3*i], pv[3*i+1], pv[3*i+2]}
+	}
+	g, err := dec.Decode(ref["tokens"], pts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		name string
+		got  []float32
+	}{{"xyz", g.XYZ}, {"rotation", g.Rotation}, {"scaling", g.Scaling}, {"opacity", g.Opacity}, {"sh", g.SH}} {
+		want := tensor.MustSlice[float32](ref[x.name])
+		if len(want) != len(x.got) {
+			t.Fatalf("%s: %d values, want %d", x.name, len(x.got), len(want))
+		}
+		rel, mx := relErr(x.got, want)
+		t.Logf("%s: rel %.2e, max %.2e", x.name, rel, mx)
+		if rel > 1e-5 {
+			t.Errorf("%s: rel %.3g > 1e-5", x.name, rel)
+		}
+	}
+}

@@ -28,22 +28,29 @@ func (l *flitoLoader) ln(name string) flitoLN {
 	return flitoLN{l.raw(name + ".weight"), l.raw(name + ".bias")}
 }
 
-// flitoMLP is timm's Mlp (fc1, tanh GELU, fc2) or, with W3 set, SwiGLU
-// (fc2(silu(fc1 x) * w3 x)).
-type flitoMLP struct{ FC1, FC2, W3 *nn.Linear }
+// flitoMLP is timm's Mlp (fc1, tanh GELU, fc2) or, Fused, the xformers
+// SwiGLU with packed w12 (FC1) and output w3 (FC2): w3(silu(a) * b) for
+// [a, b] = w12 x.
+type flitoMLP struct {
+	FC1, FC2 *nn.Linear
+	Fused    bool
+}
 
 func (m flitoMLP) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	h, err := m.FC1.Forward(x)
 	if err != nil {
 		return nil, err
 	}
-	if m.W3 == nil {
+	if !m.Fused {
 		h, err = ops.Gelu(h)
 	} else {
-		var g *tensor.Tensor
-		if h, err = ops.SiLU(h); err == nil {
-			if g, err = m.W3.Forward(x); err == nil {
-				h, err = ops.Mul(h, g)
+		F := h.Dim(h.Rank()-1) / 2
+		var a, b *tensor.Tensor
+		if a, err = narrowContig(h, h.Rank()-1, 0, F); err == nil {
+			if b, err = narrowContig(h, h.Rank()-1, F, F); err == nil {
+				if a, err = ops.SiLU(a); err == nil {
+					h, err = ops.Mul(a, b)
+				}
 			}
 		}
 	}
@@ -180,7 +187,7 @@ type flitoPerceiverBlock struct {
 
 func (l *flitoLoader) mlp(name string, bias, swiglu bool) flitoMLP {
 	if swiglu {
-		return flitoMLP{FC1: l.lin(name+".w1", bias), FC2: l.lin(name+".w2", bias), W3: l.lin(name+".w3", bias)}
+		return flitoMLP{FC1: l.lin(name+".w12", bias), FC2: l.lin(name+".w3", bias), Fused: true}
 	}
 	return flitoMLP{FC1: l.lin(name+".fc1", bias), FC2: l.lin(name+".fc2", bias)}
 }
