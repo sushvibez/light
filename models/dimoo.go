@@ -5,14 +5,18 @@ import (
 	"image"
 	"math"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/hub"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/tensor"
+	"github.com/sushvibez/light/tokenizer"
 )
 
 // Lumina-DiMOO (Alpha-VLLM/Lumina-DiMOO): LLaDA-8B with its vocabulary
@@ -579,4 +583,29 @@ func (d *DiMOOModel) GenerateText(seq []int64, codeStart int, o DiMOOTextOpts) (
 		}
 	}
 	return append([]int64(nil), x[codeStart:codeStart+G]...), nil
+}
+
+// LoadDiMOOTokenizer loads the release's tokenizer (tokenizer.json with
+// tokenizer_config.json) from a local folder or the Hub repo.
+func LoadDiMOOTokenizer(repo string) (tokenizer.Tokenizer, error) {
+	p := filepath.Join(repo, "tokenizer.json")
+	if _, err := os.Stat(p); err != nil {
+		if p, err = hub.Download(repo, "main", "tokenizer.json"); err != nil {
+			return nil, err
+		}
+		if _, err := hub.Download(repo, "main", "tokenizer_config.json"); err != nil {
+			return nil, err
+		}
+	}
+	return tokenizer.Load(p)
+}
+
+// DiMOOEncode is the release's tokenizer(text)["input_ids"] (no BOS).
+func DiMOOEncode(tk tokenizer.Tokenizer, text string) []int64 {
+	ids := tk.Encode(text)
+	out := make([]int64, len(ids))
+	for i, id := range ids {
+		out[i] = int64(id)
+	}
+	return out
 }

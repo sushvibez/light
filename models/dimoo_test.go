@@ -308,3 +308,32 @@ func mmuRows(r dimooRef) []int64 {
 	}
 	return DiMOOAddBreakLine(codes, 4, 6, r.Tokens.Newline)
 }
+
+// The release's prompt strings through Light's tokenizer and transformers'
+// (prompt_ids.json): needs LIGHT_DIMOO_TOKENIZER, a folder with the
+// release's tokenizer.json and tokenizer_config.json.
+func TestDiMOOPromptTokens(t *testing.T) {
+	dir := os.Getenv("LIGHT_DIMOO_TOKENIZER")
+	if dir == "" {
+		t.Skip("set LIGHT_DIMOO_TOKENIZER")
+	}
+	tk, err := LoadDiMOOTokenizer(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("testdata/dimoo-tiny/prompt_ids.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string][]int64
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	for s, ids := range want {
+		got := DiMOOEncode(tk, s)
+		if fmt.Sprint(got) != fmt.Sprint(ids) {
+			t.Errorf("%q:\n%v\ntransformers %v", s, got, ids)
+		}
+	}
+	t.Logf("%d prompts match", len(want))
+}
