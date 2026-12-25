@@ -46,6 +46,9 @@ func cmdVideo(args []string) error {
 	if isHeliosVideo(args) { // a Helios pipeline: cli/video_helios.go
 		return cmdVideoHelios(args)
 	}
+	if isCogVideoXVideo(args) { // a CogVideoX pipeline: cli/video_cogvideox.go
+		return cmdVideoCogVideoX(args)
+	}
 	fs := flag.NewFlagSet("video", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH; else an .avi is written), .avi or .gif")
