@@ -28,11 +28,16 @@ type FLiToPipeline struct {
 	// Checkpoint is the generator's checkpoint file (its name picks the
 	// release's sampler).
 	Checkpoint string
-	Mesh       *models.FLiToMeshDecoder  // nil: no meshes
-	MeshVox    *models.FLiToVoxelDecoder // the mesh's cells' voxel decoder; nil: the Gaussians' cells
-	Size       int                       // the conditioning resolution, 518
-	FillPct    float64                   // the crop's object-to-canvas ratio, 0.8
-	dev        device.Device
+	// Decontaminate replaces the colours of an image whose background
+	// Light removes by the estimated foreground (the demo's optional
+	// decontaminate_rgb, off by default as there), so soft edges carry no
+	// background colour.
+	Decontaminate bool
+	Mesh          *models.FLiToMeshDecoder  // nil: no meshes
+	MeshVox       *models.FLiToVoxelDecoder // the mesh's cells' voxel decoder; nil: the Gaussians' cells
+	Size          int                       // the conditioning resolution, 518
+	FillPct       float64                   // the crop's object-to-canvas ratio, 0.8
+	dev           device.Device
 }
 
 // FLiToLoadOptions overrides the pipeline's weights.
@@ -300,9 +305,11 @@ func (p *FLiToPipeline) decodeMesh(lat *tensor.Tensor, res *FLiToResult) error {
 }
 
 // Preprocess is the release demo's preprocess_image (crop, remove_bg,
-// keep_optical_axis on, fill_ratio 0.8, no decontamination): an image
-// without transparency gets RMBG-2.0's alpha, the minimum of the image's
-// and its 180° rotation's mattes, rounded to 8 bits; the crop is
+// keep_optical_axis on, fill_ratio 0.8, decontamination as Decontaminate,
+// off by default): an image without transparency gets RMBG-2.0's alpha, the
+// minimum of the image's and its 180° rotation's mattes, rounded to 8 bits
+// (and with Decontaminate its colours replaced by the estimated foreground,
+// rounded to 8 bits); the crop is
 // st_paper_utils.determine_crop_and_pad (a square around the image centre
 // holding the alpha > 0.8 box at 0.8 of its side, outside the image
 // transparent); premultiplied RGB and alpha are resized to Size x Size by
@@ -334,6 +341,9 @@ func (p *FLiToPipeline) Preprocess(img image.Image) (rgb, alpha []float32, out *
 		}
 		for i := range n {
 			pl.a[i] = float64(min(a[i], ar[n-1-i])) / 255
+		}
+		if p.Decontaminate {
+			decontaminate(pl.r, pl.g, pl.b, pl.a, w, h)
 		}
 	}
 	// determine_crop_and_pad(th_alpha=0.8, keep_optical_axis=True, pad ratios 0.5)

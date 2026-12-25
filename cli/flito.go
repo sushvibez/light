@@ -31,6 +31,7 @@ func cmdFLiTo(args []string) error {
 	solver := fs.String("solver", "", "flow-matching checkpoints: euler or heun (default the checkpoint's: dmdinit euler, the teacher heun)")
 	cfgScale := fs.Float64("cfg", 0, "flow-matching checkpoints: guidance scale (default the checkpoint's: dmdinit 1, none; the teacher 3)")
 	views := fs.Int("views", 4, "also render this many turntable views into <name>_views.png (0: none)")
+	decon := fs.Bool("decontaminate", false, "for an image whose background is removed: replace the colours by the estimated foreground (pymatting's multi-level estimate, the demo's option, off by default as there)")
 	meshOut := fs.String("mesh", "", "also write the tokenizer's FlexiCubes mesh (the release demo's SDF mesh), coloured from the Gaussians: .glb, .obj or .ply")
 	meshCells := fs.String("mesh-cells", "finetuned", "the mesh's cells: finetuned (lito_new_ft_voxel.ckpt's voxel decoder, fine-tuned on mesh occupancy, as the demo; 1.1 GB) or original (the Gaussians' cells)")
 	meshVoxel := fs.String("mesh-voxel", "", "checkpoint with the fine-tuned voxel decoder (default lito_new_ft_voxel.ckpt in the repo)")
@@ -74,6 +75,7 @@ func cmdFLiTo(args []string) error {
 	if err != nil {
 		return err
 	}
+	p.Decontaminate = *decon
 	smp, err := p.Sampler(models.FLiToSampler{Steps: *steps, Method: *solver, CFGScale: float32(*cfgScale)})
 	if err != nil {
 		return err

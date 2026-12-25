@@ -6,7 +6,10 @@ import (
 	"math"
 	"testing"
 
+	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 )
 
 // TestCvAreaTab checks the INTER_AREA weights: each output's weights sum to
@@ -102,5 +105,51 @@ func TestFLiToDefaultSampler(t *testing.T) {
 	p = &FLiToPipeline{Model: mf, Checkpoint: "flito_1step.ckpt"}
 	if _, err := p.Sampler(models.FLiToSampler{CFGScale: 3}); err == nil {
 		t.Error("guidance accepted for the mean-flow generator")
+	}
+}
+
+// TestFLiToDecontaminateMatchesRelease checks EstimateForegroundML against
+// scripts/verify/ref_flito_decontam.py (pymatting's estimate_foreground_ml
+// as the demo's decontaminate_rgb calls it, its kernel run as plain Python
+// in F32 where numba promotes some terms to F64).
+func TestFLiToDecontaminateMatchesRelease(t *testing.T) {
+	ref, _, err := safetensors.LoadFiles([]string{"testdata/flito-decontam.safetensors"}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := tensor.MustSlice[float32](ref["image"])
+	al := tensor.MustSlice[float32](ref["alpha"])
+	h, w := ref["alpha"].Dim(0), ref["alpha"].Dim(1)
+	f := EstimateForegroundML(img, al, w, h)
+	want := tensor.MustSlice[float32](ref["fg"])
+	var mx float64
+	for i := range want {
+		mx = math.Max(mx, math.Abs(float64(f[i]-want[i])))
+	}
+	t.Logf("foreground: max %.2e over %d values", mx, len(want))
+	if mx > 1e-5 {
+		t.Errorf("foreground differs by %.3g", mx)
+	}
+	n := w * h
+	r, g, b, a := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
+	for i := range n {
+		r[i], g[i], b[i], a[i] = float64(img[3*i]), float64(img[3*i+1]), float64(img[3*i+2]), float64(al[i])
+	}
+	decontaminate(r, g, b, a, w, h)
+	w8 := tensor.MustSlice[float32](ref["rgb8"])
+	off := 0
+	for i := range n {
+		for c, p := range [3][]float64{r, g, b} {
+			if d := math.Abs(p[i]*255 - float64(w8[3*i+c])); d > 1e-9 {
+				off++
+				if d > 1+1e-9 {
+					t.Fatalf("pixel %d channel %d: %v, want %v", i, c, p[i]*255, w8[3*i+c])
+				}
+			}
+		}
+	}
+	t.Logf("8-bit colours: %d of %d off by one", off, 3*n)
+	if off > 3*n/100 {
+		t.Errorf("%d 8-bit values differ", off)
 	}
 }
