@@ -61,6 +61,7 @@ func init() {
 		{"idol", "<image>", "one image of an object to a 3D Gaussian splat .ply (speridlabs/idol)", cmdIdol, []Positional{{Name: "image", Kind: "image"}}},
 		{"triposplat", "<image>", "one image of an object to a 3D Gaussian splat .ply / .splat (VAST-AI/TripoSplat)", cmdTripoSplat, []Positional{{Name: "image", Kind: "image"}}},
 		{"trellis", "<image>", "one cut-out image of an object to a 3D Gaussian splat .ply (microsoft/TRELLIS-image-large)", cmdTrellis, []Positional{{Name: "image", Kind: "image"}}},
+		{"flito", "<image>", "one image of an object to 3D Gaussians with Apple's FLiTo (apple/FLiTo, research licence)", cmdFLiTo, []Positional{{Name: "image", Kind: "image"}}},
 		{"trellis2", "<image>", "one image of an object to a mesh with per-vertex PBR colours, .glb / .obj / .ply (microsoft/TRELLIS.2-4B)", cmdTrellis2, []Positional{{Name: "image", Kind: "image"}}},
 		{"pixal3d", "<image>", "one image of an object to a mesh with per-vertex PBR colours, .glb / .obj / .ply (TencentARC/Pixal3D, pixel-aligned TRELLIS.2)", cmdPixal3D, []Positional{{Name: "image", Kind: "image"}}},
 		{"anigen", "<image>", "one image of a character or object to a rigged mesh: a GLB with a skeleton and skin weights (VAST-AI/AniGen)", cmdAniGen, []Positional{{Name: "image", Kind: "image"}}},

@@ -1,0 +1,342 @@
+package diffusion
+
+import (
+	"fmt"
+	"image"
+	"math"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+
+	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/tensor"
+)
+
+// FLiToPipeline is Apple's FLiTo image-to-3D (apple/FLiTo): a photo of an
+// object, cut out and centred, is encoded by DINOv2-L with registers plus
+// FLiTo's alpha-aware patch projection; the mean-flow generator turns noise
+// into 8192 LiTo latents in one step (flito_1step); LiTo's voxel decoder and
+// TRELLIS's sparse-structure decoder give the occupied cells of a 64³ grid,
+// and LiTo's Gaussian decoder gives 64 degree-3 Gaussians in each.
+type FLiToPipeline struct {
+	Model   *models.FLiTo
+	SSDec   *models.TrellisSSDecoder
+	Matte   *models.BiRefNet // nil: images must come with alpha
+	Size    int              // the conditioning resolution, 518
+	FillPct float64          // the crop's object-to-canvas ratio, 0.8
+	dev     device.Device
+}
+
+// FLiToLoadOptions overrides the pipeline's weights.
+type FLiToLoadOptions struct {
+	Checkpoint string // file name in the repo (default flito_1step.ckpt) or a local .ckpt
+	DINOv2     string // default facebook/dinov2-with-registers-large
+	Trellis    string // TRELLIS-image-large (its ss_dec_conv3d_16l8_fp16), default microsoft/TRELLIS-image-large
+	Matte      string // background remover for images without alpha; default briaai/RMBG-2.0, as the release; empty refuses them
+	NoMatte    bool
+}
+
+// LoadFLiToPipeline loads FLiTo from repo (apple/FLiTo or a folder).
+func LoadFLiToPipeline(repo string, dev device.Device, o FLiToLoadOptions) (*FLiToPipeline, error) {
+	if o.Checkpoint == "" {
+		o.Checkpoint = "flito_1step.ckpt"
+	}
+	if o.DINOv2 == "" {
+		o.DINOv2 = "facebook/dinov2-with-registers-large"
+	}
+	if o.Trellis == "" {
+		o.Trellis = "microsoft/TRELLIS-image-large"
+	}
+	if o.Matte == "" && !o.NoMatte {
+		o.Matte = "briaai/RMBG-2.0"
+	}
+	ckpt := o.Checkpoint
+	if st, err := os.Stat(ckpt); err != nil || st.IsDir() {
+		dir, err := fetchFiles(repo, o.Checkpoint)
+		if err != nil {
+			return nil, fmt.Errorf("flito: %w", err)
+		}
+		ckpt = filepath.Join(dir, o.Checkpoint)
+	}
+	dino, err := fetchFiles(o.DINOv2, "config.json", "model.safetensors")
+	if err != nil {
+		return nil, fmt.Errorf("flito: DINOv2: %w", err)
+	}
+	const ss = "ckpts/ss_dec_conv3d_16l8_fp16"
+	tdir, err := fetchFiles(o.Trellis, ss+".json", ss+".safetensors")
+	if err != nil {
+		return nil, fmt.Errorf("flito: TRELLIS structure decoder: %w", err)
+	}
+	p := &FLiToPipeline{Size: 518, FillPct: 0.8, dev: dev}
+	if p.Model, err = models.LoadFLiTo(ckpt, dino, models.FLiTo1StepConfig, models.FLiToGSDefault, dev); err != nil {
+		return nil, err
+	}
+	if p.SSDec, err = models.LoadTrellisSSDecoder(filepath.Join(tdir, ss), dev); err != nil {
+		return nil, err
+	}
+	if o.Matte != "" {
+		path, err := trellisMattePath(o.Matte)
+		if err != nil {
+			return nil, err
+		}
+		if p.Matte, err = models.LoadBiRefNet(path, dev); err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// FLiToOptions are one generation's settings.
+type FLiToOptions struct {
+	Image image.Image
+	Seed  uint64
+	Steps int // generator steps; flito_1step: 1
+}
+
+// FLiToResult is a generation.
+type FLiToResult struct {
+	Input     *image.NRGBA // the 518 x 518 conditioning image (straight alpha)
+	Cells     [][3]float32 // occupied voxel centres in [-1, 1]
+	Gaussians *models.FLiToGaussians
+}
+
+// Generate runs FLiTo on o.Image.
+func (p *FLiToPipeline) Generate(o FLiToOptions) (*FLiToResult, error) {
+	rgb, alpha, input, err := p.Preprocess(o.Image)
+	if err != nil {
+		return nil, err
+	}
+	dev := p.dev
+	S := p.Size
+	rt, err := tensor.New(rgb, []int{1, 3, S, S}, dev)
+	if err != nil {
+		return nil, err
+	}
+	at, err := tensor.New(alpha, []int{1, 1, S, S}, dev)
+	if err != nil {
+		return nil, err
+	}
+	cond, err := p.Model.Encoder.Encode(rt, at)
+	if err != nil {
+		return nil, err
+	}
+	cfg := p.Model.Generator.Cfg
+	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
+	noise := make([]float32, cfg.NumLatent*cfg.DimLatent)
+	for i := range noise {
+		noise[i] = float32(rng.NormFloat64())
+	}
+	x, err := tensor.New(noise, []int{1, cfg.NumLatent, cfg.DimLatent}, dev)
+	if err != nil {
+		return nil, err
+	}
+	steps := o.Steps
+	if steps < 1 {
+		steps = 1
+	}
+	lat, err := p.Model.Generator.Sample(x, cond, steps)
+	if err != nil {
+		return nil, err
+	}
+	ssl, err := p.Model.Voxel.Forward(lat)
+	if err != nil {
+		return nil, err
+	}
+	logits, err := p.SSDec.Forward(ssl)
+	if err != nil {
+		return nil, err
+	}
+	cells, err := models.FLiToOccupied(logits)
+	if err != nil {
+		return nil, err
+	}
+	if len(cells) == 0 {
+		return nil, fmt.Errorf("flito: the structure decoder found no occupied cells")
+	}
+	g, err := p.Model.GS.Decode(lat, cells)
+	if err != nil {
+		return nil, err
+	}
+	return &FLiToResult{Input: input, Cells: cells, Gaussians: g}, nil
+}
+
+// Preprocess is the release demo's preprocess_image (crop, remove_bg,
+// keep_optical_axis on, fill_ratio 0.8, no decontamination): an image
+// without transparency gets RMBG-2.0's alpha, the minimum of the image's
+// and its 180° rotation's mattes, rounded to 8 bits; the crop is
+// st_paper_utils.determine_crop_and_pad (a square around the image centre
+// holding the alpha > 0.8 box at 0.8 of its side, outside the image
+// transparent); premultiplied RGB and alpha are resized to Size x Size by
+// cv2's INTER_AREA and the RGB unpremultiplied where alpha ≥ 1/255.
+// Returns straight RGB (3, S, S), alpha (S, S) and the image.
+func (p *FLiToPipeline) Preprocess(img image.Image) (rgb, alpha []float32, out *image.NRGBA, err error) {
+	pl := idolPlanesOf(img)
+	w, h := pl.w, pl.h
+	if !idolHasAlpha(img) {
+		if p.Matte == nil {
+			return nil, nil, nil, fmt.Errorf("flito: the image has no transparent background and no background remover is loaded (-matte); give an RGBA image with the object cut out")
+		}
+		n := w * h
+		planes := make([]float32, 3*n)
+		rot := make([]float32, 3*n)
+		for i := range n {
+			for c, v := range [3][]float64{pl.r, pl.g, pl.b} {
+				planes[c*n+i] = float32(v[i])
+				rot[c*n+(n-1-i)] = float32(v[i])
+			}
+		}
+		a, err := p.Matte.RemoveBackground(planes, w, h)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		ar, err := p.Matte.RemoveBackground(rot, w, h)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for i := range n {
+			pl.a[i] = float64(min(a[i], ar[n-1-i])) / 255
+		}
+	}
+	// determine_crop_and_pad(th_alpha=0.8, keep_optical_axis=True, pad ratios 0.5)
+	xmin, ymin, xmax, ymax := w, h, -1, -1
+	for y := range h {
+		for x := range w {
+			if pl.a[y*w+x] > 0.8 {
+				xmin, xmax = min(xmin, x), max(xmax, x)
+				ymin, ymax = min(ymin, y), max(ymax, y)
+			}
+		}
+	}
+	if xmax < 0 {
+		return nil, nil, nil, fmt.Errorf("flito: no object found in the image (no alpha above 0.8)")
+	}
+	cx, cy := float64(w)/2, float64(h)/2
+	bbox := 2 * math.Max(math.Max(math.Abs(float64(xmax)-cx), math.Abs(float64(xmin)-cx)),
+		math.Max(math.Abs(float64(ymax)-cy), math.Abs(float64(ymin)-cy)))
+	crop := int(bbox / p.FillPct)
+	pad := float64(crop) - bbox
+	x1 := int(cx - bbox/2 - pad*0.5) // Python int() truncates toward zero
+	y1 := int(cy - bbox/2 - pad*0.5)
+	// premultiplied 8-bit RGB and alpha of the crop, zero outside the image
+	cn := crop * crop
+	pre := [4][]float64{make([]float64, cn), make([]float64, cn), make([]float64, cn), make([]float64, cn)}
+	for y := range crop {
+		for x := range crop {
+			sx, sy := x1+x, y1+y
+			if sx < 0 || sy < 0 || sx >= w || sy >= h {
+				continue
+			}
+			j := sy*w + sx
+			a := math.Round(pl.a[j]*255) / 255
+			i := y*crop + x
+			pre[3][i] = a
+			for c, v := range [3][]float64{pl.r, pl.g, pl.b} {
+				pre[c][i] = math.Round(v[j]*255) / 255 * a
+			}
+		}
+	}
+	S := p.Size
+	var rs [4][]float64
+	for c := range 4 {
+		rs[c] = cvAreaResize(pre[c], crop, crop, S, S)
+	}
+	rgb, alpha = make([]float32, 3*S*S), make([]float32, S*S)
+	out = image.NewNRGBA(image.Rect(0, 0, S, S))
+	for i := range S * S {
+		a := math.Min(math.Max(rs[3][i], 0), 1)
+		alpha[i] = float32(a)
+		out.Pix[4*i+3] = uint8(math.Round(a * 255))
+		for c := range 3 {
+			v := 0.0
+			if a >= 1.0/255 {
+				v = math.Min(math.Max(rs[c][i]/a, 0), 1)
+			}
+			rgb[c*S*S+i] = float32(v)
+			out.Pix[4*i+c] = uint8(math.Round(v * 255))
+		}
+	}
+	return rgb, alpha, out, nil
+}
+
+// cvAreaResize is cv2.resize(..., interpolation=INTER_AREA) of one plane:
+// area averaging when shrinking, OpenCV's area-mode linear weights when
+// enlarging.
+func cvAreaResize(src []float64, sw, sh, dw, dh int) []float64 {
+	wx, wy := cvAreaTab(sw, dw), cvAreaTab(sh, dh)
+	tmp := make([]float64, sh*dw)
+	for y := range sh {
+		row := src[y*sw:][:sw]
+		for x, t := range wx {
+			s := 0.0
+			for _, e := range t {
+				s += row[e.i] * e.w
+			}
+			tmp[y*dw+x] = s
+		}
+	}
+	out := make([]float64, dh*dw)
+	for y, t := range wy {
+		for x := range dw {
+			s := 0.0
+			for _, e := range t {
+				s += tmp[e.i*dw+x] * e.w
+			}
+			out[y*dw+x] = s
+		}
+	}
+	return out
+}
+
+type cvTap struct {
+	i int
+	w float64
+}
+
+// cvAreaTab is OpenCV's per-axis INTER_AREA weights (computeResizeAreaTab
+// when shrinking; the area-mode fx of resize's linear path when enlarging).
+func cvAreaTab(src, dst int) [][]cvTap {
+	scale := float64(src) / float64(dst)
+	tab := make([][]cvTap, dst)
+	if scale >= 1 {
+		for d := range dst {
+			f1 := float64(d) * scale
+			f2 := f1 + scale
+			cell := math.Min(scale, float64(src)-f1)
+			s1, s2 := int(math.Ceil(f1)), int(math.Floor(f2))
+			s2 = min(s2, src-1)
+			s1 = min(s1, s2)
+			var t []cvTap
+			if float64(s1)-f1 > 1e-3 {
+				t = append(t, cvTap{s1 - 1, (float64(s1) - f1) / cell})
+			}
+			for s := s1; s < s2; s++ {
+				t = append(t, cvTap{s, 1 / cell})
+			}
+			if f2-float64(s2) > 1e-3 {
+				t = append(t, cvTap{s2, math.Min(math.Min(f2-float64(s2), 1), cell) / cell})
+			}
+			tab[d] = t
+		}
+		return tab
+	}
+	inv := float64(dst) / float64(src)
+	for d := range dst {
+		s := int(math.Floor(float64(d) * scale))
+		fx := float64(d+1) - float64(s+1)*inv
+		if fx <= 0 {
+			fx = 0
+		} else {
+			fx -= math.Floor(fx)
+		}
+		if s >= src-1 {
+			s, fx = src-1, 0
+		}
+		if fx == 0 {
+			tab[d] = []cvTap{{s, 1}}
+		} else {
+			tab[d] = []cvTap{{s, 1 - fx}, {s + 1, fx}}
+		}
+	}
+	return tab
+}

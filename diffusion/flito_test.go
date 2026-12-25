@@ -1,0 +1,74 @@
+package diffusion
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"testing"
+)
+
+// TestCvAreaTab checks the INTER_AREA weights: each output's weights sum to
+// one, an integer shrink averages whole blocks, and a 3 -> 2 shrink splits
+// the middle pixel in half (OpenCV's own result for that case).
+func TestCvAreaTab(t *testing.T) {
+	for _, c := range [][2]int{{1036, 518}, {1000, 518}, {300, 518}, {518, 518}, {3, 2}} {
+		for d, taps := range cvAreaTab(c[0], c[1]) {
+			s := 0.0
+			for _, e := range taps {
+				s += e.w
+				if e.i < 0 || e.i >= c[0] {
+					t.Fatalf("%v: output %d reads %d", c, d, e.i)
+				}
+			}
+			if math.Abs(s-1) > 1e-9 {
+				t.Fatalf("%v: output %d weights sum to %g", c, d, s)
+			}
+		}
+	}
+	got := cvAreaResize([]float64{1, 2, 3, 4}, 4, 1, 2, 1)
+	if got[0] != 1.5 || got[1] != 3.5 {
+		t.Fatalf("4 -> 2: %v", got)
+	}
+	got = cvAreaResize([]float64{0, 3, 6}, 3, 1, 2, 1)
+	if math.Abs(got[0]-1) > 1e-12 || math.Abs(got[1]-5) > 1e-12 {
+		t.Fatalf("3 -> 2: %v, want [1 5]", got)
+	}
+}
+
+// TestFLiToPreprocessCentres checks the crop keeps the image centre at the
+// centre and the object at 0.8 of the side: a 100 x 60 image with an opaque
+// 20 x 20 square in its middle.
+func TestFLiToPreprocessCentres(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 100, 60))
+	for y := 20; y < 40; y++ {
+		for x := 40; x < 60; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{200, 100, 50, 255})
+		}
+	}
+	p := &FLiToPipeline{Size: 518, FillPct: 0.8}
+	rgb, alpha, out, err := p.Preprocess(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	S := 518
+	// the box's half size is 10 around (50, 30), so the crop is int(20/0.8) = 25 wide
+	// and the square fills 20/25 of it, centred
+	lo, hi := S, -1
+	for x := range S {
+		if alpha[(S/2)*S+x] > 0.5 {
+			lo, hi = min(lo, x), max(hi, x)
+		}
+	}
+	// determine_crop_and_pad starts the crop at int(50 - 10 - 2.5) = 37, so the
+	// square (x 40..59) covers [3, 23) of the 25: its centre is 13/25 of the
+	// side, half a source pixel right of the middle, as in the release
+	if w := float64(hi - lo + 1); math.Abs(w/float64(S)-0.8) > 0.02 || math.Abs(float64(lo+hi+1)/2-13.0/25*float64(S)) > 2 {
+		t.Fatalf("object spans %d..%d of %d", lo, hi, S)
+	}
+	if r := rgb[(S/2)*S+S/2]; math.Abs(float64(r)-200.0/255) > 1e-6 {
+		t.Fatalf("centre red %g", r)
+	}
+	if out.Bounds().Dx() != S {
+		t.Fatal("image size")
+	}
+}

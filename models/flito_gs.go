@@ -1,8 +1,11 @@
 package models
 
 import (
+	"bufio"
+	"encoding/binary"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 
 	"github.com/sushvibez/light/device"
@@ -320,4 +323,67 @@ func flitoHost(t *tensor.Tensor) ([]float32, error) {
 		return nil, err
 	}
 	return tensor.MustSlice[float32](h), nil
+}
+
+// WritePLY writes g as the release's Gaussians.save_ply does: a binary
+// little-endian 3DGS PLY with x, y, z, zero normals, f_dc_0..2 and
+// f_rest_0..44 (each channel's coefficients together: all of red, then
+// green, then blue), opacity as a logit, scale_0..2 as logs and rot_0..3
+// as the decoder's quaternion in its x, y, z, w order. The frame is the
+// model's own (no axis change). An opacity of exactly 0 or 1 (an infinite
+// logit in torch) is clamped to ±16.64 so the file stays finite.
+func (g *FLiToGaussians) WritePLY(path string) error {
+	n := len(g.Opacity)
+	nsh := (g.SHDegree + 1) * (g.SHDegree + 1)
+	names := []string{"x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"}
+	for i := range 3 * (nsh - 1) {
+		names = append(names, fmt.Sprintf("f_rest_%d", i))
+	}
+	names = append(names, "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3")
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	w := bufio.NewWriter(f)
+	fmt.Fprintf(w, "ply\nformat binary_little_endian 1.0\nelement vertex %d\n", n)
+	for _, s := range names {
+		fmt.Fprintf(w, "property float %s\n", s)
+	}
+	fmt.Fprint(w, "end_header\n")
+	row := make([]float32, 0, len(names))
+	var b [4]byte
+	for i := range n {
+		row = append(row[:0], g.XYZ[3*i], g.XYZ[3*i+1], g.XYZ[3*i+2], 0, 0, 0)
+		sh := g.SH[i*nsh*3:][:nsh*3]
+		for c := range 3 {
+			row = append(row, sh[c])
+		}
+		for c := range 3 {
+			for k := 1; k < nsh; k++ {
+				row = append(row, sh[k*3+c])
+			}
+		}
+		p := float64(g.Opacity[i])
+		l := math.Log(p / (1 - p))
+		if math.IsInf(l, 0) || math.IsNaN(l) {
+			l = math.Copysign(16.635532, p-0.5)
+		}
+		row = append(row, float32(l))
+		for k := range 3 {
+			row = append(row, float32(math.Log(float64(g.Scaling[3*i+k]))))
+		}
+		row = append(row, g.Rotation[4*i:4*i+4]...)
+		for _, v := range row {
+			binary.LittleEndian.PutUint32(b[:], math.Float32bits(v))
+			if _, err := w.Write(b[:]); err != nil {
+				f.Close()
+				return err
+			}
+		}
+	}
+	if err := w.Flush(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

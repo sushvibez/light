@@ -197,39 +197,66 @@ func loadFLiToEncoder(dino *DINOv2, get func(string) (*tensor.Tensor, error), de
 	return e, nil
 }
 
-// LoadFLiTo opens a FLiTo generator checkpoint (flito_1step.ckpt) and pairs
-// it with DINOv2 ViT-L/14 with registers (dinoDir: a
-// facebook/dinov2-with-registers-large folder, the weights torch.hub's
-// dinov2_vitl14_reg has).
-func LoadFLiTo(ckpt, dinoDir string, cfg FLiToGenConfig, dev device.Device) (*FLiToEncoder, *FLiToGenerator, error) {
-	f, err := pth.Open(ckpt, "state_dict")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer f.Close()
-	get := func(n string) (*tensor.Tensor, error) { return f.Get(n, device.CPU()) }
-	prefix, n := "velocity_estimator_ema.module.", 0
-	for _, name := range f.Names() {
-		if strings.HasPrefix(name, prefix+"shared_blocks.") && strings.HasSuffix(name, ".attn_scale") {
+// FLiTo is the whole model: the image encoder, the generator and the LiTo
+// tokenizer's voxel and Gaussian decoders (TRELLIS's structure decoder,
+// between the two, is loaded separately).
+type FLiTo struct {
+	Encoder   *FLiToEncoder
+	Generator *FLiToGenerator
+	Voxel     *FLiToVoxelDecoder
+	GS        *FLiToGSDecoder
+}
+
+// countBlocks counts the names prefix<i>suffix.
+func countBlocks(names []string, prefix, suffix string) int {
+	n := 0
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, suffix) && !strings.Contains(strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix), ".") {
 			n++
 		}
 	}
-	if n == 0 {
-		return nil, nil, fmt.Errorf("flito: %s has no %sshared_blocks", ckpt, prefix)
-	}
-	g, err := loadFLiToGenerator(cfg, get, prefix, n, dev)
+	return n
+}
+
+// LoadFLiTo opens a FLiTo checkpoint (flito_1step.ckpt: the EMA generator,
+// the patch encoder's projection and the LiTo tokenizer it was trained
+// against) and pairs it with DINOv2 ViT-L/14 with registers (dinoDir: a
+// facebook/dinov2-with-registers-large folder, the weights torch.hub's
+// dinov2_vitl14_reg has).
+func LoadFLiTo(ckpt, dinoDir string, cfg FLiToGenConfig, gs FLiToGSConfig, dev device.Device) (*FLiTo, error) {
+	f, err := pth.Open(ckpt, "state_dict")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
+	}
+	defer f.Close()
+	get := func(n string) (*tensor.Tensor, error) { return f.Get(n, device.CPU()) }
+	names := f.Names()
+	const gen, vox, gsd = "velocity_estimator_ema.module.", "pretrained_tokenizer.voxel_decoder.", "pretrained_tokenizer.gs_decoder."
+	nGen := countBlocks(names, gen+"shared_blocks.", ".attn_scale")
+	nVox := countBlocks(names, vox+"net.encoder.blocks.", ".ca_ln.weight")
+	nVoxSelf := countBlocks(names, vox+"net.encoder.blocks.0.ln1_layers.", ".weight")
+	nGS := countBlocks(names, gsd+"perceiver.blocks.", ".ca_ln.weight")
+	if nGen == 0 || nVox == 0 || nGS == 0 {
+		return nil, fmt.Errorf("flito: %s: %d generator, %d voxel-decoder and %d Gaussian-decoder blocks; is it a FLiTo checkpoint?", ckpt, nGen, nVox, nGS)
+	}
+	m := &FLiTo{}
+	if m.Generator, err = loadFLiToGenerator(cfg, get, gen, nGen, dev); err != nil {
+		return nil, err
+	}
+	if m.Voxel, err = loadFLiToVoxelDecoder(get, vox, nVox, nVoxSelf, 8, dev); err != nil {
+		return nil, err
+	}
+	if m.GS, err = loadFLiToGSDecoder(gs, get, gsd, nGS, dev); err != nil {
+		return nil, err
 	}
 	dino, err := LoadDINOv2(dinoDir, dev)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	e, err := loadFLiToEncoder(dino, get, dev)
-	if err != nil {
-		return nil, nil, err
+	if m.Encoder, err = loadFLiToEncoder(dino, get, dev); err != nil {
+		return nil, err
 	}
-	return e, g, nil
+	return m, nil
 }
 
 // LoadFLiToFromTensors builds both parts from a flat tensor map (the tiny
