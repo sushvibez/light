@@ -3,8 +3,10 @@ package cli
 import (
 	"bytes"
 	"github.com/sushvibez/light/internal/testfix"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,5 +110,147 @@ func TestVideoCommandMiniMaxH3Batch(t *testing.T) {
 	}
 	if _, err := run("-batch", csv, pipe, "a prompt"); err == nil || !strings.Contains(err.Error(), "repo only") {
 		t.Errorf("-batch with a prompt: %v", err)
+	}
+}
+
+// h3RefFiles writes reference files into dir: two images and a mono .wav.
+func h3RefFiles(t *testing.T, dir string) (a, b, voice string) {
+	t.Helper()
+	a, b, voice = filepath.Join(dir, "a.png"), filepath.Join(dir, "b.png"), filepath.Join(dir, "voice.WAV")
+	png := readFile(t, "../diffusion/testdata/minimax-h3-ref-image.png")
+	for _, p := range []string{a, b} {
+		if err := os.WriteFile(p, png, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wave := make([]float32, 3200)
+	for i := range wave {
+		wave[i] = float32(0.3 * math.Sin(float64(i)/9))
+	}
+	if err := writeWAVAt(voice, wave, 16000); err != nil {
+		t.Fatal(err)
+	}
+	return a, b, voice
+}
+
+// The ref column of light video -batch: files split at ; in order, the -ref
+// flags' for a row without, and every mistake reported with its row before
+// a model loads. No fixtures: the folder holds only the pipeline's class.
+func TestVideoCommandMiniMaxH3BatchRefChecks(t *testing.T) {
+	dir := testtmp.Dir(t)
+	a, b, voice := h3RefFiles(t, dir)
+	csv := filepath.Join(dir, "clips.csv")
+	write := func(body string) {
+		if err := os.WriteFile(csv, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("prompt,ref\none," + b + " ; " + voice + ";" + a + ";\ntwo,\n")
+	rows, err := readH3Batch(csv, ", ", 124, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := checkH3BatchRefs(rows, []string{a}, false); err != nil || !ref {
+		t.Fatalf("references: %v, %v", ref, err)
+	}
+	if !slices.Equal(rows[0].refFiles, []string{b, voice, a}) || !slices.Equal(rows[1].refFiles, []string{a}) || rows[0].prompt != "one" {
+		t.Errorf("row 1 %q %q, row 2 %q", rows[0].prompt, rows[0].refFiles, rows[1].refFiles)
+	}
+	refs, err := loadH3Refs(rows[0].refFiles)
+	if err != nil || len(refs) != 3 || refs[0].Image == nil || refs[1].Image != nil || refs[2].Image == nil {
+		t.Fatalf("loaded %d references: %v", len(refs), err)
+	}
+	if n := len(refs[1].Audio[0]); refs[1].SampleRate != diffusion.MiniMaxH3SampleRate || n < 6300 || n > 6500 {
+		t.Errorf("the 0.2 s voice at 16 kHz loaded as %d samples at %d Hz", n, refs[1].SampleRate)
+	}
+	if ref, err := checkH3BatchRefs([]h3Clip{{prompt: "x"}, {prompt: "y", image: a}}, nil, false); err != nil || ref {
+		t.Errorf("a batch without references: %v, %v", ref, err)
+	}
+
+	pipe := filepath.Join(dir, "pipe")
+	if err := os.MkdirAll(pipe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pipe, "model_index.json"), []byte(`{"_class_name":"MiniMaxH3Pipeline"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, body string
+		flags      []string
+		want       []string
+	}{
+		{"missing file", "prompt,ref\nx," + a + "\ny," + filepath.Join(dir, "none.png") + "\n", nil, []string{"row 2", `"y"`, "no reference file"}},
+		{"voice alone", "prompt,ref\nx," + voice + "\n", nil, []string{"row 1", "0 image and 1 audio"}},
+		{"ten images", "prompt,ref\nx," + strings.Repeat(a+";", 10) + "\n", nil, []string{"row 1", "10 image"}},
+		{"four voices", "prompt,ref\nx," + a + strings.Repeat(";"+voice, 4) + "\n", nil, []string{"row 1", "4 audio"}},
+		{"row keyframe", "prompt,ref,image\nx," + a + ",\ny," + a + "," + b + "\n", nil, []string{"row 2", "do not mix"}},
+		{"flag keyframe", "prompt,ref\nx," + a + "\n", []string{"-last-image", b}, []string{"row 1", "do not mix"}},
+		{"flag reference, row keyframe", "prompt,image\nx," + b + "\n", []string{"-ref", a}, []string{"row 1", "do not mix"}},
+		{"some rows without", "prompt,ref\nx," + a + "\ny,\n", nil, []string{"row 2", "row 1 has", "split the file"}},
+		{"size", "prompt,ref\nx," + a + "\n", []string{"-ref-size", "16"}, []string{"at least 32"}},
+	} {
+		write(c.body)
+		log, err := captureStderr(t, func() error {
+			return cmdVideo(append(append([]string{"-device", "cpu", "-batch", csv}, c.flags...), pipe))
+		})
+		if err == nil {
+			t.Errorf("%s: no error", c.name)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: %q lacks %q", c.name, err, w)
+			}
+		}
+		if strings.Contains(log, "loaded in") {
+			t.Errorf("%s: found after the pipeline loaded", c.name)
+		}
+	}
+}
+
+// light video -batch with references on the tiny pipeline (its transformer
+// standing in for transformer_ref): each row's clip is the single run with
+// the same -ref flags, byte for byte, and the cost is shown again only when
+// the references change.
+func TestVideoCommandMiniMaxH3BatchRef(t *testing.T) {
+	testfix.Need(t)
+	tj, err := hub.Download("MiniMaxAI/MiniMax-H3", "main", "tokenizer/tokenizer.json")
+	if err != nil {
+		t.Skipf("MiniMax-H3 tokenizer: %v", err)
+	}
+	pipe := testfix.Path("../diffusion/testdata/minimax-h3-tiny-pipe")
+	dir := testtmp.Dir(t)
+	a, _, voice := h3RefFiles(t, dir)
+	run := func(args ...string) string {
+		t.Helper()
+		log, err := captureStderr(t, func() error {
+			return cmdVideo(append([]string{"-device", "cpu", "-width", "64", "-height", "32", "-steps", "3", "-frames", "124", "-seed", "5",
+				"-ref-size", "32", "-transformer", filepath.Join(pipe, "transformer"), "-tokenizer", tj}, args...))
+		})
+		if err != nil {
+			t.Fatalf("%v\n%s", err, log)
+		}
+		return log
+	}
+	single := func(name string, args ...string) []byte {
+		t.Helper()
+		out := filepath.Join(dir, name+".gif")
+		run(append(args, "-o", out, pipe, "a red fox")...)
+		return readFile(t, out)
+	}
+	csv, out := filepath.Join(dir, "clips.csv"), filepath.Join(dir, "b.gif")
+	if err := os.WriteFile(csv, []byte("prompt,ref\na red fox,"+a+";"+voice+"\na red fox,\na red fox,\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log := run("-batch", csv, "-ref", a, "-o", out, pipe)
+	image := single("image", "-ref", a)
+	for i, want := range [][]byte{single("both", "-ref", a, "-ref", voice), image, image} {
+		name := strings.TrimSuffix(out, ".gif") + []string{"_001.gif", "_002.gif", "_003.gif"}[i]
+		if !bytes.Equal(readFile(t, name), want) {
+			t.Errorf("row %d differs from the single run", i+1)
+		}
+	}
+	if n := strings.Count(log, "for the image references"); n != 2 {
+		t.Errorf("the cost was shown %d times, want 2:\n%s", n, log)
 	}
 }

@@ -80,14 +80,14 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 	f.vshift = fs.Float64("video-shift", 0, "video sigma shift (0: the few-step -lora's, else 12)")
 	f.ashift = fs.Float64("audio-shift", 0, "audio sigma shift (0: the few-step -lora's, else 3)")
 	fs.Var(f.loras, "lora", "LoRA adapter for the DiT, <file.safetensors or Hub org/repo/file>[:strength] (default strength 1; repeatable); applied as a side path, whatever the weight format. A few-step adapter sets steps, schedule and shifts: larryvrh/MiniMax-H3-Turbo-Lora (4 or 6 steps), Pika-Labs/Pika-H3-Flex-Turbo-LoRA (2, 4, 8), Lakonik/pi-H3/pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors (2, 4; not the dwd ones), NVIDIA's AnyFlow 2.0 (Apache-2.0) as sfumato-ai/AnyFlow2-H3-safetensors/anyflow2_h3_t2va_33b_4step_bf16.safetensors or ..._ref2va_... with -ref (4 steps, no guidance). Pika and pi-H3 are under the MiniMax H3 Community License")
-	fs.Var(f.refs, "ref", "ref2va reference, in the order the model reads them (repeatable): an image (subject / style / scene; up to 9) or a .wav (voice / music; up to 3, with at least one image); runs transformer_ref")
+	fs.Var(f.refs, "ref", "ref2va reference, in the order the model reads them (repeatable): an image (subject / style / scene; up to 9) or a .wav (voice / music; up to 3, with at least one image); runs transformer_ref. With -batch, for every row without a ref of its own")
 	f.upscale = fs.String("upscale", "", "upscale the latents before decoding with Steppe-H3-Video (H3 community licence): 2x (twice the width and height), fps (twice the frame rate, at least 22 frames) or 2x-fps; make the clip small and let this enlarge it")
 	f.upscaler = fs.String("upscaler", "TensorForger/Steppe-H3-Video/steppe_h3_video_259M_4step.safetensors", "Steppe-H3-Video file, or Hub org/repo/file: the 4-step model, or ..._259M_base.safetensors (30 steps)")
 	f.upSteps = fs.Int("upscale-steps", 0, "upscaler steps (0: 4 for the 4-step model, 30 for the base)")
 	f.upHFF = fs.Float64("upscale-hff", -1, "upscaler sharpness target in [0, 1]; -1 lets the model decide")
 	f.refSize = fs.Int("ref-size", 0, "short edge in pixels that -ref images are resized to, a multiple of 32 (0: 768 with AnyFlow's ref2va adapter, which it was trained at, else the checkpoint's 2048): smaller is faster and takes less memory, with less detail to follow. A 16:9 image adds about 14600 rows to the sequence at 2048, 3600 at 1024 and 2000 at 768; a 5 s clip at 1344x768 is 37700")
 	f.seconds = fs.Float64("seconds", 0, "clip length in seconds, 5 to 15, in place of -frames: the nearest frame count the model takes (5 gives 124 frames, 10 gives 243, 15 gives 345)")
-	f.batch = fs.String("batch", "", "make a clip for every row of this CSV file with one command (give the pipeline only). With a header row, the columns o (the clip's file), seed, width, height, frames, seconds, image and last-image set those (left out or empty: the flags' values) and every other column is a part of the prompt, joined in column order with -batch-sep. Without a header row all columns are parts of the prompt. Clips without an o are numbered from -o: video_001.mp4, ...")
+	f.batch = fs.String("batch", "", "make a clip for every row of this CSV file with one command (give the pipeline only). With a header row, the columns o (the clip's file), seed, width, height, frames, seconds, image, last-image and ref set those (left out or empty: the flags' values) and every other column is a part of the prompt, joined in column order with -batch-sep. Without a header row all columns are parts of the prompt. Clips without an o are numbered from -o: video_001.mp4, .... A row's ref holds its reference files separated by ; in the order the model reads them, in place of the -ref flags; every row of a file has references or none does")
 	f.batchSep = fs.String("batch-sep", ", ", "with -batch: what joins a row's prompt columns")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> [prompt]\n       light video -batch clips.csv [flags] <MiniMaxAI/MiniMax-H3 or folder>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). Without a prompt, loads the pipeline once and reads\nprompts from stdin (an interactive session; /help lists its commands).\nMiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
@@ -170,9 +170,6 @@ func cmdVideoMiniMaxH3(args []string) error {
 	}
 	var rows []h3Clip
 	if *f.batch != "" {
-		if len(*f.refs) > 0 {
-			return errors.New("-batch does not take -ref yet")
-		}
 		if rows, err = readH3Batch(*f.batch, *f.batchSep, frames, *f.seconds); err != nil {
 			return fmt.Errorf("-batch: %w", err)
 		}
@@ -198,47 +195,24 @@ func cmdVideoMiniMaxH3(args []string) error {
 			return err
 		}
 	}
-	var refs []diffusion.MiniMaxH3Reference
-	for _, path := range *f.refs {
-		if strings.EqualFold(filepath.Ext(path), ".wav") {
-			ch, rate, err := audio.ReadWAVChannels(path)
-			if err != nil {
-				return fmt.Errorf("-ref %s: %w", path, err)
-			}
-			if len(ch) > 2 {
-				ch = ch[:2]
-			}
-			if rate != diffusion.MiniMaxH3SampleRate {
-				for i := range ch {
-					if ch[i], err = audio.Resample(ch[i], rate, diffusion.MiniMaxH3SampleRate); err != nil {
-						return err
-					}
-				}
-				fmt.Fprintf(os.Stderr, "-ref %s: resampled %d -> %d Hz (Light's resampler, not torchaudio's)\n", path, rate, diffusion.MiniMaxH3SampleRate)
-			}
-			refs = append(refs, diffusion.MiniMaxH3Reference{Audio: ch, SampleRate: diffusion.MiniMaxH3SampleRate})
-			continue
+	withRefs := len(*f.refs) > 0
+	if rows != nil {
+		if withRefs, err = checkH3BatchRefs(rows, *f.refs, first != nil || last != nil); err != nil {
+			return fmt.Errorf("-batch: %s: %w", *f.batch, err)
 		}
-		img, err := engine.LoadImage(path)
-		if err != nil {
-			return fmt.Errorf("-ref %s: %w", path, err)
+		if withRefs && f.refShortEdge() < 32 {
+			return fmt.Errorf("-ref-size %d: at least 32", *f.refSize)
 		}
-		refs = append(refs, diffusion.MiniMaxH3Reference{Image: img})
 	}
-	if len(refs) > 0 && (first != nil || last != nil) {
-		return errors.New("-ref (ref2va) does not mix with -image / -last-image (fl2va)")
-	}
-	if len(refs) > 0 {
-		size := *f.refSize
-		if size == 0 {
-			size = diffusion.MiniMaxH3RefShortEdge
-			for _, l := range *f.loras {
-				if low := strings.ToLower(l); strings.Contains(low, "anyflow") && strings.Contains(low, "ref2va") {
-					size = 768
-				}
-			}
+	var refs []diffusion.MiniMaxH3Reference // the flags', for a single run and a session
+	if rows == nil && withRefs {
+		if refs, err = loadH3Refs(*f.refs); err != nil {
+			return err
 		}
-		if err := printMiniMaxH3RefCost(refs, size, *f.width, *f.height, frames); err != nil {
+		if first != nil || last != nil {
+			return errors.New("-ref (ref2va) does not mix with -image / -last-image (fl2va)")
+		}
+		if err := printMiniMaxH3RefCost(refs, f.refShortEdge(), *f.width, *f.height, frames); err != nil {
 			return err
 		}
 	}
@@ -269,7 +243,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 		}
 	}
 	if *f.fp8 || *f.nvfp4 {
-		f.pickConverted(repo, len(refs) > 0)
+		f.pickConverted(repo, withRefs)
 	}
 	useNativeFP(*f.nativeFP, d)
 	// Without -bf16 the activations and the ops between the GEMMs run in F32:
@@ -319,7 +293,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 	p, err := diffusion.LoadMiniMaxH3(repo, d, diffusion.MiniMaxH3LoadOptions{Storage16: *f.bf16, Mixed16: *f.bf16,
 		EncoderDevice: ed, StreamEncoder: *f.streamEnc, TokenizerJSON: *f.tok, Transformer: *f.tr, TextEncoder: *f.te, KeepFP8: true,
 		StreamBlocks: *f.resident >= 0, Resident: max(*f.resident, 0), Slots: *f.slots, HostAdaLN: *f.hostAdaLN,
-		FFRows: *f.ffRows, Loras: loras, Sequential: true, KeepTextEncoder: interactive || rows != nil, Ref: len(refs) > 0, FitDevice: true, // -stream still places the DiT; the text encoder is fitted either way
+		FFRows: *f.ffRows, Loras: loras, Sequential: true, KeepTextEncoder: interactive || rows != nil, Ref: withRefs, FitDevice: true, // -stream still places the DiT; the text encoder is fitted either way
 		AdaLNCache: diffusion.H3AdaLNCacheDir(), Notes: func(s string) { fmt.Fprintln(os.Stderr, s) }})
 	if err != nil {
 		return err
@@ -340,7 +314,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 			last = now
 		}
 		r, err := p.Generate(diffusion.MiniMaxH3Options{Prompt: c.prompt, Image: c.first, LastImage: c.last, Width: c.width,
-			Height: c.height, Frames: c.frames, Sampling: smp, Seed: c.seed, References: refs, RefShortEdge: *f.refSize,
+			Height: c.height, Frames: c.frames, Sampling: smp, Seed: c.seed, References: c.refs, RefShortEdge: *f.refSize,
 			OnStep: onStep, Upscaler: up, Upscale: upOpt})
 		if err != nil {
 			return err
@@ -349,7 +323,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 			float64(r.Audio.Dim(1))/float64(r.SampleRate), time.Since(t1).Round(time.Millisecond))
 		return writeMiniMaxH3(c.out, r)
 	}
-	flags := h3Clip{prompt: prompt, out: *f.out, first: first, last: last, width: *f.width, height: *f.height, frames: frames, seed: *f.seed}
+	flags := h3Clip{prompt: prompt, out: *f.out, first: first, last: last, width: *f.width, height: *f.height, frames: frames, seed: *f.seed, refs: refs}
 	if interactive {
 		// as light image's session: clips are numbered from -o, and without
 		// -seed each one draws a new seed (printed)
@@ -361,6 +335,7 @@ func cmdVideoMiniMaxH3(args []string) error {
 		return one(flags)
 	}
 	failed, n := 0, 0
+	var shown string // the references and size the cost was last printed for
 	for i, c := range rows {
 		fmt.Fprintf(os.Stderr, "[%d/%d] %s\n", i+1, len(rows), c.prompt)
 		err := func() (err error) {
@@ -371,6 +346,17 @@ func cmdVideoMiniMaxH3(args []string) error {
 			}()
 			if c, err = c.over(flags, &n); err != nil {
 				return err
+			}
+			if len(c.refFiles) > 0 {
+				if c.refs, err = loadH3Refs(c.refFiles); err != nil {
+					return err
+				}
+				if key := fmt.Sprintf("%q %dx%d %d", c.refFiles, c.width, c.height, c.frames); key != shown {
+					if err := printMiniMaxH3RefCost(c.refs, f.refShortEdge(), c.width, c.height, c.frames); err != nil {
+						return err
+					}
+					shown = key
+				}
 			}
 			return one(c)
 		}()
@@ -386,12 +372,123 @@ func cmdVideoMiniMaxH3(args []string) error {
 	return nil
 }
 
+// splitH3Refs splits a row's ref cell at its semicolons.
+func splitH3Refs(cell string) []string {
+	var out []string
+	for _, p := range strings.Split(cell, ";") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func isWAV(path string) bool { return strings.EqualFold(filepath.Ext(path), ".wav") }
+
+// checkH3BatchRefs gives the rows without references the -ref flags' and
+// checks what can be checked before a model loads: that the files exist,
+// their number (ref2va takes 1 to 9 images and up to 3 .wav), that no row
+// has keyframes too (keyframes: the flags give one), and that every row has
+// references or none does, since ref2va runs a transformer of its own. It
+// reports whether the batch is ref2va.
+func checkH3BatchRefs(rows []h3Clip, flagRefs []string, keyframes bool) (bool, error) {
+	with, without := 0, 0 // the first row of each kind, from 1
+	for i := range rows {
+		c := &rows[i]
+		if len(c.refFiles) == 0 {
+			c.refFiles = flagRefs
+		}
+		if len(c.refFiles) == 0 {
+			if without == 0 {
+				without = i + 1
+			}
+			continue
+		}
+		if with == 0 {
+			with = i + 1
+		}
+		bad := func(format string, args ...any) (bool, error) {
+			return false, fmt.Errorf("row %d (prompt %q): %s", i+1, c.prompt, fmt.Sprintf(format, args...))
+		}
+		if keyframes || c.image != "" || c.lastImage != "" {
+			return bad("references (ref2va) do not mix with first / last keyframes (fl2va)")
+		}
+		images, wavs := 0, 0
+		for _, p := range c.refFiles {
+			if !isFile(p) {
+				return bad("no reference file %s", p)
+			}
+			if isWAV(p) {
+				wavs++
+			} else {
+				images++
+			}
+		}
+		if images < 1 || images > 9 || wavs > 3 {
+			return bad("%d image and %d audio references: the model takes 1 to 9 images and up to 3 .wav files", images, wavs)
+		}
+	}
+	if with > 0 && without > 0 {
+		return false, fmt.Errorf("row %d (prompt %q) has no references and row %d has: they run different transformers, so split the file in two, or give -ref for the rows without", without, rows[without-1].prompt, with)
+	}
+	return with > 0, nil
+}
+
+// loadH3Refs reads reference files: a .wav is a voice or music (its first
+// two channels, at the model's rate), anything else an image.
+func loadH3Refs(paths []string) ([]diffusion.MiniMaxH3Reference, error) {
+	var refs []diffusion.MiniMaxH3Reference
+	for _, path := range paths {
+		if isWAV(path) {
+			ch, rate, err := audio.ReadWAVChannels(path)
+			if err != nil {
+				return nil, fmt.Errorf("-ref %s: %w", path, err)
+			}
+			if len(ch) > 2 {
+				ch = ch[:2]
+			}
+			if rate != diffusion.MiniMaxH3SampleRate {
+				for i := range ch {
+					if ch[i], err = audio.Resample(ch[i], rate, diffusion.MiniMaxH3SampleRate); err != nil {
+						return nil, err
+					}
+				}
+				fmt.Fprintf(os.Stderr, "-ref %s: resampled %d -> %d Hz (Light's resampler, not torchaudio's)\n", path, rate, diffusion.MiniMaxH3SampleRate)
+			}
+			refs = append(refs, diffusion.MiniMaxH3Reference{Audio: ch, SampleRate: diffusion.MiniMaxH3SampleRate})
+			continue
+		}
+		img, err := engine.LoadImage(path)
+		if err != nil {
+			return nil, fmt.Errorf("-ref %s: %w", path, err)
+		}
+		refs = append(refs, diffusion.MiniMaxH3Reference{Image: img})
+	}
+	return refs, nil
+}
+
+// refShortEdge is the size the reference images are resized to: -ref-size,
+// or the one the adapter was trained at, or the checkpoint's.
+func (f *minimaxH3Flags) refShortEdge() int {
+	if *f.refSize != 0 {
+		return *f.refSize
+	}
+	for _, l := range *f.loras {
+		if low := strings.ToLower(l); strings.Contains(low, "anyflow") && strings.Contains(low, "ref2va") {
+			return 768
+		}
+	}
+	return diffusion.MiniMaxH3RefShortEdge
+}
+
 // h3Clip is one clip's settings: the flags' for a single run, a row's in a
 // batch (zero values and "" there: the flags').
 type h3Clip struct {
 	prompt, out        string
 	image, lastImage   string // a row's keyframe files
 	first, last        image.Image
+	refFiles           []string // a row's reference files
+	refs               []diffusion.MiniMaxH3Reference
 	width, height      int
 	frames             int
 	seed               uint64
@@ -447,7 +544,7 @@ func h3Frames(frames int, seconds float64) (int, error) {
 	return n, nil
 }
 
-var h3BatchSettings = []string{"o", "seed", "width", "height", "frames", "seconds", "image", "last-image"}
+var h3BatchSettings = []string{"o", "seed", "width", "height", "frames", "seconds", "image", "last-image", "ref"}
 
 // readH3Batch reads light video -batch's rows for MiniMax-H3, every number
 // checked before a model loads.
@@ -461,7 +558,7 @@ func readH3Batch(path, sep string, frames int, seconds float64) ([]h3Clip, error
 	}
 	rows := make([]h3Clip, len(raw))
 	for i, r := range raw {
-		c := h3Clip{prompt: r.prompt, out: r.set["o"], image: r.set["image"], lastImage: r.set["last-image"]}
+		c := h3Clip{prompt: r.prompt, out: r.set["o"], image: r.set["image"], lastImage: r.set["last-image"], refFiles: splitH3Refs(r.set["ref"])}
 		seed, e0 := csvNum[uint64](path, r, "seed")
 		w, e1 := csvNum[int](path, r, "width")
 		h, e2 := csvNum[int](path, r, "height")
