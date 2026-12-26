@@ -194,19 +194,36 @@ func newCaramelVocoder(sd map[string]*tensor.Tensor, rates []int, dev device.Dev
 	return m, nil
 }
 
-// apply runs the causal conv on x (T, C): left padding (K-1)·dil.
-func (c caramelConv) apply(x *tensor.Tensor) (*tensor.Tensor, error) {
+// apply runs the causal conv on x (T, C) after its left context hist
+// ((K-1)·dil rows; nil is zeros, the start of the utterance). It returns
+// the next chunk's context: the last (K-1)·dil rows of hist and x.
+func (c caramelConv) apply(x, hist *tensor.Tensor) (*tensor.Tensor, *tensor.Tensor, error) {
 	T := x.Dim(0)
 	pad := (c.k - 1) * c.dil
 	if pad > 0 {
-		z, err := tensor.Zeros(dtype.F32, []int{pad, x.Dim(1)}, x.Device())
-		if err != nil {
-			return nil, err
+		var err error
+		if hist == nil {
+			if hist, err = tensor.Zeros(dtype.F32, []int{pad, x.Dim(1)}, x.Device()); err != nil {
+				return nil, nil, err
+			}
 		}
-		if x, err = ops.Concat([]*tensor.Tensor{z, x}, 0); err != nil {
-			return nil, err
+		if x, err = ops.Concat([]*tensor.Tensor{hist, x}, 0); err != nil {
+			return nil, nil, err
+		}
+		if hist, err = x.Narrow(0, T, pad); err != nil {
+			return nil, nil, err
+		}
+		if hist, err = hist.Contiguous(); err != nil {
+			return nil, nil, err
 		}
 	}
+	y, err := c.run(x, T)
+	return y, hist, err
+}
+
+// run is the conv over x, already holding its (K-1)·dil rows of context,
+// for T outputs.
+func (c caramelConv) run(x *tensor.Tensor, T int) (*tensor.Tensor, error) {
 	if c.depthwise {
 		var acc *tensor.Tensor
 		for k := range c.k {
@@ -254,17 +271,51 @@ func (c caramelConv) apply(x *tensor.Tensor) (*tensor.Tensor, error) {
 
 // Decode turns latent frames (T, F) into samples (T · prod(rates)).
 func (m *CaramelVocoder) Decode(latent []float32, T int) ([]float32, error) {
+	return m.Stream().Decode(latent, T)
+}
+
+// CaramelVocoderStream decodes an utterance in chunks, as the release's
+// decode does with its state: every causal conv keeps the inputs its left
+// padding covers and every upsampling the overlap of its last frame, so the
+// chunks' samples joined are the whole utterance's.
+type CaramelVocoderStream struct {
+	m     *CaramelVocoder
+	hist  map[int]*tensor.Tensor // conv index -> its context rows
+	tails []*tensor.Tensor       // per block: the last frame's overlap (1, s·O)
+}
+
+// Stream starts a chunked decode.
+func (m *CaramelVocoder) Stream() *CaramelVocoderStream {
+	return &CaramelVocoderStream{m: m, hist: map[int]*tensor.Tensor{}, tails: make([]*tensor.Tensor, len(m.blocks))}
+}
+
+// conv runs conv number id on x with its history.
+func (s *CaramelVocoderStream) conv(id int, c caramelConv, x *tensor.Tensor) (*tensor.Tensor, error) {
+	y, h, err := c.apply(x, s.hist[id])
+	if err != nil {
+		return nil, err
+	}
+	if h != nil {
+		s.hist[id] = h
+	}
+	return y, nil
+}
+
+// Decode turns the next T latent frames (T, F) into T · prod(rates)
+// samples.
+func (s *CaramelVocoderStream) Decode(latent []float32, T int) ([]float32, error) {
+	m := s.m
 	x, err := tensor.New(latent, []int{T, len(latent) / T}, m.dev)
 	if err != nil {
 		return nil, err
 	}
-	if x, err = m.in0.apply(x); err != nil {
+	if x, err = s.conv(0, m.in0, x); err != nil {
 		return nil, err
 	}
-	if x, err = m.in1.apply(x); err != nil {
+	if x, err = s.conv(1, m.in1, x); err != nil {
 		return nil, err
 	}
-	for _, b := range m.blocks {
+	for bi, b := range m.blocks {
 		if x, err = ops.Mul(x, b.srScale); err != nil {
 			return nil, err
 		}
@@ -274,12 +325,12 @@ func (m *CaramelVocoder) Decode(latent []float32, T int) ([]float32, error) {
 		if x, err = snake(x, b.upA.a, b.upA.inv); err != nil {
 			return nil, err
 		}
-		L, s, O := x.Dim(0), b.stride, b.out
+		L, st, O := x.Dim(0), b.stride, b.out
 		y, err := ops.MatMul(x, b.upW) // (L, 2s·O)
 		if err != nil {
 			return nil, err
 		}
-		if y, err = y.Reshape(L, 2, s*O); err != nil {
+		if y, err = y.Reshape(L, 2, st*O); err != nil {
 			return nil, err
 		}
 		head, err := y.Narrow(1, 0, 1)
@@ -293,50 +344,61 @@ func (m *CaramelVocoder) Decode(latent []float32, T int) ([]float32, error) {
 		if head, err = head.Contiguous(); err != nil {
 			return nil, err
 		}
-		if head, err = head.Reshape(L, s*O); err != nil {
+		if head, err = head.Reshape(L, st*O); err != nil {
 			return nil, err
 		}
 		if tail, err = tail.Contiguous(); err != nil {
 			return nil, err
 		}
-		if tail, err = tail.Reshape(L, s*O); err != nil {
+		if tail, err = tail.Reshape(L, st*O); err != nil {
 			return nil, err
 		}
-		// Frame t gets head[t] and tail[t-1]; the last tail is trimmed.
-		if L > 1 {
-			prev, err := tail.Narrow(0, 0, L-1)
-			if err != nil {
-				return nil, err
-			}
-			z, err := tensor.Zeros(dtype.F32, []int{1, s * O}, x.Device())
-			if err != nil {
-				return nil, err
-			}
-			if prev, err = ops.Concat([]*tensor.Tensor{z, prev}, 0); err != nil {
-				return nil, err
-			}
-			if head, err = ops.Add(head, prev); err != nil {
+		// Frame t gets head[t] and tail[t-1]; the first frame the previous
+		// chunk's last tail (zeros at the start); this chunk's last tail
+		// waits for the next chunk (and is trimmed at the end).
+		prev := s.tails[bi]
+		if prev == nil {
+			if prev, err = tensor.Zeros(dtype.F32, []int{1, st * O}, x.Device()); err != nil {
 				return nil, err
 			}
 		}
-		if x, err = head.Reshape(L*s, O); err != nil {
+		if L > 1 {
+			rest, err := tail.Narrow(0, 0, L-1)
+			if err != nil {
+				return nil, err
+			}
+			if prev, err = ops.Concat([]*tensor.Tensor{prev, rest}, 0); err != nil {
+				return nil, err
+			}
+		}
+		if head, err = ops.Add(head, prev); err != nil {
+			return nil, err
+		}
+		if s.tails[bi], err = tail.Narrow(0, L-1, 1); err != nil {
+			return nil, err
+		}
+		if s.tails[bi], err = s.tails[bi].Contiguous(); err != nil {
+			return nil, err
+		}
+		if x, err = head.Reshape(L*st, O); err != nil {
 			return nil, err
 		}
 		if x, err = ops.Add(x, b.upB); err != nil {
 			return nil, err
 		}
-		for _, r := range b.res {
+		for ri, r := range b.res {
 			h, err := snake(x, r.a0.a, r.a0.inv)
 			if err != nil {
 				return nil, err
 			}
-			if h, err = r.w1.apply(h); err != nil {
+			id := 2 + 2*(3*bi+ri)
+			if h, err = s.conv(id, r.w1, h); err != nil {
 				return nil, err
 			}
 			if h, err = snake(h, r.a2.a, r.a2.inv); err != nil {
 				return nil, err
 			}
-			if h, err = r.w3.apply(h); err != nil {
+			if h, err = s.conv(id+1, r.w3, h); err != nil {
 				return nil, err
 			}
 			if x, err = ops.Add(x, h); err != nil {
@@ -347,7 +409,7 @@ func (m *CaramelVocoder) Decode(latent []float32, T int) ([]float32, error) {
 	if x, err = snake(x, m.outA.a, m.outA.inv); err != nil {
 		return nil, err
 	}
-	if x, err = m.out.apply(x); err != nil {
+	if x, err = s.conv(-1, m.out, x); err != nil {
 		return nil, err
 	}
 	if x, err = ops.Tanh(x); err != nil {
