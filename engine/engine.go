@@ -229,6 +229,12 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 				return nil, fmt.Errorf("engine: tokenizer: %w", err)
 			}
 		}
+		if filepath.Base(tokPath) == "tekken.json" { // Mistral's own format (Mistral 5)
+			if tok, _, err = tokenizer.LoadTekken(tokPath); err != nil {
+				return nil, fmt.Errorf("engine: tokenizer: %w", err)
+			}
+			break
+		}
 		f, err := os.Open(tokPath)
 		if err != nil {
 			return nil, err

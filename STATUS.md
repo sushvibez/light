@@ -43,7 +43,7 @@ behind each row are in its commits.
 | Mistral 7B | ✅ Verified | Mistral-7B-Instruct-v0.3 matches transformers. |
 | Granite 3.x, 4.0 (attention) | ✅ Verified | granite-4.0-micro matches transformers; Mamba layers not supported. |
 | Ministral 3 (text) | ✅ Verified | The 3B FP8 checkpoint matches transformers. |
-| Mistral 5 Nano (NemoChonk) | Partial | The tokenizer (tekken.json v15), its chat template with reasoning effort (low / high / max) and the params.json layout (40 blocks: Gated DeltaProduct, NoPE sparse attention, latent shortcut MoE, wide residual, MTP) match the release's code; the model is not ported: its only reference (Mistral's vLLM fork) needs CUDA. |
+| Mistral 5 Nano (NemoChonk) | ✅ Verified | `light run` (text): Gated DeltaProduct, NoPE sparse MQA with its top-2048 indexer, latent shortcut MoE (MXFP4 experts, exact to BF16), 3 residual streams and the MXFP8 trunk match Mistral's vLLM fork on the real weights: teacher-forced block updates within 2.3 percent (rel RMS), streams after 40 blocks 2.7 percent, all 24 greedy tokens equal. Left: MTP head, image input (Pixtral), a check past 2048 tokens where the indexer selects. |
 | Mixtral | ✅ Verified | model_type mixtral loads (the Hub and transformers 5 expert layouts, GPTQ / AWQ experts, llama-arch GGUF) and routes as transformers' MixtralTopKRouter. Real Isotonic/TinyMixtral-4x248M-MoE matches transformers per layer (relative 2e-6, despite near-tied routings) and over 32 greedy tokens, on CPU and CUDA. |
 | Phi-3, Phi-3.5 | ✅ Verified | Phi-3.5-mini matches transformers. |
 | Phi-4-mini | ✅ Verified | Matches transformers. The Q4_K_M GGUF gives llama.cpp's greedy text on CUDA but for one near-tie in each of two prompts (top two 0.07 and 0.03 apart), and all the tokens after it. |

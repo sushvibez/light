@@ -139,6 +139,10 @@ func loadChatTemplate(spec Spec, tok *tokenizer.BPE) *chattemplate.Template {
 			cands = append(cands, func() (*chattemplate.Template, error) { return processorChatTemplate(spec.Repo) })
 		}
 		cands = append(cands, func() (*chattemplate.Template, error) { return hfChatTemplate(spec.Repo) })
+		if spec.GGUF == "" && models.IsMistral5(spec.Repo) {
+			// tekken.json v15 ships no template: mistral-common's (reasoning_effort).
+			cands = append(cands, chattemplate.MistralV15)
+		}
 	}
 	for _, load := range cands {
 		ct, err := load()

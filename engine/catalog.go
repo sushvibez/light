@@ -11,6 +11,7 @@ import (
 	"github.com/sushvibez/light/diffusion"
 	"github.com/sushvibez/light/gguf"
 	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // Entry is one chat model the catalog found on disk.
@@ -78,6 +79,8 @@ func scanHFCache() ([]Entry, error) {
 		snaps, err := filepath.Glob(filepath.Join(root, d.Name(), "snapshots", "*", "config.json"))
 		if err != nil || len(snaps) == 0 {
 			if e, ok := speechEntry(root, d.Name(), repo); ok {
+				out = append(out, e)
+			} else if e, ok := mistral5Entry(root, d.Name(), repo); ok {
 				out = append(out, e)
 			} else if e, ok := imageEntry(root, d.Name(), repo); ok {
 				out = append(out, e)
@@ -179,6 +182,36 @@ func scanHFCache() ([]Entry, error) {
 		})
 	}
 	return out, nil
+}
+
+// mistral5Entry recognises a Mistral 5 consolidated checkpoint (params.json
+// with a hybrid_layer_pattern, tekken.json, no config.json) as a chat model.
+func mistral5Entry(root, dir, repo string) (Entry, bool) {
+	snaps, _ := filepath.Glob(filepath.Join(root, dir, "snapshots", "*", "params.json"))
+	if len(snaps) == 0 {
+		return Entry{}, false
+	}
+	snapDir := filepath.Dir(snaps[len(snaps)-1])
+	if !models.IsMistral5(snapDir) {
+		return Entry{}, false
+	}
+	if _, err := os.Stat(filepath.Join(snapDir, "tekken.json")); err != nil {
+		return Entry{}, false
+	}
+	var size int64
+	sts, _ := filepath.Glob(filepath.Join(snapDir, "*.safetensors"))
+	for _, p := range sts {
+		if fi, err := os.Stat(p); err == nil {
+			size += fi.Size()
+		}
+	}
+	if len(sts) == 0 {
+		return Entry{}, false
+	}
+	return Entry{
+		Spec: Spec{ID: repo, Repo: repo, DType: "bf16", Device: "gpu"}, Kind: "safetensors",
+		ModelType: "mistral5", Params: paramsFromName(repo), SizeBytes: size, VocabSize: 262144,
+	}, true
 }
 
 // speechEntry recognises a Moshi repo (no config.json; a moshi-core GGUF
