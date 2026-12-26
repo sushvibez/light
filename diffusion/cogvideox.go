@@ -3,6 +3,7 @@ package diffusion
 import (
 	"encoding/json"
 	"fmt"
+	"image"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -20,14 +21,21 @@ import (
 // CogVideoXClass is the pipeline class of zai-org/CogVideoX-5b.
 const CogVideoXClass = "CogVideoXPipeline"
 
+// CogVideoXI2VClass is the pipeline class of zai-org/CogVideoX-5b-I2V.
+const CogVideoXI2VClass = "CogVideoXImageToVideoPipeline"
+
 // CogVideoXMaxText is the T5 prompt length CogVideoX is trained with.
 const CogVideoXMaxText = 226
 
-// CogVideoX is diffusers' CogVideoXPipeline (zai-org/CogVideoX-5b): text to
-// video. The prompt and the negative prompt go through T5-XXL padded to 226
-// tokens (no attention mask); the expert transformer predicts v with
-// classifier-free guidance (optionally the pipeline's dynamic, cosine-ramped
-// guidance); CogVideoXDDIMScheduler (the release's) or CogVideoXDPMScheduler
+// CogVideoX is diffusers' CogVideoXPipeline (zai-org/CogVideoX-5b, and the
+// 2B): text to video; and CogVideoXImageToVideoPipeline
+// (zai-org/CogVideoX-5b-I2V): the first frame's VAE latent (a posterior
+// sample times scaling_factor, zero frames after it) is concatenated to
+// the noisy latents on the channels at every step. The prompt and the
+// negative prompt go through T5-XXL padded to 226 tokens (no attention
+// mask); the expert transformer predicts v with classifier-free guidance
+// (optionally the pipeline's dynamic, cosine-ramped guidance);
+// CogVideoXDDIMScheduler (the release's) or CogVideoXDPMScheduler
 // steps the latents; the 3D VAE decodes them after division by
 // scaling_factor. The text encoder is loaded for the prompts and freed
 // before the transformer loads.
@@ -40,6 +48,7 @@ type CogVideoX struct {
 	VAE         *models.CogVideoXVAE
 	Sched       CogVideoXScheduler
 	SchedClass  string // the scheduler class model_index.json names
+	I2V         bool   // CogVideoXImageToVideoPipeline
 	Storage16   bool   // T5's and the transformer's weights in BF16 (default on a GPU), else F32
 }
 
@@ -272,7 +281,10 @@ type CogVideoXDenoiseOptions struct {
 	DPM      bool    // CogVideoXDPMScheduler, else DDIM
 	// Noise gives the DPM solver's draws in order (one a step, two in a
 	// second-order step, as diffusers draws them); nil: none (zeros).
-	Noise  func() (*tensor.Tensor, error)
+	Noise func() (*tensor.Tensor, error)
+	// Image, image to video, is the image latents (1, F, C, h, w)
+	// concatenated to the latents on the channels for every call.
+	Image  *tensor.Tensor
 	OnStep func(step, total int)
 }
 
@@ -290,12 +302,19 @@ func CogVideoXDenoise(tr *models.CogVideoXTransformer, x, pos, neg *tensor.Tenso
 	st := newCogStepper(o.Sched, o.Steps, o.DPM, noise)
 	cfg := o.Guidance > 1 && neg != nil
 	for i, t := range ts {
-		v, err := tr.Forward(x, float32(t), pos)
+		in := x
+		if o.Image != nil {
+			var err error
+			if in, err = ops.Concat([]*tensor.Tensor{x, o.Image}, 2); err != nil {
+				return nil, err
+			}
+		}
+		v, err := tr.Forward(in, float32(t), pos)
 		if err != nil {
 			return nil, fmt.Errorf("cogvideox step %d: %w", i, err)
 		}
 		if cfg {
-			vu, err := tr.Forward(x, float32(t), neg)
+			vu, err := tr.Forward(in, float32(t), neg)
 			if err != nil {
 				return nil, fmt.Errorf("cogvideox step %d: %w", i, err)
 			}
@@ -335,11 +354,13 @@ func LoadCogVideoX(repo string, dev device.Device) (*CogVideoX, error) {
 		SchedClass: "CogVideoXDDIMScheduler"}
 	if raw, err := os.ReadFile(sub("model_index.json")); err == nil {
 		var idx struct {
+			Class     string   `json:"_class_name"`
 			Scheduler []string `json:"scheduler"`
 		}
 		if json.Unmarshal(raw, &idx) == nil && len(idx.Scheduler) == 2 {
 			p.SchedClass = idx.Scheduler[1]
 		}
+		p.I2V = idx.Class == CogVideoXI2VClass
 	}
 	if p.SchedClass != "CogVideoXDDIMScheduler" && p.SchedClass != "CogVideoXDPMScheduler" {
 		return nil, fmt.Errorf("cogvideox: scheduler %s not supported", p.SchedClass)
@@ -393,6 +414,16 @@ type CogVideoXOptions struct {
 	Scheduler string // "ddim" or "dpm"; "": the pipeline's (DDIM for the 5B)
 	Seed      uint64
 	Latents   *tensor.Tensor // (1, 1 + (Frames−1)/4, 16, H/8, W/8) initial noise, to match a reference run
+	// Image is the first frame for image to video (CogVideoX-5B-I2V),
+	// resized to Width x Height (Lanczos, as diffusers' VideoProcessor).
+	Image image.Image
+	// ImagePixels (1, 3, H, W) in [−1, 1], when set, replaces Image (the
+	// preprocessed frame of a reference run); ImageNoise (1, 16, 1, H/8,
+	// W/8), when set, is the posterior sample's noise.
+	ImagePixels, ImageNoise *tensor.Tensor
+	// StepNoise, when set, gives the DPM solver's noise draws in order (to
+	// match a reference run); nil: drawn from Seed.
+	StepNoise func() (*tensor.Tensor, error)
 	// PromptStates and NegativeStates (1, 226, 4096), when set, replace T5.
 	PromptStates, NegativeStates *tensor.Tensor
 	OnStep                       func(step, total int)
@@ -402,7 +433,9 @@ type CogVideoXOptions struct {
 type CogVideoXResult struct {
 	Video   *tensor.Tensor // (1, 3, F, H, W) in [0, 1]
 	Latents *tensor.Tensor // the denoised latents (1, F, C, h, w) before scaling
-	FPS     float64        // 8, as CogVideoX-5B's clips play
+	// ImageLatents (1, F, C, h, w) are image to video's image latents.
+	ImageLatents *tensor.Tensor
+	FPS          float64 // 8, as CogVideoX-5B's clips play
 }
 
 func (o *CogVideoXOptions) defaults() {
@@ -463,6 +496,70 @@ func (p *CogVideoX) encode(o CogVideoXOptions) (pos, neg *tensor.Tensor, err err
 	return pos, neg, nil
 }
 
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// imageLatents are CogVideoXImageToVideoPipeline.prepare_latents' image
+// latents (1, F, C, h, w): the frame through the VAE encoder (loaded for
+// it and freed after), a posterior sample (o.ImageNoise or randn's),
+// times scaling_factor (divided by it with invert_scale_latents), then
+// F − 1 zero frames.
+func (p *CogVideoX) imageLatents(o CogVideoXOptions, F int, randn func(...int) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
+	px := o.ImagePixels
+	var err error
+	if px == nil {
+		if px, err = wanImagePixels(o.Image, o.Width, o.Height, p.Dev); err != nil {
+			return nil, err
+		}
+	}
+	if px.Rank() != 4 || px.Dim(0) != 1 || px.Dim(1) != 3 || px.Dim(2) != o.Height || px.Dim(3) != o.Width {
+		return nil, fmt.Errorf("cogvideox: image pixels %v, want (1, 3, %d, %d)", px.Shape(), o.Height, o.Width)
+	}
+	if px, err = px.Reshape(1, 3, 1, o.Height, o.Width); err != nil {
+		return nil, err
+	}
+	enc, err := models.LoadCogVideoXVAEEncoder(filepath.Join(p.Dir, "vae"), p.Dev)
+	if err != nil {
+		return nil, fmt.Errorf("cogvideox vae encoder: %w", err)
+	}
+	mom, err := enc.Encode(px)
+	enc = nil
+	defer releaseMemory()
+	if err != nil {
+		return nil, err
+	}
+	z := mom.Dim(1) / 2
+	eps := o.ImageNoise
+	if eps == nil {
+		if eps, err = randn(1, z, mom.Dim(2), mom.Dim(3), mom.Dim(4)); err != nil {
+			return nil, err
+		}
+	}
+	lat, err := models.CogVideoXPosteriorSample(mom, eps)
+	if err != nil {
+		return nil, err
+	}
+	sf := p.VAE.Cfg.ScalingFactor
+	if p.VAE.Cfg.InvertScale {
+		sf = 1 / sf
+	}
+	if lat, err = ops.Affine(lat, float64(float32(sf)), 0); err != nil {
+		return nil, err
+	}
+	// (1, C, 1, h, w) -> (1, 1, C, h, w), then F − 1 zero frames
+	if lat, err = lat.Reshape(1, 1, z, lat.Dim(3), lat.Dim(4)); err != nil {
+		return nil, err
+	}
+	if F > 1 {
+		return ops.Pad(lat, 1, 0, F-1)
+	}
+	return lat, nil
+}
+
 // Generate makes a clip.
 func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 	o.defaults()
@@ -482,10 +579,38 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 	}
 	z := p.VAE.Cfg.LatentChannels
 	F, h, w := (o.Frames-1)/ts+1, o.Height/ss, o.Width/ss
+	if o.Width%ss != 0 || o.Height%ss != 0 {
+		return nil, fmt.Errorf("cogvideox: %dx%d is not a multiple of %d", o.Width, o.Height, ss)
+	}
+	hasImage := o.Image != nil || o.ImagePixels != nil
+	if p.I2V && !hasImage {
+		return nil, fmt.Errorf("cogvideox: an image-to-video pipeline needs an image")
+	}
+	if !p.I2V && hasImage {
+		return nil, fmt.Errorf("cogvideox: an image needs an image-to-video pipeline (zai-org/CogVideoX-5b-I2V)")
+	}
+	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
+	randn := func(shape ...int) (*tensor.Tensor, error) {
+		n := 1
+		for _, d := range shape {
+			n *= d
+		}
+		d := make([]float32, n)
+		for i := range d {
+			d[i] = float32(rng.NormFloat64())
+		}
+		return tensor.New(d, shape, p.Dev)
+	}
 	pos, neg := o.PromptStates, o.NegativeStates
 	var err error
 	if pos == nil {
 		if pos, neg, err = p.encode(o); err != nil {
+			return nil, err
+		}
+	}
+	var img *tensor.Tensor
+	if hasImage {
+		if img, err = p.imageLatents(o, F, randn); err != nil {
 			return nil, err
 		}
 	}
@@ -507,20 +632,17 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 	if o.Width%(ss*pt) != 0 || o.Height%(ss*pt) != 0 {
 		return nil, fmt.Errorf("cogvideox: %dx%d is not a multiple of %d", o.Width, o.Height, ss*pt)
 	}
-	if c := p.Transformer.Cfg.InChannels; c != z {
-		return nil, fmt.Errorf("cogvideox: transformer in_channels %d, VAE latents %d (image to video is not ported)", c, z)
+	if c, want := p.Transformer.Cfg.InChannels, z*(1+btoi(hasImage)); c != want {
+		return nil, fmt.Errorf("cogvideox: transformer in_channels %d, want %d (VAE latents %d, image to video %v)", c, want, z, hasImage)
 	}
-	rng := rand.New(rand.NewPCG(o.Seed, o.Seed^0x9e3779b97f4a7c15))
-	randn := func() (*tensor.Tensor, error) {
-		d := make([]float32, F*z*h*w)
-		for i := range d {
-			d[i] = float32(rng.NormFloat64())
-		}
-		return tensor.New(d, []int{1, F, z, h, w}, p.Dev)
+	noise := func() (*tensor.Tensor, error) { return randn(1, F, z, h, w) }
+	stepNoise := noise
+	if o.StepNoise != nil {
+		stepNoise = o.StepNoise
 	}
 	x := o.Latents
 	if x == nil {
-		if x, err = randn(); err != nil {
+		if x, err = noise(); err != nil {
 			return nil, err
 		}
 	} else if x.Rank() != 5 || x.Dim(1) != F || x.Dim(2) != z || x.Dim(3) != h || x.Dim(4) != w {
@@ -529,12 +651,12 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 		return nil, err
 	}
 	if x, err = CogVideoXDenoise(p.Transformer, x, pos, neg, CogVideoXDenoiseOptions{Sched: p.Sched, Steps: o.Steps,
-		Guidance: o.Guidance, Dynamic: !o.StaticCFG, DPM: dpm, Noise: randn, OnStep: o.OnStep}); err != nil {
+		Guidance: o.Guidance, Dynamic: !o.StaticCFG, DPM: dpm, Noise: stepNoise, Image: img, OnStep: o.OnStep}); err != nil {
 		return nil, err
 	}
 	p.Transformer = nil
 	releaseMemory()
-	res := &CogVideoXResult{Latents: x, FPS: 8}
+	res := &CogVideoXResult{Latents: x, ImageLatents: img, FPS: 8}
 	// (1, F, C, h, w) -> (1, C, F, h, w), / scaling_factor
 	lat, err := x.Permute(0, 2, 1, 3, 4)
 	if err != nil {

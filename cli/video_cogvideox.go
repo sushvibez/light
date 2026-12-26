@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"time"
@@ -15,7 +16,7 @@ import (
 type cogVideoXFlags struct {
 	fs                    *flag.FlagSet
 	dev, encDev, out, neg *string
-	sched                 *string
+	sched, image          *string
 	width, height, frames *int
 	steps                 *int
 	fps, guidance         *float64
@@ -31,6 +32,7 @@ func newCogVideoXFlags() *cogVideoXFlags {
 		out:      fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH), .avi or .gif"),
 		neg:      fs.String("negative", "", "negative prompt (default: empty, as the pipeline's)"),
 		sched:    fs.String("scheduler", "", "ddim or dpm (default: the pipeline's, DDIM for CogVideoX-5b)"),
+		image:    fs.String("image", "", "first frame, for image to video with zai-org/CogVideoX-5b-I2V (resized to -width x -height; the I2V model takes 720x480 only)"),
 		width:    fs.Int("width", 720, "width in pixels, a multiple of 16"),
 		height:   fs.Int("height", 480, "height in pixels, a multiple of 16"),
 		frames:   fs.Int("frames", 49, "frames, 4k + 1 (49 is 6 s at 8 fps)"),
@@ -42,7 +44,7 @@ func newCogVideoXFlags() *cogVideoXFlags {
 		bf16:     fs.Bool("bf16", true, "on a GPU, keep T5 and the transformer in BF16 (BF16 matmuls), as diffusers runs them; false: F32"),
 	}
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <zai-org/CogVideoX-5b or folder> <prompt>\n\nText to video with CogVideoX-5B (CogVideoX licence): a 5B expert\ntransformer with full 3D attention, conditioned on T5-XXL, and its 3D VAE.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <zai-org/CogVideoX-5b or folder> <prompt>\n       light video -image <file> [flags] zai-org/CogVideoX-5b-I2V <prompt>\n\nText to video with CogVideoX-5B or -2B (CogVideoX licence): an expert\ntransformer with full 3D attention, conditioned on T5-XXL, and its 3D VAE;\nimage to video with CogVideoX-5B-I2V from a first frame.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -60,7 +62,8 @@ func isCogVideoXVideo(args []string) bool {
 	if err := f.fs.Parse(args); err != nil || f.fs.NArg() < 1 {
 		return false
 	}
-	return pipelineClassOf(f.fs.Arg(0)) == diffusion.CogVideoXClass
+	c := pipelineClassOf(f.fs.Arg(0))
+	return c == diffusion.CogVideoXClass || c == diffusion.CogVideoXI2VClass
 }
 
 // cmdVideoCogVideoX is `light video` for CogVideoX.
@@ -89,11 +92,22 @@ func cmdVideoCogVideoX(args []string) error {
 		}
 	}
 	p.Storage16 = p.Storage16 && *f.bf16
+	var img image.Image
+	if *f.image != "" {
+		if !p.I2V {
+			return fmt.Errorf("-image needs an image-to-video pipeline (zai-org/CogVideoX-5b-I2V)")
+		}
+		if img, err = engine.LoadImage(*f.image); err != nil {
+			return err
+		}
+	} else if p.I2V {
+		return fmt.Errorf("%s is an image-to-video pipeline: pass -image", repo)
+	}
 	fmt.Fprintf(os.Stderr, "loaded %s in %.1f s\n", repo, time.Since(start).Seconds())
 	gen := time.Now()
 	r, err := p.Generate(diffusion.CogVideoXOptions{Prompt: prompt, Negative: *f.neg, Width: *f.width, Height: *f.height,
 		Frames: *f.frames, Steps: *f.steps, Guidance: *f.guidance, StaticCFG: !*f.dynamic, Scheduler: *f.sched,
-		Seed: uint64(*f.seed), OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i, n) }})
+		Seed: uint64(*f.seed), Image: img, OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i, n) }})
 	if err != nil {
 		return err
 	}

@@ -42,14 +42,17 @@ type CogVideoXConfig struct {
 	LearnedPos       bool    `json:"use_learned_positional_embeddings"`
 	PatchBias        *bool   `json:"patch_bias"`
 	TemporalCompress int     `json:"temporal_compression_ratio"`
+	SpatialInterp    float64 `json:"spatial_interpolation_scale"`
+	TemporalInterp   float64 `json:"temporal_interpolation_scale"`
 }
 
 func (c CogVideoXConfig) inner() int { return c.NumHeads * c.HeadDim }
 
 // ReadCogVideoXConfig reads dir/config.json and checks what is supported:
-// the RoPE variant (CogVideoX-5B, per-frame patches). The 2B's sin-cos
-// position table, CogVideoX 1.5's temporal patches and the
-// image-to-video ofs embedding are not ported.
+// per-frame patches with RoPE (CogVideoX-5B), RoPE plus the learned
+// position table (CogVideoX-5B-I2V, whose in_channels are doubled for the
+// image latents) or the sin-cos position table (CogVideoX-2B). CogVideoX
+// 1.5's temporal patches and its ofs embedding are not ported.
 func ReadCogVideoXConfig(dir string) (CogVideoXConfig, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -57,16 +60,17 @@ func ReadCogVideoXConfig(dir string) (CogVideoXConfig, error) {
 	}
 	c := CogVideoXConfig{NumHeads: 30, HeadDim: 64, InChannels: 16, OutChannels: 16, TimeEmbedDim: 512,
 		TextDim: 4096, NumLayers: 30, SampleWidth: 90, SampleHeight: 60, SampleFrames: 49, PatchSize: 2,
-		MaxTextLen: 226, Activation: "gelu-approximate", TimestepAct: "silu", NormEps: 1e-5, TemporalCompress: 4}
+		MaxTextLen: 226, Activation: "gelu-approximate", TimestepAct: "silu", NormEps: 1e-5, TemporalCompress: 4,
+		SpatialInterp: 1.875, TemporalInterp: 1}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return c, fmt.Errorf("cogvideox config.json: %w", err)
 	}
 	f := func(p *bool) bool { return p == nil || *p }
 	switch {
-	case !c.RotaryPos:
-		return c, fmt.Errorf("cogvideox: only the RoPE transformer (CogVideoX-5B) is ported, not the sin-cos positions of the 2B")
-	case c.LearnedPos:
-		return c, fmt.Errorf("cogvideox: learned positional embeddings (CogVideoX-5B-I2V) not ported")
+	case !c.RotaryPos && c.LearnedPos:
+		return c, fmt.Errorf("cogvideox: learned positional embeddings need RoPE")
+	case !c.RotaryPos && (c.HeadDim*c.NumHeads)%16 != 0:
+		return c, fmt.Errorf("cogvideox: sin-cos positions need an inner dim divisible by 16")
 	case c.PatchSizeT != nil:
 		return c, fmt.Errorf("cogvideox: patch_size_t (CogVideoX 1.5) not ported")
 	case c.OfsEmbedDim != nil && *c.OfsEmbedDim > 0:
@@ -114,7 +118,19 @@ type CogVideoXTransformer struct {
 	OutMod         *nn.Linear // norm_out.linear: time_embed_dim -> 2D (shift, scale)
 	NormOut        cogLN
 	ProjOut        *nn.Linear
-	rope           *wanRoPE
+	// PosEmbed is the learned position table (1, max_text_seq_length +
+	// patches, D) of CogVideoX-5B-I2V (patch_embed.pos_embedding), nil
+	// without one.
+	PosEmbed *tensor.Tensor
+	rope     *wanRoPE
+	sincos   *cogSinCos
+}
+
+// cogSinCos caches the sin-cos position table of one grid.
+type cogSinCos struct {
+	f, h, w int
+	dev     device.Device
+	t       *tensor.Tensor
 }
 
 // LoadCogVideoXTransformer loads a CogVideoXTransformer3DModel folder
@@ -197,6 +213,20 @@ func LoadCogVideoXTransformer(dir string, dev device.Device) (*CogVideoXTransfor
 	m.OutMod = lin("norm_out.linear", cfg.TimeEmbedDim, 2*D, true)
 	m.NormOut = ln("norm_out.norm", D)
 	m.ProjOut = lin("proj_out", D, cfg.OutChannels*p*p, false)
+	if cfg.LearnedPos && lerr == nil {
+		pe, ok := hf["patch_embed.pos_embedding"]
+		F := (cfg.SampleFrames-1)/cfg.TemporalCompress + 1
+		n := cfg.MaxTextLen + F*(cfg.SampleHeight/p)*(cfg.SampleWidth/p)
+		if !ok || pe.NumElements() != n*D {
+			return nil, fmt.Errorf("LoadCogVideoXTransformer: patch_embed.pos_embedding missing or not (1, %d, %d)", n, D)
+		}
+		if m.PosEmbed, err = tensor.Zeros(dtype.F32, []int{1, n, D}, dev); err != nil {
+			return nil, err
+		}
+		if err := copyExactCast(m.PosEmbed, hf, "patch_embed.pos_embedding"); err != nil {
+			return nil, err
+		}
+	}
 	if lerr != nil {
 		return nil, fmt.Errorf("LoadCogVideoXTransformer: %w", lerr)
 	}
@@ -300,6 +330,93 @@ func (m *CogVideoXTransformer) ropeTables(f, h, w int, dev device.Device) (*tens
 	return cos, sin, nil
 }
 
+// CogVideoXSinCos is get_3d_sincos_pos_embed's table (f·h·w, D) at float64,
+// as CogVideoXPatchEmbed builds it for a grid of f x h x w patches: per
+// patch, the frame's 1D table over D/4 dims, then over 3D/8 dims each the
+// column's and the row's, positions divided by the interpolation scales
+// at float32. A 1D table over d dims is [sin(p·ω) | cos(p·ω)], ω_k =
+// 10000^(−k/(d/2)).
+func (c CogVideoXConfig) CogVideoXSinCos(f, h, w int) []float64 {
+	D := c.inner()
+	dt, ds := D/4, 3*D/4/2
+	one := func(out []float64, d int, p float32) {
+		for k := range d / 2 {
+			om := 1 / math.Pow(10000, float64(k)/(float64(d)/2))
+			a := float64(p) * om
+			out[k], out[d/2+k] = math.Sin(a), math.Cos(a)
+		}
+	}
+	si, ti := float32(c.SpatialInterp), float32(c.TemporalInterp)
+	tab := make([]float64, f*h*w*D)
+	for t := range f {
+		for i := range h {
+			for j := range w {
+				row := tab[((t*h+i)*w+j)*D:][:D]
+				one(row[:dt], dt, float32(t)/ti)
+				one(row[dt:dt+ds], ds, float32(j)/si)
+				one(row[dt+ds:], ds, float32(i)/si)
+			}
+		}
+	}
+	return tab
+}
+
+// addPositions adds CogVideoXPatchEmbed's position table to the projected
+// video tokens hx (1, F·h·w, D) and text tokens c (1, L, D) of a latent
+// clip of F frames of H x W (h x w patches): none with RoPE alone; with a
+// learned table (CogVideoX-5B-I2V) its text and video rows when the clip
+// has the training frame count, else, as diffusers does, the sin-cos
+// table, which also serves the 2B (no text rows).
+func (m *CogVideoXTransformer) addPositions(hx, c *tensor.Tensor, F, h, w, H, W int) (*tensor.Tensor, *tensor.Tensor, error) {
+	cfg := m.Cfg
+	if cfg.RotaryPos && !cfg.LearnedPos {
+		return hx, c, nil
+	}
+	if cfg.LearnedPos && (H != cfg.SampleHeight || W != cfg.SampleWidth) {
+		return nil, nil, fmt.Errorf("cogvideox: the learned position table fixes the latent size to %d x %d (%d x %d pixels), not %d x %d",
+			cfg.SampleWidth, cfg.SampleHeight, 8*cfg.SampleWidth, 8*cfg.SampleHeight, W, H)
+	}
+	dev := hx.Device()
+	var err error
+	if cfg.LearnedPos && (F-1)*cfg.TemporalCompress+1 == cfg.SampleFrames {
+		L := c.Dim(1)
+		if L != cfg.MaxTextLen {
+			return nil, nil, fmt.Errorf("cogvideox: the learned position table needs %d text tokens, not %d", cfg.MaxTextLen, L)
+		}
+		pt, err := narrowContig(m.PosEmbed, 1, 0, L)
+		if err != nil {
+			return nil, nil, err
+		}
+		pv, err := narrowContig(m.PosEmbed, 1, L, F*h*w)
+		if err != nil {
+			return nil, nil, err
+		}
+		if c, err = ops.Add(c, pt); err != nil {
+			return nil, nil, err
+		}
+		hx, err = ops.Add(hx, pv)
+		return hx, c, err
+	}
+	sc := m.sincos
+	if sc == nil || sc.f != F || sc.h != h || sc.w != w || !sc.dev.SameAs(dev) {
+		tab := cfg.CogVideoXSinCos(F, h, w)
+		t32 := make([]float32, len(tab))
+		for i, v := range tab {
+			t32[i] = float32(v)
+		}
+		t, err := tensor.New(t32, []int{1, F * h * w, cfg.inner()}, dev)
+		if err != nil {
+			return nil, nil, err
+		}
+		sc = &cogSinCos{f: F, h: h, w: w, dev: dev, t: t}
+		m.sincos = sc
+	}
+	if hx, err = ops.Add(hx, sc.t); err != nil {
+		return nil, nil, err
+	}
+	return hx, c, nil
+}
+
 // adaNorm is LayerNorm(x) · (1 + scale) + shift.
 func adaNorm(x *tensor.Tensor, n cogLN, eps float64, shift, scale *tensor.Tensor) (*tensor.Tensor, error) {
 	y, err := ops.LayerNorm(x, n.W, n.B, eps)
@@ -333,7 +450,7 @@ func headsLN(l *nn.Linear, n *cogLN, x *tensor.Tensor, H int) (*tensor.Tensor, e
 }
 
 // attn is CogVideoXAttnProcessor2_0 over j = [text; video] (L text tokens):
-// RoPE on the video queries and keys only.
+// RoPE on the video queries and keys only (none when cos is nil: the 2B).
 func (b *cogBlock) attn(j *tensor.Tensor, L int, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
 	rope := func(t *tensor.Tensor) (*tensor.Tensor, error) {
 		S := t.Dim(1)
@@ -354,15 +471,17 @@ func (b *cogBlock) attn(j *tensor.Tensor, L int, cos, sin *tensor.Tensor) (*tens
 	if err != nil {
 		return nil, err
 	}
-	if q, err = rope(q); err != nil {
-		return nil, err
-	}
 	k, err := headsLN(b.K, &b.NormK, j, b.numHeads)
 	if err != nil {
 		return nil, err
 	}
-	if k, err = rope(k); err != nil {
-		return nil, err
+	if cos != nil {
+		if q, err = rope(q); err != nil {
+			return nil, err
+		}
+		if k, err = rope(k); err != nil {
+			return nil, err
+		}
 	}
 	v, err := headsLN(b.V, nil, j, b.numHeads)
 	if err != nil {
@@ -513,9 +632,14 @@ func (m *CogVideoXTransformer) Forward(x *tensor.Tensor, t float32, ctx *tensor.
 	if err != nil {
 		return nil, err
 	}
-	cos, sin, err := m.ropeTables(F, h, w, dev)
-	if err != nil {
+	if hx, c, err = m.addPositions(hx, c, F, h, w, H, W); err != nil {
 		return nil, err
+	}
+	var cos, sin *tensor.Tensor
+	if cfg.RotaryPos {
+		if cos, sin, err = m.ropeTables(F, h, w, dev); err != nil {
+			return nil, err
+		}
 	}
 	te, err := cogTimestepEmbedding(t, cfg.inner(), dev)
 	if err != nil {

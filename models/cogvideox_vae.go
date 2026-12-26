@@ -16,6 +16,7 @@ import (
 type CogVideoXVAEConfig struct {
 	BlockOut         []int    `json:"block_out_channels"`
 	LatentChannels   int      `json:"latent_channels"`
+	InChannels       int      `json:"in_channels"`
 	OutChannels      int      `json:"out_channels"`
 	LayersPerBlock   int      `json:"layers_per_block"`
 	NormGroups       int      `json:"norm_num_groups"`
@@ -27,6 +28,7 @@ type CogVideoXVAEConfig struct {
 	UsePostQuantConv bool     `json:"use_post_quant_conv"`
 	InvertScale      bool     `json:"invert_scale_latents"`
 	UpBlockTypes     []string `json:"up_block_types"`
+	DownBlockTypes   []string `json:"down_block_types"`
 }
 
 // cogConv is CogVideoXCausalConv3d (pad_mode "constant", as the decoder
@@ -283,68 +285,93 @@ func (v *CogVideoXVAE) SpatialScale() int { return 1 << (len(v.Cfg.BlockOut) - 1
 // TemporalScale is the frames per latent frame after the first.
 func (v *CogVideoXVAE) TemporalScale() int { return v.Cfg.TemporalCompress }
 
-// LoadCogVideoXVAE loads an AutoencoderKLCogVideoX folder's decoder as F32
-// on dev.
-func LoadCogVideoXVAE(dir string, dev device.Device) (*CogVideoXVAE, error) {
+// readCogVideoXVAEConfig reads an AutoencoderKLCogVideoX folder's config.
+func readCogVideoXVAEConfig(dir string) (CogVideoXVAEConfig, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
-		return nil, err
+		return CogVideoXVAEConfig{}, err
 	}
-	cfg := CogVideoXVAEConfig{BlockOut: []int{128, 256, 256, 512}, LatentChannels: 16, OutChannels: 3,
+	cfg := CogVideoXVAEConfig{BlockOut: []int{128, 256, 256, 512}, LatentChannels: 16, InChannels: 3, OutChannels: 3,
 		LayersPerBlock: 3, NormGroups: 32, NormEps: 1e-6, TemporalCompress: 4, ScalingFactor: 1.15258426}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, fmt.Errorf("cogvideox vae config: %w", err)
+		return cfg, fmt.Errorf("cogvideox vae config: %w", err)
 	}
 	switch {
-	case cfg.UsePostQuantConv || cfg.InvertScale || cfg.ShiftFactor != nil && *cfg.ShiftFactor != 0:
-		return nil, fmt.Errorf("cogvideox vae: post_quant_conv / invert_scale_latents / shift_factor not supported")
+	case cfg.UsePostQuantConv || cfg.UseQuantConv || cfg.ShiftFactor != nil && *cfg.ShiftFactor != 0:
+		return cfg, fmt.Errorf("cogvideox vae: quant_conv / post_quant_conv / shift_factor not supported")
 	case len(cfg.BlockOut) < 2 || cfg.TemporalCompress < 1 || cfg.TemporalCompress&(cfg.TemporalCompress-1) != 0:
-		return nil, fmt.Errorf("cogvideox vae: unsupported config %+v", cfg)
+		return cfg, fmt.Errorf("cogvideox vae: unsupported config %+v", cfg)
 	}
 	for _, t := range cfg.UpBlockTypes {
 		if t != "CogVideoXUpBlock3D" {
-			return nil, fmt.Errorf("cogvideox vae: up block %q not supported", t)
+			return cfg, fmt.Errorf("cogvideox vae: up block %q not supported", t)
 		}
+	}
+	for _, t := range cfg.DownBlockTypes {
+		if t != "CogVideoXDownBlock3D" {
+			return cfg, fmt.Errorf("cogvideox vae: down block %q not supported", t)
+		}
+	}
+	return cfg, nil
+}
+
+// cogWeights loads a VAE's tensors as F32 on dev; the first error sticks.
+type cogWeights struct {
+	w   map[string]*tensor.Tensor
+	dev device.Device
+	err error
+}
+
+func (l *cogWeights) get(name string) *tensor.Tensor {
+	if l.err != nil {
+		return nil
+	}
+	src, ok := l.w[name]
+	if !ok {
+		l.err = fmt.Errorf("missing %s", name)
+		return nil
+	}
+	var t *tensor.Tensor
+	if t, l.err = ops.Cast(src, dtype.F32); l.err != nil {
+		return nil
+	}
+	t, l.err = t.To(l.dev)
+	return t
+}
+
+// conv loads a causal Conv3d (or a Conv2d as kT = 1) with a k x k kernel.
+func (l *cogWeights) conv(name string, in, out, k int) *cogConv {
+	wt, b := l.get(name+".weight"), l.get(name+".bias")
+	if l.err != nil {
+		return nil
+	}
+	d := wt.Shape().Dims()
+	if len(d) == 4 {
+		d = []int{d[0], d[1], 1, d[2], d[3]}
+	}
+	if len(d) != 5 || d[0] != out || d[1] != in || d[3] != k || d[4] != k {
+		l.err = fmt.Errorf("%s: weight %v, want (%d, %d, ., %d, %d)", name, wt.Shape(), out, in, k, k)
+		return nil
+	}
+	if wt, l.err = wt.Reshape(d...); l.err != nil {
+		return nil
+	}
+	return &cogConv{c: &wanConv{W: wt, B: b, stride: [3]int{1, 1, 1}, padHW: [2]int{k / 2, k / 2}}, kT: d[2]}
+}
+
+// LoadCogVideoXVAE loads an AutoencoderKLCogVideoX folder's decoder as F32
+// on dev (LoadCogVideoXVAEEncoder loads the encoder).
+func LoadCogVideoXVAE(dir string, dev device.Device) (*CogVideoXVAE, error) {
+	cfg, err := readCogVideoXVAEConfig(dir)
+	if err != nil {
+		return nil, err
 	}
 	w, err := loadCheckpointTensors(dir)
 	if err != nil {
 		return nil, err
 	}
-	var lerr error
-	get := func(name string) *tensor.Tensor {
-		if lerr != nil {
-			return nil
-		}
-		src, ok := w[name]
-		if !ok {
-			lerr = fmt.Errorf("missing %s", name)
-			return nil
-		}
-		var t *tensor.Tensor
-		if t, lerr = ops.Cast(src, dtype.F32); lerr != nil {
-			return nil
-		}
-		t, lerr = t.To(dev)
-		return t
-	}
-	conv := func(name string, in, out, k int) *cogConv {
-		wt, b := get(name+".weight"), get(name+".bias")
-		if lerr != nil {
-			return nil
-		}
-		d := wt.Shape().Dims()
-		if len(d) == 4 {
-			d = []int{d[0], d[1], 1, d[2], d[3]}
-		}
-		if len(d) != 5 || d[0] != out || d[1] != in || d[3] != k || d[4] != k {
-			lerr = fmt.Errorf("%s: weight %v, want (%d, %d, ., %d, %d)", name, wt.Shape(), out, in, k, k)
-			return nil
-		}
-		if wt, lerr = wt.Reshape(d...); lerr != nil {
-			return nil
-		}
-		return &cogConv{c: &wanConv{W: wt, B: b, stride: [3]int{1, 1, 1}, padHW: [2]int{k / 2, k / 2}}, kT: d[2]}
-	}
+	l := &cogWeights{w: w, dev: dev}
+	get, conv := l.get, l.conv
 	z, G := cfg.LatentChannels, cfg.NormGroups
 	snorm := func(p string, c int) cogSpatialNorm {
 		return cogSpatialNorm{Gamma: get(p + ".norm_layer.weight"), Beta: get(p + ".norm_layer.bias"),
@@ -390,8 +417,8 @@ func LoadCogVideoXVAE(dir string, dev device.Device) (*CogVideoXVAE, error) {
 	}
 	v.NormOut = snorm("decoder.norm_out", rev[n-1])
 	v.ConvOut = conv("decoder.conv_out.conv", rev[n-1], cfg.OutChannels, 3)
-	if lerr != nil {
-		return nil, fmt.Errorf("LoadCogVideoXVAE: %w", lerr)
+	if l.err != nil {
+		return nil, fmt.Errorf("LoadCogVideoXVAE: %w", l.err)
 	}
 	return v, nil
 }
