@@ -1,0 +1,24 @@
+{
+ "t": 637,
+ "steps": 3,
+ "guidance": 6.0,
+ "timesteps": [
+  999,
+  666,
+  332
+ ],
+ "scheduler": {
+  "beta_end": 0.012,
+  "beta_schedule": "scaled_linear",
+  "beta_start": 0.00085,
+  "clip_sample": false,
+  "num_train_timesteps": 1000,
+  "prediction_type": "v_prediction",
+  "rescale_betas_zero_snr": true,
+  "set_alpha_to_one": true,
+  "snr_shift_scale": 1.0,
+  "steps_offset": 0,
+  "timestep_spacing": "trailing"
+ },
+ "scaling_factor": 0.7
+}

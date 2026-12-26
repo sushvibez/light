@@ -2,8 +2,10 @@ package diffusion
 
 import (
 	"encoding/json"
+	"image/png"
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -205,4 +207,51 @@ func TestCogVideoXGenerateTiny(t *testing.T) {
 	if r.FPS != 8 {
 		t.Fatalf("fps %v", r.FPS)
 	}
+}
+
+// TestCogVideoXGenerateTinyImageToVideo runs Generate but T5 as
+// CogVideoXImageToVideoPipeline (scripts/verify/ref_cogvideox_i2v.py) on a
+// tiny I2V transformer and the tiny VAE: the first frame from a PNG, the
+// VAE encoder's posterior sample with the pipeline's noise draw, times
+// scaling_factor and zero-padded to the latent frames, concatenated on
+// the channels over three guided DDIM steps.
+func TestCogVideoXGenerateTinyImageToVideo(t *testing.T) {
+	dir := testfix.Path("../models/testdata/cogvideox-i2v-tiny")
+	ld := func(name string) *tensor.Tensor {
+		t.Helper()
+		x, err := npy.ReadFile(dir+"/"+name+".npy", device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	c := readCogCase(t)
+	tr, err := models.LoadCogVideoXTransformer(dir+"/i2v", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vae, err := models.LoadCogVideoXVAE(cogTiny+"/vae", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(dir + "/image.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &CogVideoX{Dir: filepath.Dir(cogTiny + "/vae"), Dev: device.CPU(), VAE: vae, Transformer: tr, Sched: c.Sched,
+		SchedClass: "CogVideoXDDIMScheduler", I2V: true}
+	noise := ld("noise")
+	F, h, w := noise.Dim(1), noise.Dim(3), noise.Dim(4)
+	r, err := p.Generate(CogVideoXOptions{Width: 8 * w, Height: 8 * h, Frames: 1 + 4*(F-1), Steps: 3, Guidance: 6,
+		Latents: noise, PromptStates: ld("pos"), NegativeStates: ld("neg"), Image: img, ImageNoise: ld("image_eps")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cogRel(t, "image latents", r.ImageLatents, ld("image_latents"))
+	cogRel(t, "Generate latents", r.Latents, ld("i2v_ddim"))
 }

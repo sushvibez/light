@@ -62,3 +62,51 @@ func TestCogVideoXVAEDecodeTinyMatchesDiffusers(t *testing.T) {
 	}
 	cogCompare(t, "video", got, cogNpy(t, "video"))
 }
+
+func cogI2VNpy(t *testing.T, name string) *tensor.Tensor {
+	t.Helper()
+	x, err := npy.ReadFile(testfix.Path("testdata/cogvideox-i2v-tiny/")+name+".npy", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+// TestCogVideoXPositionTablesTinyMatchDiffusers checks the position tables
+// against diffusers (scripts/verify/ref_cogvideox_i2v.py) on tiny random
+// transformers: CogVideoX-5B-I2V's layout (image latents on doubled input
+// channels, RoPE plus the learned table, randomised) at the training frame
+// count and at another (diffusers' sin-cos fallback), and the 2B's sin-cos
+// table without RoPE at the training size and at another.
+func TestCogVideoXPositionTablesTinyMatchDiffusers(t *testing.T) {
+	ctx := cogI2VNpy(t, "ctx")
+	for _, k := range []struct{ model, name string }{{"i2v", "i2v"}, {"i2v", "i2v5"}, {"sincos", "sc"}, {"sincos", "sc2"}} {
+		m, err := LoadCogVideoXTransformer(testfix.Path("testdata/cogvideox-i2v-tiny/"+k.model), device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := m.Forward(cogI2VNpy(t, "x_"+k.name), 637, ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cogCompare(t, k.name+" prediction", got, cogI2VNpy(t, "out_"+k.name))
+	}
+}
+
+// TestCogVideoXVAEEncodeTinyMatchesDiffusers encodes one frame and a
+// 17-frame clip (frame batches of 9 and 8, the conv caches carried over,
+// the time-compressing downsamplers) with the tiny AutoencoderKLCogVideoX:
+// the posterior's mean and log-variance.
+func TestCogVideoXVAEEncodeTinyMatchesDiffusers(t *testing.T) {
+	e, err := LoadCogVideoXVAEEncoder(testfix.Path("testdata/cogvideox-tiny/vae"), device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"img", "clip"} {
+		got, err := e.Encode(cogI2VNpy(t, k))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cogCompare(t, k+" moments", got, cogI2VNpy(t, "mom_"+k))
+	}
+}
