@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 
 	"github.com/sushvibez/light/device"
@@ -130,22 +131,30 @@ func LoadDory2(dir string, dev device.Device) (*Dory2, error) {
 	if m.Loops < 1 {
 		m.Loops = 1
 	}
-	if m.Embed, err = nn.NewEmbeddingUninit(cfg.VocabSize, cfg.Hidden, dtype.F32, dev); err != nil {
-		return nil, err
+	if w := hf["model.embed_tokens.weight"]; w != nil && dory2InPlace(w, dev) {
+		if m.Embed, err = nn.NewEmbeddingFromWeight(w); err != nil {
+			return nil, err
+		}
+		m.Embed.WidenF32 = true
+		delete(hf, "model.embed_tokens.weight")
+	} else {
+		if m.Embed, err = nn.NewEmbeddingUninit(cfg.VocabSize, cfg.Hidden, dtype.F32, dev); err != nil {
+			return nil, err
+		}
+		if err := copyExactCast(m.Embed.Weight, hf, "model.embed_tokens.weight"); err != nil {
+			return nil, err
+		}
 	}
-	if err := copyExactCast(m.Embed.Weight, hf, "model.embed_tokens.weight"); err != nil {
-		return nil, err
-	}
-	m.LMHead = l.linear("lm_head")
+	m.LMHead = dory2Linear(l, "lm_head")
 	m.NormF = l.param("model.norm_f.weight")
-	m.CondIn, m.CondOut = l.linear("model.loop_conditioner.mlp.0"), l.linear("model.loop_conditioner.mlp.2")
+	m.CondIn, m.CondOut = dory2Linear(l, "model.loop_conditioner.mlp.0"), dory2Linear(l, "model.loop_conditioner.mlp.2")
 	m.EntryNorm = l.param("model.loop_seam.entry_norm.weight")
-	m.EntryGamma, m.EntryBeta = l.linear("model.loop_seam.entry_gamma"), l.linear("model.loop_seam.entry_beta")
-	m.Exit = l.linear("model.loop_seam.exit_gate")
+	m.EntryGamma, m.EntryBeta = dory2Linear(l, "model.loop_seam.entry_gamma"), dory2Linear(l, "model.loop_seam.entry_beta")
+	m.Exit = dory2Linear(l, "model.loop_seam.exit_gate")
 	if cfg.InputMixing {
-		m.InputMix = l.linear("model.loop_seam.input_mix")
+		m.InputMix = dory2Linear(l, "model.loop_seam.input_mix")
 	}
-	m.StateProj = l.linear("model.state_update.proj")
+	m.StateProj = dory2Linear(l, "model.state_update.proj")
 	if a := l.host("model.state_update.base_alpha_raw"); l.err == nil {
 		sp := make([]float32, len(a))
 		for i, x := range a {
@@ -162,18 +171,18 @@ func LoadDory2(dir string, dev device.Device) (*Dory2, error) {
 		mx := p + "mixer."
 		switch kind {
 		case "mlp":
-			ly.Up, ly.Down = l.linear(mx+"up_proj"), l.linear(mx+"down_proj")
+			ly.Up, ly.Down = dory2Linear(l, mx+"up_proj"), dory2Linear(l, mx+"down_proj")
 		case "full_attention":
 			if err := dory2Stack(hf, mx+"qkv_proj.weight", mx+"q_proj.weight", mx+"k_proj.weight", mx+"v_proj.weight"); err != nil {
 				return nil, err
 			}
-			ly.QKV, ly.O = l.linear(mx+"qkv_proj"), l.linear(mx+"o_proj")
+			ly.QKV, ly.O = dory2Linear(l, mx+"qkv_proj"), dory2Linear(l, mx+"o_proj")
 		default:
 			if err := dory2Stack(hf, mx+"in_proj.weight", mx+"z_proj.weight", mx+"v_proj.weight", mx+"k_proj.weight",
 				mx+"q_proj.weight", mx+"b_proj.weight", mx+"a_proj.weight"); err != nil {
 				return nil, err
 			}
-			ly.InProj, ly.OutProj = l.linear(mx+"in_proj"), l.linear(mx+"out_proj")
+			ly.InProj, ly.OutProj = dory2Linear(l, mx+"in_proj"), dory2Linear(l, mx+"out_proj")
 			want := (M+1)*HV*cfg.LinVDim + (M+1)*H*cfg.LinKDim + (M+1)*HV
 			if l.err == nil && ly.InProj.OutFeatures() != want {
 				return nil, fmt.Errorf("dory2 layer %d: GDP projections give %d rows, want %d", i, ly.InProj.OutFeatures(), want)
@@ -202,9 +211,9 @@ func LoadDory2(dir string, dev device.Device) (*Dory2, error) {
 		}
 		if ly.conditioned {
 			c := p + "loop_conditioning."
-			ly.Gamma, ly.Beta, ly.Gate = l.linear(c+"gamma_head"), l.linear(c+"beta_head"), l.linear(c+"gate_head")
+			ly.Gamma, ly.Beta, ly.Gate = dory2Linear(l, c+"gamma_head"), dory2Linear(l, c+"beta_head"), dory2Linear(l, c+"gate_head")
 			if cfg.AdapterRank > 0 {
-				ly.AUp, ly.ADown, ly.AGate = l.linear(c+"up_proj"), l.linear(c+"down_proj"), l.linear(c+"adapter_gate")
+				ly.AUp, ly.ADown, ly.AGate = dory2Linear(l, c+"up_proj"), dory2Linear(l, c+"down_proj"), dory2Linear(l, c+"adapter_gate")
 			}
 		}
 		if l.err != nil {
@@ -215,7 +224,45 @@ func LoadDory2(dir string, dev device.Device) (*Dory2, error) {
 	if l.err != nil {
 		return nil, fmt.Errorf("dory2: %w", l.err)
 	}
+	// Whatever was copied is dropped now, so the collector's cleanups can
+	// unmap a shard none of the model's weights lies in (all of them on
+	// CUDA, where the mapping only stages the upload).
+	clear(hf)
+	runtime.GC()
 	return m, nil
+}
+
+// dory2InPlace reports whether checkpoint weight w can serve as the model's
+// weight where it lies (in the mapped file) instead of being copied: on the
+// CPU, already at the 16-bit dtype the weight is stored at (a BF16
+// checkpoint under 16-bit storage, light run's CPU default), and readable
+// in place. The process then holds the weights once, not the mapping's
+// pages beside a heap copy.
+func dory2InPlace(w *tensor.Tensor, dev device.Device) bool {
+	return device.IsCPU(dev) && w.Rank() == 2 && w.IsContiguous() && !w.Storage().Unaligned() &&
+		w.DType() != dtype.F32 && w.DType() == nn.WeightStorageDType(dtype.F32, w.Dim(1))
+}
+
+// dory2Linear is l.linear, using the checkpoint's weight in place when
+// dory2InPlace allows it.
+func dory2Linear(l *idolLoader, name string) *nn.Linear {
+	if l.err != nil {
+		return nil
+	}
+	w, ok := l.hf[name+".weight"]
+	if _, hasB := l.hf[name+".bias"]; !ok || hasB || !dory2InPlace(w, l.dev) {
+		return l.linear(name)
+	}
+	lin, err := nn.NewLinearPlaceholder(w.Dim(1), w.Dim(0), false, l.dev)
+	if err == nil {
+		err = lin.SetWeight(w)
+	}
+	if err != nil {
+		l.err = fmt.Errorf("%s: %w", name, err)
+		return nil
+	}
+	delete(l.hf, name+".weight")
+	return lin
 }
 
 // softplus32 is torch's F.softplus in float32 (threshold 20).
@@ -226,16 +273,21 @@ func softplus32(x float32) float32 {
 	return float32(math.Log1p(math.Exp(float64(x))))
 }
 
-// dory2Stack concatenates the row blocks of parts into hf[name] (F32 on the
-// host) and drops the parts.
+// dory2Stack concatenates the row blocks of parts into hf[name] on the host
+// (at the parts' dtype when they share one, else F32) and drops the parts.
 func dory2Stack(hf map[string]*tensor.Tensor, name string, parts ...string) error {
 	ts := make([]*tensor.Tensor, len(parts))
-	for i, p := range parts {
+	same := true
+	for _, p := range parts {
 		t, ok := hf[p]
 		if !ok {
 			return fmt.Errorf("dory2: missing %s", p)
 		}
-		if t.DType() != dtype.F32 {
+		same = same && t.DType() == hf[parts[0]].DType()
+	}
+	for i, p := range parts {
+		t := hf[p]
+		if !same && t.DType() != dtype.F32 {
 			var err error
 			if t, err = ops.Cast(t, dtype.F32); err != nil {
 				return err

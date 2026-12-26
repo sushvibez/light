@@ -360,3 +360,87 @@ func TestGatedDeltaRuleCUDAChunkedEqualsRecurrent(t *testing.T) {
 		t.Errorf("CUDA chunked vs recurrent state: %.2e", d)
 	}
 }
+
+// Nemotron Dory2.0's Gated DeltaProduct heads (key 64, value 32: one warp,
+// the sequential kernel) with every other query zero, as its Householder
+// steps feed them: CUDA must match the CPU on a prefill-sized call (auto
+// mode) and on a single decode step from the resulting state.
+func TestGatedDeltaRuleCUDADoryHeads(t *testing.T) {
+	if !device.CUDAAvailable() {
+		t.Skip("no CUDA")
+	}
+	gpu, err := device.CUDA(0)
+	if err != nil {
+		t.Skip(err)
+	}
+	const B, H, dk, dv = 1, 4, 64, 32
+	rng := uint64(7)
+	rnd := func() float32 {
+		rng = rng*6364136223846793005 + 1442695040888963407
+		return float32(int64(rng>>11)%2000001-1000000) / 1e6
+	}
+	mk := func(shape []int, f func(i int) float32) *tensor.Tensor {
+		n := 1
+		for _, d := range shape {
+			n *= d
+		}
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = f(i)
+		}
+		x, err := tensor.New(v, shape, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	inputs := func(T int) []*tensor.Tensor {
+		q := mk([]int{B, T, H, dk}, func(i int) float32 {
+			if (i/(H*dk))%2 == 1 {
+				return 0
+			}
+			return rnd()
+		})
+		return []*tensor.Tensor{q,
+			mk([]int{B, T, H, dk}, func(int) float32 { return rnd() }),
+			mk([]int{B, T, H, dv}, func(int) float32 { return rnd() }),
+			mk([]int{B, T, H}, func(int) float32 { return -0.5 * (rnd() + 1) }),
+			mk([]int{B, T, H}, func(int) float32 { return 0.5 * (rnd() + 1) })}
+	}
+	run := func(dev device.Device, in []*tensor.Tensor, st *tensor.Tensor, mode ops.GatedDeltaMode) (*tensor.Tensor, *tensor.Tensor) {
+		var on []*tensor.Tensor
+		for _, x := range append(append([]*tensor.Tensor{}, in...), st) {
+			if x == nil {
+				on = append(on, nil)
+				continue
+			}
+			y, err := x.To(dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			on = append(on, y)
+		}
+		out, fin, err := ops.GatedDeltaRule(on[0], on[1], on[2], on[3], on[4], on[5], ops.GatedDeltaOptions{Mode: mode, QKL2Norm: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		oc, _ := out.To(device.CPU())
+		fc, _ := fin.To(device.CPU())
+		return oc, fc
+	}
+	pre := inputs(24)
+	wo, wf := run(device.CPU(), pre, nil, ops.GatedDeltaRecurrent)
+	go_, gf := run(gpu, pre, nil, ops.GatedDeltaAuto)
+	if d := gdMaxDiff(t, go_, wo); d > 2e-5 {
+		t.Errorf("prefill output: CUDA vs CPU %.2e", d)
+	}
+	if d := gdMaxDiff(t, gf, wf); d > 2e-5 {
+		t.Errorf("prefill state: CUDA vs CPU %.2e", d)
+	}
+	step := inputs(1)
+	wo, _ = run(device.CPU(), step, wf, ops.GatedDeltaAuto)
+	go_, _ = run(gpu, step, wf, ops.GatedDeltaAuto)
+	if d := gdMaxDiff(t, go_, wo); d > 2e-5 {
+		t.Errorf("decode output: CUDA vs CPU %.2e", d)
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/tensor"
 )
 
@@ -121,5 +123,30 @@ func TestDory2CacheMatchesReference(t *testing.T) {
 	m.Loops = 3
 	if _, err := m.ForwardWithCache(nil, c); err == nil {
 		t.Error("a 2-loop cache was accepted at 3 loops")
+	}
+}
+
+// Under 16-bit storage (light run's CPU default) the BF16 checkpoint's
+// weights serve in place, unconverted; the logits must be the F32 load's.
+func TestDory2W16InPlaceMatchesF32(t *testing.T) {
+	m, ref := loadDory2Ref(t)
+	var w *Dory2
+	if err := nn.WithWeightStorage16(dtype.BF16, func() (err error) {
+		w, err = LoadDory2("testdata/dory2-tiny", device.CPU())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if dt := w.LMHead.W.DType(); dt != dtype.BF16 {
+		t.Fatalf("lm_head at %v under 16-bit storage", dt)
+	}
+	if dt := w.Embed.Weight.DType(); dt != dtype.BF16 {
+		t.Fatalf("embeddings at %v under 16-bit storage", dt)
+	}
+	m.Loops, w.Loops = 2, 2
+	md := ink2MaxDiff(dory2Run(t, w, nil, ref.IDs), dory2Run(t, m, nil, ref.IDs))
+	t.Logf("K=2: 16-bit storage vs F32 logits max diff %.3g", md)
+	if !(md <= 1e-5) {
+		t.Errorf("16-bit storage logits differ from F32 by %.3g", md)
 	}
 }

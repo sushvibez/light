@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,7 +103,8 @@ func TestDory2RealMatchesReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("loaded on %v (16-bit storage %v) in %.1fs", dev, w16, time.Since(t0).Seconds())
+	t.Logf("loaded on %v (16-bit storage %v) in %.1fs%s", dev, w16, time.Since(t0).Seconds(), dory2Mem())
+	defer func() { t.Logf("at the end:%s", dory2Mem()) }()
 	V, N := ref.Vocab, len(ref.IDs)
 	if m.Cfg.VocabSize != V {
 		t.Fatalf("vocab %d, reference %d", m.Cfg.VocabSize, V)
@@ -192,6 +194,25 @@ func int64sTo32(v []int64) []int32 {
 	out := make([]int32, len(v))
 	for i, x := range v {
 		out[i] = int32(x)
+	}
+	return out
+}
+
+// dory2Mem is the process's memory from /proc/self/status (Linux): peak and
+// current resident set, and how much of it is file-backed (mapped weights)
+// and anonymous (heap).
+func dory2Mem() string {
+	raw, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return ""
+	}
+	out := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		for _, k := range []string{"VmHWM:", "VmRSS:", "RssAnon:", "RssFile:"} {
+			if strings.HasPrefix(line, k) {
+				out += " " + strings.Join(strings.Fields(line), " ")
+			}
+		}
 	}
 	return out
 }
