@@ -328,6 +328,9 @@ func paligemmaTextDefaults(t gemmaHFConfig) gemmaHFConfig {
 func LoadChatModelFromHF(repo string, dev device.Device, weightDT dtype.DType) (CausalLM, error) {
 	path, err := hub.Download(repo, "main", "config.json")
 	if err != nil {
+		if IsMistral5(repo) { // params.json + tekken.json, no config.json
+			return LoadMistral5Chat(repo, dev)
+		}
 		return nil, err
 	}
 	raw, err := os.ReadFile(path)

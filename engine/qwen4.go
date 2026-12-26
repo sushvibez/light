@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tokenizer"
 )
 
@@ -29,7 +30,11 @@ func tokenizerFile(repo, modelType string) (string, error) {
 			return p, nil
 		}
 	}
-	return hub.Download(repo, "main", "tokenizer.json")
+	p, err := hub.Download(repo, "main", "tokenizer.json")
+	if err != nil && models.IsMistral5(repo) {
+		return hub.Download(repo, "main", "tekken.json")
+	}
+	return p, err
 }
 
 // qwen4Segment is a piece of a Qwen4 prompt, tokenized on its own. Only the
