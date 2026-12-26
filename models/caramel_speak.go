@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -102,12 +103,44 @@ type CaramelRequest struct {
 	Seed              uint64
 	Steps             int    // flow steps (default 16)
 	Schedule          string // guidance schedule (default cosine125_180)
+	// BestOf is the release's best-of-N (1 to 4; 0 is 1): N draws with
+	// seeds Seed, Seed+1, ... in lockstep, the one _score_candidates
+	// rates highest kept. The release's command line uses 4.
+	BestOf int
+	// Noise, when set, gives candidate k's flow noise for patch i (P·F
+	// values) in place of Light's generator (checks feed the release's).
+	Noise func(k, i int) []float32
+}
+
+// CaramelResult is a spoken utterance: the chosen candidate's raw samples
+// (before mastering) and every candidate.
+type CaramelResult struct {
+	Samples    []float32
+	Best       int
+	Candidates []CaramelCandidate
 }
 
 // Speak generates the utterance's raw 48 kHz samples (before mastering).
 // The flow noise comes from Light's own generator, so a seed does not give
 // the release's audio.
 func (c *CaramelTTS) Speak(r CaramelRequest) ([]float32, error) {
+	res, err := c.SpeakBest(r)
+	if err != nil {
+		return nil, err
+	}
+	return res.Samples, nil
+}
+
+// caramelPrep is an utterance ready to draw: the prefilled state, the
+// schedule, the patch cap and the request with its defaults.
+type caramelPrep struct {
+	r   CaramelRequest
+	st  *CaramelState
+	s   *CaramelSchedule
+	cap int
+}
+
+func (c *CaramelTTS) prepare(r CaramelRequest) (*caramelPrep, error) {
 	m := c.Model
 	if r.Voice == "" {
 		r.Voice = CaramelVoices[0]
@@ -120,6 +153,12 @@ func (c *CaramelTTS) Speak(r CaramelRequest) ([]float32, error) {
 	}
 	if r.Schedule == "" {
 		r.Schedule = "cosine125_180"
+	}
+	if r.BestOf == 0 {
+		r.BestOf = 1
+	}
+	if r.BestOf < 1 || r.BestOf > 4 {
+		return nil, fmt.Errorf("caramel: best-of %d (1 to 4)", r.BestOf)
 	}
 	style, ok := CaramelTones[r.Tone]
 	if !ok {
@@ -145,36 +184,147 @@ func (c *CaramelTTS) Speak(r CaramelRequest) ([]float32, error) {
 	if err != nil {
 		return nil, err
 	}
-	P, F := m.Cfg.PatchSize, m.Cfg.FeatDim
-	rng := rand.New(rand.NewPCG(r.Seed, 0x6361726d656c))
-	var latent []float32
-	for i := range m.MaxPatches(len(ids), v.Len) {
-		nz := make([]float32, P*F)
-		for j := range nz {
-			nz[j] = float32(rng.NormFloat64())
+	if r.Noise == nil {
+		P, F := m.Cfg.PatchSize, m.Cfg.FeatDim
+		rngs := make([]*rand.Rand, r.BestOf)
+		for k := range rngs {
+			rngs[k] = rand.New(rand.NewPCG(r.Seed+uint64(k), 0x6361726d656c))
 		}
-		x, err := tensor.New(nz, []int{1, P, F}, m.dev)
-		if err != nil {
+		r.Noise = func(k, _ int) []float32 {
+			nz := make([]float32, P*F)
+			for j := range nz {
+				nz[j] = float32(rngs[k].NormFloat64())
+			}
+			return nz
+		}
+	}
+	return &caramelPrep{r: r, st: st, s: s, cap: m.MaxPatches(len(ids), v.Len)}, nil
+}
+
+// patch draws candidate k's patch i from st and steps st past it; it
+// returns the patch (1, P, F) on the CPU and the stop decision.
+func (c *CaramelTTS) patch(p *caramelPrep, st *CaramelState, k, i int) ([]float32, bool, error) {
+	m := c.Model
+	x, err := tensor.New(p.r.Noise(k, i), []int{1, m.Cfg.PatchSize, m.Cfg.FeatDim}, m.dev)
+	if err != nil {
+		return nil, false, err
+	}
+	pt, err := m.Patch(st, p.s, x, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	pc, err := pt.To(device.CPU())
+	if err != nil {
+		return nil, false, err
+	}
+	stop, err := m.Step(st, pt)
+	if err != nil {
+		return nil, false, err
+	}
+	return tensor.MustSlice[float32](pc), stop, nil
+}
+
+// SpeakBest is the release's generate before mastering: BestOf candidates
+// drawn from one prefill in lockstep (_patches_batch: each stops at its
+// stop head after the fourth patch; once half have stopped the rest get
+// 1.35 times their median length plus 4), each decoded, the best by
+// _score_candidates kept. One candidate is _patches: it runs to its stop
+// or the cap and counts as stopped.
+func (c *CaramelTTS) SpeakBest(r CaramelRequest) (*CaramelResult, error) {
+	p, err := c.prepare(r)
+	if err != nil {
+		return nil, err
+	}
+	b := p.r.BestOf
+	states := make([]*CaramelState, b)
+	for k := range states {
+		s := *p.st
+		s.BK, s.BV = slices.Clone(s.BK), slices.Clone(s.BV)
+		s.RK, s.RV = slices.Clone(s.RK), slices.Clone(s.RV)
+		states[k] = &s
+	}
+	cands := make([]CaramelCandidate, b)
+	done := make([]bool, b)
+	var finish []int
+	runaway := p.cap
+	for i := range p.cap {
+		for k := range b {
+			if done[k] {
+				continue
+			}
+			pt, stop, err := c.patch(p, states[k], k, i)
+			if err != nil {
+				return nil, err
+			}
+			cands[k].Latent = append(cands[k].Latent, pt...)
+			if i > 2 && stop {
+				done[k] = true
+				finish = append(finish, i+1)
+			}
+		}
+		if !slices.Contains(done, false) {
+			break
+		}
+		if b > 1 {
+			runaway = caramelRunaway(p.cap, b, finish)
+		}
+		if i+1 >= runaway {
+			break
+		}
+	}
+	F := c.Model.Cfg.FeatDim
+	for k := range cands {
+		cands[k].Stopped = done[k] || b == 1
+		if cands[k].Samples, err = c.Vocoder.Decode(cands[k].Latent, len(cands[k].Latent)/F); err != nil {
 			return nil, err
 		}
-		p, err := m.Patch(st, s, x, nil)
-		if err != nil {
-			return nil, err
+	}
+	best := caramelScore(cands, c.Model.Voices[p.r.Voice].Vec, F, CaramelSampleRate)
+	return &CaramelResult{Samples: cands[best].Samples, Best: best, Candidates: cands}, nil
+}
+
+// SpeakStream is the release's stream: one candidate (BestOf 1), its
+// samples handed to emit every two patches (320 ms) as the vocoder's
+// causal convolutions allow, before the utterance is finished. The chunks
+// joined equal Speak's samples.
+func (c *CaramelTTS) SpeakStream(r CaramelRequest, emit func([]float32) error) error {
+	if r.BestOf > 1 {
+		return fmt.Errorf("caramel: streaming speaks one candidate (best-of 1)")
+	}
+	p, err := c.prepare(r)
+	if err != nil {
+		return err
+	}
+	F := c.Model.Cfg.FeatDim
+	voc := c.Vocoder.Stream()
+	var pending []float32
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
 		}
-		pc, err := p.To(device.CPU())
+		out, err := voc.Decode(pending, len(pending)/F)
+		pending = nil
 		if err != nil {
-			return nil, err
+			return err
 		}
-		latent = append(latent, tensor.MustSlice[float32](pc)...)
-		stop, err := m.Step(st, p)
+		return emit(out)
+	}
+	for i := range p.cap {
+		pt, stop, err := c.patch(p, p.st, 0, i)
 		if err != nil {
-			return nil, err
+			return err
+		}
+		pending = append(pending, pt...)
+		if len(pending) == 2*len(pt) {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
 		if i > 2 && stop {
 			break
 		}
 	}
-	return c.Vocoder.Decode(latent, len(latent)/F)
+	return flush()
 }
 
 // CaramelMaster is a light version of the release's mastering: its 72 Hz

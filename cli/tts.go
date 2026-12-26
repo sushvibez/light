@@ -2,13 +2,17 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,6 +33,8 @@ type ttsReq struct {
 	description string  // Parler-TTS; Breeze TTS 2: the voice instruction
 	seed        uint64  // Parler-TTS, Veena, Breeze TTS 2
 	cfg         float64 // Breeze TTS 2: guidance of the instruction (0: none)
+	tone        string  // Caramel-2
+	bestOf      int     // Caramel-2: candidates (1 to 4)
 }
 
 // ttsSpeak synthesizes one utterance; it returns 24 kHz samples.
@@ -60,8 +66,10 @@ func cmdTTS(args []string) error {
 	refText := fs.String("ref-text", "", "IndicF5: the transcript of -ref-audio (required with it)")
 	ref := fs.String("ref", "", "NeuTTS Mini 1: same as -ref-audio (a WAV of the voice to clone; its transcript in -ref-text)")
 	style := fs.String("style", "", "indic-speak: a style or emotion for the speaker (e.g. ANGER, HAPPY, or a short phrase); Caramel-2: the tone (normal, thinking, happy, excited, serious, shout)")
+	bestOf := fs.Int("best-of", 0, "Caramel-2: draw 1 to 4 candidates (seeds -seed, -seed+1, ...) and keep the one the release's scorer rates best (default 4, as the release; 1 is 4 times faster)")
+	stream := fs.Bool("stream", false, "Caramel-2: write the audio as it is generated (one candidate, without the loudness mastering); -o - writes the WAV to stdout for a player")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nWith -repo ai4bharat/IndicF5 (11 Indian languages, 24 kHz; F5-TTS flow\nmatching) the voice is cloned from -ref-audio and its transcript -ref-text\n(default: the model card's Punjabi clip); -speed and -seed apply.\n\nWith -repo bodhan-ai/indic-speak (22 Indian languages and English; a\nLlama-3.2-3B decoder writing SNAC codes, decoded by its own Vocos) -voice\nis the speaker (default Kavya) and -style an optional style; -seed and\n-greedy apply.\n\nWith -repo BreezeBlue/Breeze-TTS-2 (English and Chinese, 24 kHz; a T5Gemma 2\ntext encoder, Qwen3 backbone and depth decoder writing Qwen3-TTS 12 Hz codes)\n-description is the voice instruction (voice design), -cfg its guidance and\n-voice a speaker token S0..S9; -seed and -greedy apply.\n\nWith -repo naklecha/caramel-2 (expressive English, 48 kHz; credit: Cloudy,\nhttps://cloudy.so) -voice is female or male, -style a tone (normal,\nthinking, happy, excited, serious, shout) and <p:200> / <p:500> / <p:900>\nin the text are pauses; -seed applies.\n\nWith -model neuphonic/neutts-mini-1 (9 languages, 24 kHz; gated: accept its\nterms on the model page) -voice is a stock voice (-voices lists them;\ndefault amelia) or an .mtv file with -ref-text its transcript; -ref (or\n-ref-audio) clones a voice from a WAV with -ref-text; -lang picks the\nlanguage (default: the voice's); -seed applies. Word timings are printed.\nNumbers are written out in English only: give dates, money and units as words.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light tts [flags] [text]\n\nText-to-speech with hexgrad/Kokoro-82M (24 kHz). English text goes through\nLight's port of misaki's G2P (American English; British with -lang en-gb or a b* voice; its\ndictionaries are fetched once into ~/.cache/light/misaki); [word](/phonemes/) overrides a word's\npronunciation. Long text is split at sentence ends. Without text (and with\na terminal) it opens an interactive session; piped input or \"-\" is the text.\n\nWith -repo naming a Parler-TTS checkpoint (ai4bharat/indic-parler-tts: 21\nlanguages incl. Hindi, Tamil, Bengali; 44.1 kHz) the text is spoken as\nwritten in the voice -description gives; -voice NAME is short for a named\nspeaker; -speed and -phonemes do not apply. Text is split at . ! ? । ॥.\n\nWith -repo (or -model) maya-research/Veena (Hindi, English and code-mixed;\na Llama-3.2-3B decoder writing SNAC codes, decoded by hubertsiuzdak/snac_24khz)\n-voice picks the speaker (kavya, agastya, maitri, vinaya); -seed and\n-greedy apply. Sentences longer than about 70 characters are split.\n\nWith -repo ai4bharat/IndicF5 (11 Indian languages, 24 kHz; F5-TTS flow\nmatching) the voice is cloned from -ref-audio and its transcript -ref-text\n(default: the model card's Punjabi clip); -speed and -seed apply.\n\nWith -repo bodhan-ai/indic-speak (22 Indian languages and English; a\nLlama-3.2-3B decoder writing SNAC codes, decoded by its own Vocos) -voice\nis the speaker (default Kavya) and -style an optional style; -seed and\n-greedy apply.\n\nWith -repo BreezeBlue/Breeze-TTS-2 (English and Chinese, 24 kHz; a T5Gemma 2\ntext encoder, Qwen3 backbone and depth decoder writing Qwen3-TTS 12 Hz codes)\n-description is the voice instruction (voice design), -cfg its guidance and\n-voice a speaker token S0..S9; -seed and -greedy apply.\n\nWith -repo naklecha/caramel-2 (expressive English, 48 kHz; credit: Cloudy,\nhttps://cloudy.so) -voice is female or male, -style a tone (normal,\nthinking, happy, excited, serious, shout) and <p:200> / <p:500> / <p:900>\nin the text are pauses; -seed applies. It draws -best-of 4 candidates and\nkeeps the best; -stream writes the audio while it is generated.\n\nWith -model neuphonic/neutts-mini-1 (9 languages, 24 kHz; gated: accept its\nterms on the model page) -voice is a stock voice (-voices lists them;\ndefault amelia) or an .mtv file with -ref-text its transcript; -ref (or\n-ref-audio) clones a voice from a WAV with -ref-text; -lang picks the\nlanguage (default: the voice's); -seed applies. Word timings are printed.\nNumbers are written out in English only: give dates, money and units as words.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -112,7 +120,20 @@ func cmdTTS(args []string) error {
 				v = "caramel-2-" + v
 			}
 		}
-		return cmdTTSCaramel(fs, *repo, *dev, *out, models.CaramelRequest{Voice: v, Tone: *style, Seed: *seed})
+		switch {
+		case *stream && *bestOf > 1:
+			return fmt.Errorf("-stream speaks one candidate: leave out -best-of")
+		case *bestOf == 0 && *stream:
+			*bestOf = 1
+		case *bestOf == 0:
+			*bestOf = 4
+		case *bestOf < 1 || *bestOf > 4:
+			return fmt.Errorf("-best-of is 1 to 4")
+		}
+		return cmdTTSCaramel(fs, *repo, *dev, *out, *stream, models.CaramelRequest{Voice: v, Tone: *style, Seed: *seed, BestOf: *bestOf})
+	}
+	if *bestOf != 0 || *stream {
+		return fmt.Errorf("-best-of and -stream are Caramel-2's")
 	}
 	if models.IsIndicF5Repo(*repo) || models.IsIndicSpeakRepo(*repo) {
 		set := map[string]bool{}
@@ -367,15 +388,17 @@ func phonemeChunks(ps string) []g2p.Chunk {
 type ttsSession struct {
 	speak  ttsSpeak
 	req    ttsReq
-	parler bool   // Parler-TTS: /description and /seed; no /speed or /phonemes
-	veena  bool   // Veena: /voice is a speaker, /seed; no /speed, /phonemes or /description
-	breeze bool   // Breeze TTS 2: /description is the instruction, /voice a speaker, /seed; no /speed or /phonemes
-	rate   int    // output rate (0: Kokoro's 24 kHz)
-	base   string // -o or /o: outputs are <stem>_001.wav, …
-	exact  bool   // /o: write the next file to base itself if free
-	n      int
-	msg    io.Writer
-	busy   atomic.Bool
+	parler bool // Parler-TTS: /description and /seed; no /speed or /phonemes
+	veena  bool // Veena: /voice is a speaker, /seed; no /speed, /phonemes or /description
+	breeze bool // Breeze TTS 2: /description is the instruction, /voice a speaker, /seed; no /speed or /phonemes
+	// caramel: Caramel-2: /voice, /tone, /seed and /best
+	caramel bool
+	rate    int    // output rate (0: Kokoro's 24 kHz)
+	base    string // -o or /o: outputs are <stem>_001.wav, …
+	exact   bool   // /o: write the next file to base itself if free
+	n       int
+	msg     io.Writer
+	busy    atomic.Bool
 }
 
 const ttsParlerHelp = `Type text to speak it into a WAV file. Commands:
@@ -400,6 +423,73 @@ const ttsBreezeHelp = `Type text to speak it into a WAV file. Commands:
   /o NAME.wav        the next file's path (later ones are NAME_001.wav, …)
   /help              this list
   /q                 quit (also /quit, /exit, Ctrl-D, Ctrl-C at the prompt)`
+
+const ttsCaramelHelp = `Type text to speak it into a WAV file (<p:200> / <p:500> / <p:900> are pauses). Commands:
+  /voice female|male  the voice
+  /tone NAME          normal, thinking, happy, excited, serious or shout (/style too)
+  /seed N             the first candidate's seed
+  /best N             candidates to draw and pick from (1 to 4)
+  /o NAME.wav         the next file's path (later ones are NAME_001.wav, …)
+  /help               this list
+  /q                  quit (also /quit, /exit, Ctrl-D, Ctrl-C at the prompt)`
+
+// caramelSettings is the Caramel-2 session's current settings.
+func (s *ttsSession) caramelSettings() string {
+	return fmt.Sprintf("voice %s, tone %s, seed %d, best of %d", s.req.voice, s.req.tone, s.req.seed, s.req.bestOf)
+}
+
+// caramelCommand handles Caramel-2's session commands; it reports whether
+// name was one (the rest, /o and /q, are the common ones).
+func (s *ttsSession) caramelCommand(name, arg string) bool {
+	bad := func(usage string) { fmt.Fprintf(s.msg, "usage: %s\n", usage) }
+	switch name {
+	case "/help", "/?":
+		fmt.Fprintln(s.msg, ttsCaramelHelp)
+	case "/voice":
+		if arg != "" {
+			v := arg
+			if v == "female" || v == "male" {
+				v = "caramel-2-" + v
+			}
+			if !slices.Contains(models.CaramelVoices, v) {
+				bad("/voice female|male")
+				return true
+			}
+			s.req.voice = v
+		}
+		fmt.Fprintln(s.msg, s.caramelSettings())
+	case "/tone", "/style":
+		if arg != "" {
+			if _, ok := models.CaramelTones[arg]; !ok {
+				bad("/tone " + strings.Join(models.CaramelToneNames(), "|"))
+				return true
+			}
+			s.req.tone = arg
+		}
+		fmt.Fprintln(s.msg, s.caramelSettings())
+	case "/seed":
+		v, err := strconv.ParseUint(arg, 10, 64)
+		if err != nil {
+			bad("/seed N")
+			return true
+		}
+		s.req.seed = v
+		fmt.Fprintln(s.msg, s.caramelSettings())
+	case "/best":
+		v, err := strconv.Atoi(arg)
+		if err != nil || v < 1 || v > 4 {
+			bad("/best N (1 to 4)")
+			return true
+		}
+		s.req.bestOf = v
+		fmt.Fprintln(s.msg, s.caramelSettings())
+	case "/speed", "/phonemes", "/description":
+		fmt.Fprintln(s.msg, "Caramel-2 reads the text as written: /voice, /tone, /seed and /best set the speech")
+	default:
+		return false
+	}
+	return true
+}
 
 const ttsHelp = `Type text to speak it into a WAV file. Commands:
   /voice NAME  the voice (light tts -voices lists them; a,b averages two)
@@ -446,7 +536,9 @@ func (s *ttsSession) run(in io.Reader, signals bool) error {
 			}
 		}()
 	}
-	if s.veena {
+	if s.caramel {
+		fmt.Fprintf(s.msg, "%s\ntype text, /help for commands, /q to quit\n", s.caramelSettings())
+	} else if s.veena {
 		fmt.Fprintf(s.msg, "speaker %s; type text, /help for commands, /q to quit\n", engine.VeenaSpeaker(s.req.voice))
 	} else if s.breeze {
 		fmt.Fprintf(s.msg, "speaker %s, instruction %q; type text, /help for commands, /q to quit\n", engine.BreezeSpeaker(s.req.voice), s.req.description)
@@ -483,6 +575,9 @@ func (s *ttsSession) command(line string) bool {
 	f := strings.Fields(line)
 	name, arg := f[0], strings.TrimSpace(strings.TrimPrefix(line, f[0]))
 	bad := func(usage string) { fmt.Fprintf(s.msg, "usage: %s\n", usage) }
+	if s.caramel && s.caramelCommand(name, arg) {
+		return false
+	}
 	switch name {
 	case "/q", "/quit", "/exit":
 		return true
@@ -698,14 +793,15 @@ func ttsText(fs *flag.FlagSet) (string, bool, error) {
 	return text, strings.TrimSpace(text) == "", nil
 }
 
-// cmdTTSCaramel speaks one text with Caramel-2 into a 48 kHz WAV.
-func cmdTTSCaramel(fs *flag.FlagSet, repo, dev, out string, r models.CaramelRequest) error {
+// cmdTTSCaramel speaks one text with Caramel-2 into a 48 kHz WAV, or
+// opens an interactive session.
+func cmdTTSCaramel(fs *flag.FlagSet, repo, dev, out string, stream bool, r models.CaramelRequest) error {
 	text, interactive, err := ttsText(fs)
 	if err != nil {
 		return err
 	}
-	if interactive {
-		return fmt.Errorf("Caramel-2 has no interactive session yet: give the text")
+	if interactive && stream {
+		return fmt.Errorf("-stream needs the text")
 	}
 	d, err := engine.PickDevice(dev)
 	if err != nil {
@@ -717,18 +813,115 @@ func cmdTTSCaramel(fs *flag.FlagSet, repo, dev, out string, r models.CaramelRequ
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "loaded Caramel-2 (%s) in %.1f s\n", devName(d), time.Since(t0).Seconds())
-	r.Text = text
-	t1 := time.Now()
-	samples, err := c.Speak(r)
-	if err != nil {
-		return err
+	speak := func(q ttsReq) ([]float32, error) {
+		res, err := c.SpeakBest(models.CaramelRequest{Text: q.text, Voice: q.voice, Tone: q.tone, Seed: q.seed, BestOf: q.bestOf})
+		if err != nil {
+			return nil, err
+		}
+		if n := len(res.Candidates); n > 1 {
+			fmt.Fprintf(os.Stderr, "kept candidate %d of %d (score %.3f)\n", res.Best+1, n, res.Candidates[res.Best].Score.Total)
+		}
+		return models.CaramelMaster(res.Samples, models.CaramelSampleRate), nil
 	}
-	samples = models.CaramelMaster(samples, models.CaramelSampleRate)
-	if err := writeWAVAt(out, samples, models.CaramelSampleRate); err != nil {
-		return err
+	if interactive {
+		if r.Voice == "" {
+			r.Voice = models.CaramelVoices[0]
+		}
+		if r.Tone == "" {
+			r.Tone = "normal"
+		}
+		req := ttsReq{voice: r.Voice, tone: r.Tone, seed: r.Seed, bestOf: r.BestOf}
+		s := &ttsSession{speak: speak, req: req, base: out, msg: os.Stderr, caramel: true, rate: models.CaramelSampleRate}
+		return s.run(ttsStdin, ttsStdin == os.Stdin)
+	}
+	t1 := time.Now()
+	var samples []float32
+	if stream {
+		r.Text = text
+		n, err := caramelStream(c, r, out, t1)
+		if err != nil {
+			return err
+		}
+		samples = make([]float32, n)
+	} else {
+		if samples, err = speak(ttsReq{text: text, voice: r.Voice, tone: r.Tone, seed: r.Seed, bestOf: r.BestOf}); err != nil {
+			return err
+		}
+		if err := writeWAVAt(out, samples, models.CaramelSampleRate); err != nil {
+			return err
+		}
 	}
 	sec := float64(len(samples)) / models.CaramelSampleRate
 	el := time.Since(t1).Seconds()
 	fmt.Fprintf(os.Stderr, "wrote %s: %.2f s of audio in %.2f s (%.2fx real time)\n", out, sec, el, sec/max(el, 1e-9))
 	return nil
+}
+
+// caramelStream writes the utterance's WAV (16-bit, 48 kHz) as SpeakStream
+// hands over chunks: to stdout for "-" (its sizes say "unknown"), else to
+// the file, whose sizes are set at the end. It returns the sample count.
+func caramelStream(c *models.CaramelTTS, r models.CaramelRequest, out string, t0 time.Time) (int, error) {
+	var w io.Writer = os.Stdout
+	var f *os.File
+	if out != "-" {
+		var err error
+		if f, err = os.Create(out); err != nil {
+			return 0, err
+		}
+		defer f.Close()
+		w = f
+	}
+	ww := &wavStreamWriter{w: w, rate: models.CaramelSampleRate}
+	first := true
+	err := c.SpeakStream(r, func(x []float32) error {
+		if first {
+			first = false
+			fmt.Fprintf(os.Stderr, "first audio after %.2f s\n", time.Since(t0).Seconds())
+		}
+		return ww.write(x)
+	})
+	if err == nil && f != nil {
+		err = ww.finish(f)
+	}
+	return ww.n, err
+}
+
+// wavStreamWriter writes mono 16-bit PCM as it comes: a header whose sizes
+// are 0xFFFFFFFF ("unknown", as streamed WAVs carry) until finish sets them.
+type wavStreamWriter struct {
+	w    io.Writer
+	rate int
+	n    int // samples written
+}
+
+func (s *wavStreamWriter) write(x []float32) error {
+	var buf bytes.Buffer
+	if s.n == 0 {
+		if err := audio.WriteWAV16(&buf, nil, s.rate); err != nil {
+			return err
+		}
+		b := buf.Bytes()
+		binary.LittleEndian.PutUint32(b[4:], 0xFFFFFFFF)
+		binary.LittleEndian.PutUint32(b[40:], 0xFFFFFFFF)
+	}
+	for _, v := range x {
+		q := int16(math.Round(float64(max(-1, min(1, v))) * 32767))
+		buf.WriteByte(byte(q))
+		buf.WriteByte(byte(uint16(q) >> 8))
+	}
+	s.n += len(x)
+	_, err := s.w.Write(buf.Bytes())
+	return err
+}
+
+// finish sets the header's sizes in f.
+func (s *wavStreamWriter) finish(f io.WriterAt) error {
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], uint32(36+2*s.n))
+	if _, err := f.WriteAt(b[:], 4); err != nil {
+		return err
+	}
+	binary.LittleEndian.PutUint32(b[:], uint32(2*s.n))
+	_, err := f.WriteAt(b[:], 40)
+	return err
 }
