@@ -1,3 +1,5 @@
+//go:build !js
+
 package gpu
 
 // BytesPerTexel is a format's size in bytes: an upload's row stride and

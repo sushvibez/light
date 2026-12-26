@@ -64,7 +64,7 @@ fn toBF16(v: f32) -> f32 {
 
 fn toF16(v: f32) -> f32 {
     let x = abs(v);
-    if (x >= 65520.0) { return sign(v) * bitcast<f32>(0x7f800000u); }
+    if (x >= 65520.0) { return sign(v) * lightBits(0x7f800000u); }
     if (x < 6.103515625e-05) { // subnormal f16: multiples of 2^-24
         return round(v * 16777216.0) / 16777216.0;
     }
@@ -135,3 +135,5 @@ fn main(
         result[row * N + col] = v;
     }
 }
+
+fn lightBits(u: u32) -> f32 { return bitcast<f32>(u); }

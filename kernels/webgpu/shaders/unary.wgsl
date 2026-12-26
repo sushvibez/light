@@ -37,7 +37,7 @@ fn softplus_f32(x: f32) -> f32 {
 fn powf_f32(x: f32, p: f32) -> f32 {
     if (p == 0.0) { return 1.0; }
     if (x >= 0.0) { return pow(x, p); }
-    if (p != floor(p)) { return bitcast<f32>(0x7fc00000u); }
+    if (p != floor(p)) { return lightBits(0x7fc00000u); }
     let r = pow(-x, p);
     if (abs(p % 2.0) == 1.0) { return -r; }
     return r;
@@ -97,3 +97,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         default: {}
     }
 }
+
+fn lightBits(u: u32) -> f32 { return bitcast<f32>(u); }
