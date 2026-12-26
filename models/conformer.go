@@ -140,9 +140,14 @@ func (w *conformerWeights) linear(name string, in, out int, bias bool) (*nn.Line
 	if err != nil {
 		return nil, err
 	}
-	wt, err := w.tensor(name+".weight", out, in)
+	wt, err := w.weight16(name+".weight", out, in)
 	if err != nil {
 		return nil, err
+	}
+	if wt == nil {
+		if wt, err = w.tensor(name+".weight", out, in); err != nil {
+			return nil, err
+		}
 	}
 	if err = l.SetWeight(wt); err != nil {
 		return nil, err
@@ -153,6 +158,28 @@ func (w *conformerWeights) linear(name string, in, out int, bias bool) (*nn.Line
 		}
 	}
 	return l, nil
+}
+
+// weight16 is a matmul weight (out × in) kept in the checkpoint's 16-bit
+// dtype, with no F32 copy, when it loads under nn.WithWeightStorage16 at
+// that dtype onto the CPU; nil otherwise (the F32 path).
+func (w *conformerWeights) weight16(name string, out, in int) (*tensor.Tensor, error) {
+	t, ok := w.hf[name]
+	if !ok || !device.IsCPU(w.dev) || t.DType() == dtype.F32 || nn.WeightStorageDType(dtype.F32, in) != t.DType() {
+		return nil, nil
+	}
+	if t.NumElements() != out*in {
+		return nil, fmt.Errorf("conformer: %s has %d values (shape %v), want %d", name, t.NumElements(), t.Shape(), out*in)
+	}
+	t, err := contig(t)
+	if err != nil {
+		return nil, err
+	}
+	if t, err = t.Reshape(out, in); err != nil {
+		return nil, err
+	}
+	w.n += out * in
+	return t, nil
 }
 
 func (w *conformerWeights) layerNorm(name string, d int) (*nn.LayerNorm, error) {

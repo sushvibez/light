@@ -19,6 +19,8 @@ logits; per request (clip, language or detection, verbatim or clean), the
 prompt ids, the greedy sequence (generate with return_alignment_logits=True),
 every step's logits (teacher-forced forward, a subset of columns), the decoded
 text and align_word_timestamps on it, with and without the boundary logits.
+With REF_BF16=1 it also runs the release in BF16 and records how far its
+encoder and step logits are from F32, and its own greedy texts (meta "bf16").
 
 torchaudio's forced_align / merge_tokens are used when torchaudio has them;
 otherwise the transcription of its CPU kernel in ref_cohere_asr_tiny.py.
@@ -145,6 +147,43 @@ for clip, (feats, mask, align) in enc_cache.items():
     meta["ctc_cols"][clip] = cols
 
 save_file({k: v.float().contiguous() for k, v in ref.items()}, os.path.join(out, "ref.safetensors"))
+
+
+def rel(a, b):
+    a, b = a.double(), b.double()
+    return float((a - b).norm() / b.norm())
+
+
+if os.environ.get("REF_BF16") == "1":
+    # the release in BF16 (its checkpoint's dtype), the yardstick for Light's 16-bit weights: how far its encoder
+    # and step logits (teacher-forced on the F32 run) are from F32, and its own greedy texts
+    del model
+    model = CohereAsrV2ForConditionalGeneration.from_pretrained(model_dir, dtype=torch.bfloat16).eval()
+    meta["bf16"] = {"clips": {}, "requests": []}
+    for name, (feats, mask, align) in enc_cache.items():
+        with torch.no_grad():
+            enc = model.model.encoder(feats.bfloat16(), attention_mask=mask)
+        Te = meta["clips"][name]["enc_frames"]
+        meta["bf16"]["clips"][name] = {"enc_rel": rel(enc.last_hidden_state[0, :Te].float(), ref[name + ".enc"])}
+    for i, (clip, lang, mode) in enumerate(REQUESTS):
+        r = meta["requests"][i]
+        feats, mask, _ = enc_cache[clip]
+        seq = torch.tensor([r["sequence"]])
+        n_prompt = len(r["prompt"])
+        with torch.no_grad():
+            fwd = model(input_features=feats.bfloat16(), attention_mask=mask, decoder_input_ids=seq[:, :-1])
+        steps = fwd.logits[0, n_prompt - 1:, r["step_cols"]].float()
+        inputs = proc.apply_transcription_request(ref[clip + ".audio"].numpy(), language=lang, transcript_mode=mode,
+                                                  sampling_rate=SR)
+        with torch.no_grad():
+            gen = model.generate(**inputs.to(dtype=torch.bfloat16), max_new_tokens=256, do_sample=False)
+        gseq = gen[0].tolist() if not hasattr(gen, "sequences") else gen.sequences[0].tolist()
+        text = proc.decode(torch.tensor([gseq]), skip_special_tokens=True)
+        text = text[0] if isinstance(text, list) else text
+        meta["bf16"]["requests"].append({"steps_rel": rel(steps, ref[f"req{i}.steps"]),
+                                         "same_ids": gseq == r["sequence"], "text": text})
+        print("bf16", i, meta["bf16"]["requests"][-1])
+    print("bf16", meta["bf16"]["clips"])
 
 
 def to_list(x):

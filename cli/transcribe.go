@@ -53,9 +53,10 @@ func cmdTranscribe(args []string) error {
 	decoder := fs.String("decoder", "ctc", "IndicConformer decoder: ctc or rnnt")
 	prompt := fs.String("prompt", "", "Qwen3-ASR context / hotwords; Canary-Qwen user turn (holds <|audioplaceholder|>, else appended)")
 	mode := fs.String("mode", "", "Cohere Transcribe 2 transcript: verbatim (default, keeps fillers and repetitions) or clean")
-	alignText := fs.String("align", "", "Cohere Transcribe 2: time the words of this text (forced alignment, audio up to 30 s) instead of transcribing")
+	alignText := fs.String("align", "", "Cohere Transcribe 2: time the words of this text (forced alignment, over the whole audio) instead of transcribing")
 	maxTokens := fs.Int("max-tokens", 0, "most tokens to decode per chunk (0: the model's default)")
 	words := fs.Bool("timestamps", false, "Cohere Transcribe 2: word start and end times")
+	dt := fs.String("dtype", "", "Cohere Transcribe 2, Canary-Qwen, Qwen3-ASR: f32 for F32 weights (default: the checkpoint's 16 bits)")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	asJSON := fs.Bool("json", false, "write one JSON object per file (text, timings)")
 	fs.Usage = func() {
@@ -70,7 +71,7 @@ func cmdTranscribe(args []string) error {
 		fs.Usage()
 		return errors.New("no WAV file to transcribe")
 	}
-	tr, err := engine.LoadTranscriber(engine.Spec{ID: *model, Repo: *model, Device: *dev})
+	tr, err := engine.LoadTranscriber(engine.Spec{ID: *model, Repo: *model, Device: *dev, DType: *dt})
 	if err != nil {
 		return err
 	}
