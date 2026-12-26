@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"github.com/sushvibez/light/internal/parallel"
 	"math"
 
 	"github.com/sushvibez/light/device"
@@ -97,6 +98,18 @@ func matmulW16CPU(ctx *registry.Context) error {
 	xs := asSlice[float32](x)[x.Offset():]
 	ws := asSlice[uint16](w)[w.Offset():]
 	bf16 := w.DType() == dtype.BF16
+	if bf16 && decodeAVX2 && M == 1 && K%32 == 0 {
+		// One activation row (decoding): fused widen + dot per weight row,
+		// about 1.5x the widen-then-tile path, which is bound by the
+		// widened copy.
+		o := asSlice[float32](out)
+		parallel.For(N, max(1, 16384/(K+1)), func(lo, hi int) {
+			for n := lo; n < hi; n++ {
+				o[n] = bf16DotAVX2(&ws[n*K], &xs[0], K)
+			}
+		})
+		return nil
+	}
 	rowsTimesX(xs, asSlice[float32](out), M, K, N, func(n int, dst []float32) {
 		src := ws[n*K : n*K+K]
 		switch {

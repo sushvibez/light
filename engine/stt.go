@@ -34,7 +34,8 @@ type Transcriber struct {
 	Canary   *models.CanaryQwen     // Family "canary_qwen"
 	Cohere   *models.CohereASR      // Family "cohere_asr_v2" (Cohere Transcribe 2)
 	CohereTk *models.CohereASRTokens
-	Tok      *tokenizer.BPE // nil for IndicConformer (vocab.json per language)
+	Kyutai   *models.KyutaiSTT // Family "stt" (Kyutai STT, streaming)
+	Tok      *tokenizer.BPE    // nil for IndicConformer (vocab.json per language)
 	Filters  [][]float32
 	Mel      audio.NeMoMelConfig // Parakeet / IndicConformer / Canary-Qwen front end
 	LoadTime time.Duration
@@ -97,6 +98,26 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 		}
 		tr.Mel = tr.CohereTk.Features.MelConfig()
 		tr.Filters = tr.Mel.NeMoFilterBank()
+		tr.Spec.Family = modelType
+		tr.LoadTime = time.Since(t0)
+		return tr, nil
+	}
+	if modelType == "stt" {
+		// LM weights at the checkpoint's BF16 (F32 compute) unless spec.DType
+		// is f32 or q8
+		var wdt dtype.DType
+		switch strings.ToLower(spec.DType) {
+		case "f32":
+			wdt = dtype.F32
+		case "q8", "q8_0":
+			wdt = dtype.Q8_0
+		}
+		if err = loadWeights(false, 0, func() (err error) {
+			tr.Kyutai, err = models.LoadKyutaiSTT(spec.Repo, dev, models.KyutaiSTTOptions{WeightDType: wdt})
+			return
+		}); err != nil {
+			return nil, err
+		}
 		tr.Spec.Family = modelType
 		tr.LoadTime = time.Since(t0)
 		return tr, nil
@@ -201,6 +222,9 @@ func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.Transc
 	}
 	if t.Cohere != nil {
 		return t.transcribeCohere(samples, rate, opts)
+	}
+	if t.Kyutai != nil {
+		return t.transcribeKyutai(samples, rate, opts, nil)
 	}
 	if t.Parakeet != nil || t.Indic != nil || t.Canary != nil {
 		return t.transcribeConformer(samples, rate, opts)
@@ -620,6 +644,74 @@ func (t *Transcriber) Describe() string {
 		n = t.Canary.ParamCount()
 	} else if t.Cohere != nil {
 		n = t.Cohere.ParamCount()
+	} else if t.Kyutai != nil {
+		n = t.Kyutai.LM.ParamCount() + t.Kyutai.Mimi.ParamCount()
 	}
 	return fmt.Sprintf("%s (%.0fM params)", t.Spec.ID, float64(n)/1e6)
+}
+
+// transcribeKyutai is delayed-streams-modeling's stt_from_file_pytorch.py:
+// the audio resampled to 24 kHz (julius' resample_frac), streamed through
+// Mimi and the LM 80 ms at a time between the release's silence prefix and
+// suffix, greedy. onUpdate, when set, receives what every 80 ms push
+// decided (text pieces as soon as their token is emitted, words once the
+// token after them closes them); the result lists the words with
+// opts.Words.
+func (t *Transcriber) transcribeKyutai(samples []float32, rate int, opts models.TranscribeOpts, onUpdate func(models.KyutaiSTTUpdate)) (*TranscribeResult, error) {
+	start := time.Now()
+	m := t.Kyutai
+	x, err := audio.ResampleFrac(samples, rate, m.SampleRate())
+	if err != nil {
+		return nil, err
+	}
+	res := &TranscribeResult{AudioSec: float64(len(x)) / float64(m.SampleRate()), Language: opts.Language}
+	s := m.NewStream()
+	var words []models.KyutaiSTTWord
+	fs := m.FrameSamples()
+	for off := 0; off < len(x); off += fs {
+		u, err := s.Push(x[off:min(off+fs, len(x))])
+		if err != nil {
+			return nil, err
+		}
+		words = append(words, u.Words...)
+		if onUpdate != nil {
+			onUpdate(u)
+		}
+	}
+	u, err := s.Flush()
+	if err != nil {
+		return nil, err
+	}
+	words = append(words, u.Words...)
+	if onUpdate != nil {
+		onUpdate(u)
+	}
+	toks := s.Tokens()
+	res.Text = m.Text(toks)
+	res.Tokens = len(toks)
+	res.Chunks = 1
+	for _, w := range words {
+		if opts.Words {
+			res.Words = append(res.Words, models.CohereASRWord{Text: w.Text, Start: w.Start, End: w.End})
+		}
+	}
+	res.DecodeMS = ms(time.Since(start))
+	if wall := time.Since(start).Seconds(); wall > 0 {
+		res.RealTimeX = res.AudioSec / wall
+	}
+	return res, nil
+}
+
+// StreamWAV transcribes a WAV file with a streaming model (Kyutai STT),
+// pushing it 80 ms at a time and calling onUpdate with what each push
+// decided.
+func (t *Transcriber) StreamWAV(path string, opts models.TranscribeOpts, onUpdate func(models.KyutaiSTTUpdate)) (*TranscribeResult, error) {
+	if t.Kyutai == nil {
+		return nil, errors.New("engine: streaming transcription needs a streaming model (kyutai/stt-*)")
+	}
+	samples, rate, err := audio.ReadWAV(path)
+	if err != nil {
+		return nil, err
+	}
+	return t.transcribeKyutai(samples, rate, opts, onUpdate)
 }

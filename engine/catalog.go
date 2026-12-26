@@ -59,7 +59,8 @@ type hfConfig struct {
 // sttTypes are the speech-to-text model_types the Transcriber loads
 // ("canary_qwen" stands for a NeMo SALM config, which has none).
 var sttTypes = map[string]bool{"whisper": true, "qwen3_asr": true,
-	"parakeet_tdt": true, "parakeet_rnnt": true, "parakeet_ctc": true, "indicconformer": true, "canary_qwen": true}
+	"parakeet_tdt": true, "parakeet_rnnt": true, "parakeet_ctc": true, "indicconformer": true, "canary_qwen": true,
+	"stt": true} // "stt": Kyutai STT (kyutai/stt-*)
 
 func scanHFCache() ([]Entry, error) {
 	root, err := hub.CacheDir()
@@ -115,7 +116,7 @@ func scanHFCache() ([]Entry, error) {
 			}
 			dt, params := "f32", whisperParams(repo)
 			switch cfg.ModelType {
-			case "qwen3_asr", "canary_qwen":
+			case "qwen3_asr", "canary_qwen", "stt":
 				dt, params = "bf16", paramsFromName(repo)
 			case "parakeet_tdt", "parakeet_rnnt", "parakeet_ctc", "indicconformer":
 				params = paramsFromName(repo)
@@ -372,6 +373,8 @@ func sttOwnTokenizer(dir, modelType string) bool {
 	case "whisper":
 		return fileExists(filepath.Join(dir, "vocab.json")) && fileExists(filepath.Join(dir, "merges.txt"))
 	case "canary_qwen":
+		return true
+	case "stt": // Kyutai: config.json names its SentencePiece model
 		return true
 	}
 	return false

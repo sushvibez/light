@@ -26,6 +26,9 @@ func int4RowAVX2(codes *uint32, s *float32, z *float32, dst *float32, groups, wp
 func bf16RowAVX2(src *uint16, dst *float32, n int)
 
 //go:noescape
+func bf16DotAVX2(w *uint16, x *float32, n int) float32
+
+//go:noescape
 func f16RowF16C(src *uint16, dst *float32, n int)
 
 //go:noescape

@@ -1,0 +1,45 @@
+{
+ "card": 16,
+ "n_q": 4,
+ "dep_q": 0,
+ "delays": [
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "dim": 32,
+ "text_card": 24,
+ "existing_text_padding_id": 3,
+ "num_heads": 4,
+ "num_layers": 2,
+ "hidden_scale": 4.125,
+ "causal": true,
+ "layer_scale": null,
+ "context": 5,
+ "max_period": 100000.0,
+ "gating": "silu",
+ "norm": "rms_norm_f32",
+ "positional_embedding": "rope",
+ "depformer_dim": 16,
+ "depformer_num_heads": 2,
+ "depformer_num_layers": 1,
+ "depformer_dim_feedforward": null,
+ "depformer_multi_linear": true,
+ "depformer_pos_emb": "none",
+ "depformer_weights_per_step": true,
+ "conditioners": {},
+ "cross_attention": false,
+ "stt_config": {
+  "audio_delay_seconds": 0.24,
+  "audio_silence_prefix_seconds": 0.16
+ },
+ "model_type": "stt",
+ "mimi_name": "mimi.safetensors",
+ "tokenizer_name": "",
+ "lm_gen_config": {
+  "temp": 0.0,
+  "temp_text": 0.0
+ }
+}
