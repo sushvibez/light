@@ -36,6 +36,12 @@ Speech-to-text of WAV files (any rate, mono or mixed down) with:
                                 absent), -mode verbatim or clean, -timestamps
                                 for word times, -align "text" to time the
                                 words of a given text
+  kyutai/stt-1b-en_fr           Kyutai STT: streaming English and French
+  kyutai/stt-2.6b-en            (0.5 s delay) or English (2.5 s delay),
+                                punctuated, word times always; -stream
+                                prints the text as it is decided, feeding
+                                the file 80 ms at a time; -dtype f32 or q8
+                                for the LM weights (default BF16)
 
 Examples:
   light transcribe clip.wav
@@ -43,20 +49,22 @@ Examples:
   light transcribe -model nvidia/canary-qwen-2.5b clip.wav
   light transcribe -model ./hindi_models/whisper-medium-hi_alldata_multigpu -language hi clip.wav
   light transcribe -model CohereLabs/cohere-transcribe-2.0-nano -mode clean -timestamps clip.wav
+  light transcribe -model kyutai/stt-1b-en_fr -stream clip.wav
 
 flags:`
 
 func cmdTranscribe(args []string) error {
 	fs := flag.NewFlagSet("transcribe", flag.ContinueOnError)
-	model := fs.String("model", "nvidia/parakeet-tdt-0.6b-v3", "speech-to-text repo or folder (Parakeet, Canary-Qwen, IndicConformer, Whisper, IndicWhisper, Qwen3-ASR, Cohere Transcribe 2)")
+	model := fs.String("model", "nvidia/parakeet-tdt-0.6b-v3", "speech-to-text repo or folder (Parakeet, Canary-Qwen, IndicConformer, Whisper, IndicWhisper, Qwen3-ASR, Cohere Transcribe 2, Kyutai STT)")
 	lang := fs.String("language", "", "spoken language code (IndicConformer: required, e.g. hi, ta, bn; Whisper / IndicWhisper / Qwen3-ASR: optional, none = no language token)")
 	decoder := fs.String("decoder", "ctc", "IndicConformer decoder: ctc or rnnt")
 	prompt := fs.String("prompt", "", "Qwen3-ASR context / hotwords; Canary-Qwen user turn (holds <|audioplaceholder|>, else appended)")
 	mode := fs.String("mode", "", "Cohere Transcribe 2 transcript: verbatim (default, keeps fillers and repetitions) or clean")
 	alignText := fs.String("align", "", "Cohere Transcribe 2: time the words of this text (forced alignment, over the whole audio) instead of transcribing")
 	maxTokens := fs.Int("max-tokens", 0, "most tokens to decode per chunk (0: the model's default)")
-	words := fs.Bool("timestamps", false, "Cohere Transcribe 2: word start and end times")
-	dt := fs.String("dtype", "", "Cohere Transcribe 2, Canary-Qwen, Qwen3-ASR: f32 for F32 weights (default: the checkpoint's 16 bits)")
+	words := fs.Bool("timestamps", false, "Cohere Transcribe 2, Kyutai STT: word start and end times")
+	stream := fs.Bool("stream", false, "Kyutai STT: print the text as it is decided while the file is fed 80 ms at a time (and with -timestamps each word once timed)")
+	dt := fs.String("dtype", "", "Cohere Transcribe 2, Canary-Qwen, Qwen3-ASR: f32 for F32 weights (default: the checkpoint's 16 bits); Kyutai STT: f32 or q8")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	asJSON := fs.Bool("json", false, "write one JSON object per file (text, timings)")
 	fs.Usage = func() {
@@ -79,6 +87,23 @@ func cmdTranscribe(args []string) error {
 	opts := models.TranscribeOpts{Language: *lang, Decoder: *decoder, Prompt: *prompt, Mode: *mode, Words: *words, MaxTokens: *maxTokens, AlignText: *alignText}
 	enc := json.NewEncoder(os.Stdout)
 	for _, f := range files {
+		if *stream {
+			res, err := tr.StreamWAV(f, opts, func(u models.KyutaiSTTUpdate) {
+				if *words {
+					for _, w := range u.Words {
+						fmt.Printf("\n[%7.2f %7.2f] %s", w.Start, w.End, w.Text)
+					}
+					return
+				}
+				fmt.Print(u.Text)
+			})
+			if err != nil {
+				return fmt.Errorf("%s: %w", f, err)
+			}
+			fmt.Println()
+			fmt.Fprintf(os.Stderr, "%.1fs of audio, %.1fx real time\n", res.AudioSec, res.RealTimeX)
+			continue
+		}
 		res, err := tr.TranscribeWAV(f, opts)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f, err)

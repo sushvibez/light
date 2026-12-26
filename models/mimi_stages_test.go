@@ -51,7 +51,7 @@ func TestMimiStagesAgainstDump(t *testing.T) {
 	}
 	tfIn, _ := autograd.Permute(ref["enc_seanet"], 0, 2, 1)
 	tfIn, _ = autograd.Contiguous(tfIn)
-	y, err := m.transformer(m.EncoderTF, tfIn, nil)
+	y, err := m.transformer(m.EncoderTF, tfIn, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestMimiStagesAgainstDump(t *testing.T) {
 	report("upsample", up)
 	dIn, _ := autograd.Permute(ref["upsample"], 0, 2, 1)
 	dIn, _ = autograd.Contiguous(dIn)
-	y, err = m.transformer(m.DecoderTF, dIn, nil)
+	y, err = m.transformer(m.DecoderTF, dIn, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

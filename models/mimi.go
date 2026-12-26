@@ -7,6 +7,8 @@ import (
 	"github.com/sushvibez/light/autograd"
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
+	"github.com/sushvibez/light/internal/simd"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/tensor"
@@ -248,6 +250,7 @@ type mimiStream struct {
 	convs  map[*mimiConv]*mimiConvState
 	convTs map[*mimiConvT]*mimiConvTState
 	cache  *KVCache
+	ring   bool // moshi's ring KV cache (see NewMoshiStream)
 }
 
 func newMimiStream(layers int) *mimiStream {
@@ -284,6 +287,8 @@ func (s *mimiStream) kv() *KVCache {
 	}
 	return s.cache
 }
+
+func (s *mimiStream) ringKV() bool { return s != nil && s.ring }
 
 // mimiResnet: x + conv1x1(elu(conv3(elu(x)))).
 type mimiResnet struct {
@@ -615,7 +620,7 @@ func runSeanet(ls []*mimiSeanetLayer, x *tensor.Tensor, s *mimiStream) (*tensor.
 // with RoPE, pre-LayerNorms and layer scales. With a cache the positions
 // continue from cache.Len, past keys are attended through the window and
 // only the last SlidingWindow keys are kept.
-func (m *Mimi) transformer(t *mimiTransformer, x *tensor.Tensor, cache *KVCache) (*tensor.Tensor, error) {
+func (m *Mimi) transformer(t *mimiTransformer, x *tensor.Tensor, cache *KVCache, ring bool) (*tensor.Tensor, error) {
 	cfg := m.Cfg
 	B, T := x.Dim(0), x.Dim(1)
 	NH, HD := cfg.NumHeads, cfg.HeadDim
@@ -682,6 +687,14 @@ func (m *Mimi) transformer(t *mimiTransformer, x *tensor.Tensor, cache *KVCache)
 				}
 				if cache.V[li], err = trimKV(v, total-cfg.SlidingWindow, cfg.SlidingWindow); err != nil {
 					return nil, err
+				}
+				if ring {
+					// moshi's RingKVCache holds exactly SlidingWindow entries:
+					// the chunk's new keys overwrite the oldest before anyone
+					// attends, so every query sees only the last
+					// SlidingWindow keys (the causal mask does the rest).
+					k, v = cache.K[li], cache.V[li]
+					kvPrior = cfg.SlidingWindow - T
 				}
 			}
 		}
@@ -792,7 +805,7 @@ func (m *Mimi) latents(audio *tensor.Tensor, s *mimiStream) (*tensor.Tensor, err
 	if h, err = autograd.Contiguous(h); err != nil {
 		return nil, err
 	}
-	if h, err = m.transformer(m.EncoderTF, h, s.kv()); err != nil {
+	if h, err = m.transformer(m.EncoderTF, h, s.kv(), s.ringKV()); err != nil {
 		return nil, err
 	}
 	if h, err = autograd.Permute(h, 0, 2, 1); err != nil {
@@ -853,6 +866,9 @@ func (cb *mimiCodebook) encode(x *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	N, D := x.Dim(0), x.Dim(1)
 	K := cb.embed.Dim(0)
+	if N <= 25 && x.Device().Kind() == device.KindCPU && x.DType() == dtype.F32 && cb.embed.DType() == dtype.F32 {
+		return cb.encodeExactCPU(x, N, D, K)
+	}
 	if N <= 25 {
 		x3, err := x.Reshape(N, 1, D)
 		if err != nil {
@@ -905,6 +921,66 @@ func (cb *mimiCodebook) encode(x *tensor.Tensor) (*tensor.Tensor, error) {
 		return ops.Cast(idx, dtype.I64)
 	}
 	return idx, nil
+}
+
+// encodeExactCPU is the exact |x−e|² search on the host without the
+// (N, K, D) temporaries the tensor-op form allocates (~6 MB per codebook
+// and frame when streaming): the expanded |e|² − 2x·e (SIMD dots) finds
+// the candidates, and every candidate within a rounding margin of the best
+// is rescored exactly in float64, so the pick (lowest index on ties, as
+// Argmin) is the exact form's.
+func (cb *mimiCodebook) encodeExactCPU(x *tensor.Tensor, N, D, K int) (*tensor.Tensor, error) {
+	xc, err := x.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	ec, err := cb.embed.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	sq, err := cb.embedSq.Contiguous()
+	if err != nil {
+		return nil, err
+	}
+	xs, es, esq := tensor.MustSlice[float32](xc), tensor.MustSlice[float32](ec), tensor.MustSlice[float32](sq)
+	out := make([]int64, N)
+	d := make([]float32, K)
+	for n := range N {
+		xr := xs[n*D : (n+1)*D]
+		parallel.For(K, 256, func(lo, hi int) {
+			for k := lo; k < hi; k++ {
+				d[k] = esq[k] - 2*simd.Dot(xr, es[k*D:(k+1)*D])
+			}
+		})
+		best := 0
+		for k := range K {
+			if d[k] < d[best] {
+				best = k
+			}
+		}
+		xx := float32(0)
+		for _, v := range xr {
+			xx += v * v
+		}
+		margin := 1e-4*(xx+esq[best]) + 1e-6
+		bd, bi := math.Inf(1), 0
+		for k := range K {
+			if d[k] > d[best]+margin {
+				continue
+			}
+			er := es[k*D : (k+1)*D]
+			e := 0.0
+			for j, v := range xr {
+				t := float64(v - er[j])
+				e += t * t
+			}
+			if e < bd {
+				bd, bi = e, k
+			}
+		}
+		out[n] = int64(bi)
+	}
+	return tensor.New(out, []int{N}, x.Device())
 }
 
 // decode gathers codebook rows: idx (N,) → (N, D).
@@ -1098,7 +1174,7 @@ func (m *Mimi) decodeLatents(x *tensor.Tensor, s *mimiStream) (*tensor.Tensor, e
 	if x, err = autograd.Contiguous(x); err != nil {
 		return nil, err
 	}
-	if x, err = m.transformer(m.DecoderTF, x, s.kv()); err != nil {
+	if x, err = m.transformer(m.DecoderTF, x, s.kv(), s.ringKV()); err != nil {
 		return nil, err
 	}
 	if x, err = autograd.Permute(x, 0, 2, 1); err != nil {
@@ -1120,6 +1196,7 @@ func (m *Mimi) decodeLatents(x *tensor.Tensor, s *mimiStream) (*tensor.Tensor, e
 type MimiStream struct {
 	m        *Mimi
 	enc, dec *mimiStream
+	ring     bool
 }
 
 // NewStream starts a streaming session.
@@ -1127,9 +1204,26 @@ func (m *Mimi) NewStream() *MimiStream {
 	return &MimiStream{m: m, enc: newMimiStream(m.Cfg.NumLayers), dec: newMimiStream(m.Cfg.NumLayers)}
 }
 
+// NewMoshiStream starts a streaming session that reproduces the moshi
+// package's own streaming Mimi (MimiModel.streaming, as Moshi and Kyutai
+// STT run it) rather than the full-sequence pass: its transformers keep
+// their keys in ring buffers of exactly SlidingWindow (250) entries, and a
+// chunk's new keys are written before attending, so once the ring is full
+// the first query of each 80 ms chunk (two encoder steps) sees 249 keys
+// instead of 250. The codes then drift from Encode's after 10 s of audio
+// (on a 79 s clip, 6 % of them, mostly in the fine codebooks); this stream
+// gives moshi's.
+func (m *Mimi) NewMoshiStream() *MimiStream {
+	s := m.NewStream()
+	s.ring = true
+	s.enc.ring, s.dec.ring = true, true
+	return s
+}
+
 // Reset forgets all state.
 func (s *MimiStream) Reset() {
 	s.enc, s.dec = newMimiStream(s.m.Cfg.NumLayers), newMimiStream(s.m.Cfg.NumLayers)
+	s.enc.ring, s.dec.ring = s.ring, s.ring
 }
 
 // EncodeStep encodes audio (B, C, k·HopLength) into codes (B, n, k).
