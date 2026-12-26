@@ -11,9 +11,6 @@ import (
 	"time"
 
 	"github.com/sushvibez/light/device"
-	"github.com/sushvibez/light/dtype"
-	"github.com/sushvibez/light/models"
-	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/npy"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/safetensors"
@@ -21,23 +18,25 @@ import (
 	"github.com/sushvibez/light/video"
 )
 
-// CogVideoX-5B on real weights against diffusers' CogVideoXPipeline
-// (scripts/verify/ref_cogvideox_real.py <zai-org/CogVideoX-5b folder> <out>),
-// both with BF16 weights. Each stage is fed the reference's own input:
-//   - the T5 ids, and the prompt states (bar: twice diffusers' own BF16
+// CogVideoX-5B and -2B on real weights against diffusers' CogVideoXPipeline
+// (scripts/verify/ref_cogvideox_real.py <zai-org/CogVideoX-5b or -2b folder>
+// <out>), both with the release's 16-bit weights (BF16 for the 5B, FP16 for
+// the 2B; the keys named _bf16 hold that run). Each stage is fed the
+// reference's own input:
+//   - the T5 ids, and the prompt states (bar: twice diffusers' own 16-bit
 //     error from F32, plus 1e-3)
 //   - the transformer at three steps of the run on the run's own latents
-//     (bar: twice diffusers' BF16 error from its F32 call, plus 5e-3)
+//     (bar: twice diffusers' 16-bit error from its F32 call, plus 5e-3)
 //   - the DDIM step with dynamic CFG on the reference's predictions (1e-2:
-//     the reference rounds its latents to BF16 after every step)
+//     the reference rounds its latents to 16 bits after every step)
 //   - the VAE decode of the reference's final latents against diffusers'
 //     F32 decode (mean 2e-3)
 //
 // Then Light's own 50-step loop from the reference noise and text states.
-// Over 50 guided steps the release's BF16 run itself drifts far from the
+// Over 50 guided steps the release's 16-bit run itself drifts far from the
 // same run at F32 (scripts/verify/ref_cogvideox_real_f32.py <folder> <out>:
-// latents 0.42, frames 0.092 on average), so Light's final latents and
-// frames are held to that F32 run: no further from it than half the BF16
+// the 5B's latents 0.42, frames 0.092 on average), so Light's final latents and
+// frames are held to that F32 run: no further from it than half the 16-bit
 // run's distance. Runs when LIGHT_COGVIDEOX_REF names <out>;
 // writes <out>/cog_light.mp4.
 func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
@@ -147,22 +146,19 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	theirs := relRMS("diffusers' BF16 states", ref["pos_bf16"], f32("pos_f32"))
-	t.Logf("T5 in %.0f s; prompt states %.4g from diffusers' BF16, negative %.4g", time.Since(start).Seconds(),
+	theirs := relRMS("diffusers' 16-bit states", ref["pos_bf16"], f32("pos_f32"))
+	t.Logf("T5 in %.0f s; prompt states %.4g from diffusers' 16-bit, negative %.4g", time.Since(start).Seconds(),
 		relRMS("pos", pos, f32("pos_bf16")), relRMS("neg", neg, f32("neg_bf16")))
-	check(fmt.Sprintf("prompt states from F32 (diffusers' BF16: %.4g)", theirs), relRMS("pos", pos, f32("pos_f32")), 2*theirs+1e-3)
+	check(fmt.Sprintf("prompt states from F32 (diffusers' 16-bit: %.4g)", theirs), relRMS("pos", pos, f32("pos_f32")), 2*theirs+1e-3)
 	pos, neg = nil, nil
 	releaseMemory()
 
 	// The transformer at the teacher-forced steps.
 	start = time.Now()
-	if err := nn.WithWeightStorage16Mixed(dtype.BF16, func() (err error) {
-		p.Transformer, err = models.LoadCogVideoXTransformer(filepath.Join(p.Dir, "transformer"), dev)
-		return err
-	}); err != nil {
+	if err := p.LoadTransformer(); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("transformer loaded in %.0f s", time.Since(start).Seconds())
+	t.Logf("transformer loaded in %.0f s (weights %v, T5 %v)", time.Since(start).Seconds(), p.TransformerDType, p.EncoderDType)
 	posR, negR := on("pos_bf16"), on("neg_bf16")
 	st := newCogStepper(p.Sched, meta.Steps, false, nil)
 	for _, i := range meta.TFSteps {
@@ -178,10 +174,10 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 			t.Fatal(err)
 		}
 		el := time.Since(start).Seconds() / 2
-		theirs := relRMS("diffusers' BF16 call", ref[fmt.Sprintf("cond_%d", i)], f32(fmt.Sprintf("cond32_%d", i)))
-		t.Logf("step %d (t = %d, %.1f s a call): cond %.4g, uncond %.4g from diffusers' BF16", i, ts, el,
+		theirs := relRMS("diffusers' 16-bit call", ref[fmt.Sprintf("cond_%d", i)], f32(fmt.Sprintf("cond32_%d", i)))
+		t.Logf("step %d (t = %d, %.1f s a call): cond %.4g, uncond %.4g from diffusers' 16-bit", i, ts, el,
 			relRMS("cond", c, f32(fmt.Sprintf("cond_%d", i))), relRMS("uncond", u, f32(fmt.Sprintf("uncond_%d", i))))
-		check(fmt.Sprintf("step %d cond call from diffusers' F32 (its BF16: %.4g)", i, theirs),
+		check(fmt.Sprintf("step %d cond call from diffusers' F32 (its 16-bit: %.4g)", i, theirs),
 			relRMS("cond", c, f32(fmt.Sprintf("cond32_%d", i))), 2*theirs+5e-3)
 
 		// The guided DDIM step on the reference's own predictions.
@@ -219,7 +215,7 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%d steps and the decode in %.0f s (diffusers: loop %.0f s, BF16 decode %.0f s)", meta.Steps,
+	t.Logf("%d steps and the decode in %.0f s (diffusers: loop %.0f s, 16-bit decode %.0f s)", meta.Steps,
 		time.Since(start).Seconds(), meta.Timing["loop_s"], meta.Timing["decode_bf16_s"])
 	want16, err := npy.ReadFile(filepath.Join(dir, "frames_bf16.npy"), device.CPU()) // (1, 3, F, H, W)
 	if err != nil {
@@ -229,7 +225,7 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 		t.Fatalf("video %v, want %v", r.Video.Shape(), want16.Shape())
 	}
 	w16 := tensor.MustSlice[float32](want16)
-	t.Logf("whole run from diffusers' BF16 run: latents %.4g, frames %.4g on average",
+	t.Logf("whole run from diffusers' 16-bit run: latents %.4g, frames %.4g on average",
 		relRMS("latents", r.Latents, f32("latents")), meanAbs("frames", r.Video, w16))
 	ref32, _, err := safetensors.LoadFiles([]string{filepath.Join(dir, "cog.ref32.safetensors")}, device.CPU())
 	if err != nil {
@@ -241,8 +237,8 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 	}
 	l32, f32run := tensor.MustSlice[float32](ref32["latents"]), tensor.MustSlice[float32](run32)
 	dl, df := relRMS("bf16 latents", ref["latents"], l32), meanAbs("bf16 frames", want16, f32run)
-	check(fmt.Sprintf("whole run's latents from diffusers' F32 run (its BF16 run: %.4g)", dl), relRMS("latents", r.Latents, l32), 0.5*dl)
-	check(fmt.Sprintf("whole run's frames from diffusers' F32 run, mean absolute (its BF16 run: %.4g)", df),
+	check(fmt.Sprintf("whole run's latents from diffusers' F32 run (its 16-bit run: %.4g)", dl), relRMS("latents", r.Latents, l32), 0.5*dl)
+	check(fmt.Sprintf("whole run's frames from diffusers' F32 run, mean absolute (its 16-bit run: %.4g)", df),
 		meanAbs("frames", r.Video, f32run), 0.5*df)
 	if f, err := os.Create(filepath.Join(dir, "light_latents.npy")); err == nil {
 		if c, err := toF32Dev(r.Latents, device.CPU()); err == nil {
@@ -260,8 +256,13 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 	r = nil
 	releaseMemory()
 
-	// The VAE on the reference's final latents.
-	lat, err := on("latents").Permute(0, 2, 1, 3, 4)
+	// The VAE on the reference's final latents (without CogVideoX 1.5's
+	// padding frames).
+	fl := on("latents")
+	lat, err := fl.Narrow(1, fl.Dim(1)-((meta.Frames-1)/4+1), (meta.Frames-1)/4+1)
+	if err == nil {
+		lat, err = lat.Permute(0, 2, 1, 3, 4)
+	}
 	if err == nil {
 		lat, err = lat.Contiguous()
 	}
@@ -279,7 +280,7 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("VAE decode in %.0f s (diffusers F32: %.0f s); %.4g from diffusers' BF16 decode on average",
+	t.Logf("VAE decode in %.0f s (diffusers F32: %.0f s); %.4g from diffusers' 16-bit decode on average",
 		time.Since(start).Seconds(), meta.Timing["decode_f32_s"], meanAbs("vae", vid, w16))
 	if want32, err := npy.ReadFile(filepath.Join(dir, "frames_f32.npy"), device.CPU()); err != nil {
 		t.Logf("no F32 decode in the reference: %v", err)

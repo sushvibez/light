@@ -32,19 +32,19 @@ func newCogVideoXFlags() *cogVideoXFlags {
 		out:      fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH), .avi or .gif"),
 		neg:      fs.String("negative", "", "negative prompt (default: empty, as the pipeline's)"),
 		sched:    fs.String("scheduler", "", "ddim or dpm (default: the pipeline's, DDIM for CogVideoX-5b)"),
-		image:    fs.String("image", "", "first frame, for image to video with zai-org/CogVideoX-5b-I2V (resized to -width x -height; the I2V model takes 720x480 only)"),
-		width:    fs.Int("width", 720, "width in pixels, a multiple of 16"),
-		height:   fs.Int("height", 480, "height in pixels, a multiple of 16"),
-		frames:   fs.Int("frames", 49, "frames, 4k + 1 (49 is 6 s at 8 fps)"),
-		fps:      fs.Float64("fps", 8, "frame rate of the file"),
+		image:    fs.String("image", "", "first frame, for image to video with zai-org/CogVideoX-5b-I2V or CogVideoX1.5-5B-I2V (resized to -width x -height; the 5B-I2V takes 720x480 only)"),
+		width:    fs.Int("width", 0, "width in pixels, a multiple of 16 (default: the model's, 720; 1360 for CogVideoX 1.5)"),
+		height:   fs.Int("height", 0, "height in pixels, a multiple of 16 (default: the model's, 480; 768 for CogVideoX 1.5)"),
+		frames:   fs.Int("frames", 0, "frames, 4k + 1 (default: the model's, 49 (6 s at 8 fps); 81 for CogVideoX 1.5 (5 s at 16 fps))"),
+		fps:      fs.Float64("fps", 0, "frame rate of the file (default: 8; 16 for CogVideoX 1.5)"),
 		steps:    fs.Int("steps", 50, "denoising steps"),
 		guidance: fs.Float64("guidance", 6, "classifier-free guidance (1: none)"),
 		dynamic:  fs.Bool("dynamic-cfg", true, "the pipeline's use_dynamic_cfg (guidance ramped up over the steps), as CogVideo's 5B demo runs it"),
 		seed:     fs.Int64("seed", 0, "noise seed"),
-		bf16:     fs.Bool("bf16", true, "on a GPU, keep T5 and the transformer in BF16 (BF16 matmuls), as diffusers runs them; false: F32"),
+		bf16:     fs.Bool("bf16", true, "on a GPU, keep T5 and the transformer 16-bit as the checkpoint stores them (BF16, FP16 for the 2B; 16-bit matmuls), as diffusers runs them; false: F32"),
 	}
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <zai-org/CogVideoX-5b or folder> <prompt>\n       light video -image <file> [flags] zai-org/CogVideoX-5b-I2V <prompt>\n\nText to video with CogVideoX-5B or -2B (CogVideoX licence): an expert\ntransformer with full 3D attention, conditioned on T5-XXL, and its 3D VAE;\nimage to video with CogVideoX-5B-I2V from a first frame.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light video [flags] <zai-org/CogVideoX-5b or folder> <prompt>\n       light video -image <file> [flags] zai-org/CogVideoX-5b-I2V <prompt>\n\nText to video with CogVideoX-5B, -2B or 1.5-5B (CogVideoX licence): an\nexpert transformer with full 3D attention, conditioned on T5-XXL, and its\n3D VAE; image to video with CogVideoX-5B-I2V or 1.5-5B-I2V from a first\nframe.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	return f
@@ -112,5 +112,9 @@ func cmdVideoCogVideoX(args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "\ngenerated in %.1f s\n", time.Since(gen).Seconds())
-	return diffusion.SaveWanVideo(*f.out, r.Video, *f.fps)
+	fps := *f.fps
+	if fps == 0 {
+		fps = r.FPS
+	}
+	return diffusion.SaveWanVideo(*f.out, r.Video, fps)
 }

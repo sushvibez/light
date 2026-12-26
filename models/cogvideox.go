@@ -48,11 +48,25 @@ type CogVideoXConfig struct {
 
 func (c CogVideoXConfig) inner() int { return c.NumHeads * c.HeadDim }
 
+// PatchT is the temporal patch size: patch_size_t (CogVideoX 1.5), else 1.
+func (c CogVideoXConfig) PatchT() int {
+	if c.PatchSizeT == nil {
+		return 1
+	}
+	return *c.PatchSizeT
+}
+
+// Ofs reports whether the transformer has the ofs embedding (CogVideoX
+// 1.5's image to video).
+func (c CogVideoXConfig) Ofs() bool { return c.OfsEmbedDim != nil && *c.OfsEmbedDim > 0 }
+
 // ReadCogVideoXConfig reads dir/config.json and checks what is supported:
 // per-frame patches with RoPE (CogVideoX-5B), RoPE plus the learned
 // position table (CogVideoX-5B-I2V, whose in_channels are doubled for the
-// image latents) or the sin-cos position table (CogVideoX-2B). CogVideoX
-// 1.5's temporal patches and its ofs embedding are not ported.
+// image latents) or the sin-cos position table (CogVideoX-2B); and
+// CogVideoX 1.5's temporal patches (patch_size_t, a Linear patch
+// embedding) with RoPE over the patch grid and, for its image to video,
+// the ofs embedding.
 func ReadCogVideoXConfig(dir string) (CogVideoXConfig, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
@@ -71,13 +85,13 @@ func ReadCogVideoXConfig(dir string) (CogVideoXConfig, error) {
 		return c, fmt.Errorf("cogvideox: learned positional embeddings need RoPE")
 	case !c.RotaryPos && (c.HeadDim*c.NumHeads)%16 != 0:
 		return c, fmt.Errorf("cogvideox: sin-cos positions need an inner dim divisible by 16")
-	case c.PatchSizeT != nil:
-		return c, fmt.Errorf("cogvideox: patch_size_t (CogVideoX 1.5) not ported")
-	case c.OfsEmbedDim != nil && *c.OfsEmbedDim > 0:
-		return c, fmt.Errorf("cogvideox: the ofs embedding (image to video) not ported")
+	case c.PatchSizeT != nil && (*c.PatchSizeT < 1 || !c.RotaryPos || c.LearnedPos):
+		// diffusers' 1.5 code paths: RoPE over the patch grid, no position table
+		return c, fmt.Errorf("cogvideox: patch_size_t %d needs RoPE without a learned position table", *c.PatchSizeT)
 	case c.Activation != "gelu-approximate" || c.TimestepAct != "silu":
 		return c, fmt.Errorf("cogvideox: activations %q / %q not supported", c.Activation, c.TimestepAct)
-	case !f(c.FlipSinToCos) || c.FreqShift != 0 || !f(c.ElementwiseAff) || !f(c.AttentionBias) || !f(c.PatchBias):
+	// patch_bias only reaches the 1.0 Conv2d; 1.5's Linear always has a bias.
+	case !f(c.FlipSinToCos) || c.FreqShift != 0 || !f(c.ElementwiseAff) || !f(c.AttentionBias) || (!f(c.PatchBias) && c.PatchSizeT == nil):
 		return c, fmt.Errorf("cogvideox: unsupported config %+v", c)
 	case c.HeadDim%8 != 0 || c.NumHeads < 1 || c.PatchSize < 1 || c.SampleWidth < c.PatchSize || c.SampleHeight < c.PatchSize:
 		return c, fmt.Errorf("cogvideox: unsupported config %+v", c)
@@ -107,17 +121,24 @@ type cogBlock struct {
 // blocks of full 3D attention over [text; video] with a 3-axis RoPE
 // (frames, rows, columns over a grid fitted to the training resolution) on
 // the video queries and keys, then a final LayerNorm, the timestep-modulated
-// output norm and unpatchify.
+// output norm and unpatchify. CogVideoX 1.5 patches pt frames at once
+// (a Linear over pt·p·p·C) and places RoPE on the patch grid's integer
+// positions.
 type CogVideoXTransformer struct {
 	Cfg            CogVideoXConfig
 	PatchEmbed     *nn.Linear // Conv2d with kernel = stride as (D, C·p·p)
 	TextProj       *nn.Linear
 	TimeL1, TimeL2 *nn.Linear
-	Blocks         []*cogBlock
-	NormFinal      cogLN
-	OutMod         *nn.Linear // norm_out.linear: time_embed_dim -> 2D (shift, scale)
-	NormOut        cogLN
-	ProjOut        *nn.Linear
+	// OfsL1, OfsL2 are CogVideoX 1.5 image to video's ofs embedding (nil
+	// without one), added to the timestep embedding for the value Ofs (2,
+	// as CogVideoXImageToVideoPipeline passes it).
+	OfsL1, OfsL2 *nn.Linear
+	Ofs          float32
+	Blocks       []*cogBlock
+	NormFinal    cogLN
+	OutMod       *nn.Linear // norm_out.linear: time_embed_dim -> 2D (shift, scale)
+	NormOut      cogLN
+	ProjOut      *nn.Linear
 	// PosEmbed is the learned position table (1, max_text_seq_length +
 	// patches, D) of CogVideoX-5B-I2V (patch_embed.pos_embedding), nil
 	// without one.
@@ -146,7 +167,7 @@ func LoadCogVideoXTransformer(dir string, dev device.Device) (*CogVideoXTransfor
 	if err != nil {
 		return nil, err
 	}
-	D, p := cfg.inner(), cfg.PatchSize
+	D, p, pt := cfg.inner(), cfg.PatchSize, cfg.PatchT()
 	wdt, mixed := nn.WeightStorage(D)
 	var lerr error
 	lin := func(name string, in, out int, keep32 bool) *nn.Linear {
@@ -192,10 +213,16 @@ func LoadCogVideoXTransformer(dir string, dev device.Device) (*CogVideoXTransfor
 		}
 	}
 	m := &CogVideoXTransformer{Cfg: cfg}
-	m.PatchEmbed = lin("patch_embed.proj", cfg.InChannels*p*p, D, false)
+	m.PatchEmbed = lin("patch_embed.proj", cfg.InChannels*pt*p*p, D, false)
 	m.TextProj = lin("patch_embed.text_proj", cfg.TextDim, D, false)
 	m.TimeL1 = lin("time_embedding.linear_1", D, cfg.TimeEmbedDim, true)
 	m.TimeL2 = lin("time_embedding.linear_2", cfg.TimeEmbedDim, cfg.TimeEmbedDim, true)
+	if cfg.Ofs() {
+		od := *cfg.OfsEmbedDim
+		m.OfsL1 = lin("ofs_embedding.linear_1", od, od, true)
+		m.OfsL2 = lin("ofs_embedding.linear_2", od, od, true)
+		m.Ofs = 2
+	}
 	ff := 4 * D
 	for i := range cfg.NumLayers {
 		pre := fmt.Sprintf("transformer_blocks.%d.", i)
@@ -212,7 +239,7 @@ func LoadCogVideoXTransformer(dir string, dev device.Device) (*CogVideoXTransfor
 	m.NormFinal = ln("norm_final", D)
 	m.OutMod = lin("norm_out.linear", cfg.TimeEmbedDim, 2*D, true)
 	m.NormOut = ln("norm_out.norm", D)
-	m.ProjOut = lin("proj_out", D, cfg.OutChannels*p*p, false)
+	m.ProjOut = lin("proj_out", D, cfg.OutChannels*pt*p*p, false)
 	if cfg.LearnedPos && lerr == nil {
 		pe, ok := hf["patch_embed.pos_embedding"]
 		F := (cfg.SampleFrames-1)/cfg.TemporalCompress + 1
@@ -260,8 +287,20 @@ func pyRound(x float64) int { return int(math.RoundToEven(x)) }
 // patches: rows and columns spread over the part of the training grid
 // (sample_height / p x sample_width / p) the grid's aspect ratio fills,
 // get_resize_crop_region_for_grid and get_3d_rotary_pos_embed's linspace.
+// CogVideoX 1.5 (patch_size_t) takes the grid's integer positions
+// (grid_type="slice"), f counting temporal patches.
 func (c CogVideoXConfig) CogVideoXRoPEPositions(f, h, w int) (pt, ph, pw []float32) {
 	bw, bh := c.SampleWidth/c.PatchSize, c.SampleHeight/c.PatchSize
+	if c.PatchSizeT != nil {
+		ar := func(n int) []float32 {
+			out := make([]float32, n)
+			for i := range out {
+				out[i] = float32(i)
+			}
+			return out
+		}
+		return ar(f), ar(h), ar(w)
+	}
 	var rh, rw int
 	if float64(h)/float64(w) > float64(bh)/float64(bw) {
 		rh, rw = bh, pyRound(float64(bh)/float64(h)*float64(w))
@@ -285,6 +324,11 @@ func (m *CogVideoXTransformer) ropeTables(f, h, w int, dev device.Device) (*tens
 		return r.cos, r.sin, nil
 	}
 	Dh := m.Cfg.HeadDim
+	if bh, bw := m.Cfg.SampleHeight/m.Cfg.PatchSize, m.Cfg.SampleWidth/m.Cfg.PatchSize; m.Cfg.PatchSizeT != nil && (h > bh || w > bw) {
+		// diffusers slices the training grid's tables, which then do not cover the grid
+		return nil, nil, fmt.Errorf("cogvideox: a %d x %d patch grid exceeds the training grid %d x %d (%d x %d pixels)",
+			w, h, bw, bh, 8*m.Cfg.SampleWidth, 8*m.Cfg.SampleHeight)
+	}
 	dims := [3]int{Dh / 4, Dh / 8 * 3, Dh / 8 * 3}
 	pt, ph, pw := m.Cfg.CogVideoXRoPEPositions(f, h, w)
 	axis := func(pos []float32, d int) (cs, sn []float32) {
@@ -487,11 +531,47 @@ func (b *cogBlock) attn(j *tensor.Tensor, L int, cos, sin *tensor.Tensor) (*tens
 	if err != nil {
 		return nil, err
 	}
+	if b.Q.Mixed16 && b.Q.W.DType() == dtype.F16 {
+		// FP16 weights (the 2B): attention on FP16 tensor cores as diffusers
+		// runs it, not BF16 (3 mantissa bits fewer)
+		if o, ok, err := attendF16(q, k, v); err != nil || ok {
+			if err != nil {
+				return nil, err
+			}
+			return b.Out.Forward(o)
+		}
+	}
 	o, err := attendRotated(q, k, v, b.Q.Mixed16)
 	if err != nil {
 		return nil, err
 	}
 	return b.Out.Forward(o)
+}
+
+// attendF16 is attendRotated for (B, S, H, Dh) q, k and v on FP16 tensor
+// cores: cast, ops.FlashAttentionF16SeqMajor, back to (B, S, H·Dh) F32. ok
+// is false (and nothing is done) where the kernel does not apply.
+func attendF16(q, k, v *tensor.Tensor) (*tensor.Tensor, bool, error) {
+	B, S, H, Dh := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3)
+	var x [3]*tensor.Tensor
+	for i, t := range []*tensor.Tensor{q, k, v} {
+		c, err := ops.Cast(t, dtype.F16)
+		if err != nil {
+			return nil, false, err
+		}
+		x[i] = c
+	}
+	if !ops.FlashAttentionF16OK(x[0], x[1], x[2]) {
+		return nil, false, nil
+	}
+	o, err := ops.FlashAttentionF16SeqMajor(x[0], x[1], x[2], false)
+	if err == nil {
+		o, err = ops.Cast(o, dtype.F32)
+	}
+	if err == nil {
+		o, err = o.Reshape(B, S, H*Dh)
+	}
+	return o, err == nil, err
 }
 
 // forward runs one block on the text c (1, L, D) and video x (1, S, D)
@@ -596,12 +676,15 @@ func (m *CogVideoXTransformer) Forward(x *tensor.Tensor, t float32, ctx *tensor.
 	if ctx.Rank() != 3 || ctx.Dim(0) != 1 || ctx.Dim(2) != cfg.TextDim {
 		return nil, fmt.Errorf("cogvideox: text states %v, want (1, L, %d)", ctx.Shape(), cfg.TextDim)
 	}
-	p := cfg.PatchSize
+	p, pt := cfg.PatchSize, cfg.PatchT()
 	F, C, H, W := x.Dim(1), x.Dim(2), x.Dim(3), x.Dim(4)
 	if H%p != 0 || W%p != 0 {
 		return nil, fmt.Errorf("cogvideox: latent %d x %d not divisible by the patch %d", H, W, p)
 	}
-	h, w := H/p, W/p
+	if F%pt != 0 {
+		return nil, fmt.Errorf("cogvideox: %d latent frames not divisible by the temporal patch %d", F, pt)
+	}
+	h, w, Ft := H/p, W/p, F/pt
 	dev := m.ProjOut.W.Device()
 	var err error
 	if x, err = toF32Dev(x, dev); err != nil {
@@ -610,18 +693,18 @@ func (m *CogVideoXTransformer) Forward(x *tensor.Tensor, t float32, ctx *tensor.
 	if ctx, err = toF32Dev(ctx, dev); err != nil {
 		return nil, err
 	}
-	// (F, C, h, p, w, p) -> (F, h, w, C, p, p)
+	// (Ft, pt, C, h, p, w, p) -> (Ft, h, w, C, pt, p, p)
 	tok, err := x.Contiguous()
 	if err != nil {
 		return nil, err
 	}
-	if tok, err = tok.Reshape(F, C, h, p, w, p); err != nil {
+	if tok, err = tok.Reshape(Ft, pt, C, h, p, w, p); err != nil {
 		return nil, err
 	}
-	if tok, err = permuteContig(tok, 0, 2, 4, 1, 3, 5); err != nil {
+	if tok, err = permuteContig(tok, 0, 3, 5, 2, 1, 4, 6); err != nil {
 		return nil, err
 	}
-	if tok, err = tok.Reshape(1, F*h*w, C*p*p); err != nil {
+	if tok, err = tok.Reshape(1, Ft*h*w, C*pt*p*p); err != nil {
 		return nil, err
 	}
 	hx, err := m.PatchEmbed.Forward(tok)
@@ -632,12 +715,12 @@ func (m *CogVideoXTransformer) Forward(x *tensor.Tensor, t float32, ctx *tensor.
 	if err != nil {
 		return nil, err
 	}
-	if hx, c, err = m.addPositions(hx, c, F, h, w, H, W); err != nil {
+	if hx, c, err = m.addPositions(hx, c, Ft, h, w, H, W); err != nil {
 		return nil, err
 	}
 	var cos, sin *tensor.Tensor
 	if cfg.RotaryPos {
-		if cos, sin, err = m.ropeTables(F, h, w, dev); err != nil {
+		if cos, sin, err = m.ropeTables(Ft, h, w, dev); err != nil {
 			return nil, err
 		}
 	}
@@ -653,6 +736,24 @@ func (m *CogVideoXTransformer) Forward(x *tensor.Tensor, t float32, ctx *tensor.
 	}
 	if te, err = m.TimeL2.Forward(te); err != nil {
 		return nil, err
+	}
+	if m.OfsL1 != nil {
+		oe, err := cogTimestepEmbedding(m.Ofs, *cfg.OfsEmbedDim, dev)
+		if err != nil {
+			return nil, err
+		}
+		if oe, err = m.OfsL1.Forward(oe); err != nil {
+			return nil, err
+		}
+		if oe, err = ops.SiLU(oe); err != nil {
+			return nil, err
+		}
+		if oe, err = m.OfsL2.Forward(oe); err != nil {
+			return nil, err
+		}
+		if te, err = ops.Add(te, oe); err != nil {
+			return nil, err
+		}
 	}
 	for i, b := range m.Blocks {
 		if hx, c, err = b.forward(hx, c, te, cos, sin, cfg.NormEps); err != nil {
@@ -683,12 +784,12 @@ func (m *CogVideoXTransformer) Forward(x *tensor.Tensor, t float32, ctx *tensor.
 	if hx, err = m.ProjOut.Forward(hx); err != nil {
 		return nil, err
 	}
-	// (F, h, w, C, p, p) -> (F, C, h, p, w, p)
+	// (Ft, h, w, C, pt, p, p) -> (Ft, pt, C, h, p, w, p)
 	Co := cfg.OutChannels
-	if hx, err = hx.Reshape(F, h, w, Co, p, p); err != nil {
+	if hx, err = hx.Reshape(Ft, h, w, Co, pt, p, p); err != nil {
 		return nil, err
 	}
-	if hx, err = permuteContig(hx, 0, 3, 1, 4, 2, 5); err != nil {
+	if hx, err = permuteContig(hx, 0, 4, 3, 1, 5, 2, 6); err != nil {
 		return nil, err
 	}
 	return hx.Reshape(1, F, Co, H, W)

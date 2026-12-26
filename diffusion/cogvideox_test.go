@@ -255,3 +255,74 @@ func TestCogVideoXGenerateTinyImageToVideo(t *testing.T) {
 	cogRel(t, "image latents", r.ImageLatents, ld("image_latents"))
 	cogRel(t, "Generate latents", r.Latents, ld("i2v_ddim"))
 }
+
+// TestCogVideoX15GenerateTiny runs Generate but T5 as CogVideoX 1.5's
+// pipelines (scripts/verify/ref_cogvideox15.py) on tiny transformers with
+// temporal patches of 2: 9 frames are 3 latent frames padded at the front
+// to 4, three guided DDIM steps, the padding frame dropped before the
+// decode; and as CogVideoXImageToVideoPipeline with the ofs embedding and
+// the VAE's invert_scale_latents.
+func TestCogVideoX15GenerateTiny(t *testing.T) {
+	dir := testfix.Path("../models/testdata/cogvideox15-tiny")
+	ld := func(name string) *tensor.Tensor {
+		t.Helper()
+		x, err := npy.ReadFile(dir+"/"+name+".npy", device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	raw, err := os.ReadFile(dir + "/case.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Frames, Steps, Width, Height int
+		Guidance                     float64
+		Sched                        CogVideoXScheduler `json:"scheduler"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	vae, err := models.LoadCogVideoXVAE(dir+"/vae", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := CogVideoXOptions{Width: c.Width, Height: c.Height, Frames: c.Frames, Steps: c.Steps, Guidance: c.Guidance,
+		Latents: ld("noise"), PromptStates: ld("pos"), NegativeStates: ld("neg")}
+
+	tr, err := models.LoadCogVideoXTransformer(dir+"/t2v", device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &CogVideoX{Dir: dir, Dev: device.CPU(), VAE: vae, Transformer: tr, Sched: c.Sched, SchedClass: "CogVideoXDDIMScheduler"}
+	r, err := p.Generate(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cogRel(t, "t2v latents", r.Latents, ld("t2v_ddim"))
+	cogRel(t, "t2v video", r.Video, ld("t2v_video"))
+	if r.FPS != 16 {
+		t.Fatalf("fps %v", r.FPS)
+	}
+
+	if tr, err = models.LoadCogVideoXTransformer(dir+"/i2v", device.CPU()); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(dir + "/image.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = &CogVideoX{Dir: dir, Dev: device.CPU(), VAE: vae, Transformer: tr, Sched: c.Sched, SchedClass: "CogVideoXDDIMScheduler", I2V: true}
+	o.Image, o.ImageNoise = img, ld("image_eps")
+	if r, err = p.Generate(o); err != nil {
+		t.Fatal(err)
+	}
+	cogRel(t, "i2v image latents", r.ImageLatents, ld("image_latents"))
+	cogRel(t, "i2v latents", r.Latents, ld("i2v_ddim"))
+}

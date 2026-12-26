@@ -110,3 +110,35 @@ func TestCogVideoXVAEEncodeTinyMatchesDiffusers(t *testing.T) {
 		cogCompare(t, k+" moments", got, cogI2VNpy(t, "mom_"+k))
 	}
 }
+
+// TestCogVideoX15TinyMatchesDiffusers checks CogVideoX 1.5's transformer
+// against diffusers (scripts/verify/ref_cogvideox15.py) on tiny random
+// weights: temporal patches of 2 frames through the Linear patch embedding
+// and the unpatchify, RoPE on the integer positions of a 2 x 3 patch grid
+// sliced from the 4 x 6 training grid, and, as the 1.5-I2V, the ofs
+// embedding added to the timestep embedding.
+func TestCogVideoX15TinyMatchesDiffusers(t *testing.T) {
+	dir := testfix.Path("testdata/cogvideox15-tiny/")
+	ld := func(name string) *tensor.Tensor {
+		t.Helper()
+		x, err := npy.ReadFile(dir+name+".npy", device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	for _, name := range []string{"t2v", "i2v"} {
+		m, err := LoadCogVideoXTransformer(dir+name, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Cfg.PatchT() != 2 || (name == "i2v") != (m.OfsL1 != nil) {
+			t.Fatalf("%s: temporal patch %d, ofs %v", name, m.Cfg.PatchT(), m.OfsL1 != nil)
+		}
+		got, err := m.Forward(ld("x_"+name), 637, ld("ctx"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cogCompare(t, name+" prediction", got, ld("out_"+name))
+	}
+}

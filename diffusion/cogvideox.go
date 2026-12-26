@@ -14,6 +14,7 @@ import (
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 	"github.com/sushvibez/light/tokenizer"
 )
@@ -27,9 +28,11 @@ const CogVideoXI2VClass = "CogVideoXImageToVideoPipeline"
 // CogVideoXMaxText is the T5 prompt length CogVideoX is trained with.
 const CogVideoXMaxText = 226
 
-// CogVideoX is diffusers' CogVideoXPipeline (zai-org/CogVideoX-5b, and the
-// 2B): text to video; and CogVideoXImageToVideoPipeline
-// (zai-org/CogVideoX-5b-I2V): the first frame's VAE latent (a posterior
+// CogVideoX is diffusers' CogVideoXPipeline (zai-org/CogVideoX-5b, the 2B and
+// the 1.5-5B, whose latent frames are padded at the front to whole temporal
+// patches and dropped before the decode): text to video; and
+// CogVideoXImageToVideoPipeline (zai-org/CogVideoX-5b-I2V, CogVideoX1.5-5B-I2V
+// with the ofs embedding): the first frame's VAE latent (a posterior
 // sample times scaling_factor, zero frames after it) is concatenated to
 // the noisy latents on the channels at every step. The prompt and the
 // negative prompt go through T5-XXL padded to 226 tokens (no attention
@@ -49,7 +52,66 @@ type CogVideoX struct {
 	Sched       CogVideoXScheduler
 	SchedClass  string // the scheduler class model_index.json names
 	I2V         bool   // CogVideoXImageToVideoPipeline
-	Storage16   bool   // T5's and the transformer's weights in BF16 (default on a GPU), else F32
+	// Storage16 keeps T5's and the transformer's weights 16-bit (default on
+	// a GPU), else F32: at EncoderDType and TransformerDType, the
+	// checkpoints' own (FP16 for the 2B, BF16 for the 5Bs), the
+	// transformer's matmuls at that type as diffusers runs them.
+	Storage16                      bool
+	EncoderDType, TransformerDType dtype.DType
+	// Cfg is the transformer's config (read at load; zero: the loaded
+	// Transformer's).
+	Cfg models.CogVideoXConfig
+}
+
+// checkpoint16 is the 16-bit type a folder's safetensors store their
+// weights at: F16 when any is F16, else BF16.
+func checkpoint16(dir string) dtype.DType {
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.safetensors"))
+	for _, path := range paths {
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		infos, _, err := safetensors.Header(f)
+		f.Close()
+		if err != nil {
+			continue
+		}
+		for _, in := range infos {
+			if in.DType == "F16" {
+				return dtype.F16
+			}
+		}
+	}
+	return dtype.BF16
+}
+
+// cfg is the transformer's config.
+func (p *CogVideoX) cfg() models.CogVideoXConfig {
+	if p.Transformer != nil {
+		return p.Transformer.Cfg
+	}
+	return p.Cfg
+}
+
+// LoadTransformer loads the transformer as Generate does (16-bit at
+// TransformerDType with Storage16).
+func (p *CogVideoX) LoadTransformer() (err error) {
+	load := func() (err error) {
+		p.Transformer, err = models.LoadCogVideoXTransformer(filepath.Join(p.Dir, "transformer"), p.Dev)
+		return err
+	}
+	if p.Storage16 {
+		return nn.WithWeightStorage16Mixed(p.transformerDType(), load)
+	}
+	return load()
+}
+
+func (p *CogVideoX) transformerDType() dtype.DType {
+	if p.TransformerDType == dtype.F16 {
+		return dtype.F16
+	}
+	return dtype.BF16
 }
 
 // CogVideoXScheduler is the config CogVideoX's DDIM and DPM schedulers share.
@@ -373,6 +435,10 @@ func LoadCogVideoX(repo string, dev device.Device) (*CogVideoX, error) {
 	if err := p.Sched.check(); err != nil {
 		return nil, err
 	}
+	if p.Cfg, err = models.ReadCogVideoXConfig(sub("transformer")); err != nil {
+		return nil, err
+	}
+	p.EncoderDType, p.TransformerDType = checkpoint16(sub("text_encoder")), checkpoint16(sub("transformer"))
 	if p.Tok, err = tokenizer.LoadSentencePieceModel(sub("tokenizer/spiece.model")); err != nil {
 		return nil, fmt.Errorf("cogvideox tokenizer: %w", err)
 	}
@@ -438,15 +504,27 @@ type CogVideoXResult struct {
 	FPS          float64 // 8, as CogVideoX-5B's clips play
 }
 
-func (o *CogVideoXOptions) defaults() {
+// defaults fills the zero settings: the transformer's training size and
+// frame count (720x480, 49 frames for CogVideoX 1.0; 1360x768, 81 for 1.5),
+// 50 steps, guidance 6.
+func (o *CogVideoXOptions) defaults(c models.CogVideoXConfig) {
 	if o.Width == 0 {
 		o.Width = 720
+		if c.SampleWidth > 0 {
+			o.Width = 8 * c.SampleWidth
+		}
 	}
 	if o.Height == 0 {
 		o.Height = 480
+		if c.SampleHeight > 0 {
+			o.Height = 8 * c.SampleHeight
+		}
 	}
 	if o.Frames == 0 {
 		o.Frames = 49
+		if c.SampleFrames > 0 {
+			o.Frames = c.SampleFrames
+		}
 	}
 	if o.Steps == 0 {
 		o.Steps = 50
@@ -465,7 +543,11 @@ func (p *CogVideoX) encode(o CogVideoXOptions) (pos, neg *tensor.Tensor, err err
 		return err
 	}
 	if p.Storage16 {
-		err = nn.WithWeightStorage16(dtype.BF16, load)
+		dt := dtype.BF16
+		if p.EncoderDType == dtype.F16 {
+			dt = dtype.F16
+		}
+		err = nn.WithWeightStorage16(dt, load)
 	} else {
 		err = load()
 	}
@@ -562,7 +644,7 @@ func (p *CogVideoX) imageLatents(o CogVideoXOptions, F int, randn func(...int) (
 
 // Generate makes a clip.
 func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
-	o.defaults()
+	o.defaults(p.cfg())
 	ts, ss := p.VAE.TemporalScale(), p.VAE.SpatialScale()
 	if (o.Frames-1)%ts != 0 {
 		return nil, fmt.Errorf("cogvideox: frames %d is not of the form %dn + 1", o.Frames, ts)
@@ -579,6 +661,13 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 	}
 	z := p.VAE.Cfg.LatentChannels
 	F, h, w := (o.Frames-1)/ts+1, o.Height/ss, o.Width/ss
+	// CogVideoX 1.5: latent frames padded at the front to a whole number of
+	// temporal patches, dropped before the decode (as the pipelines do).
+	extra := 0
+	if pt := p.cfg().PatchT(); F%pt != 0 {
+		extra = pt - F%pt
+		F += extra
+	}
 	if o.Width%ss != 0 || o.Height%ss != 0 {
 		return nil, fmt.Errorf("cogvideox: %dx%d is not a multiple of %d", o.Width, o.Height, ss)
 	}
@@ -615,22 +704,16 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 		}
 	}
 	if p.Transformer == nil {
-		load := func() (err error) {
-			p.Transformer, err = models.LoadCogVideoXTransformer(filepath.Join(p.Dir, "transformer"), p.Dev)
-			return err
-		}
-		if p.Storage16 {
-			err = nn.WithWeightStorage16Mixed(dtype.BF16, load)
-		} else {
-			err = load()
-		}
-		if err != nil {
+		if err = p.LoadTransformer(); err != nil {
 			return nil, err
 		}
 	}
-	pt := p.Transformer.Cfg.PatchSize
-	if o.Width%(ss*pt) != 0 || o.Height%(ss*pt) != 0 {
-		return nil, fmt.Errorf("cogvideox: %dx%d is not a multiple of %d", o.Width, o.Height, ss*pt)
+	ps := p.Transformer.Cfg.PatchSize
+	if o.Width%(ss*ps) != 0 || o.Height%(ss*ps) != 0 {
+		return nil, fmt.Errorf("cogvideox: %dx%d is not a multiple of %d", o.Width, o.Height, ss*ps)
+	}
+	if F%p.Transformer.Cfg.PatchT() != 0 {
+		return nil, fmt.Errorf("cogvideox: %d latent frames for a temporal patch of %d", F, p.Transformer.Cfg.PatchT())
 	}
 	if c, want := p.Transformer.Cfg.InChannels, z*(1+btoi(hasImage)); c != want {
 		return nil, fmt.Errorf("cogvideox: transformer in_channels %d, want %d (VAE latents %d, image to video %v)", c, want, z, hasImage)
@@ -654,11 +737,21 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 		Guidance: o.Guidance, Dynamic: !o.StaticCFG, DPM: dpm, Noise: stepNoise, Image: img, OnStep: o.OnStep}); err != nil {
 		return nil, err
 	}
+	fps := 8.0
+	if p.Transformer.Cfg.PatchT() > 1 {
+		fps = 16 // CogVideoX 1.5's clips
+	}
 	p.Transformer = nil
 	releaseMemory()
-	res := &CogVideoXResult{Latents: x, ImageLatents: img, FPS: 8}
-	// (1, F, C, h, w) -> (1, C, F, h, w), / scaling_factor
-	lat, err := x.Permute(0, 2, 1, 3, 4)
+	res := &CogVideoXResult{Latents: x, ImageLatents: img, FPS: fps}
+	// (1, F, C, h, w) -> (1, C, F, h, w) without the padding frames, / scaling_factor
+	kept := x
+	if extra > 0 {
+		if kept, err = x.Narrow(1, extra, F-extra); err != nil {
+			return nil, err
+		}
+	}
+	lat, err := kept.Permute(0, 2, 1, 3, 4)
 	if err != nil {
 		return nil, err
 	}
