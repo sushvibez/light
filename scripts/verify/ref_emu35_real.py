@@ -7,8 +7,8 @@
 Runs the release's own code (github.com/baaivision/Emu3.5: build_emu3p5,
 generate with its CFG logits processor, multimodal_decode) at BF16 on one
 CUDA card, transformers 4.48.2 as the release pins. flash_attn is used
-when installed, else SDPA (the same math; the release's comment names
-eager as its fallback). Text to image at a forced grid x grid token size
+when installed, else eager (the release's named fallback; its SDPA class
+fails on this model). Text to image at a forced grid x grid token size
 (default 32: 512 x 512 pixels; the release's presets are about 64 x 64),
 the release's sampling (guidance 5, image top-k 5120) from torch seed
 <seed> (default 6666, the release's). Writes <out>/emu35.ref.safetensors
