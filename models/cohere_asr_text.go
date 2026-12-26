@@ -484,6 +484,171 @@ func (t *CohereASRTokens) AlignRow(text, lang string, ctc []float32, vocab int, 
 	return timed, nil, msg
 }
 
+// CohereASRChunkLogits is one chunk's alignment logits: the word timestamp
+// head's (ceil(SpecFrames/8), Va) and the word boundary head's
+// (SpecFrames, 2) (nil: CTC times only).
+type CohereASRChunkLogits struct {
+	CTC, Boundary []float32
+	SpecFrames    int
+}
+
+// AlignAcross times one text over the chunks of one long audio as if their
+// frames were one sequence, each frame timed from its own chunk's start (the
+// processor's _align_text_across_chunks): word times in seconds from the
+// start of the audio, the words that run past the audio (unaligned), and
+// what went wrong. One chunk is AlignRow. Boundary logits are used only when
+// every chunk has them.
+func (t *CohereASRTokens) AlignAcross(text, lang string, chunks []CohereASRChunkLogits, vocab int) ([]CohereASRWord, []string, string) {
+	if len(chunks) == 1 {
+		c := chunks[0]
+		return t.AlignRow(text, lang, c.CTC, vocab, c.Boundary, c.SpecFrames)
+	}
+	sf := t.SubsamplingFactor
+	lengths := make([]int, len(chunks))
+	numFrames := make([]int, len(chunks))
+	for i, c := range chunks {
+		lengths[i] = c.SpecFrames
+		numFrames[i] = (c.SpecFrames + sf - 1) / sf
+	}
+	words := t.WordLabels(text, cohereNoSpace(lang, text))
+	var labels []int32
+	for _, w := range words {
+		labels = append(labels, w.Labels...)
+	}
+	spans := t.alignLabelsAcross(labels, chunks, numFrames, vocab)
+
+	// words with all their labels kept are timed; the rest run past the audio
+	var kept []CohereASRWordLabels
+	keptLabels, keptTimeable := 0, 0
+	for _, w := range words {
+		if keptLabels+len(w.Labels) > len(spans) {
+			break
+		}
+		kept = append(kept, w)
+		keptLabels += len(w.Labels)
+		if len(w.Labels) > 0 {
+			keptTimeable++
+		}
+	}
+	var unaligned []string
+	timeable := 0
+	for _, w := range words {
+		if len(w.Labels) > 0 {
+			if timeable >= keptTimeable {
+				unaligned = append(unaligned, w.Word)
+			}
+			timeable++
+		}
+	}
+
+	// spans of the head's frames on the spectrogram frames of the whole audio
+	var frameStarts, chunkEnds []int
+	chunkStart, total := 0, 0
+	for i, n := range numFrames {
+		for k := range n {
+			frameStarts = append(frameStarts, chunkStart+sf*k)
+			chunkEnds = append(chunkEnds, chunkStart+lengths[i])
+		}
+		chunkStart += lengths[i]
+	}
+	total = chunkStart
+	labelSpans := make([][2]int, keptLabels)
+	for i, s := range spans[:keptLabels] {
+		labelSpans[i] = [2]int{frameStarts[s[0]], min(frameStarts[s[1]-1]+sf, chunkEnds[s[1]-1])}
+	}
+	var boundary []float32
+	for _, c := range chunks {
+		if c.Boundary == nil {
+			boundary = nil
+			break
+		}
+		boundary = append(boundary, c.Boundary[:2*c.SpecFrames]...)
+	}
+	var timed []CohereASRWord
+	msg := ""
+	if keptLabels > 0 {
+		timed, msg = t.timeWords(kept, labelSpans, boundary, total)
+	}
+	if len(unaligned) > 0 {
+		leftover := fmt.Sprintf("The last %d words of the text could not be aligned; it may not match the audio.", len(unaligned))
+		if msg == "" {
+			msg = leftover
+		} else {
+			msg = leftover + " " + msg
+		}
+	}
+	return timed, unaligned, msg
+}
+
+// alignLabelsAcross is the processor's _align_labels_across_chunks: each
+// label's [start, end) frame of the head over all the chunks, for as many
+// labels as the audio holds. What is left of the labels is aligned over the
+// chunks not aligned yet and the next two, followed (unless they reach the
+// end of the audio with frames enough) by free frames (log-probability 0 for
+// every class) where labels past the audio land. The alignment is kept up to
+// its first cut when it is on a blank on both sides of it; otherwise the next
+// alignment starts from the same chunk.
+func (t *CohereASRTokens) alignLabelsAcross(labels []int32, chunks []CohereASRChunkLogits, numFrames []int, vocab int) [][2]int {
+	n := len(chunks)
+	sum := func(a, b int) int {
+		s := 0
+		for _, v := range numFrames[a:b] {
+			s += v
+		}
+		return s
+	}
+	var spans [][2]int
+	var window [][]float32 // log-probs (frames × vocab) of the chunks from firstChunk on
+	firstChunk, firstLabel := 0, 0
+	for cut := 1; cut <= n; cut++ {
+		if firstLabel == len(labels) {
+			break
+		}
+		stop := min(cut+2, n)
+		reachesEnd := stop == n
+		endLabel := len(labels)
+		if !reachesEnd {
+			endLabel = min(len(labels), firstLabel+sum(firstChunk, stop))
+		}
+		for c := firstChunk + len(window); c < stop; c++ {
+			lp := make([]float32, numFrames[c]*vocab)
+			for f := range numFrames[c] {
+				copy(lp[f*vocab:], logSoftmax32(chunks[c].CTC[f*vocab:(f+1)*vocab]))
+			}
+			window = append(window, lp)
+		}
+		piece := labels[firstLabel:endLabel]
+		repeats := 0
+		for i := 1; i < len(piece); i++ {
+			if piece[i] == piece[i-1] {
+				repeats++
+			}
+		}
+		var lp []float32
+		for _, w := range window {
+			lp = append(lp, w...)
+		}
+		T := len(lp) / vocab
+		if !reachesEnd || T < len(piece)+repeats {
+			lp = append(lp, make([]float32, (len(piece)+repeats)*vocab)...)
+			T += len(piece) + repeats
+		}
+		path := ctcForcedAlign(lp, T, vocab, piece, t.Blank)
+		end := sum(firstChunk, cut)
+		if cut < n && !(path[end-1] == t.Blank && path[end] == t.Blank) {
+			continue
+		}
+		offset := sum(0, firstChunk)
+		kept := ctcMergeTokens(path[:end], t.Blank)
+		for _, s := range kept {
+			spans = append(spans, [2]int{s[0] + offset, s[1] + offset})
+		}
+		window = window[cut-firstChunk:]
+		firstChunk, firstLabel = cut, firstLabel+len(kept)
+	}
+	return spans
+}
+
 func logSoftmax32(x []float32) []float32 {
 	mx := x[0]
 	for _, v := range x {

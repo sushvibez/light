@@ -8,6 +8,7 @@ import (
 
 	"github.com/sushvibez/light/autograd"
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/tensor"
@@ -236,7 +237,11 @@ func ReadCohereASRConfig(repo string) (CohereASRConfig, error) {
 }
 
 // LoadCohereASR loads a cohere_asr_v2 repo or folder (model.safetensors under
-// the release's names) onto dev in F32.
+// the release's names) onto dev in F32. Under nn.WithWeightStorage16 every
+// matmul weight and the embedding table stay at the 16-bit dtype instead
+// (the encoder's and decoders' straight from the checkpoint when it is in
+// that dtype, the rest narrowed after the load) with F32 compute: for the
+// release's BF16 checkpoint the F32 model's numbers in half the memory.
 func LoadCohereASR(repo string, dev device.Device) (*CohereASR, error) {
 	cfg, err := ReadCohereASRConfig(repo)
 	if err != nil {
@@ -246,7 +251,16 @@ func LoadCohereASR(repo string, dev device.Device) (*CohereASR, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newCohereASR(cfg, hf, dev)
+	m, err := newCohereASR(cfg, hf, dev)
+	if err != nil {
+		return nil, err
+	}
+	if dt := nn.WeightStorageDType(dtype.F32, 2); dt != dtype.F32 {
+		if _, err := StoreWeights16(m, dt); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }
 
 func newCohereASR(cfg CohereASRConfig, hf map[string]*tensor.Tensor, dev device.Device) (*CohereASR, error) {

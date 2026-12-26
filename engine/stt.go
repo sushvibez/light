@@ -56,7 +56,8 @@ type TranscribeResult struct {
 
 // LoadTranscriber loads a speech-to-text repo or folder (see Transcriber).
 // Spec.DType picks the Qwen3-ASR / Canary-Qwen decoder precision (bf16
-// default; their encoders are always F32).
+// default; their encoders are always F32) and Cohere Transcribe 2's weight
+// storage ("f32"; by default the checkpoint's 16 bits under F32 compute).
 func LoadTranscriber(spec Spec) (*Transcriber, error) {
 	t0 := time.Now()
 	dev, err := pickDevice(spec.Device)
@@ -85,7 +86,13 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 		if tr.CohereTk, err = models.LoadCohereASRTokens(spec.Repo); err != nil {
 			return nil, err
 		}
-		if err = loadWeights(false, 0, func() (err error) { tr.Cohere, err = models.LoadCohereASR(spec.Repo, dev); return }); err != nil {
+		// matmul weights at the checkpoint's 16 bits (F32 compute: the F32
+		// model's numbers in half the memory) unless spec.DType is f32
+		store16, w16 := w16StorageDType(spec.Repo)
+		if strings.EqualFold(spec.DType, "f32") {
+			w16 = false
+		}
+		if err = loadWeights(w16, store16, func() (err error) { tr.Cohere, err = models.LoadCohereASR(spec.Repo, dev); return }); err != nil {
 			return nil, err
 		}
 		tr.Mel = tr.CohereTk.Features.MelConfig()
@@ -365,7 +372,8 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 // opts.Words the word times of the transcript (CTC forced alignment refined
 // by the word boundary head). Chunk texts are joined with a space, or none
 // for Chinese and Japanese. opts.AlignText skips decoding and times the
-// words of that text (forced alignment; audio up to 30 s).
+// words of that text (forced alignment, over all the chunks of long audio as
+// one sequence).
 func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
 	start := time.Now()
 	tk := t.CohereTk
@@ -379,12 +387,10 @@ func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.
 	}
 	res := &TranscribeResult{AudioSec: float64(len(s16)) / float64(tk.Features.SamplingRate), Language: opts.Language}
 	chunks, _ := models.CohereASRSplit(len(s16), s16, tk.Features)
-	if opts.AlignText != "" && len(chunks) > 1 {
-		return nil, fmt.Errorf("cohere_asr_v2: aligning a given text over audio split into chunks (over %.0f s) is not supported yet", tk.Features.MaxClipSec-tk.Features.OverlapSec)
-	}
 	minLen := 2 * tk.Features.Hop // two feature frames
 	hopSec := float64(tk.Features.Hop) / float64(tk.Features.SamplingRate)
 	var texts, errs []string
+	var across []models.CohereASRChunkLogits // AlignText over several chunks
 	offset := 0.0
 	for _, c := range chunks {
 		piece := s16[c.Start:c.End]
@@ -427,6 +433,11 @@ func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.
 			if err != nil {
 				return nil, err
 			}
+			if opts.AlignText != "" && len(chunks) > 1 {
+				across = append(across, models.CohereASRChunkLogits{CTC: ctc, Boundary: wb, SpecFrames: frames})
+				offset += float64(frames) * hopSec
+				continue
+			}
 			words, unaligned, msg := tk.AlignRow(text, opts.Language, ctc, t.Cohere.Cfg.Align.Vocab, wb, frames)
 			if len(unaligned) > 0 {
 				msg = fmt.Sprintf("%d words not timed. %s", len(unaligned), msg)
@@ -441,6 +452,18 @@ func (t *Transcriber) transcribeCohere(samples []float32, rate int, opts models.
 			}
 		}
 		offset += float64(frames) * hopSec
+	}
+	if across != nil {
+		// one given text aligned over all the chunks as one sequence
+		texts = []string{strings.TrimSpace(opts.AlignText)}
+		words, unaligned, msg := tk.AlignAcross(opts.AlignText, opts.Language, across, t.Cohere.Cfg.Align.Vocab)
+		res.Words = words
+		if len(unaligned) > 0 {
+			msg = fmt.Sprintf("%d words not timed. %s", len(unaligned), msg)
+		}
+		if msg != "" {
+			errs = append(errs, msg)
+		}
 	}
 	sep := " "
 	if lang := strings.ToLower(opts.Language); lang == "zh" || lang == "ja" || ((lang == "" || lang == "auto") && models.CohereNoSpaceText(strings.Join(texts, ""))) {
