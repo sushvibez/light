@@ -6,19 +6,29 @@ THUDM/glm-4-voice-tokenizer, on a GPU.
 
     python -I scripts/verify/ref_kimi_audio_real.py <out_dir> <Kimi-Audio checkout> <model dir> <glm-4-voice-tokenizer dir>
 
-Clips: the repo's test_audios/asr_example.wav and qa_example.wav (16 kHz).
+Clips: the repo's test_audios/asr_example.wav and qa_example.wav (16 kHz),
+and with LONG_CLIP=<16 kHz wav> a clip over 30 s ("long": several Whisper
+and tokenizer segments).
 Cases, as the repo's infer.py but greedy in both streams:
-  asr_text  the README's transcription instruction + asr_example.wav,
-            output "text"
-  qa_both   qa_example.wav alone, output "both" (text and audio tokens)
+  asr_text    the README's transcription instruction + asr_example.wav,
+              output "text"
+  qa_both     qa_example.wav alone, output "both" (text and audio tokens)
+  multi_turn  qa_example.wav; an assistant turn spoken ("audio-text":
+              asr_example.wav's tokens with its transcript); a user text
+              turn; output "both"
+  long_text   (LONG_CLIP) the instruction + the long clip, output "text"
+Each case's messages are in ref.json (role, type, clip, text and its ids).
 
 Stages saved (ref.safetensors, ref.json):
-  per clip  <clip>.wav (the 16 kHz samples librosa.load gives),
-            <clip>.vq_mel and .vq_codes (the GLM-4-Voice tokenizer in F32,
-            with each code's VQ margin), <clip>.whisper_mel (128 x 3000),
-            <clip>.feat_f32 (Kimi's Whisper encoder in F32) and
-            <clip>.feat_bf16 (in BF16, as the release runs it; these go
-            into the decoder)
+  per clip  <clip>.wav (the 16 kHz samples librosa.load gives); per
+            30-second segment s (as both tokenizers cut the audio)
+            <clip>.vq_mel.<s> (the GLM-4-Voice feature extractor on the
+            segment alone) and <clip>.whisper_mel.<s> (128 x 3000);
+            <clip>.vq_codes from Glm4Tokenizer.tokenize on the whole clip
+            (F32, its segments batched as the release does, with each
+            code's VQ margin), <clip>.feat_f32 (Kimi's Whisper encoder in
+            F32, all segments) and <clip>.feat_bf16 (in BF16, as the release
+            runs it; these go into the decoder)
   per case  the prompt ids (both streams, the continuous mask), the
             prefill's last 8 rows of text and audio logits, then
             KimiAudio._generate_loop greedy with the decoder in BF16 (as the
@@ -33,6 +43,8 @@ Stages saved (ref.safetensors, ref.json):
             t = 500, positions from 0), then KimiAudio.detokenize_audio on
             asr_example's codes in F32 with each chunk's starting noise and
             mel logged, the vocoder on the first mel and the speech
+            (skipped with SKIP_DETOK=1: then the detokenizer's 19 GB
+            checkpoint is not needed)
 
 Shims, so that no CUDA extension needs building: flash_attn (also the
 varlen form) is scaled_dot_product_attention in the input dtype (the mask
@@ -72,6 +84,8 @@ from safetensors.torch import save_file
 from transformers import WhisperConfig
 
 OUT, KIMI, MODEL, GLM = sys.argv[1:5]
+LONG_CLIP = os.environ.get("LONG_CLIP")
+SKIP_DETOK = os.environ.get("SKIP_DETOK") == "1"
 os.makedirs(OUT, exist_ok=True)
 dev = "cuda"
 torch.backends.cuda.matmul.allow_tf32 = False
@@ -293,12 +307,18 @@ glm_mw.vector_quantize = _vq_logged
 
 CLIPS = {"asr": os.path.join(KIMI, "test_audios", "asr_example.wav"),
          "qa": os.path.join(KIMI, "test_audios", "qa_example.wav")}
+if LONG_CLIP:
+    CLIPS["long"] = LONG_CLIP
 INSTRUCTION = "请将音频内容转换为文字。"  # infer.py's transcription instruction
+ASR_TRANSCRIPT = "这并不是告别，这是一个篇章的结束，也是新篇章的开始。"  # asr_example.wav, spoken by the assistant
+FOLLOW_UP = "请把你刚才说的话翻译成英文。"
+SEG = 30 * 16000  # both tokenizers cut the audio into 30-second segments
 ref = {}
 meta = {"model": "kimi_audio", "repo": "moonshotai/Kimi-Audio-7B-Instruct", "kimi_audio_commit": git_head(KIMI),
         "torch": torch.__version__, "transformers": transformers.__version__, "gpu": torch.cuda.get_device_name(0),
         "decoder_dtype": "bfloat16", "instruction": INSTRUCTION,
         "instruction_ids": text_tok.encode(INSTRUCTION, bos=False, eos=False),
+        "texts": {s: text_tok.encode(s, bos=False, eos=False) for s in (INSTRUCTION, ASR_TRANSCRIPT, FOLLOW_UP)},
         "tokens": {k: int(v) for k, v in vars(pm.extra_tokens).items()}, "clips": {}, "cases": {}}
 
 with torch.no_grad():
@@ -307,20 +327,27 @@ with torch.no_grad():
         ref[name + ".wav"] = torch.from_numpy(np.ascontiguousarray(wav)).float()
         fe = glm.feature_extractor
         stride = 1 * 2 * vc.pooling_kernel_size * fe.hop_length
-        feats = fe([wav], sampling_rate=16000, return_attention_mask=True, return_tensors="pt", padding="longest",
-                   pad_to_multiple_of=stride)
-        ref[name + ".vq_mel"] = c(feats["input_features"][0])
+        segs = [wav[s:s + SEG] for s in range(0, len(wav), SEG)]
+        for s, seg in enumerate(segs):
+            feats = fe([seg], sampling_rate=16000, return_attention_mask=True, return_tensors="pt", padding="longest",
+                       pad_to_multiple_of=stride)
+            ref[f"{name}.vq_mel.{s}"] = c(feats["input_features"][0])
+            ref[f"{name}.whisper_mel.{s}"] = c(kw.log_mel_spectrogram(kw.pad_or_trim(torch.tensor(seg))))
         vq_margins.clear()
         codes = glm.tokenize(audio_path=path)[0]
         ref[name + ".vq_codes"] = codes.to(torch.int64).cpu()
-        marg = torch.cat(vq_margins)[: codes.numel()]
+        # One batch: (segments x padded tokens) distances, row-major; keep the
+        # rows of each segment's own tokens.
+        allm = torch.cat(vq_margins).reshape(len(segs), -1)
+        per = [(len(seg) - 1) // stride + 1 for seg in segs]
+        marg = torch.cat([allm[i, :n] for i, n in enumerate(per)])
+        assert marg.numel() == codes.numel(), (marg.numel(), codes.numel())
         ref[name + ".vq_margin"] = marg.contiguous()
-        ref[name + ".whisper_mel"] = c(kw.log_mel_spectrogram(kw.pad_or_trim(torch.tensor(wav))))
         ref[name + ".feat_f32"] = c(pm.extract_whisper_feat(path)[0])
-        meta["clips"][name] = {"path": os.path.basename(path), "samples": int(len(wav)), "codes": int(codes.numel()),
-                               "min_vq_margin": float(marg.min())}
-        print(f"{name}: {len(wav)} samples, {codes.numel()} codes (min VQ margin {float(marg.min()):.4g}), "
-              f"feature {tuple(ref[name + '.feat_f32'].shape)}", flush=True)
+        meta["clips"][name] = {"path": os.path.basename(path), "samples": int(len(wav)), "segments": len(segs),
+                               "codes": int(codes.numel()), "min_vq_margin": float(marg.min())}
+        print(f"{name}: {len(wav)} samples in {len(segs)} segments, {codes.numel()} codes (min VQ margin "
+              f"{float(marg.min()):.4g}), feature {tuple(ref[name + '.feat_f32'].shape)}", flush=True)
 
     whisper.bfloat16()  # the release's Whisper dtype from here on
     for name, path in CLIPS.items():
@@ -337,11 +364,22 @@ with torch.no_grad():
                       "audio_logits": c(r[0][0, -1]), "text_logits": c(r[1][0, -1])})
         return r
 
+    def msg(role, kind, clip=None, text=None):
+        content = {"text": text, "audio": CLIPS.get(clip), "audio-text": (CLIPS.get(clip), text)}[kind]
+        return {"role": role, "message_type": kind, "content": content}, {
+            "role": role, "type": kind, "clip": clip, "text": text,
+            "text_ids": text_tok.encode(text, bos=False, eos=False) if text else None}
+
     CASES = {
-        "asr_text": ([{"role": "user", "message_type": "text", "content": INSTRUCTION},
-                      {"role": "user", "message_type": "audio", "content": CLIPS["asr"]}], "text", 64),
-        "qa_both": ([{"role": "user", "message_type": "audio", "content": CLIPS["qa"]}], "both", 48),
+        "asr_text": ([msg("user", "text", text=INSTRUCTION), msg("user", "audio", "asr")], "text", 64),
+        "qa_both": ([msg("user", "audio", "qa")], "both", 48),
+        "multi_turn": ([msg("user", "audio", "qa"), msg("assistant", "audio-text", "asr", ASR_TRANSCRIPT),
+                        msg("user", "text", text=FOLLOW_UP)], "both", 48),
     }
+    if LONG_CLIP:
+        CASES["long_text"] = ([msg("user", "text", text=INSTRUCTION), msg("user", "audio", "long")], "text", 320)
+    DESCR = {name: [d for _, d in pairs] for name, (pairs, _, _) in CASES.items()}
+    CASES = {name: ([m for m, _ in pairs], otype, steps) for name, (pairs, otype, steps) in CASES.items()}
     prompts = {}
     for name, (chats, otype, steps) in CASES.items():
         hist = pm.get_prompt(chats, output_type=otype)
@@ -381,7 +419,7 @@ with torch.no_grad():
             if tag == "":
                 meta["cases"][name] = {"output": otype, "steps": steps, "audio_ids": a_ids[0].tolist(),
                                        "text_ids": t_ids[0].tolist(), "continuous": cmask[0].int().tolist(),
-                                       "clip": "asr" if name == "asr_text" else "qa", **run}
+                                       "messages": DESCR[name], **run}
             else:
                 meta["cases"][name][tag.strip(".")] = run
             print(f"{name}{tag}: prompt {T}, {len(calls)} steps in {gen_s:.1f} s, min margins text {min(tm):.3g} "
@@ -427,6 +465,13 @@ with torch.no_grad():
 
 del kimi.alm, alm, calls, _fwd
 torch.cuda.empty_cache()
+if SKIP_DETOK:
+    meta["load_s"], meta["total_s"] = load_s, time.time() - t_start
+    meta["peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
+    save_file(ref, os.path.join(OUT, "ref.safetensors"))
+    json.dump(meta, open(os.path.join(OUT, "ref.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    print("wrote", OUT, f"in {time.time() - t_start:.0f} s (no detokenizer)")
+    sys.exit(0)
 
 # --- speech out: the flow-matching detokenizer and the vocoder, F32 ----------
 

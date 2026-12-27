@@ -126,7 +126,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | Apertus 1.5 | Text verified; left: prefetch should skip the vision and audio tokenizers; image and audio input not ported |
 | Qwen3-Omni 30B-A3B | Text verified (BF16); left: an F32 check (needs more than 188 GB of host memory or a split), video input and speech output on real weights, `light voice` wiring (`light run -audio / -image / -speak` only) |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
-| Kimi-Audio | Real weights verified on two short clips; left: a clip over 30 s (several Whisper and tokenizer segments) and a multi-turn prompt with a spoken assistant turn on real weights |
+| Kimi-Audio | Long clip and multi-turn checked on real weights; left: 2 of 938 GLM-4-Voice codes on a 75 s clip differ from the release's at VQ near ties (margins 3e-4, 2e-4), and a BF16 multi-turn answer parts at step 23 where the release's BF16 margin is 1.0 (F32 all equal) |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |
 | GLM-4-Voice | Real weights verified on one short question; left: streamed decoding in Light (web_demo.py's growing chunks: the flow call with the mel prompt is verified, the mel fades and the HiFT source cache are not ported), the vocoder's sine phase summed as on CUDA (Light sums as torch's CPU: 5.7e-2 from the CUDA release's speech, 3e-6 from its CPU vocoder), a clip over 30 s and multi-turn prompts |
 | Try-on LoRAs (klein9b-fal / avisw, qwen-edit-tryon) | Real runs: fal's LoRA on FLUX.2 klein base 9B (gated) against fal's examples; FoxBaze's on Qwen-Image-Edit against its ComfyUI workflow (shift 3, 30 steps, CFG 2.5) |
