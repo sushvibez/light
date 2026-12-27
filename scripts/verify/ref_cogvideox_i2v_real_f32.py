@@ -1,12 +1,14 @@
-"""CogVideoX-5B-I2V's whole run at F32 with diffusers, for the whole-run bar of
-diffusion/cogvideox_i2v_real_test.go.
+"""CogVideoX-5B-I2V's and 1.5-5B-I2V's whole run at F32 with diffusers, for the
+whole-run bar of diffusion/cogvideox_i2v_real_test.go.
 
-usage: ref_cogvideox_i2v_real_f32.py <CogVideoX-5b-I2V folder> <out dir of ref_cogvideox_i2v_real.py>
+usage: ref_cogvideox_i2v_real_f32.py <the I2V folder> <out dir of ref_cogvideox_i2v_real.py>
 
 Runs CogVideoXImageToVideoPipeline with every model at F32 (no TF32) from the
 BF16 reference's own image, noise, posterior noise draw and BF16 text states,
-with its settings, and writes <out>/cog.ref32.safetensors (latents) and
-<out>/frames_f32run.npy (1, 3, F, H, W) in [0, 1].
+with its settings, and writes <out>/cog.ref32.safetensors (latents, with
+CogVideoX 1.5's padding frames) and <out>/frames_f32run.npy (1, 3, F, H, W)
+in [0, 1]. The VAE tiles its decode when the reference did (the image's
+encode stays whole).
 """
 import json
 import os
@@ -42,8 +44,11 @@ torch.cuda.synchronize()
 loop = time.time() - t0
 pipe.transformer.to("cpu")
 torch.cuda.empty_cache()
+if meta.get("vae_tiling"):
+    pipe.vae.enable_tiling()
+extra = lat.shape[1] - ((meta["frames"] - 1) // 4 + 1)
 with torch.no_grad():
-    vid = pipe.decode_latents(lat)
+    vid = pipe.decode_latents(lat[:, extra:])  # without CogVideoX 1.5's padding frames
 v = ((vid.float() + 1) / 2).clamp(0, 1).cpu()
 np.save(os.path.join(out, "frames_f32run.npy"), v.numpy().astype(np.float32))
 save_file({"latents": lat.float().cpu().contiguous()}, os.path.join(out, "cog.ref32.safetensors"))

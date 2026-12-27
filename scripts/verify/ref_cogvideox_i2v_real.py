@@ -1,12 +1,20 @@
-"""CogVideoX-5B-I2V (zai-org/CogVideoX-5b-I2V) on real weights with diffusers'
+"""CogVideoX-5B-I2V and 1.5-5B-I2V (zai-org/CogVideoX-5b-I2V,
+zai-org/CogVideoX1.5-5B-I2V) on real weights with diffusers'
 CogVideoXImageToVideoPipeline, for diffusion/cogvideox_i2v_real_test.go.
 
-usage: ref_cogvideox_i2v_real.py <CogVideoX-5b-I2V folder> <image> <out dir> [steps] [dpm]
+usage: ref_cogvideox_i2v_real.py <I2V folder> <image> <out dir> [steps [options...]]
 
-Image to video at 720x480 (the image resized by the pipeline), 49 frames,
-guidance 6 with dynamic CFG, seed 42, BF16 as the release runs it, with the
-release's scheduler or, with "dpm", CogVideoXDPMScheduler on the same
-config. Writes to <out>: cog.ref.safetensors, cog.ref.json, frames_bf16.npy
+options: "dpm"; <width>x<height>x<frames>; "tiled"; prompt=<text>
+
+Image to video at 720x480, 49 frames (or the size given; the image resized
+by the pipeline), guidance 6 with dynamic CFG, seed 42, BF16 as the release
+runs it, with the release's scheduler or, with "dpm", CogVideoXDPMScheduler
+on the same config. CogVideoX 1.5 pads the latent frames at the front to
+whole temporal patches (the noise and the transformer's inputs hold the
+padding; the decode drops it) and adds the ofs embedding (2) to the
+timestep's. With "tiled" both VAE decodes run with enable_tiling()'s
+defaults (1.5 at 1360x768); the image's encode stays whole, as Light's.
+Writes to <out>: cog.ref.safetensors, cog.ref.json, frames_bf16.npy
 ((1, 3, F, H, W) in [0, 1]), cog_ref.mp4, and without "dpm" frames_f32.npy
 (the VAE at F32 on the final latents):
 
@@ -15,7 +23,7 @@ config. Writes to <out>: cog.ref.safetensors, cog.ref.json, frames_bf16.npy
   pixels                the preprocessed image (1, 3, 480, 720) in [-1, 1]
   mom_bf16, mom_f32     the VAE encoder's posterior parameters at BF16 / F32
   image_eps             the posterior sample's noise draw
-  image_latents         the image latents (1, 13, 16, 60, 90) the pipeline built
+  image_latents         the image latents (1, 13, 16, 60, 90 at 720x480) the pipeline built
   noise                 the initial latents, BF16-rounded
   x_<i>                 the latents going into step i (every step)
   in_<i>                the transformer's input (latents + image latents) at TF_STEPS
@@ -28,6 +36,7 @@ config. Writes to <out>: cog.ref.safetensors, cog.ref.json, frames_bf16.npy
 import gc
 import json
 import os
+import re
 import sys
 import time
 
@@ -43,12 +52,15 @@ from diffusers.utils import export_to_video
 
 repo, image_path, out = sys.argv[1], sys.argv[2], sys.argv[3]
 steps = int(sys.argv[4]) if len(sys.argv) > 4 else 50
-dpm = len(sys.argv) > 5 and sys.argv[5] == "dpm"
+opts = sys.argv[5:]
+dpm, tiled = "dpm" in opts, "tiled" in opts
+size = next(([int(v) for v in o.split("x")] for o in opts if re.fullmatch(r"\d+x\d+x\d+", o)), [720, 480, 49])
+prompt = next((o[len("prompt="):] for o in opts if o.startswith("prompt=")),
+              "An astronaut hatching from an egg, on the surface of the moon, the darkness and depth of space realised "
+              "in the background. High quality, ultrarealistic detail and breath-taking movie-like camera shot.")
 os.makedirs(out, exist_ok=True)
 dev, bf = "cuda", torch.bfloat16
-prompt = ("An astronaut hatching from an egg, on the surface of the moon, the darkness and depth of space realised "
-          "in the background. High quality, ultrarealistic detail and breath-taking movie-like camera shot.")
-W, H, frames, g, seed, fps = 720, 480, 49, 6.0, 42, 8
+(W, H, frames), g, seed = size, 6.0, 42
 TF_STEPS = [0, 1, steps // 2, steps - 1]
 ref, timing = {}, {}
 
@@ -88,6 +100,12 @@ ref["pixels"] = px.float().cpu()
 with torch.no_grad():
     ref["mom_bf16"] = pipe.vae.encode(px.to(dev, bf).unsqueeze(2)).latent_dist.parameters.float().cpu()
 F, h, w = (frames - 1) // 4 + 1, H // 8, W // 8
+# CogVideoX 1.5: the latent frames padded at the front to whole temporal patches, dropped before the decode.
+pt = pipe.transformer.config.patch_size_t or 1
+extra = (pt - F % pt) % pt
+F += extra
+fps = 16 if pt > 1 else 8
+ofs = 2.0 if pipe.transformer.config.ofs_embed_dim else None
 noise = torch.randn((1, F, 16, h, w), generator=torch.Generator("cpu").manual_seed(seed)).to(bf)
 ref["noise"] = noise.float()
 
@@ -159,13 +177,16 @@ del calls
 print(f"{sched_class}: {steps} steps in {timing['loop_s']:.0f} s, timesteps {ts[:3]}...{ts[-1]}, "
       f"{len(draws)} noise draws", flush=True)
 mean, logvar = ref["mom_bf16"].chunk(2, dim=1)
-il = (mean + torch.exp(0.5 * logvar.clamp(-30, 20)) * ref["image_eps"]) * pipe.vae.config.scaling_factor
+il = mean + torch.exp(0.5 * logvar.clamp(-30, 20)) * ref["image_eps"]
+il = il / pipe.vae_scaling_factor_image if pipe.vae.config.invert_scale_latents else il * pipe.vae_scaling_factor_image
 print(f"image latents from the recorded draw: {rel(il.permute(0, 2, 1, 3, 4), ref['image_latents'][:, :1]):.3g}",
       flush=True)
 
+if tiled:
+    pipe.vae.enable_tiling()  # after the loop: the image's encode stays whole
 t0 = time.time()
 with torch.no_grad():
-    vid = pipe.decode_latents(lat.to(bf))
+    vid = pipe.decode_latents(lat[:, extra:].to(bf))
 timing["decode_bf16_s"] = time.time() - t0
 v16 = ((vid.float() + 1) / 2).clamp(0, 1).cpu()
 np.save(os.path.join(out, "frames_bf16.npy"), v16.numpy().astype(np.float32))
@@ -184,19 +205,22 @@ if not dpm:
         pipe.transformer = None
         for i in TF_STEPS:
             y = tr32(hidden_states=ref[f"in_{i}"].to(dev), encoder_hidden_states=ref["pos_bf16"].to(dev),
-                     timestep=torch.tensor([ts[i]], device=dev), image_rotary_emb=rope, return_dict=False)[0]
+                     timestep=torch.tensor([ts[i]], device=dev), image_rotary_emb=rope,
+                     ofs=None if ofs is None else torch.full((1,), ofs, device=dev), return_dict=False)[0]
             ref[f"cond32_{i}"] = y.float().cpu()
             print(f"step {i}: BF16 cond prediction {rel(ref[f'cond_{i}'], y.cpu()):.4g} from F32", flush=True)
         del tr32, y
     free()
 
     pipe.vae.to(torch.float32)
+    pipe.vae.use_tiling = False  # the whole encode, as the run's
     with torch.no_grad():
         ref["mom_f32"] = pipe.vae.encode(px.to(dev).unsqueeze(2)).latent_dist.parameters.float().cpu()
+    pipe.vae.use_tiling = tiled
     print(f"VAE encoder: BF16 posterior parameters {rel(ref['mom_bf16'], ref['mom_f32']):.4g} from F32", flush=True)
     t0 = time.time()
     with torch.no_grad():
-        vid = pipe.decode_latents(lat.float())
+        vid = pipe.decode_latents(lat[:, extra:].float())
     timing["decode_f32_s"] = time.time() - t0
     v32 = ((vid.float() + 1) / 2).clamp(0, 1).cpu()
     np.save(os.path.join(out, "frames_f32.npy"), v32.numpy().astype(np.float32))
@@ -206,6 +230,6 @@ save_file({k: v.contiguous() for k, v in ref.items()}, os.path.join(out, "cog.re
 with open(os.path.join(out, "cog.ref.json"), "w") as f:
     json.dump({"pipe": repo, "prompt": prompt, "image": os.path.abspath(image_path), "width": W, "height": H,
                "frames": frames, "steps": steps, "guidance": g, "seed": seed, "fps": fps, "timesteps": ts,
-               "tf_steps": TF_STEPS, "scheduler": sched_class, "draws": len(draws),
+               "tf_steps": TF_STEPS, "scheduler": sched_class, "draws": len(draws), "vae_tiling": tiled, "ofs": ofs,
                "scaling_factor": pipe.vae.config.scaling_factor, "timing": timing}, f, indent=1)
 print("done", tuple(v16.shape), timing)
