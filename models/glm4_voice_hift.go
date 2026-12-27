@@ -17,7 +17,12 @@ import (
 // upsamplings fused with the source's STFT, and an inverse STFT.
 type GLM4VoiceHiFT struct {
 	Cfg GLM4VoiceHiFTConfig
-	dev device.Device
+	// CUDAPhase sums the sine source's phase (SineGen's torch.cumsum) as
+	// torch does on CUDA (GLM4VoicePhaseSumCUDA); off, as torch's CPU
+	// cumsum does (in float64). Over a long clip the two part by a few
+	// 1e-2 of the waveform, as the release's own CPU and CUDA vocoders do.
+	CUDAPhase bool
+	dev       device.Device
 
 	f0Convs  []*kConv
 	f0Cls    *kLinear
@@ -228,8 +233,8 @@ type GLM4VoiceSourceNoise struct {
 
 // Source is SourceModuleHnNSF over F0 upsampled (nearest) to the output
 // rate: the merged harmonic excitation, one value per output sample. The
-// arithmetic follows the reference in float32 (cumsum accumulated in
-// float64, as torch's CPU cumsum).
+// arithmetic follows the reference in float32, the phase summed as torch's
+// cumsum on the CPU (in float64) or, with CUDAPhase, as on CUDA.
 func (h *GLM4VoiceHiFT) Source(f0 []float32, rnd GLM4VoiceSourceNoise) ([]float32, error) {
 	cfg := h.Cfg
 	U := h.upsampleFactor()
@@ -256,12 +261,31 @@ func (h *GLM4VoiceHiFT) Source(f0 []float32, rnd GLM4VoiceSourceNoise) ([]float3
 	}
 	phase = append([]float32{0}, phase[1:]...) // the fundamental starts at phase 0
 	sr := float32(cfg.SamplingRate)
+	// F_mat[k] = f0 · (k+1) / sr, then its running sum along time.
+	cum := make([]float32, nh*L)
+	for k := range nh {
+		row := cum[k*L : (k+1)*L]
+		for t := range row {
+			row[t] = f0[t/U] * float32(k+1) / sr
+		}
+	}
+	if h.CUDAPhase {
+		GLM4VoicePhaseSumCUDA(cum, nh, L)
+	} else {
+		for k := range nh {
+			var acc float64
+			row := cum[k*L : (k+1)*L]
+			for t, v := range row {
+				acc += float64(v)
+				row[t] = float32(acc)
+			}
+		}
+	}
 	twoPi := float32(2 * math.Pi)
 	amp := float32(cfg.NSFAlpha)
 	std := float32(cfg.NSFSigma)
 	thr := float32(cfg.NSFVoicedThreshold)
 	merged := make([]float32, L)
-	acc := make([]float64, nh)
 	sines := make([]float32, nh)
 	for t := range L {
 		f := f0[t/U]
@@ -271,9 +295,7 @@ func (h *GLM4VoiceHiFT) Source(f0 []float32, rnd GLM4VoiceSourceNoise) ([]float3
 		}
 		namp := uv*std + (1-uv)*amp/3
 		for k := range nh {
-			fk := f * float32(k+1) / sr
-			acc[k] += float64(fk)
-			c := float32(acc[k])
+			c := cum[k*L+t]
 			r := c - float32(math.Floor(float64(c)))
 			theta := twoPi * r
 			s := amp * float32(math.Sin(float64(theta+phase[k])))
@@ -286,6 +308,53 @@ func (h *GLM4VoiceHiFT) Source(f0 []float32, rnd GLM4VoiceSourceNoise) ([]float3
 		merged[t] = float32(math.Tanh(float64(y + h.srcB)))
 	}
 	return merged, nil
+}
+
+// GLM4VoicePhaseSumCUDA is torch.cumsum along the last dimension of a
+// contiguous float32 (rows × n) tensor as PyTorch's CUDA kernel sums it
+// (tensor_kernel_scan_innermost_dim in ATen/native/cuda/ScanUtils.cuh):
+// each row in blocks of 2·X values (X = 2^lg threads, lg picked from the
+// shape as get_log_num_threads_x_inner_scan does), the running total of
+// the earlier blocks added to a block's first value, then a Sklansky scan
+// in float32 inside the block. In place.
+func GLM4VoicePhaseSumCUDA(x []float32, rows, n int) {
+	if rows < 1 || n < 1 {
+		return
+	}
+	lx, ly := 0, 0
+	for 1<<lx < n {
+		lx++
+	}
+	for 1<<ly < rows {
+		ly++
+	}
+	lg := min(max((9+lx-ly)/2, 4), 9)
+	X := 1 << lg
+	buf := make([]float32, 2*X)
+	for r := range rows {
+		row := x[r*n : (r+1)*n]
+		var total float32
+		for b := 0; b < n; b += 2 * X {
+			for i := range buf {
+				buf[i] = 0
+				if b+i < n {
+					buf[i] = row[b+i]
+				}
+			}
+			buf[0] += total
+			for m := 0; m <= lg; m++ {
+				s := 1 << m
+				for tx := range X {
+					a := ((tx >> m) << (m + 1)) | s
+					buf[a+tx%s] += buf[a-1]
+				}
+			}
+			for i := 0; i < 2*X && b+i < n; i++ {
+				row[b+i] = buf[i]
+			}
+			total = buf[2*X-1]
+		}
+	}
 }
 
 // hiftSTFT is torch.stft(center=True, reflect padding, periodic Hann
@@ -391,94 +460,106 @@ func (h *GLM4VoiceHiFT) Vocode(mel []float32, frames int, rnd GLM4VoiceSourceNoi
 
 // vocode is Vocode with the F0 curve given (nil: predicted from the mel).
 func (h *GLM4VoiceHiFT) vocode(mel []float32, frames int, rnd GLM4VoiceSourceNoise, f0 []float32) ([]float32, error) {
+	wav, _, err := h.vocodeCached(mel, frames, rnd, f0, nil)
+	return wav, err
+}
+
+// vocodeCached is HiFTGenerator.inference(mel, cache_source): the source's
+// first len(cache) samples replaced by cache (the previous streamed call's
+// last ones), returning the speech and the source it used.
+func (h *GLM4VoiceHiFT) vocodeCached(mel []float32, frames int, rnd GLM4VoiceSourceNoise, f0, cache []float32) ([]float32, []float32, error) {
 	cfg := h.Cfg
 	if len(mel) != cfg.InChannels*frames || frames < 1 {
-		return nil, fmt.Errorf("glm4-voice hift: mel has %d values, want %d × %d", len(mel), cfg.InChannels, frames)
+		return nil, nil, fmt.Errorf("glm4-voice hift: mel has %d values, want %d × %d", len(mel), cfg.InChannels, frames)
 	}
 	x, err := tensor.New(mel, []int{1, cfg.InChannels, frames}, h.dev)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if f0 == nil {
 		if f0, err = h.F0(x); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	src, err := h.Source(f0, rnd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	if len(cache) > len(src) {
+		return nil, nil, fmt.Errorf("glm4-voice hift: a source cache of %d samples for %d", len(cache), len(src))
+	}
+	copy(src, cache) // "use cache_source to avoid glitch"
 	nfft, hop := cfg.ISTFT.NFFT, cfg.ISTFT.HopLen
 	spec, sf := hiftSTFT(src, nfft, hop)
 	s, err := tensor.New(spec, []int{1, nfft + 2, sf}, h.dev)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if x, err = h.convPre.forward(x); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	nk := len(cfg.ResblockKernelSizes)
 	for i, up := range h.ups {
 		if x, err = ops.LeakyReLU(x, cfg.LReLUSlope); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if x, err = up.forward(x); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if i == len(h.ups)-1 { // ReflectionPad1d((1, 0))
 			first, err := x.Narrow(2, 1, 1)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if first, err = first.Contiguous(); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if x, err = ops.Concat([]*tensor.Tensor{first, x}, 2); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		si, err := h.srcDowns[i].forward(s)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if si, err = h.srcRes[i].forward(si); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if x, err = ops.Add(x, si); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var xs *tensor.Tensor
 		for j := range nk {
 			r, err := h.res[i*nk+j].forward(x)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if xs == nil {
 				xs = r
 			} else if xs, err = ops.Add(xs, r); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		if x, err = ops.Affine(xs, 1/float64(nk), 0); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if x, err = ops.LeakyReLU(x, 0.01); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if x, err = h.convPost.forward(x); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out, err := kHost(x)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	wav := hiftISTFT(out, x.Dim(2), nfft, hop)
 	lim := float32(cfg.AudioLimit)
 	for i, v := range wav {
 		wav[i] = min(max(v, -lim), lim)
 	}
-	return wav, nil
+	return wav, src, nil
 }
 
 // Synthesize decodes speech tokens to 22.05 kHz audio in one pass

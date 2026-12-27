@@ -57,9 +57,16 @@ func (r glm4vRefRun) fed() []int64 {
 //
 //   - decoder (F32; LIGHT_GLM4_VOICE_DECODER_CPU=1 runs it on the CPU): the
 //     flow's mel from the reference's starting noise (1e-3), the F0 (1e-3),
-//     the vocoder against the release's CPU vocoder with its draws (1e-3;
-//     the release's CUDA vocoder, whose phase sums differ, logged), and
-//     every streamed chunk's flow call with its prompt tokens and mel (1e-3).
+//     the vocoder against the release's CPU vocoder with its draws (1e-3)
+//     and, its sine phase summed as on CUDA, against the release's CUDA
+//     vocoder (1e-3), every streamed chunk's flow call with its prompt
+//     tokens and mel (1e-3), and web_demo.py's streamed decode end to end
+//     with GLM4VoiceStream: each chunk's returned mel (1e-3) and speech
+//     (1e-3 with the release's F0, 1e-2 with Light's own).
+//
+//     A run with HISTORY (a second turn) holds the earlier turn in its
+//     prompt; one made with SKIP_DECODER=1 has no decoder stage (run
+//     -run 'TestGLM4VoiceRealMatchesRelease/(tokenizer|lm)').
 //
 //     LIGHT_GLM4_VOICE_REF=<out> LIGHT_GLM4_VOICE_LM=<glm-4-voice-9b> LIGHT_GLM4_VOICE_TOKENIZER=<glm-4-voice-tokenizer> \
 //     LIGHT_GLM4_VOICE_DECODER=<glm-4-voice-decoder> go test ./models -run TestGLM4VoiceRealMatchesRelease -v -timeout 60m
@@ -70,14 +77,15 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 		t.Skip("set LIGHT_GLM4_VOICE_REF (scripts/verify/ref_glm4_voice_real.py's folder), LIGHT_GLM4_VOICE_LM, _TOKENIZER and _DECODER")
 	}
 	var meta struct {
-		Prompt []int64      `json:"prompt"`
-		BF16   glm4vRefRun  `json:"bf16"`
-		F32    glm4vRefRun  `json:"f32"`
+		Prompt []int64     `json:"prompt"`
+		BF16   glm4vRefRun `json:"bf16"`
+		F32    glm4vRefRun `json:"f32"`
 		Stream struct {
 			Chunks []struct {
-				Tokens       int `json:"tokens"`
-				PromptTokens int `json:"prompt_tokens"`
-				PromptFrames int `json:"prompt_frames"`
+				Tokens       int  `json:"tokens"`
+				PromptTokens int  `json:"prompt_tokens"`
+				PromptFrames int  `json:"prompt_frames"`
+				Finalize     bool `json:"finalize"`
 			} `json:"chunks"`
 		} `json:"stream"`
 	}
@@ -146,14 +154,31 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 		samples := f32("wav")
-		mel, frames, err := vq.VQMel(samples)
+		segs, err := vq.SegmentMels(samples)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w := ref["vq_mel"].Dim(1); frames != w {
-			t.Fatalf("mel: %d frames, want %d", frames, w)
+		// vq_mel: (segments, mels, frames), or (mels, frames) from runs of
+		// one segment before the long-clip check.
+		refMels := f32("vq_mel")
+		S := 1
+		segLens := []int{len(samples)}
+		if ref["vq_mel"].Shape().Rank() == 3 {
+			S = ref["vq_mel"].Dim(0)
+			segLens = ints("vq_seg_samples")
 		}
-		check(t, "tokenizer mel", mel, f32("vq_mel"), 1e-3)
+		if len(segs) != S {
+			t.Fatalf("%d segments, want %d", len(segs), S)
+		}
+		frames := ref["vq_mel"].Dim(ref["vq_mel"].Shape().Rank() - 1)
+		per := len(refMels) / S
+		for i, sg := range segs {
+			if sg.Frames != frames || sg.Samples != segLens[i] {
+				t.Fatalf("segment %d: %d frames of %d samples, want %d of %d", i, sg.Frames, sg.Samples, frames, segLens[i])
+			}
+			check(t, "tokenizer mel, segment "+strconv.Itoa(i), sg.Mel, refMels[i*per:(i+1)*per], 1e-3)
+		}
+		t.Logf("%.1f s in %d segments", float64(len(samples))/16000, S)
 		want := tensor.MustSlice[int64](ref["vq_codes"])
 		margins := f32("vq_margin")
 		codeCheck := func(what string, got []int64) {
@@ -173,9 +198,13 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 				t.Errorf("codes %s: %d differ", what, diff)
 			}
 		}
-		codes, err := vq.TokenizeMel(f32("vq_mel"), frames, len(samples))
-		if err != nil {
-			t.Fatal(err)
+		var codes []int64
+		for i := range S {
+			c, err := vq.TokenizeMel(refMels[i*per:(i+1)*per], frames, segLens[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			codes = append(codes, c...)
 		}
 		codeCheck("from the reference mel", codes)
 		if codes, err = vq.Tokenize(samples); err != nil {
@@ -188,7 +217,12 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 			speech[i] = int(c)
 		}
 		span := GLM4VoiceSpeechPrompt(speech, GLM4VoiceAudio0, GLM4VoiceBeginAudio, GLM4VoiceEndAudio)
-		b := slices.Index(meta.Prompt, GLM4VoiceBeginAudio)
+		b := -1 // this turn's span: the last one (a second turn holds the first's too)
+		for i, id := range meta.Prompt {
+			if id == GLM4VoiceBeginAudio {
+				b = i
+			}
+		}
 		if b < 0 || b+len(span) > len(meta.Prompt) || !slices.Equal(meta.Prompt[b:b+len(span)], span) {
 			t.Errorf("the reference prompt does not hold the codes as GLM4VoiceSpeechPrompt builds them")
 		}
@@ -199,6 +233,9 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 		wdt, run, tf, tie := dtype.BF16, meta.BF16, "f32tf", 0.5
 		if f32Run {
 			wdt, run, tf, tie = dtype.F32, meta.F32, "f32", 0.02
+			if len(meta.F32.Tokens) == 0 { // made with F32_GREEDY=0: the F32 forward on the BF16 run's tokens
+				run, tf = meta.BF16, "f32tf"
+			}
 		}
 		t0 := time.Now()
 		m, err := LoadGLM4VoiceLM(lmDir, dev, wdt)
@@ -310,6 +347,10 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 			t.Logf("greedy reply: all %d tokens equal", n)
 		case n < G && kimiTop2Margin(want[n*V:(n+1)*V]) <= tie:
 			t.Logf("greedy reply parts at token %d of %d, a near tie in F32 (margin %.3g)", n, len(fed), kimiTop2Margin(want[n*V:(n+1)*V]))
+		case f32Run && tf == "f32tf" && n < G && n < len(rep.Tokens) && int64(argmax(want[n*V:(n+1)*V])) == rep.Tokens[n]:
+			// The yardstick is the release's BF16 reply: Light at F32 leaves
+			// it where the release's own F32 forward does, for the same token.
+			t.Logf("greedy reply parts from the release's BF16 reply at token %d of %d, where the release's F32 forward picks Light's token too", n, len(fed))
 		default:
 			t.Errorf("greedy reply parts at token %d:\n got  %v\n want %v", n, rep.Tokens, fed)
 		}
@@ -367,8 +408,14 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 		if wav, err = d.HiFT.vocode(refMel, frames, rndCUDA, f32("dec.f0")); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("against the release's CUDA vocoder (its F0 and draws): relative RMS %.3g; the release's CPU and CUDA vocoders differ in their draws",
+		t.Logf("against the release's CUDA vocoder (its F0 and draws), the phase summed as on the CPU: relative RMS %.3g",
 			breezeRelRMS(wav, f32("dec.wav")))
+		d.HiFT.CUDAPhase = true
+		if wav, err = d.HiFT.vocode(refMel, frames, rndCUDA, f32("dec.f0")); err != nil {
+			t.Fatal(err)
+		}
+		check(t, "vocoder (the CUDA reference's F0 and draws, the phase summed as on CUDA)", wav, f32("dec.wav"), 1e-3)
+		d.HiFT.CUDAPhase = false
 
 		for k, c := range meta.Stream.Chunks {
 			p := "stream" + strconv.Itoa(k) + "."
@@ -391,5 +438,45 @@ func TestGLM4VoiceRealMatchesRelease(t *testing.T) {
 			check(t, "streamed chunk "+strconv.Itoa(k)+" flow mel ("+strconv.Itoa(c.Tokens)+" tokens after "+strconv.Itoa(c.PromptTokens)+
 				", prompt mel "+strconv.Itoa(c.PromptFrames)+" frames)", mel, f32(p+"flow_mel"), 1e-3)
 		}
+
+		// web_demo.py's streamed decode end to end: GLM4VoiceStream over the
+		// reference's chunks with its draws, each chunk's prompt (tokens and
+		// mels), mel fade and source cache Light's own; the sine phase summed
+		// as on CUDA, first with the release's F0 (the phase sums from the
+		// same values), then with Light's own F0.
+		if len(meta.Stream.Chunks) == 0 {
+			return
+		}
+		for _, mode := range []struct {
+			name  string
+			ownF0 bool
+			tol   float64
+		}{{"the release's F0", false, 1e-3}, {"own F0", true, 1e-2}} {
+			d.HiFT.CUDAPhase = true
+			s := d.NewStream(0)
+			if !mode.ownF0 {
+				for k := range meta.Stream.Chunks {
+					s.f0 = append(s.f0, f32("stream"+strconv.Itoa(k)+".f0"))
+				}
+			}
+			t1 := time.Now()
+			var all []float32
+			for k, c := range meta.Stream.Chunks {
+				p := "stream" + strconv.Itoa(k) + "."
+				rnd := GLM4VoiceSourceNoise{Phase: f32(p + "phase"), Noise: f32(p + "sine_noise")}
+				wav, mel, err := s.decode(ints(p+"tokens"), c.Finalize, f32(p+"noise"), 0, rnd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				what := "streamed chunk " + strconv.Itoa(k) + " (" + mode.name + ")"
+				check(t, what+" mel", mel, f32(p+"mel"), 1e-3)
+				check(t, what+" speech", wav, f32(p+"wav"), mode.tol)
+				all = append(all, wav...)
+			}
+			t.Logf("streamed %.2f s in %d chunks in %.1f s (%s)", float64(len(all))/GLM4VoiceSampleRate, len(meta.Stream.Chunks),
+				time.Since(t1).Seconds(), mode.name)
+			check(t, "streamed speech ("+mode.name+")", all, f32("stream.wav"), mode.tol)
+		}
+		d.HiFT.CUDAPhase = false
 	})
 }

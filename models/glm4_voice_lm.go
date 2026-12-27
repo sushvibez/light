@@ -222,12 +222,14 @@ type GLM4VoiceGenOpts struct {
 	Sample    SampleOpts
 	Audio0    int64   // id of <|audio_0|> (GLM4VoiceAudio0)
 	Stop      []int64 // stop ids (<|user|>; the model's eos ids)
-	// OnSpeech, if set, receives each run of speech tokens as soon as
-	// minChunk of them are ready (and the rest at the end), so the decoder
-	// can start while the LM still runs.
+	// OnSpeech, if set, receives the speech tokens in web_demo.py's chunks
+	// while the LM still runs: once Blocks[i] of them are pending (the last
+	// entry repeating), they go out as the next token arrives, final when
+	// that token stops the reply; what is left goes out at the end, final
+	// (empty when nothing is left).
 	OnSpeech func(chunk []int, final bool) error
 	OnText   func(id int64) error
-	MinChunk int
+	Blocks   []int // nil: GLM4VoiceStreamBlocks
 }
 
 // GenerateGLM4Voice continues prompt (already holding the reply's start,
@@ -241,15 +243,7 @@ func GenerateGLM4Voice(m *Llama, prompt []int64, opts GLM4VoiceGenOpts) (*GLM4Vo
 		stop[s] = true
 	}
 	rep := &GLM4VoiceReply{}
-	var pending []int
-	flush := func(final bool) error {
-		if opts.OnSpeech == nil || (len(pending) == 0 && !final) {
-			return nil
-		}
-		err := opts.OnSpeech(pending, final)
-		pending = nil
-		return err
-	}
+	ch := &glm4vChunker{blocks: opts.Blocks, on: opts.OnSpeech}
 	if len(prompt) == 0 {
 		return nil, fmt.Errorf("glm4-voice: empty prompt")
 	}
@@ -264,18 +258,16 @@ func GenerateGLM4Voice(m *Llama, prompt []int64, opts GLM4VoiceGenOpts) (*GLM4Vo
 			return nil, err
 		}
 		next := int64(SampleLogits(row[:V], opts.Sample))
+		if err := ch.arrive(stop[next]); err != nil {
+			return nil, err
+		}
 		if stop[next] {
 			break
 		}
 		rep.Tokens = append(rep.Tokens, next)
 		if next >= opts.Audio0 {
 			rep.Speech = append(rep.Speech, int(next-opts.Audio0))
-			pending = append(pending, int(next-opts.Audio0))
-			if opts.MinChunk > 0 && len(pending) >= opts.MinChunk {
-				if err := flush(false); err != nil {
-					return nil, err
-				}
-			}
+			ch.pending = append(ch.pending, int(next-opts.Audio0))
 		} else {
 			rep.Text = append(rep.Text, next)
 			if opts.OnText != nil {
@@ -292,7 +284,7 @@ func GenerateGLM4Voice(m *Llama, prompt []int64, opts GLM4VoiceGenOpts) (*GLM4Vo
 			return nil, err
 		}
 	}
-	if err := flush(true); err != nil {
+	if err := ch.end(); err != nil {
 		return nil, err
 	}
 	return rep, nil
@@ -329,4 +321,44 @@ func LoadGLM4VoiceTokenizer(repo string, dev device.Device) (*WhisperVQ, error) 
 		return nil, err
 	}
 	return q, nil
+}
+
+// glm4vChunker is web_demo.py's chunking of the reply's speech tokens for
+// the streamed decode.
+type glm4vChunker struct {
+	blocks  []int // nil: GLM4VoiceStreamBlocks
+	on      func(chunk []int, final bool) error
+	pending []int
+	sent    int
+	done    bool
+}
+
+// arrive is web_demo.py's check as a token arrives, before it is used:
+// the pending tokens go out once there are a block of them, final when the
+// token ends the reply.
+func (c *glm4vChunker) arrive(stop bool) error {
+	b := c.blocks
+	if len(b) == 0 {
+		b = GLM4VoiceStreamBlocks
+	}
+	if c.on == nil || c.done || len(c.pending) == 0 || len(c.pending) < b[min(c.sent, len(b)-1)] {
+		return nil
+	}
+	return c.emit(stop)
+}
+
+// end sends what is left (maybe nothing), final, unless a final chunk
+// went out already.
+func (c *glm4vChunker) end() error {
+	if c.on == nil || c.done {
+		return nil
+	}
+	return c.emit(true)
+}
+
+func (c *glm4vChunker) emit(final bool) error {
+	err := c.on(c.pending, final)
+	c.pending, c.done = nil, final
+	c.sent++
+	return err
 }

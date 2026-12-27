@@ -36,7 +36,13 @@ run it but greedy:
              streamed decode (blocks of 25, 50, 100, 150, 200 tokens, each
              with all earlier tokens and their mels as the flow prompt, mel
              fades and the HiFT source cache), each chunk's flow input,
-             noise, flow output and speech recorded.
+             noise, flow output, F0, sine-generator draws and speech recorded.
+
+HISTORY=<an earlier run's folder> makes this a second turn as web_demo.py
+builds it: the earlier prompt text and its BF16 reply (decoded as
+complete_text) stripped, then this turn without a second system prompt.
+F32_GREEDY=0 skips the F32 greedy run (the teacher-forced F32 forward
+stays); SKIP_DECODER=1 stops after the LM.
 
 Shims: flash_attn is not needed (the tokenizer runs eager, the LM sdpa);
 torchaudio is a stub when not installed (16 kHz clips need no
@@ -62,6 +68,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "tok":
         rep["prompts"].append(tok([p])["input_ids"][0])
     for s in req.get("encode", []):
         rep["encode"].append(tok.encode(s, add_special_tokens=False))
+    rep["complete"] = [tok.decode(ids, spaces_between_special_tokens=False) for ids in req.get("complete", [])]
     for ids in req.get("decode", []):
         rep["decode"].append(tok.decode(ids, ignore_special_tokens=False))
     for t in req.get("convert", []):
@@ -188,9 +195,12 @@ wav = np.ascontiguousarray(wav[:, 0])
 ref["wav"] = torch.from_numpy(wav).float()
 with torch.no_grad():
     stride = vq.conv1.stride[0] * vq.conv2.stride[0] * vq.config.pooling_kernel_size * fe.hop_length
-    feats = fe([wav], sampling_rate=16000, return_attention_mask=True, return_tensors="pt", padding="longest",
+    # extract_speech_token's 30 s segments, batched and padded to the longest.
+    segs = [wav[t * 16000:(t + 30) * 16000] for t in range(0, (len(wav) + 15999) // 16000, 30)]
+    feats = fe(segs, sampling_rate=16000, return_attention_mask=True, return_tensors="pt", padding="longest",
                pad_to_multiple_of=stride)
-    ref["vq_mel"] = c(feats["input_features"][0])
+    ref["vq_mel"] = c(feats["input_features"])  # (segments, mels, frames)
+    ref["vq_seg_samples"] = torch.tensor([len(s) for s in segs], dtype=torch.int64)
     codes = extract_speech_token(vq, fe, [(torch.from_numpy(wav)[None], 16000)])[0]
 marg = torch.cat(vq_margins)[: len(codes)]
 ref["vq_codes"] = torch.tensor(codes, dtype=torch.int64)
@@ -208,9 +218,6 @@ SPEECH_SYSTEM = ("User will provide you with a speech instruction. Do it step by
 TEXT_SYSTEM = ("User will provide you with a text instruction. Do it step by step. First, think about the instruction and "
                "respond in a interleaved manner, with 13 text token followed by 26 audio tokens.")
 user = "<|begin_of_audio|>" + "".join(f"<|audio_{x}|>" for x in codes) + "<|end_of_audio|>"
-prompt_text = ""  # web_demo.py: previous_input_tokens + previous_completion_tokens, stripped
-prompt_text += f"<|system|>\n{SPEECH_SYSTEM}"
-prompt_text += f"<|user|>\n{user}<|assistant|>streaming_transcription\n"
 ENCODE = [SPEECH_SYSTEM, TEXT_SYSTEM, "<|assistant|>streaming_transcription\n", "<|system|>\n" + SPEECH_SYSTEM + "<|user|>\n",
           "Hello, how are you today? I'm fine -- thanks!\n\n  Numbers: 12345, 3.14159.",
           "你好，今天天气怎么样？我很好，谢谢！", "Mixed 中文 and English, emoji 🙂 and tabs\tend.",
@@ -223,6 +230,25 @@ def text_tok(req):
     json.dump(req, open(rq, "w", encoding="utf-8"), ensure_ascii=False)
     subprocess.run([TOK_PY, "-I", os.path.abspath(__file__), "tok", LM, rq, rp], check=True)
     return json.load(open(rp, encoding="utf-8"))
+
+
+# web_demo.py's inputs: the earlier turn's (HISTORY, an earlier run's
+# folder: its prompt text and its BF16 reply decoded as complete_text) then
+# this turn; the system prompt only when the history has none.
+history = ""
+HISTORY = os.environ.get("HISTORY")
+if HISTORY:
+    hm = json.load(open(os.path.join(HISTORY, "ref.json"), encoding="utf-8"))
+    hb = hm["bf16"]
+    hfed = hb["tokens"][:-1] if hb["stop"] is not None else hb["tokens"]
+    htext = text_tok({"complete": [hfed]})["complete"][0]
+    meta["history"] = {"inputs": hm["prompt_text"], "completion_ids": hfed, "completion_text": htext,
+                       "clip": hm.get("clip")}
+    history = hm["prompt_text"] + htext
+prompt_text = history.strip()
+if "<|system|>" not in prompt_text:
+    prompt_text += f"<|system|>\n{SPEECH_SYSTEM}"
+prompt_text += f"<|user|>\n{user}<|assistant|>streaming_transcription\n"
 
 
 rep = text_tok({"prompts": [prompt_text], "encode": ENCODE,
@@ -330,7 +356,10 @@ meta["bf16_vs_f32_prefill"] = float((ref["bf16.prefill"] - ref["f32tf.prefill"])
 meta["f32tf_margins"] = [top2(r) for r in w]
 print(f"the release's BF16 vs F32 on the same tokens: prefill {meta['bf16_vs_f32_prefill']:.3g}, steps mean "
       f"{np.mean(meta['bf16_vs_f32_steps']):.3g}, worst {max(meta['bf16_vs_f32_steps']):.3g}", flush=True)
-meta["f32"] = greedy("f32")
+if os.environ.get("F32_GREEDY", "1") == "1":
+    meta["f32"] = greedy("f32")
+else:  # only the teacher-forced F32 forward above
+    meta["f32"] = {"tokens": [], "stop": None, "text_ids": [], "speech": [], "margins": [], "seconds": 0}
 meta["peak_gib_f32"] = torch.cuda.max_memory_allocated() / 2**30
 del lm
 torch.cuda.empty_cache()
@@ -338,6 +367,23 @@ torch.cuda.empty_cache()
 dec = text_tok({"decode": [meta["bf16"]["text_ids"], meta["f32"]["text_ids"]]})
 meta["bf16"]["text"], meta["f32"]["text"] = dec["decode"]
 print("reply (BF16):", repr(meta["bf16"]["text"]), "\nreply (F32):", repr(meta["f32"]["text"]), flush=True)
+
+
+
+def finish():
+    meta["total_s"] = time.time() - t_start
+    meta["peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
+    save_file(ref, os.path.join(OUT, "ref.safetensors"))
+    json.dump(meta, open(os.path.join(OUT, "ref.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    for k, name in (("dec.wav", "reply_offline.wav"), ("stream.wav", "reply_stream.wav")):
+        if k in ref:
+            soundfile.write(os.path.join(OUT, name), ref[k].numpy(), 22050)
+    print("wrote", OUT, f"in {meta['total_s']:.0f} s")
+
+
+if os.environ.get("SKIP_DECODER") == "1":
+    finish()
+    sys.exit(0)
 
 # --- speech decoder (AudioDecoder, F32) --------------------------------------
 
@@ -497,6 +543,11 @@ with Draws() as d, torch.no_grad():
             ref[f"stream{k}.flow_mel"] = c(cur["flow_mel"][0])
             ref[f"stream{k}.mel"] = c(tts_mel[0])
             ref[f"stream{k}.wav"] = c(tts_speech[0])
+            ph = cur["phase"][0].clone()
+            ph[:, 0, :] = 0
+            ref[f"stream{k}.phase"] = c(ph.reshape(-1))
+            ref[f"stream{k}.sine_noise"] = c(cur["randn"][1][0])
+            ref[f"stream{k}.f0"] = c(cur["f0"][0])
             chunks.append({"tokens": int(tts_token.shape[1]), "prompt_tokens": int(cur["prompt_token"].shape[1]),
                            "prompt_frames": int(cur["prompt_feat"].shape[1]), "finalize": is_finalize})
         if not is_finalize and token_id >= AUDIO0:
@@ -506,10 +557,4 @@ with Draws() as d, torch.no_grad():
                       "source_cache_len": ad.source_cache_len}
     print("streamed:", chunks, f"{ref['stream.wav'].numel() / 22050:.2f} s", flush=True)
 
-meta["total_s"] = time.time() - t_start
-meta["peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
-save_file(ref, os.path.join(OUT, "ref.safetensors"))
-json.dump(meta, open(os.path.join(OUT, "ref.json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
-soundfile.write(os.path.join(OUT, "reply_offline.wav"), ref["dec.wav"].numpy(), 22050)
-soundfile.write(os.path.join(OUT, "reply_stream.wav"), ref["stream.wav"].numpy(), 22050)
-print("wrote", OUT, f"in {meta['total_s']:.0f} s")
+finish()

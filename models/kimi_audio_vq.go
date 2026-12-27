@@ -180,31 +180,66 @@ func (q *WhisperVQ) VQMel(seg []float32) ([]float32, int, error) {
 	return audio.LogMelFrames(padded, q.filters)
 }
 
-// Tokenize returns the discrete speech tokens of 16 kHz mono audio, one per
-// SamplesPerToken samples (rounded up), cut into 30-second segments as
-// extract_speech_token does.
-func (q *WhisperVQ) Tokenize(samples []float32) ([]int64, error) {
+// VQSegment is one 30-second segment of a clip as extract_speech_token
+// feeds it to the encoder: its mel (NumMelBins × Frames) and its unpadded
+// length.
+type VQSegment struct {
+	Mel     []float32
+	Frames  int
+	Samples int
+}
+
+// SegmentMels cuts 16 kHz audio into 30-second segments as
+// extract_speech_token does and returns their mels. The segments run in
+// batches of 128, each zero-padded to the batch's longest (rounded up to a
+// token's samples): the last segment of a long clip gets the zeros of a
+// full 30 s, which its last mel frames see.
+func (q *WhisperVQ) SegmentMels(samples []float32) ([]VQSegment, error) {
 	if len(samples) == 0 {
-		return nil, fmt.Errorf("WhisperVQ.Tokenize: no samples")
+		return nil, fmt.Errorf("WhisperVQ: no samples")
 	}
 	seg := audio.WhisperSampleRate * audio.WhisperChunkSec
-	var out []int64
+	var segs [][]float32
 	for s := 0; s < len(samples); s += seg {
-		codes, err := q.tokenizeSegment(samples[s:min(len(samples), s+seg)])
+		segs = append(segs, samples[s:min(len(samples), s+seg)])
+	}
+	step := q.Cfg.SamplesPerToken()
+	var out []VQSegment
+	for b := 0; b < len(segs); b += 128 {
+		batch := segs[b:min(len(segs), b+128)]
+		longest := 0
+		for _, s := range batch {
+			longest = max(longest, (len(s)+step-1)/step*step)
+		}
+		for _, s := range batch {
+			padded := make([]float32, longest)
+			copy(padded, s)
+			mel, frames, err := audio.LogMelFrames(padded, q.filters)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, VQSegment{Mel: mel, Frames: frames, Samples: len(s)})
+		}
+	}
+	return out, nil
+}
+
+// Tokenize returns the discrete speech tokens of 16 kHz mono audio, one per
+// SamplesPerToken samples (rounded up), segment by segment (SegmentMels).
+func (q *WhisperVQ) Tokenize(samples []float32) ([]int64, error) {
+	segs, err := q.SegmentMels(samples)
+	if err != nil {
+		return nil, fmt.Errorf("WhisperVQ.Tokenize: %w", err)
+	}
+	var out []int64
+	for _, s := range segs {
+		codes, err := q.TokenizeMel(s.Mel, s.Frames, s.Samples)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, codes...)
 	}
 	return out, nil
-}
-
-func (q *WhisperVQ) tokenizeSegment(seg []float32) ([]int64, error) {
-	mel, frames, err := q.VQMel(seg)
-	if err != nil {
-		return nil, err
-	}
-	return q.TokenizeMel(mel, frames, len(seg))
 }
 
 // TokenizeMel tokenizes one segment from its VQMel spectrogram

@@ -23,7 +23,13 @@ func TestGLM4VoiceRealTextTokenizer(t *testing.T) {
 		t.Skip("set LIGHT_GLM4_VOICE_REF (scripts/verify/ref_glm4_voice_real.py's folder) and LIGHT_GLM4_VOICE_LM")
 	}
 	var meta struct {
-		Prompt  []int64          `json:"prompt"`
+		Prompt     []int64 `json:"prompt"`
+		PromptText string  `json:"prompt_text"`
+		History    *struct {
+			Inputs         string  `json:"inputs"`
+			CompletionIDs  []int64 `json:"completion_ids"`
+			CompletionText string  `json:"completion_text"`
+		} `json:"history"`
 		Strings []string         `json:"encode_strings"`
 		IDs     [][]int32        `json:"encode_ids"`
 		Special map[string]int64 `json:"special"`
@@ -65,9 +71,30 @@ func TestGLM4VoiceRealTextTokenizer(t *testing.T) {
 	}
 	t.Logf("%d strings encode as the release", len(meta.Strings))
 
-	// The prompt: the speech codes between <|begin_of_audio|> and
-	// <|end_of_audio|> in the reference's ids, rebuilt as the CLI does.
+	// The prompt: the speech codes between the last <|begin_of_audio|> and
+	// <|end_of_audio|> in the reference's ids, the turn rebuilt as the CLI
+	// does, after the earlier turn (its reply decoded by Light) when there
+	// is one.
+	history := ""
+	if h := meta.History; h != nil {
+		got := glm4VoiceReplyText(tk, h.CompletionIDs)
+		if got != h.CompletionText {
+			t.Errorf("the earlier reply decodes to\n %q\nwant\n %q", got, h.CompletionText)
+		}
+		history = h.Inputs + got
+	}
 	b, e := slices.Index(meta.Prompt, models.GLM4VoiceBeginAudio), slices.Index(meta.Prompt, models.GLM4VoiceEndAudio)
+	for b >= 0 && e > b {
+		nb := slices.Index(meta.Prompt[e:], models.GLM4VoiceBeginAudio)
+		if nb < 0 {
+			break
+		}
+		ne := slices.Index(meta.Prompt[e+nb:], models.GLM4VoiceEndAudio)
+		if ne < 0 {
+			break
+		}
+		b, e = e+nb, e+nb+ne
+	}
 	if b < 0 || e < b {
 		t.Fatalf("no audio span in the prompt %v", meta.Prompt)
 	}
@@ -75,11 +102,14 @@ func TestGLM4VoiceRealTextTokenizer(t *testing.T) {
 	for _, id := range meta.Prompt[b+1 : e] {
 		speech = append(speech, int(id-models.GLM4VoiceAudio0))
 	}
-	user := models.GLM4VoiceSpeechPrompt(speech, models.GLM4VoiceAudio0, models.GLM4VoiceBeginAudio, models.GLM4VoiceEndAudio)
-	if got := glm4VoicePrompt(tk, glm4VoiceSpeechSystem, user); !slices.Equal(got, meta.Prompt) {
+	text := glm4VoiceTurnText(history, glm4VoiceSpeechSystem, glm4VoiceSpeechText(speech))
+	if text != meta.PromptText {
+		t.Errorf("prompt text:\n got  %q\n want %q", text, meta.PromptText)
+	}
+	if got := glm4VoicePrompt(tk, text); !slices.Equal(got, meta.Prompt) {
 		t.Errorf("prompt:\n got  %v\n want %v", got, meta.Prompt)
 	} else {
-		t.Logf("prompt: %d ids equal (%d speech tokens)", len(got), len(speech))
+		t.Logf("prompt: %d ids equal (%d speech tokens in this turn, history %v)", len(got), len(speech), meta.History != nil)
 	}
 	for _, r := range []struct {
 		what string
