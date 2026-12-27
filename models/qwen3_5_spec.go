@@ -159,8 +159,18 @@ func (m *Qwen35) specForward(tokens, pos *tensor.Tensor, cache *KVCache) (hidden
 		}
 	}
 	for i, blk := range m.Blocks {
+		if m.beforeBlock != nil {
+			if h, err = m.beforeBlock(i, h, cache.Len); err != nil {
+				return nil, nil, nil, fmt.Errorf("layer %d: %w", i, err)
+			}
+		}
 		if h, err = m.runBlock(blk, h, 1, T, cache.Len, pos, dev, cache, i); err != nil {
 			return nil, nil, nil, fmt.Errorf("layer %d: %w", i, err)
+		}
+		if m.afterBlock != nil {
+			if err := m.afterBlock(i, h); err != nil {
+				return nil, nil, nil, fmt.Errorf("layer %d: %w", i, err)
+			}
 		}
 	}
 	x := h

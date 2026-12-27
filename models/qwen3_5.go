@@ -158,6 +158,9 @@ type Qwen35 struct {
 	// of a forward whose first token sits at position prior (ACE Music's
 	// looped LM injects there). It turns the fused decode step off.
 	beforeBlock func(i int, h *tensor.Tensor, prior int) (*tensor.Tensor, error)
+	// afterBlock, when set, sees the hidden states (B, T, D) after layer i
+	// (ACE Music's DSpark drafter reads them).
+	afterBlock func(i int, h *tensor.Tensor) error
 
 	// bidirectional: full attention without the causal mask (ACE Music's
 	// DiT backbone); only for cache-less forwards.
@@ -530,6 +533,11 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 		}
 		if h, err = m.runBlock(blk, h, B, T, prior, pos, dev, cache, i); err != nil {
 			return nil, fmt.Errorf("layer %d: %w", i, err)
+		}
+		if m.afterBlock != nil {
+			if err := m.afterBlock(i, h); err != nil {
+				return nil, fmt.Errorf("layer %d: %w", i, err)
+			}
 		}
 		prefillGC(dev, T, i)
 	}
@@ -1038,7 +1046,7 @@ func (m *Qwen35) DecodeGraphOK() error {
 	if m.mrope != nil {
 		return fmt.Errorf("multimodal rope tables in use")
 	}
-	if m.beforeBlock != nil {
+	if m.beforeBlock != nil || m.afterBlock != nil {
 		return fmt.Errorf("a hook between layers reads host state")
 	}
 	if m.Cfg.Qwen4 != nil {

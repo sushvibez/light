@@ -146,16 +146,47 @@ func aceTruncate(probs []float32, topP float64, topK int) {
 	if limit == n && topP >= 1 {
 		return
 	}
-	order := make([]int, n)
-	for i := range order {
-		order[i] = i
-	}
-	sort.SliceStable(order, func(a, b int) bool { return probs[order[a]] > probs[order[b]] })
+	var order []int
 	var total float32
-	for _, i := range order {
-		total += probs[i]
+	if limit < n {
+		// Only the top limit tokens can be kept: select them (ties by lowest
+		// id) instead of sorting the whole vocabulary. The total is the same
+		// sum over the values in descending order.
+		vals := slices.Clone(probs)
+		slices.Sort(vals)
+		for i := n - 1; i >= 0; i-- {
+			total += vals[i]
+		}
+		thr := vals[n-limit]
+		order = make([]int, 0, limit)
+		for i, p := range probs {
+			if p > thr {
+				order = append(order, i)
+			}
+		}
+		for i, p := range probs {
+			if len(order) == limit {
+				break
+			}
+			if p == thr {
+				order = append(order, i)
+			}
+		}
+		sort.Slice(order, func(a, b int) bool {
+			pa, pb := probs[order[a]], probs[order[b]]
+			return pa > pb || pa == pb && order[a] < order[b]
+		})
+	} else {
+		order = make([]int, n)
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(a, b int) bool { return probs[order[a]] > probs[order[b]] })
+		for _, i := range order {
+			total += probs[i]
+		}
 	}
-	keep := make([]bool, n)
+	keep := make([]bool, len(order))
 	var before float32
 	for r, i := range order {
 		k := r < limit
