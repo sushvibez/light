@@ -14,9 +14,7 @@ import (
 	"time"
 
 	"github.com/sushvibez/light/device"
-	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/models"
-	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/npy"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/safetensors"
@@ -48,6 +46,8 @@ type cogRealRef struct {
 		TFSteps                        []int `json:"tf_steps"`
 		Draws                          int
 		Timing                         map[string]float64
+		VAETiling                      bool     `json:"vae_tiling"`
+		Ofs                            *float64 // CogVideoX 1.5-I2V's ofs embedding value
 	}
 }
 
@@ -158,6 +158,13 @@ func (r *cogRealRef) pipeline() *CogVideoX {
 	if !p.I2V {
 		t.Fatalf("%s is not an image-to-video pipeline", r.m.Pipe)
 	}
+	if p.Cfg.Ofs() != (r.m.Ofs != nil) {
+		t.Fatalf("ofs embedding %v, the reference's %v", p.Cfg.Ofs(), r.m.Ofs)
+	}
+	if os.Getenv("LIGHT_COGVIDEOX_F32") == "1" { // a diagnostic run: the transformer at F32
+		p.Storage16 = false
+		t.Log("the transformer at F32 (LIGHT_COGVIDEOX_F32)")
+	}
 	if got := p.Sched.Timesteps(r.m.Steps); !slices.Equal(got, r.m.Timesteps) {
 		t.Fatalf("timesteps %v, want %v", got, r.m.Timesteps)
 	}
@@ -173,13 +180,13 @@ func (r *cogRealRef) pipeline() *CogVideoX {
 func (r *cogRealRef) loadTransformer(p *CogVideoX) {
 	r.t.Helper()
 	start := time.Now()
-	if err := nn.WithWeightStorage16Mixed(dtype.BF16, func() (err error) {
-		p.Transformer, err = models.LoadCogVideoXTransformer(filepath.Join(p.Dir, "transformer"), r.dev)
-		return err
-	}); err != nil {
+	if err := p.LoadTransformer(); err != nil {
 		r.t.Fatal(err)
 	}
-	r.t.Logf("transformer loaded in %.0f s", time.Since(start).Seconds())
+	if o := r.m.Ofs; o != nil && float64(p.Transformer.Ofs) != *o {
+		r.t.Fatalf("ofs %v, the reference's %v", p.Transformer.Ofs, *o)
+	}
+	r.t.Logf("transformer loaded in %.0f s (16-bit %v)", time.Since(start).Seconds(), p.Storage16)
 }
 
 // guided is the reference's guided prediction at step i.
@@ -214,27 +221,33 @@ func (r *cogRealRef) save(name string, x *tensor.Tensor) {
 	}
 }
 
-// TestCogVideoXI2VRealMatchesDiffusers checks CogVideoX-5B-I2V on real
-// weights against diffusers' CogVideoXImageToVideoPipeline
-// (scripts/verify/ref_cogvideox_i2v_real.py <zai-org/CogVideoX-5b-I2V
-// folder> <image> <out>), both with BF16 weights. Each stage is fed the
-// reference's own input:
+// TestCogVideoXI2VRealMatchesDiffusers checks CogVideoX-5B-I2V and
+// 1.5-5B-I2V on real weights against diffusers'
+// CogVideoXImageToVideoPipeline (scripts/verify/ref_cogvideox_i2v_real.py
+// <zai-org/CogVideoX-5b-I2V or CogVideoX1.5-5B-I2V folder> <image> <out>
+// [steps [WxHxframes] [tiled]]), both with BF16 weights; 1.5's latent
+// frames padded at the front to whole temporal patches, its ofs embedding
+// on. Each stage is fed the reference's own input:
 //   - the T5 ids; the image resized and normalised (mean 2e-3)
 //   - the VAE encoder on the reference's pixels (bar: twice diffusers'
 //     BF16 error from its F32 encode, plus 1e-3), and the image latents
 //     from it with the reference's posterior noise draw (2e-2: the
-//     reference's are BF16)
+//     reference's are BF16), the image frame's also against those of
+//     diffusers' F32 encode with the same draw (bar: twice diffusers'
+//     BF16 distance, plus 1e-3)
 //   - the transformer at four steps of the run on the run's own input
 //     (bar: twice diffusers' BF16 error from its F32 call, plus 5e-3)
 //   - the DDIM step with dynamic CFG on the reference's predictions (1e-2)
-//   - the VAE decode of the reference's final latents against diffusers'
-//     F32 decode (mean 2e-3)
+//   - the VAE decode of the reference's final latents (without 1.5's
+//     padding frames) against diffusers' F32 decode (mean 2e-3), in
+//     diffusers' tiles when the reference tiled ("tiled")
 //
-// Then Light's own 50-step run from the reference noise, pixels,
+// Then Light's own run from the reference noise, pixels,
 // posterior noise and text states, held to diffusers' F32 run of the same
 // (scripts/verify/ref_cogvideox_i2v_real_f32.py <folder> <out>): no further
 // from it than half the BF16 run's distance. Runs when
 // LIGHT_COGVIDEOX_I2V_REF names <out>; writes <out>/cog_light.mp4.
+// LIGHT_COGVIDEOX_F32=1 runs the transformer at F32 (a diagnostic).
 func TestCogVideoXI2VRealMatchesDiffusers(t *testing.T) {
 	r := loadCogRealRef(t, "LIGHT_COGVIDEOX_I2V_REF")
 	p := r.pipeline()
@@ -270,12 +283,45 @@ func TestCogVideoXI2VRealMatchesDiffusers(t *testing.T) {
 	r.check(fmt.Sprintf("VAE encoder from diffusers' F32 (its BF16: %.4g)", theirs), r.rel("moments", mom, r.f32("mom_f32")), 2*theirs+1e-3)
 	enc, mom = nil, nil
 	F := (r.m.Frames-1)/4 + 1
+	if pt := p.Cfg.PatchT(); F%pt != 0 { // CogVideoX 1.5's front padding
+		F += pt - F%pt
+	}
 	il, err := p.imageLatents(CogVideoXOptions{Width: W, Height: H, ImagePixels: r.on("pixels"), ImageNoise: r.on("image_eps")}, F, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.check("image latents from diffusers' (BF16)", r.rel("image latents", il, r.f32("image_latents")), 2e-2)
-	il = nil
+	// The image frame against the one diffusers' F32 encode gives with the
+	// same draw (bar: twice diffusers' BF16 distance from it, plus 1e-3).
+	first := func(x *tensor.Tensor) *tensor.Tensor {
+		y, err := x.Narrow(1, 0, 1)
+		if err == nil {
+			y, err = y.Contiguous()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return y
+	}
+	sf := p.VAE.Cfg.ScalingFactor
+	if p.VAE.Cfg.InvertScale {
+		sf = 1 / sf
+	}
+	l32, err := models.CogVideoXPosteriorSample(r.on("mom_f32"), r.on("image_eps"))
+	if err == nil {
+		l32, err = ops.Affine(l32, float64(float32(sf)), 0)
+	}
+	if err == nil {
+		l32, err = l32.Reshape(1, 1, l32.Dim(1), l32.Dim(3), l32.Dim(4))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	w32 := r.host(l32)
+	theirs = r.rel("diffusers' BF16 image latents", first(r.on("image_latents")), w32)
+	r.check(fmt.Sprintf("image frame's latents from diffusers' F32 encode's (its BF16: %.4g)", theirs),
+		r.rel("image latents", first(il), w32), 2*theirs+1e-3)
+	il, l32 = nil, nil
 	releaseMemory()
 
 	// The transformer at the teacher-forced steps, and the DDIM step.
@@ -311,7 +357,11 @@ func TestCogVideoXI2VRealMatchesDiffusers(t *testing.T) {
 
 	// Light's own run.
 	start = time.Now()
-	res, err := p.Generate(CogVideoXOptions{Prompt: r.m.Prompt, Width: W, Height: H, Frames: r.m.Frames, Steps: r.m.Steps,
+	tiling := "off"
+	if r.m.VAETiling {
+		tiling = "on"
+	}
+	res, err := p.Generate(CogVideoXOptions{Prompt: r.m.Prompt, Width: W, Height: H, Frames: r.m.Frames, Steps: r.m.Steps, VAETiling: tiling,
 		Guidance: r.m.Guidance, Latents: r.on("noise"), PromptStates: r.on("pos_bf16"), NegativeStates: r.on("neg_bf16"),
 		ImagePixels: r.on("pixels"), ImageNoise: r.on("image_eps"),
 		OnStep: func(s, n int) {
@@ -356,8 +406,13 @@ func TestCogVideoXI2VRealMatchesDiffusers(t *testing.T) {
 	res = nil
 	releaseMemory()
 
-	// The VAE on the reference's final latents.
-	lat, err := r.on("latents").Permute(0, 2, 1, 3, 4)
+	// The VAE on the reference's final latents (without 1.5's padding
+	// frames).
+	fl := r.on("latents")
+	lat, err := fl.Narrow(1, fl.Dim(1)-((r.m.Frames-1)/4+1), (r.m.Frames-1)/4+1)
+	if err == nil {
+		lat, err = lat.Permute(0, 2, 1, 3, 4)
+	}
 	if err == nil {
 		lat, err = lat.Contiguous()
 	}
@@ -368,14 +423,19 @@ func TestCogVideoXI2VRealMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	start = time.Now()
-	vid, err := p.VAE.Decode(lat)
+	var vid *tensor.Tensor
+	if r.m.VAETiling {
+		vid, err = p.VAE.DecodeTiled(lat, p.VAE.Tiling())
+	} else {
+		vid, err = p.VAE.Decode(lat)
+	}
 	if err == nil {
 		vid, err = toUnitRange(vid)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("VAE decode in %.0f s (diffusers F32: %.0f s)", time.Since(start).Seconds(), r.m.Timing["decode_f32_s"])
+	t.Logf("VAE decode (tiled %v) in %.0f s (diffusers F32: %.0f s)", r.m.VAETiling, time.Since(start).Seconds(), r.m.Timing["decode_f32_s"])
 	if want32, err := npy.ReadFile(filepath.Join(r.dir, "frames_f32.npy"), device.CPU()); err != nil {
 		t.Errorf("no F32 decode in the reference: %v", err)
 	} else {
