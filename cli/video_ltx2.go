@@ -36,6 +36,7 @@ type ltx2Flags struct {
 	modality, rescale                  *float64
 	motion, minSec, maxSec             *float64
 	decSteps                           *int
+	decTiles                           *string
 	vaeDecoder                         *bool
 	keyframes                          ltx2KeyframeFlags
 	seed                               *uint64
@@ -49,9 +50,11 @@ type ltx2KeyframeFlags []string
 func (k *ltx2KeyframeFlags) String() string     { return strings.Join(*k, " ") }
 func (k *ltx2KeyframeFlags) Set(v string) error { *k = append(*k, v); return nil }
 
-// parseLTX2Keyframe reads index:image[:strength] (the image path may hold
-// colons; a trailing number after the last one is the strength).
-func parseLTX2Keyframe(v string, crf int) (diffusion.LTX2Keyframe, error) {
+// parseLTX2Keyframe reads index:path[:strength] (the path may hold colons;
+// a trailing number after the last one is the strength): an image, or a
+// video (.mp4, .mov, .mkv, .webm, .avi, .gif: its frames at fps, through
+// ffmpeg).
+func parseLTX2Keyframe(v string, crf int, fps float64) (diffusion.LTX2Keyframe, error) {
 	var kf diffusion.LTX2Keyframe
 	i := strings.Index(v, ":")
 	if i < 0 {
@@ -70,11 +73,53 @@ func parseLTX2Keyframe(v string, crf int) (diffusion.LTX2Keyframe, error) {
 			kf.Strength, path = float32(s), path[:j]
 		}
 	}
-	if kf.Image, err = engine.LoadImage(path); err != nil {
-		return kf, err
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".mov", ".mkv", ".webm", ".avi", ".gif":
+		if kf.Video, err = video.ReadFrames(path, fps, 0); err != nil {
+			return kf, err
+		}
+		if len(kf.Video) == 0 {
+			return kf, fmt.Errorf("-keyframe %q: no frames", v)
+		}
+	default:
+		if kf.Image, err = engine.LoadImage(path); err != nil {
+			return kf, err
+		}
 	}
 	kf.Index, kf.CRF = idx, crf
 	return kf, nil
+}
+
+// parseLTX2DecoderTiles reads -decoder-tiles: "" (nil), on (diffusers'
+// defaults) or HxWxF/SHxSWxSF.
+func parseLTX2DecoderTiles(v string) (*models.LTX2DecodeTiling, error) {
+	switch v {
+	case "", "off":
+		return nil, nil
+	case "on":
+		return &models.LTX2DecodeTiling{}, nil
+	}
+	sz, st, ok := strings.Cut(v, "/")
+	var n [6]int
+	parse := func(s string, out []int) bool {
+		f := strings.Split(s, "x")
+		if len(f) != 3 {
+			return false
+		}
+		for i, x := range f {
+			k, err := strconv.Atoi(x)
+			if err != nil || k <= 0 {
+				return false
+			}
+			out[i] = k
+		}
+		return true
+	}
+	if !ok || !parse(sz, n[:3]) || !parse(st, n[3:]) {
+		return nil, fmt.Errorf("-decoder-tiles %q: want on or HxWxF/SHxSWxSF (pixels, frames)", v)
+	}
+	return &models.LTX2DecodeTiling{Height: n[0], Width: n[1], Frames: n[2], StrideHeight: n[3], StrideWidth: n[4],
+		StrideFrames: n[5]}, nil
 }
 
 func newLTX2Flags() *ltx2Flags {
@@ -84,7 +129,7 @@ func newLTX2Flags() *ltx2Flags {
 	f.out = fs.String("o", "video.mp4", "output .mp4 / .mkv / .mov (ffmpeg on PATH: the soundtrack is muxed in; else an .avi), .avi or .gif; the soundtrack is also written as <name>.wav")
 	f.neg = fs.String("negative", "", "negative prompt (classifier-free guidance)")
 	f.img = fs.String("image", "", "first frame for image-to-video (resized to -width x -height)")
-	fs.Var(&f.keyframes, "keyframe", "index:image[:strength], repeatable: the clip passes through the image at that latent frame (1.. ; -1: the last; frame (index-1)*8+1), strength 0-1 (default 1); the first frame is -image")
+	fs.Var(&f.keyframes, "keyframe", "index:image-or-video[:strength], repeatable: the clip passes through the image, or the video's frames (read at -fps, trimmed to 1+8k), from that latent frame (0: the first frames, not with -image; -1: the last; frame (index-1)*8+1), strength 0-1 (default 1); with -upscale both stages take them")
 	f.crf = fs.Int("image-crf", -1, "re-compress -image and -keyframe images as one H.264 frame at this CRF first, as LTX-2 trained (ffmpeg; -1: 18 for LTX-2.5, else 33, when ffmpeg is on PATH, else none; 0: none)")
 	f.width = fs.Int("width", 768, "width in pixels, a multiple of 32")
 	f.height = fs.Int("height", 512, "height in pixels, a multiple of 32")
@@ -95,6 +140,7 @@ func newLTX2Flags() *ltx2Flags {
 	f.maxSec = fs.Float64("max-seconds", 20, "with -frames 0: the duration head's longest clip")
 	f.vaeDecoder = fs.Bool("vae-decoder", false, "LTX-2.5: decode with the VAE's convolutional decoder instead of the diffusion decoder (diffusion_decoder/, 0.8 GB)")
 	f.decSteps = fs.Int("decoder-steps", 0, "LTX-2.5's diffusion decoder steps (0: its config's, 1)")
+	f.decTiles = fs.String("decoder-tiles", "", "LTX-2.5's diffusion decoder in overlapping tiles for long or large clips (less memory; diffusers' enable_tiling): on (768x768 px x 80 frames, starts 704 px and 56 frames apart), or HxWxF/SHxSWxSF in pixels and frames; empty: one pass")
 	f.steps = fs.Int("steps", 0, "denoising steps (default 40; the distilled schedule has 8)")
 	f.guidance = fs.Float64("guidance", 0, "classifier-free guidance scale (0: LTX-2's defaults: 3, audio 7, STG 1 at block 28 (LTX-2.3), modality 3, rescale 0.7; <= 1: none)")
 	f.audioGuidance = fs.Float64("audio-guidance", 0, "audio CFG scale (with -guidance; 0: the same)")
@@ -244,6 +290,10 @@ func cmdVideoLTX2(args []string) error {
 	if err := planLTX2Stream(repo, d, &lo, *f.stream, pw, ph, pf, *f.separate, distilled); err != nil {
 		return err
 	}
+	decTiling, err := parseLTX2DecoderTiles(*f.decTiles)
+	if err != nil {
+		return err
+	}
 	p, err := diffusion.LoadLTX2(repo, d, lo)
 	if err != nil {
 		return err
@@ -253,7 +303,8 @@ func cmdVideoLTX2(args []string) error {
 		o := diffusion.LTX2Options{Prompt: j.Prompt, NegativePrompt: j.Negative, Width: j.Width, Height: j.Height,
 			Frames: j.Frames, FPS: *f.fps, Steps: *f.steps, Seed: j.Seed, SeparateCFG: *f.separate,
 			MaxSequenceLength: *f.maxSeq, DecodeAudio: !*f.noAudio, STGBlocks: stgBlocks,
-			MotionSpeed: *f.motion, MinSeconds: *f.minSec, MaxSeconds: *f.maxSec, DecoderSteps: *f.decSteps}
+			MotionSpeed: *f.motion, MinSeconds: *f.minSec, MaxSeconds: *f.maxSec, DecoderSteps: *f.decSteps,
+			DecoderTiling: decTiling}
 		if *f.guidance != 0 {
 			o.Guidance, o.AudioGuidance = float32(*f.guidance), float32(*f.audioGuidance)
 			o.Modality, o.Rescale = float32(*f.modality), float32(*f.rescale)
@@ -330,7 +381,7 @@ func cmdVideoLTX2(args []string) error {
 			o.ImageCRF = crf
 		}
 		for _, v := range f.keyframes {
-			kf, err := parseLTX2Keyframe(v, crf)
+			kf, err := parseLTX2Keyframe(v, crf, *f.fps)
 			if err != nil {
 				return err
 			}
