@@ -24,6 +24,8 @@ type CogVideoXVAEConfig struct {
 	TemporalCompress int      `json:"temporal_compression_ratio"`
 	ScalingFactor    float64  `json:"scaling_factor"`
 	ShiftFactor      *float64 `json:"shift_factor"`
+	SampleHeight     int      `json:"sample_height"`
+	SampleWidth      int      `json:"sample_width"`
 	UseQuantConv     bool     `json:"use_quant_conv"`
 	UsePostQuantConv bool     `json:"use_post_quant_conv"`
 	InvertScale      bool     `json:"invert_scale_latents"`
@@ -292,7 +294,8 @@ func readCogVideoXVAEConfig(dir string) (CogVideoXVAEConfig, error) {
 		return CogVideoXVAEConfig{}, err
 	}
 	cfg := CogVideoXVAEConfig{BlockOut: []int{128, 256, 256, 512}, LatentChannels: 16, InChannels: 3, OutChannels: 3,
-		LayersPerBlock: 3, NormGroups: 32, NormEps: 1e-6, TemporalCompress: 4, ScalingFactor: 1.15258426}
+		LayersPerBlock: 3, NormGroups: 32, NormEps: 1e-6, TemporalCompress: 4, ScalingFactor: 1.15258426,
+		SampleHeight: 480, SampleWidth: 720}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return cfg, fmt.Errorf("cogvideox vae config: %w", err)
 	}
@@ -457,16 +460,21 @@ func (v *CogVideoXVAE) decodeChunk(z *tensor.Tensor, s cogStream) (*tensor.Tenso
 
 // Decode turns latents (1, C, T, h, w), already divided by the scaling
 // factor, into a clip (1, 3, 1 + 4(T − 1), 8h, 8w) in about [−1, 1], in
-// diffusers' frame batches (no tiling).
+// diffusers' frame batches (no tiling; DecodeTiled tiles).
 func (v *CogVideoXVAE) Decode(z *tensor.Tensor) (*tensor.Tensor, error) {
 	if z.Rank() != 5 || z.Dim(0) != 1 || z.Dim(1) != v.Cfg.LatentChannels {
 		return nil, fmt.Errorf("cogvideox vae: latents %v, want (1, %d, T, h, w)", z.Shape(), v.Cfg.LatentChannels)
 	}
-	dev := v.ConvIn.c.W.Device()
-	var err error
-	if z, err = toF32Dev(z, dev); err != nil {
+	z, err := toF32Dev(z, v.ConvIn.c.W.Device())
+	if err != nil {
 		return nil, err
 	}
+	return v.decodeFrames(z)
+}
+
+// decodeFrames is _decode without tiling: latent frames in batches (the
+// first 2 + T mod 2, then 2) with the conv caches carried between them.
+func (v *CogVideoXVAE) decodeFrames(z *tensor.Tensor) (*tensor.Tensor, error) {
 	const batch = 2
 	T := z.Dim(2)
 	nb, rem := max(T/batch, 1), T%batch
@@ -492,3 +500,187 @@ func (v *CogVideoXVAE) Decode(z *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	return ops.Concat(out, 2)
 }
+
+// CogVideoXTiling is AutoencoderKLCogVideoX.enable_tiling's settings: tiles
+// of SampleHeight x SampleWidth pixels (latent tiles of those over the
+// spatial scale, truncated), overlapping by the given fractions.
+type CogVideoXTiling struct {
+	SampleHeight, SampleWidth   int
+	OverlapHeight, OverlapWidth float64
+}
+
+// Tiling is enable_tiling()'s defaults: tiles of half the config's
+// sample_height x sample_width (240 x 360 pixels for the released VAEs),
+// overlapping by 1/6 of the height and 1/5 of the width.
+func (v *CogVideoXVAE) Tiling() CogVideoXTiling {
+	return CogVideoXTiling{SampleHeight: v.Cfg.SampleHeight / 2, SampleWidth: v.Cfg.SampleWidth / 2,
+		OverlapHeight: 1.0 / 6, OverlapWidth: 1.0 / 5}
+}
+
+// DecodeTiled is diffusers' decode with tiling enabled (tiled_decode):
+// latents larger than one latent tile are decoded in overlapping spatial
+// tiles, each through all its frame batches with its own conv caches; then
+// each tile is blended with the (already blended) tile above and the one
+// to its left over the overlap's pixels and cut to the tile stride. Group
+// normalisation sees one tile at a time, so the clip differs slightly from
+// Decode's. Latents within one tile decode as Decode. Tiles are blended on
+// the host; the clip is returned on the VAE's device.
+func (v *CogVideoXVAE) DecodeTiled(z *tensor.Tensor, t CogVideoXTiling) (*tensor.Tensor, error) {
+	if z.Rank() != 5 || z.Dim(0) != 1 || z.Dim(1) != v.Cfg.LatentChannels {
+		return nil, fmt.Errorf("cogvideox vae: latents %v, want (1, %d, T, h, w)", z.Shape(), v.Cfg.LatentChannels)
+	}
+	dev := v.ConvIn.c.W.Device()
+	z, err := toF32Dev(z, dev)
+	if err != nil {
+		return nil, err
+	}
+	scale := float64(v.SpatialScale())
+	tlh, tlw := int(float64(t.SampleHeight)/scale), int(float64(t.SampleWidth)/scale)
+	H, W := z.Dim(3), z.Dim(4)
+	if W <= tlw && H <= tlh {
+		return v.decodeFrames(z)
+	}
+	strideH, strideW := int(float64(tlh)*(1-t.OverlapHeight)), int(float64(tlw)*(1-t.OverlapWidth))
+	blendH, blendW := int(float64(t.SampleHeight)*t.OverlapHeight), int(float64(t.SampleWidth)*t.OverlapWidth)
+	limitH, limitW := t.SampleHeight-blendH, t.SampleWidth-blendW
+	if tlh < 1 || tlw < 1 || strideH < 1 || strideW < 1 {
+		return nil, fmt.Errorf("cogvideox vae: tiling %+v too small", t)
+	}
+	// Each tile on the host as n = C·T planes of h x w.
+	type tile struct {
+		n, h, w int
+		px      []float32
+	}
+	var rows [][]*tile
+	for i := 0; i < H; i += strideH {
+		var row []*tile
+		for j := 0; j < W; j += strideW {
+			c, err := z.Narrow(3, i, min(tlh, H-i))
+			if err == nil {
+				c, err = c.Narrow(4, j, min(tlw, W-j))
+			}
+			if err == nil {
+				c, err = c.Contiguous()
+			}
+			if err != nil {
+				return nil, err
+			}
+			o, err := v.decodeFrames(c)
+			if err != nil {
+				return nil, fmt.Errorf("cogvideox vae tile at latent %d, %d: %w", i, j, err)
+			}
+			if o, err = o.To(device.CPU()); err == nil {
+				o, err = o.Contiguous()
+			}
+			if err != nil {
+				return nil, err
+			}
+			px, err := tensor.ToSlice[float32](o)
+			if err != nil {
+				return nil, err
+			}
+			row = append(row, &tile{o.Dim(1) * o.Dim(2), o.Dim(3), o.Dim(4), px})
+		}
+		rows = append(rows, row)
+	}
+	n := rows[0][0].n
+	// Blend in place in diffusers' order: a tile's neighbours above and to
+	// the left are already blended when it is.
+	for i, row := range rows {
+		for j, b := range row {
+			if i > 0 { // blend_v with the tile above (same width)
+				a := rows[i-1][j]
+				e := min(a.h, b.h, blendH)
+				for c := range n {
+					for y := range e {
+						wa, wb := float32(1-float64(y)/float64(e)), float32(float64(y)/float64(e))
+						ar, br := a.px[(c*a.h+a.h-e+y)*a.w:][:b.w], b.px[(c*b.h+y)*b.w:][:b.w]
+						for x := range br {
+							br[x] = ar[x]*wa + br[x]*wb
+						}
+					}
+				}
+			}
+			if j > 0 { // blend_h with the tile to the left (same height)
+				a := row[j-1]
+				e := min(a.w, b.w, blendW)
+				for c := range n {
+					for y := range b.h {
+						ar, br := a.px[(c*a.h+y)*a.w+a.w-e:][:e], b.px[(c*b.h+y)*b.w:][:e]
+						for x := range br {
+							wa, wb := float32(1-float64(x)/float64(e)), float32(float64(x)/float64(e))
+							br[x] = ar[x]*wa + br[x]*wb
+						}
+					}
+				}
+			}
+		}
+	}
+	outH, outW := 0, 0
+	for _, row := range rows {
+		outH += min(row[0].h, limitH)
+	}
+	for _, b := range rows[0] {
+		outW += min(b.w, limitW)
+	}
+	out := make([]float32, n*outH*outW)
+	y0 := 0
+	for _, row := range rows {
+		x0, ch := 0, min(row[0].h, limitH)
+		for _, b := range row {
+			cw := min(b.w, limitW)
+			for c := range n {
+				for y := range ch {
+					copy(out[(c*outH+y0+y)*outW+x0:][:cw], b.px[(c*b.h+y)*b.w:][:cw])
+				}
+			}
+			x0 += cw
+		}
+		y0 += ch
+	}
+	C := v.Cfg.OutChannels
+	clip, err := tensor.New(out, []int{1, C, n / C, outH, outW}, device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	return clip.To(dev)
+}
+
+// DecodeNeed estimates the device memory Decode needs for latents of T
+// frames of h x w: cogDecodeFactor F32 activations of the last up block
+// (BlockOut[0] channels at full resolution) over the largest frame batch's
+// output frames (2 + T mod 2 latent frames: 9 or 8 frames).
+func (v *CogVideoXVAE) DecodeNeed(T, h, w int) int64 {
+	s := int64(v.SpatialScale())
+	return cogDecodeFactor * int64(v.Cfg.BlockOut[0]) * 4 * int64(v.batchFrames(T)) * int64(h) * s * int64(w) * s
+}
+
+// batchFrames is the output frames of Decode's largest frame batch.
+func (v *CogVideoXVAE) batchFrames(T int) int {
+	b := min(T, 2+T%2)
+	if b%2 == 1 {
+		return 1 + (b-1)*v.Cfg.TemporalCompress
+	}
+	return b * v.Cfg.TemporalCompress
+}
+
+// DecodeTooLarge reports whether one of Decode's convolutions on latents
+// of T frames of h x w would see 2^31 elements or more, past what cuDNN
+// takes (bounded by each up block's channels at its output resolution over
+// the largest frame batch's frames plus the 2 cached ones): at 1360x768 the
+// third up block's upsampler (256 channels, 9 frames at full size) is.
+func (v *CogVideoXVAE) DecodeTooLarge(T, h, w int) bool {
+	n := len(v.Cfg.BlockOut)
+	f := int64(v.batchFrames(T) + 2)
+	for i := range n {
+		s := int64(1) << min(i+1, n-1)
+		if int64(v.Cfg.BlockOut[n-1-i])*f*int64(h)*s*int64(w)*s >= 1<<31 {
+			return true
+		}
+	}
+	return false
+}
+
+// cogDecodeFactor is DecodeNeed's count of full-size activations (diffusers'
+// own estimate in tiled_decode is 24 at 16 bits, 12 at F32).
+const cogDecodeFactor = 12

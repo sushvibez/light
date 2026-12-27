@@ -492,7 +492,13 @@ type CogVideoXOptions struct {
 	StepNoise func() (*tensor.Tensor, error)
 	// PromptStates and NegativeStates (1, 226, 4096), when set, replace T5.
 	PromptStates, NegativeStates *tensor.Tensor
-	OnStep                       func(step, total int)
+	// VAETiling is "on" for diffusers' tiled VAE decode (enable_tiling's
+	// defaults), "off" for the whole decode, "" or "auto" to tile when the
+	// whole decode would not fit in the device's free memory (or it runs
+	// out of memory). LIGHT_VAE_TILED=1 / 0 stands for "on" / "off" when
+	// VAETiling is "".
+	VAETiling string
+	OnStep    func(step, total int)
 }
 
 // CogVideoXResult is a generated clip.
@@ -761,7 +767,7 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 	if lat, err = ops.Affine(lat, float64(float32(1/p.VAE.Cfg.ScalingFactor)), 0); err != nil {
 		return nil, err
 	}
-	vid, err := p.VAE.Decode(lat)
+	vid, err := p.decodeVAE(lat, o.VAETiling)
 	if err != nil {
 		return nil, err
 	}
@@ -769,4 +775,57 @@ func (p *CogVideoX) Generate(o CogVideoXOptions) (*CogVideoXResult, error) {
 		return nil, err
 	}
 	return res, nil
+}
+
+// decodeVAE decodes latents (1, C, T, h, w) whole or in diffusers' tiles,
+// as tiling ("on", "off", "" or "auto") says; auto tiles on a GPU when the
+// whole decode's activations are too large for cuDNN or the free device
+// memory, after freeing the steps' intermediates, is below the VAE's
+// estimate for the whole decode, and retries tiled after an out-of-memory
+// error.
+func (p *CogVideoX) decodeVAE(lat *tensor.Tensor, tiling string) (*tensor.Tensor, error) {
+	if tiling == "" {
+		switch os.Getenv("LIGHT_VAE_TILED") {
+		case "1":
+			tiling = "on"
+		case "0":
+			tiling = "off"
+		}
+	}
+	tiled := false
+	switch tiling {
+	case "on":
+		tiled = true
+	case "off":
+	case "", "auto":
+		if !device.IsCUDA(lat.Device()) {
+			break
+		}
+		if p.VAE.DecodeTooLarge(lat.Dim(2), lat.Dim(3), lat.Dim(4)) {
+			tiled = true
+			fmt.Fprintln(os.Stderr, "decode: in tiles (the whole decode's activations are too large for cuDNN)")
+		} else {
+			need := p.VAE.DecodeNeed(lat.Dim(2), lat.Dim(3), lat.Dim(4))
+			if deviceFree() < need {
+				releaseMemory()
+				if free := deviceFree(); free < need {
+					tiled = true
+					fmt.Fprintf(os.Stderr, "decode: in tiles (the whole decode needs about %.0f GB, %.0f GB free)\n",
+						float64(need)/1e9, float64(free)/1e9)
+				}
+			}
+		}
+	default:
+		return nil, fmt.Errorf("cogvideox: VAE tiling %q, want on, off or auto", tiling)
+	}
+	if tiled {
+		return p.VAE.DecodeTiled(lat, p.VAE.Tiling())
+	}
+	vid, err := p.VAE.Decode(lat)
+	if isOOMError(err) && tiling != "off" {
+		releaseMemory()
+		fmt.Fprintln(os.Stderr, "decode: out of memory, retrying in tiles")
+		return p.VAE.DecodeTiled(lat, p.VAE.Tiling())
+	}
+	return vid, err
 }
