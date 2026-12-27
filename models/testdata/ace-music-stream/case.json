@@ -1,0 +1,1 @@
+{"frames": 800, "seed": 8589934597, "steps": 2, "sampler": "midpoint", "redo": 16, "samples": 1536000, "stride": 97, "windows": [{"start": 0, "end": 256, "overlap": 0, "redo": 0, "final": false}, {"start": 0, "end": 768, "overlap": 256, "redo": 16, "final": false}, {"start": 512, "end": 800, "overlap": 256, "redo": 16, "final": true}]}
