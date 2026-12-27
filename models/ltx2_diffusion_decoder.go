@@ -69,19 +69,22 @@ type ltx2Shuffle struct {
 // from the timestep, x0 prediction; LTX-2.5 runs one step, more steps take
 // reverse Euler updates). Batch 1, untiled; activations F32.
 type LTX2DiffusionDecoder struct {
-	Cfg              LTX2DiffusionDecoderConfig
-	ConvIn           *nn.Linear
-	Stages           [][]*ltx2NABlock
-	Ups              []*ltx2Shuffle
-	ConvInXT         *nn.Linear // columns reordered to (c, h, w) patches
-	ConvOut          *nn.Linear // rows reordered to (c, h, w) patches
-	Diff             []*ltx2NABlock
-	NormOut          *tensor.Tensor
-	LatentsMean      []float32
-	LatentsStd       []float32
-	tLin1, tLin2     [2][]float32 // timestep MLP weight, bias
-	adaW, adaB       []float32
-	ropeKey          string
+	Cfg          LTX2DiffusionDecoderConfig
+	ConvIn       *nn.Linear
+	Stages       [][]*ltx2NABlock
+	Ups          []*ltx2Shuffle
+	ConvInXT     *nn.Linear // columns reordered to (c, h, w) patches
+	ConvOut      *nn.Linear // rows reordered to (c, h, w) patches
+	Diff         []*ltx2NABlock
+	NormOut      *tensor.Tensor
+	LatentsMean  []float32
+	LatentsStd   []float32
+	tLin1, tLin2 [2][]float32 // timestep MLP weight, bias
+	adaW, adaB   []float32
+	ropeKey      string
+	// Tiling, when set, makes Decode tile latents larger than one tile
+	// (DecodeTiled).
+	Tiling           *LTX2DecodeTiling
 	ropeCos, ropeSin *tensor.Tensor
 	dev              device.Device
 }
@@ -598,62 +601,83 @@ func (u *ltx2Shuffle) forward(x *tensor.Tensor, grid [3]int, drop bool) (*tensor
 	return y, g, nil
 }
 
-// Context runs stages 1-4 on denormalised latents z (1, C, F, H, W): the
-// last latent frame repeated (kernel_t / 2)·2 times (so NATTEN's inward
-// border shift falls on frames that are cropped), the four stages, the
-// crop. It returns the context (N, C5) and its grid (the stage-5 tokens).
-func (d *LTX2DiffusionDecoder) Context(z *tensor.Tensor) (*tensor.Tensor, [3]int, error) {
+// features runs stages 1-3 on denormalised latents z (1, C, F, H, W): the
+// last latent frame repeated pad = (kernel_t / 2)·2 times (so NATTEN's
+// inward border shift falls on frames that are cropped), conv_in, the
+// first three stages and their upsamplers (diffusers'
+// forward_stages_1_to_3). It returns (N, C4) channels-last over grid, the
+// ghost frames kept, and pad.
+func (d *LTX2DiffusionDecoder) features(z *tensor.Tensor) (*tensor.Tensor, [3]int, int, error) {
 	cfg := d.Cfg
 	var grid [3]int
 	if z.Rank() != 5 || z.Dim(0) != 1 || z.Dim(1) != cfg.LatentChannels {
-		return nil, grid, fmt.Errorf("ltx2 diffusion decoder: latents %v, want (1, %d, F, H, W)", z.Shape(), cfg.LatentChannels)
+		return nil, grid, 0, fmt.Errorf("ltx2 diffusion decoder: latents %v, want (1, %d, F, H, W)", z.Shape(), cfg.LatentChannels)
 	}
 	F, H, W := z.Dim(2), z.Dim(3), z.Dim(4)
 	x, err := z.To(d.dev)
 	if err != nil {
-		return nil, grid, err
+		return nil, grid, 0, err
 	}
 	if x.DType() != dtype.F32 {
 		if x, err = ops.Cast(x, dtype.F32); err != nil {
-			return nil, grid, err
+			return nil, grid, 0, err
 		}
 	}
 	if x, err = x.Reshape(cfg.LatentChannels, F*H*W); err != nil {
-		return nil, grid, err
+		return nil, grid, 0, err
 	}
 	if x, err = transposeContig(x, 0, 1); err != nil { // (F·H·W, C)
-		return nil, grid, err
+		return nil, grid, 0, err
 	}
 	pad := cfg.StageKernels[0][0] / 2 * 2
 	if pad > 0 {
 		last, err := narrowContig(x, 0, (F-1)*H*W, H*W)
 		if err != nil {
-			return nil, grid, err
+			return nil, grid, 0, err
 		}
 		parts := []*tensor.Tensor{x}
 		for range pad {
 			parts = append(parts, last)
 		}
 		if x, err = ops.Concat(parts, 0); err != nil {
-			return nil, grid, err
+			return nil, grid, 0, err
 		}
 	}
 	grid = [3]int{F + pad, H, W}
 	if x, err = d.ConvIn.Forward(x); err != nil {
-		return nil, grid, err
+		return nil, grid, 0, err
 	}
-	for s, blocks := range d.Stages {
+	last := len(d.Stages) - 1
+	for s, blocks := range d.Stages[:last] {
 		for _, b := range blocks {
 			if x, err = d.forward(b, x, grid, nil, nil); err != nil {
-				return nil, grid, fmt.Errorf("stage %d: %w", s+1, err)
+				return nil, grid, 0, fmt.Errorf("stage %d: %w", s+1, err)
 			}
 		}
 		if x, grid, err = d.Ups[s].forward(x, grid, true); err != nil {
-			return nil, grid, err
+			return nil, grid, 0, err
 		}
 	}
-	if pad > 0 {
-		crop := pad * cfg.TemporalRatio
+	return x, grid, pad, nil
+}
+
+// lastStage is diffusers' forward_stage_4 on features x (N, C4) over grid:
+// the last deterministic stage and its upsampler (drop: remove the
+// temporal upsample's duplicate leading frame, only the tile holding t=0),
+// then crop trailing frames off (the ghost frames, only the tile holding
+// the end). It returns the context (N, C5) and its grid.
+func (d *LTX2DiffusionDecoder) lastStage(x *tensor.Tensor, grid [3]int, drop bool, crop int) (*tensor.Tensor, [3]int, error) {
+	s := len(d.Stages) - 1
+	var err error
+	for _, b := range d.Stages[s] {
+		if x, err = d.forward(b, x, grid, nil, nil); err != nil {
+			return nil, grid, fmt.Errorf("stage %d: %w", s+1, err)
+		}
+	}
+	if x, grid, err = d.Ups[s].forward(x, grid, drop); err != nil {
+		return nil, grid, err
+	}
+	if crop > 0 {
 		if grid[0] <= crop {
 			return nil, grid, fmt.Errorf("ltx2 diffusion decoder: %d context frames, crop %d", grid[0], crop)
 		}
@@ -663,6 +687,18 @@ func (d *LTX2DiffusionDecoder) Context(z *tensor.Tensor) (*tensor.Tensor, [3]int
 		}
 	}
 	return x, grid, nil
+}
+
+// Context runs stages 1-4 on denormalised latents z (1, C, F, H, W): the
+// last latent frame repeated (kernel_t / 2)·2 times (so NATTEN's inward
+// border shift falls on frames that are cropped), the four stages, the
+// crop. It returns the context (N, C5) and its grid (the stage-5 tokens).
+func (d *LTX2DiffusionDecoder) Context(z *tensor.Tensor) (*tensor.Tensor, [3]int, error) {
+	x, grid, pad, err := d.features(z)
+	if err != nil {
+		return nil, grid, err
+	}
+	return d.lastStage(x, grid, true, pad*d.Cfg.TemporalRatio)
 }
 
 // PixelShape is the decoded video's (C, F, H, W) for a context grid.
@@ -790,8 +826,12 @@ func (d *LTX2DiffusionDecoder) Denoise(ctx *tensor.Tensor, grid [3]int, noise *t
 
 // Decode is the decoder on denormalised latents z (1, C, F, H, W) with the
 // given noise (PixelShape of the context; nil draws it from seed): the
-// video (1, C, (F−1)·8 + 1, H·32, W·32) in about [−1, 1].
+// video (1, C, (F−1)·8 + 1, H·32, W·32) in about [−1, 1]. With Tiling set
+// and z larger than a tile it is DecodeTiled (the video on the CPU).
 func (d *LTX2DiffusionDecoder) Decode(z, noise *tensor.Tensor, steps int, seed uint64) (*tensor.Tensor, error) {
+	if d.Tiling != nil && z.Rank() == 5 && d.Tiles(*d.Tiling, z.Dim(2), z.Dim(3), z.Dim(4)) {
+		return d.DecodeTiled(z, *d.Tiling, steps, seed, noise, nil)
+	}
 	ctx, grid, err := d.Context(z)
 	if err != nil {
 		return nil, err
@@ -804,4 +844,344 @@ func (d *LTX2DiffusionDecoder) Decode(z, noise *tensor.Tensor, steps int, seed u
 		}
 	}
 	return d.Denoise(ctx, grid, noise, steps)
+}
+
+// LTX2DecodeTiling is the diffusion decoder's tiled decode (diffusers'
+// LTX2VideoDiffusionDecoderModel.enable_tiling): stages 1-3 run on the
+// whole latent, the last deterministic stage and the diffusion stage per
+// overlapping tile, blended linearly over the overlaps. Sizes are in
+// decoded pixels and frames (multiples of the last upsample's stride times
+// the patch: 8 px and 2 frames for LTX-2.5); zero takes diffusers'
+// defaults (768 x 768 x 80 tiles, starts 704 px and 56 frames apart).
+type LTX2DecodeTiling struct {
+	Height, Width, Frames                   int
+	StrideHeight, StrideWidth, StrideFrames int
+}
+
+func (t LTX2DecodeTiling) withDefaults() LTX2DecodeTiling {
+	def := func(v *int, d int) {
+		if *v <= 0 {
+			*v = d
+		}
+	}
+	def(&t.Height, 768)
+	def(&t.Width, 768)
+	def(&t.Frames, 80)
+	def(&t.StrideHeight, 704)
+	def(&t.StrideWidth, 704)
+	def(&t.StrideFrames, 56)
+	return t
+}
+
+// Tiles reports whether a decode of latents (F, H, W) is tiled under t:
+// any axis longer than one tile in latent units (diffusers' decode).
+func (d *LTX2DiffusionDecoder) Tiles(t LTX2DecodeTiling, F, H, W int) bool {
+	t = t.withDefaults()
+	return F > t.Frames/d.Cfg.TemporalRatio || H > t.Height/d.Cfg.SpatialRatio || W > t.Width/d.Cfg.SpatialRatio
+}
+
+// ltx2TileIntervals is diffusers' _tile_intervals: overlapping [start,
+// end) tiles over [0, n) with starts stride apart, a trailing remnant
+// shorter than minSize merged into the tile before it.
+func ltx2TileIntervals(n, tile, stride, minSize int) [][2]int {
+	if n <= tile {
+		return [][2]int{{0, n}}
+	}
+	var starts []int
+	for s := 0; s < n; s += stride {
+		starts = append(starts, s)
+	}
+	for len(starts) > 1 && n-starts[len(starts)-1] < minSize {
+		starts = starts[:len(starts)-1]
+	}
+	out := make([][2]int, len(starts))
+	for i, s := range starts {
+		out[i] = [2]int{s, min(s+tile, n)}
+	}
+	out[len(out)-1][1] = n
+	return out
+}
+
+// ltx2Vol is a host video volume (C, F, H, W).
+type ltx2Vol struct {
+	c, f, h, w int
+	v          []float32
+}
+
+func (a *ltx2Vol) at(c, f, y, x int) int { return ((c*a.f+f)*a.h+y)*a.w + x }
+
+// blend is diffusers' blend_t / blend_v / blend_h in place on b: its
+// first e planes along axis (1 frames, 2 rows, 3 columns) become
+// a's last e · (1 − i/e) + b's · i/e.
+func (b *ltx2Vol) blend(a *ltx2Vol, axis, e int) {
+	da, db := [4]int{a.c, a.f, a.h, a.w}, [4]int{b.c, b.f, b.h, b.w}
+	e = min(da[axis], db[axis], e)
+	// Strides of (outer, axis, inner) views of both volumes: the axes
+	// after axis are contiguous and equal in size, the ones before it are
+	// walked as one outer index.
+	inner := 1
+	for k := axis + 1; k < 4; k++ {
+		inner *= db[k]
+	}
+	outer := 1
+	for k := range axis {
+		outer *= db[k]
+	}
+	for o := range outer {
+		ba := o * db[axis] * inner
+		aa := o*da[axis]*inner + (da[axis]-e)*inner
+		for i := range e {
+			wa, wb := float32(1-float64(i)/float64(e)), float32(float64(i)/float64(e))
+			bp, ap := b.v[ba+i*inner:ba+(i+1)*inner], a.v[aa+i*inner:aa+(i+1)*inner]
+			for j := range bp {
+				bp[j] = ap[j]*wa + bp[j]*wb
+			}
+		}
+	}
+}
+
+// crop keeps the first n planes along axis.
+func (a *ltx2Vol) crop(axis, n int) *ltx2Vol {
+	d := [4]int{a.c, a.f, a.h, a.w}
+	if n >= d[axis] {
+		return a
+	}
+	d[axis] = n
+	o := &ltx2Vol{c: d[0], f: d[1], h: d[2], w: d[3], v: make([]float32, d[0]*d[1]*d[2]*d[3])}
+	for c := range o.c {
+		for f := range o.f {
+			for y := range o.h {
+				copy(o.v[o.at(c, f, y, 0):o.at(c, f, y, 0)+o.w], a.v[a.at(c, f, y, 0):a.at(c, f, y, 0)+o.w])
+			}
+		}
+	}
+	return o
+}
+
+// ltx2Cat concatenates volumes along axis.
+func ltx2Cat(vs []*ltx2Vol, axis int) *ltx2Vol {
+	d := [4]int{vs[0].c, vs[0].f, vs[0].h, vs[0].w}
+	d[axis] = 0
+	for _, v := range vs {
+		d[axis] += [4]int{v.c, v.f, v.h, v.w}[axis]
+	}
+	o := &ltx2Vol{c: d[0], f: d[1], h: d[2], w: d[3], v: make([]float32, d[0]*d[1]*d[2]*d[3])}
+	off := 0
+	for _, v := range vs {
+		for c := range v.c {
+			for f := range v.f {
+				for y := range v.h {
+					p := [4]int{c, f, y, 0}
+					p[axis] += off
+					copy(o.v[o.at(p[0], p[1], p[2], p[3]):], v.v[v.at(c, f, y, 0):v.at(c, f, y, 0)+v.w])
+				}
+			}
+		}
+		off += [4]int{v.c, v.f, v.h, v.w}[axis]
+	}
+	return o
+}
+
+// LTX2TileNoise supplies a tile's starting noise for DecodeTiled's one
+// x0 step: tile i in (frames, rows, columns) order, shape (1, C, F, H, W).
+type LTX2TileNoise func(i int, shape []int) (*tensor.Tensor, error)
+
+// DecodeTiled is diffusers' tiled_decode on denormalised latents z (1, C,
+// F, H, W) (see LTX2DecodeTiling): the video (1, C, F', H', W') on the
+// CPU. One x0 step denoises each tile from its own noise (tileNoise; nil:
+// drawn from seed + the tile's index, or canvas's window when set); more
+// steps start every tile from its window of one canvas (canvas, the
+// untiled PixelShape; nil: drawn from seed), as overlapping tiles
+// integrate the same noise.
+func (d *LTX2DiffusionDecoder) DecodeTiled(z *tensor.Tensor, t LTX2DecodeTiling, steps int, seed uint64,
+	canvas *tensor.Tensor, tileNoise LTX2TileNoise) (*tensor.Tensor, error) {
+	cfg := d.Cfg
+	t = t.withDefaults()
+	if steps <= 0 {
+		steps = max(cfg.Steps, 1)
+	}
+	s := len(d.Stages) - 1
+	st := d.Ups[s].stride
+	p := cfg.PatchSize
+	sc := [3]int{st[0], st[1] * p, st[2] * p} // output pixels per cell of the tiling grid
+	tile := [3]int{t.Frames / sc[0], t.Height / sc[1], t.Width / sc[2]}
+	stride := [3]int{t.StrideFrames / sc[0], t.StrideHeight / sc[1], t.StrideWidth / sc[2]}
+	var minSize [3]int
+	for a := range 3 {
+		if tile[a] < 1 || stride[a] < 1 || stride[a] > tile[a] {
+			return nil, fmt.Errorf("ltx2 diffusion decoder: tiles %+v against %v-pixel cells", t, sc)
+		}
+		minSize[a] = max(cfg.StageKernels[s][a], (cfg.Stage5Kernel[a]+st[a]-1)/st[a])
+	}
+	feat, fg, pad, err := d.features(z)
+	if err != nil {
+		return nil, err
+	}
+	ghost := pad
+	for _, u := range d.Ups[:s] {
+		ghost *= u.stride[0]
+	}
+	nf := fg[0] - ghost
+	ti := ltx2TileIntervals(nf, tile[0], stride[0], minSize[0])
+	hi := ltx2TileIntervals(fg[1], tile[1], stride[1], minSize[1])
+	wi := ltx2TileIntervals(fg[2], tile[2], stride[2], minSize[2])
+	blend := [3]int{(tile[0] - stride[0]) * sc[0], (tile[1] - stride[1]) * sc[1], (tile[2] - stride[2]) * sc[2]}
+	single := steps == 1 && cfg.OutputType == "x0"
+	lead := 0 // the causal mapping's one-frame first cell
+	if sc[0] == 2 {
+		lead = 1
+	}
+	C := cfg.OutChannels
+	var cv []float32
+	cvShape := [3]int{nf*sc[0] - lead, fg[1] * sc[1], fg[2] * sc[2]}
+	if !single || canvas != nil {
+		n := C * cvShape[0] * cvShape[1] * cvShape[2]
+		if canvas != nil {
+			if canvas.Shape().NumElements() != n {
+				return nil, fmt.Errorf("ltx2 diffusion decoder: canvas %v, want (1, %d, %d, %d, %d)", canvas.Shape(), C,
+					cvShape[0], cvShape[1], cvShape[2])
+			}
+			if cv, err = ltx2HostF32(canvas); err != nil {
+				return nil, err
+			}
+		} else {
+			cv = gaussianNoise(n, seed)
+		}
+	}
+	// The features as (T, H, W, C) to cut tiles from.
+	C4 := feat.Dim(1)
+	if feat, err = feat.Reshape(fg[0], fg[1], fg[2], C4); err != nil {
+		return nil, err
+	}
+	var groups []*ltx2Vol
+	idx := 0
+	for _, tt := range ti {
+		origin, trailing := tt[0] == 0, tt[1] == nf
+		t1 := tt[1]
+		crop := 0
+		if trailing {
+			t1, crop = fg[0], pad*cfg.TemporalRatio
+		}
+		rows := make([][]*ltx2Vol, len(hi))
+		for i, hh := range hi {
+			for _, ww := range wi {
+				x, err := feat.Narrow(0, tt[0], t1-tt[0])
+				if err == nil {
+					x, err = x.Narrow(1, hh[0], hh[1]-hh[0])
+				}
+				if err == nil {
+					x, err = x.Narrow(2, ww[0], ww[1]-ww[0])
+				}
+				if err == nil {
+					x, err = x.Contiguous()
+				}
+				g := [3]int{t1 - tt[0], hh[1] - hh[0], ww[1] - ww[0]}
+				if err == nil {
+					x, err = x.Reshape(g[0]*g[1]*g[2], C4)
+				}
+				if err != nil {
+					return nil, err
+				}
+				ctx, cg, err := d.lastStage(x, g, origin, crop)
+				if err != nil {
+					return nil, fmt.Errorf("tile %d: %w", idx, err)
+				}
+				ps := d.PixelShape(cg)
+				shape := []int{1, ps[0], ps[1], ps[2], ps[3]}
+				var noise *tensor.Tensor
+				switch {
+				case single && tileNoise != nil:
+					if noise, err = tileNoise(idx, shape); err != nil {
+						return nil, err
+					}
+				case single && canvas == nil:
+					noise, err = tensor.New(gaussianNoise(ps[0]*ps[1]*ps[2]*ps[3], seed+uint64(idx)), shape, d.dev)
+				default:
+					pt0 := tt[0]*sc[0] - lead
+					if origin {
+						pt0 = 0
+					}
+					win := make([]float32, 0, ps[0]*ps[1]*ps[2]*ps[3])
+					y0, x0 := hh[0]*sc[1], ww[0]*sc[2]
+					for c := range C {
+						for f := range ps[1] {
+							for y := range ps[2] {
+								o := ((c*cvShape[0]+pt0+f)*cvShape[1]+y0+y)*cvShape[2] + x0
+								win = append(win, cv[o:o+ps[3]]...)
+							}
+						}
+					}
+					noise, err = tensor.New(win, shape, d.dev)
+				}
+				if err != nil {
+					return nil, err
+				}
+				out, err := d.Denoise(ctx, cg, noise, steps)
+				if err != nil {
+					return nil, fmt.Errorf("tile %d: %w", idx, err)
+				}
+				v, err := ltx2HostF32(out)
+				if err != nil {
+					return nil, err
+				}
+				rows[i] = append(rows[i], &ltx2Vol{c: ps[0], f: ps[1], h: ps[2], w: ps[3], v: v})
+				idx++
+			}
+		}
+		var rr []*ltx2Vol
+		for i, row := range rows {
+			var rc []*ltx2Vol
+			for j, tl := range row {
+				if i > 0 {
+					tl.blend(rows[i-1][j], 2, blend[1])
+				}
+				if j > 0 {
+					tl.blend(row[j-1], 3, blend[2])
+				}
+				kh, kw := tl.h, tl.w
+				if i < len(rows)-1 {
+					kh = stride[1] * sc[1]
+				}
+				if j < len(row)-1 {
+					kw = stride[2] * sc[2]
+				}
+				rc = append(rc, tl.crop(2, kh).crop(3, kw))
+			}
+			rr = append(rr, ltx2Cat(rc, 3))
+		}
+		groups = append(groups, ltx2Cat(rr, 2))
+	}
+	var res []*ltx2Vol
+	for k, g := range groups {
+		if k > 0 {
+			g.blend(groups[k-1], 1, blend[0])
+		}
+		if k < len(groups)-1 {
+			keep := stride[0] * sc[0]
+			if k == 0 {
+				keep -= lead
+			}
+			g = g.crop(1, keep)
+		}
+		res = append(res, g)
+	}
+	out := ltx2Cat(res, 1)
+	return tensor.New(out.v, []int{1, out.c, out.f, out.h, out.w}, device.CPU())
+}
+
+// ltx2HostF32 copies x to the host as F32 values.
+func ltx2HostF32(x *tensor.Tensor) ([]float32, error) {
+	x, err := x.To(device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	if x.DType() != dtype.F32 {
+		if x, err = ops.Cast(x, dtype.F32); err != nil {
+			return nil, err
+		}
+	}
+	if x, err = x.Contiguous(); err != nil {
+		return nil, err
+	}
+	return append([]float32(nil), tensor.MustSlice[float32](x)...), nil
 }
