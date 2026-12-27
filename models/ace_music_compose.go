@@ -29,6 +29,13 @@ type AceMusicRequest struct {
 	Sampling map[string]AceMusicSampling
 	// Progress, when set, hears each stage's progress.
 	Progress func(stage string, tokens int)
+	// Drafter, when set, decodes the stages speculatively with Draft[stage]
+	// drafts a round (stages without an entry decode token by token; the
+	// release drafts 7 in the plan and the score, none in the music).
+	Drafter *AceMusicDrafter
+	Draft   map[string]int
+	// Rounds, when set, hears every speculative round.
+	Rounds func(stage string, r AceMusicRound)
 }
 
 // AceMusicSong is the language model's part of a song.
@@ -155,7 +162,7 @@ func (lm *AceMusicLM) Compose(tok tokenizer.Tokenizer, r AceMusicRequest) (*AceM
 		seed := r.Seed + uint64(attempt)*aceCotRetrySeedStride
 		var text string
 		for corrections := 0; ; corrections++ {
-			stop, err := lm.sampleStage(v, "plan", planPrefix, &ids, sampling["plan"], seed, aceStageLimitPlan, allText, r.Progress)
+			stop, err := lm.sampleStage(v, "plan", planPrefix, &ids, sampling["plan"], seed, aceStageLimitPlan, allText, &r)
 			if err != nil {
 				return nil, err
 			}
@@ -207,7 +214,7 @@ func (lm *AceMusicLM) Compose(tok tokenizer.Tokenizer, r AceMusicRequest) (*AceM
 		prefix := v.encode(chat + song.PlanText + "\n<abc>\n")
 		var ids []int32
 		below := func(i int) bool { return int32(i) < v.textLimit }
-		if _, err := lm.sampleStage(v, "abc", prefix, &ids, sampling["abc"], r.Seed, aceStageLimitScore, below, r.Progress); err != nil {
+		if _, err := lm.sampleStage(v, "abc", prefix, &ids, sampling["abc"], r.Seed, aceStageLimitScore, below, &r); err != nil {
 			return nil, err
 		}
 		score := v.decode(ids)
@@ -242,7 +249,7 @@ func (lm *AceMusicLM) Compose(tok tokenizer.Tokenizer, r AceMusicRequest) (*AceM
 	limit := musicLimit
 	for recovery := 0; ; recovery++ {
 		var ids []int32
-		_, err := lm.sampleStage(v, "music", musicPrefix, &ids, sampling["music"], r.Seed+1+uint64(recovery), limit, v.musicAllowed, r.Progress)
+		_, err := lm.sampleStage(v, "music", musicPrefix, &ids, sampling["music"], r.Seed+1+uint64(recovery), limit, v.musicAllowed, &r)
 		if err != nil {
 			return nil, err
 		}
@@ -282,7 +289,7 @@ func (lm *AceMusicLM) Compose(tok tokenizer.Tokenizer, r AceMusicRequest) (*AceM
 // sampleStage prefills prefix + ids, then samples up to limit − len(ids)
 // tokens of one stage into ids, and returns the stop token (−1 at the
 // limit).
-func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids *[]int32, s AceMusicSampling, seed uint64, limit int, allowed func(int) bool, progress func(string, int)) (int32, error) {
+func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids *[]int32, s AceMusicSampling, seed uint64, limit int, allowed func(int) bool, r *AceMusicRequest) (int32, error) {
 	all := append(append([]int64(nil), prefix...), aceIDs64(*ids)...)
 	remaining := min(limit-len(*ids), aceLoopContext-len(all))
 	if remaining <= 0 {
@@ -291,33 +298,33 @@ func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids
 	rng := rand.New(rand.NewPCG(seed, map[string]uint64{"plan": 1, "abc": 2, "music": 3}[stage]))
 	cache := NewKVCache(lm.NumLayers())
 	history := append([]int32(nil), *ids...)
+	// emit adds a token and reports whether the stage ends with it.
+	emit := func(t int32) bool {
+		history = append(history, t)
+		*ids = append(*ids, t)
+		if r.Progress != nil {
+			r.Progress(stage, len(*ids))
+		}
+		switch stage {
+		case "music":
+			return v.stops[t]
+		case "abc":
+			return strings.Contains(v.decode((*ids)[max(0, len(*ids)-8):]), "</abc>") || v.stops[t] || t == v.think
+		default:
+			return v.stops[t] || t == v.think
+		}
+	}
+	if count := r.Draft[stage]; r.Drafter != nil && count > 0 {
+		return lm.sampleStageDraft(stage, all, remaining, count, cache, &aceStageSampler{s: s, allowed: allowed, history: &history, rng: rng}, emit, r)
+	}
 	logits, err := lm.lastLogits(all, cache)
 	if err != nil {
 		return -1, err
 	}
 	for n := 0; n < remaining; n++ {
 		t := acePick(aceStageProbs(logits, allowed, s, history), rng)
-		history = append(history, t)
-		*ids = append(*ids, t)
-		if progress != nil {
-			progress(stage, len(*ids))
-		}
-		switch stage {
-		case "music":
-			if v.stops[t] {
-				return t, nil
-			}
-		case "abc":
-			if strings.Contains(v.decode((*ids)[max(0, len(*ids)-8):]), "</abc>") {
-				return t, nil
-			}
-			if v.stops[t] || t == v.think {
-				return t, nil
-			}
-		default:
-			if v.stops[t] || t == v.think {
-				return t, nil
-			}
+		if emit(t) {
+			return t, nil
 		}
 		if n+1 < remaining {
 			if logits, err = lm.lastLogits([]int64{int64(t)}, cache); err != nil {
@@ -326,6 +333,77 @@ func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids
 		}
 	}
 	return -1, nil
+}
+
+// sampleStageDraft is sampleStage's loop in speculative rounds: the first
+// token from the prefill, then rounds of count drafts after the last token
+// drawn, each committing its accepted drafts and one token of the target's.
+func (lm *AceMusicLM) sampleStageDraft(stage string, all []int64, remaining, count int, cache *KVCache, sm *aceStageSampler, emit func(int32) bool, r *AceMusicRequest) (int32, error) {
+	st := &aceSpecTarget{lm: lm, d: r.Drafter, cache: cache}
+	logits, err := st.prefill(all)
+	if err != nil {
+		return -1, err
+	}
+	t := sm.pick(sm.probs(logits, nil))
+	if emit(int32(t)) {
+		return int32(t), nil
+	}
+	for n := 1; n < remaining; {
+		// A round adds up to count + 1 tokens; the cache ends count + 1 past
+		// the tokens kept.
+		k := min(count, remaining-n-1)
+		round, err := st.round(t, k, sm)
+		if err != nil {
+			return -1, err
+		}
+		if r.Rounds != nil {
+			r.Rounds(stage, round)
+		}
+		for _, c := range round.Committed {
+			if emit(int32(c)) {
+				return int32(c), nil
+			}
+			if n++; n >= remaining {
+				return -1, nil
+			}
+		}
+		t = round.Committed[len(round.Committed)-1]
+	}
+	return -1, nil
+}
+
+// aceStageSampler is a stage's sampling recipe for speculative rounds:
+// every slot's distribution is aceStageProbs with the drafts before it in
+// the window repetition penalty's history, and a draft is accepted as in
+// speculative sampling (speculative.sampled_round), so the tokens follow
+// the target's own distribution.
+type aceStageSampler struct {
+	s       AceMusicSampling
+	allowed func(int) bool
+	history *[]int32
+	rng     *rand.Rand
+}
+
+func (a *aceStageSampler) probs(scores []float32, before []int64) []float32 {
+	h := *a.history
+	if len(before) > 0 {
+		h = append(append([]int32(nil), h...), aceIDs32(before)...)
+	}
+	return aceStageProbs(scores, a.allowed, a.s, h)
+}
+
+func (a *aceStageSampler) pick(p []float32) int64 { return int64(acePick(p, a.rng)) }
+
+func (a *aceStageSampler) accept(p, q []float32, t int64) bool {
+	return a.rng.Float64() < min(1, float64(p[t])/max(float64(q[t]), 1e-9))
+}
+
+func (a *aceStageSampler) residual(p, q []float32) int64 {
+	res := make([]float32, len(p))
+	for i := range p {
+		res[i] = max(0, p[i]-q[i])
+	}
+	return int64(acePick(res, a.rng))
 }
 
 // lastLogits runs ids on the cache and returns the last position's logits.

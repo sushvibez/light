@@ -3,7 +3,10 @@ package models
 import (
 	"encoding/json"
 	"math"
+	"math/rand/v2"
 	"os"
+	"slices"
+	"sort"
 	"testing"
 )
 
@@ -106,6 +109,65 @@ func TestAceMusicStagesMatchRelease(t *testing.T) {
 		}
 		if p := aceCompletedScorePrefix(s.Text); p != s.Prefix {
 			t.Errorf("score %d prefix:\n got %q\nwant %q", i, p, s.Prefix)
+		}
+	}
+}
+
+// aceTruncate's top-k selection gives exactly what a stable sort of the
+// whole vocabulary gives, ties at the cut included.
+func TestAceTruncateSelectionEqualsSort(t *testing.T) {
+	sorted := func(probs []float32, topP float64, topK int) []float32 {
+		n := len(probs)
+		limit := min(topK, n)
+		order := make([]int, n)
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(a, b int) bool { return probs[order[a]] > probs[order[b]] })
+		var total, before, kept float32
+		for _, i := range order {
+			total += probs[i]
+		}
+		keep := make([]bool, n)
+		for r, i := range order {
+			keep[r] = r < limit && (topP >= 1 || before < float32(topP)*total || r == 0)
+			before += probs[i]
+		}
+		for r, i := range order {
+			if keep[r] {
+				kept += probs[i]
+			}
+		}
+		out := make([]float32, n)
+		for r, i := range order {
+			if keep[r] {
+				out[i] = probs[i] / kept
+			}
+		}
+		return out
+	}
+	rng := rand.New(rand.NewPCG(3, 4))
+	for trial := range 200 {
+		n := 1 + rng.IntN(3000)
+		p := make([]float32, n)
+		levels := 1 + rng.IntN(40) // few levels: many ties
+		var sum float32
+		for i := range p {
+			if rng.IntN(4) > 0 {
+				p[i] = float32(1 + rng.IntN(levels))
+			}
+			sum += p[i]
+		}
+		for i := range p {
+			p[i] /= max(sum, 1)
+		}
+		topK := 1 + rng.IntN(120)
+		topP := []float64{0.5, 0.9, 0.95, 1}[rng.IntN(4)]
+		want := sorted(p, topP, topK)
+		got := slices.Clone(p)
+		aceTruncate(got, topP, topK)
+		if !slices.Equal(got, want) {
+			t.Fatalf("trial %d (n %d, top-k %d, top-p %g): selection differs from the sort", trial, n, topK, topP)
 		}
 	}
 }
