@@ -127,7 +127,7 @@ Code done and tiny-verified; a real run against the reference is left.
 | MiniMax-Text-01 | Real weights vs transformers (tiny weights match; Qwen3-MoE verified): 456B, streamed or quantized |
 | Jais 3 | 0.9B and 7B verified (the reference needs NO_CACHE=1: the remote code's KV cache repeats one token under transformers 5.24); 3.7B and 32B cannot be checked: their repos are no longer on the Hub (only IFM's GGUF copies); NFC normalization is skipped by Light's tokenizer; MoVA-36B-A4B (MoVA attention, softplus gate) and 375B-A23B (MoE, partial RoPE) are not ported |
 | Apertus 1.5 | Text verified; left: prefetch should skip the vision and audio tokenizers; image and audio input not ported |
-| Qwen3-Omni 30B-A3B | Text verified (BF16); left: an F32 check (needs more than 188 GB of host memory or a split), video input and speech output on real weights, `light voice` wiring (`light run -audio / -image / -speak` only) |
+| Qwen3-Omni 30B-A3B | Text, video in and speech out checked on real weights against a BF16 reference; left: an F32 check (needs more than 188 GB of host memory or a split; would settle the BF16-against-BF16 gaps: logits 6.8 to 7.6 %, residual codes 85 to 95 % teacher-forced), `light voice` wiring (`light run -audio / -image / -video / -speak` only) |
 | GLM-5.3 Flash, DeepSeek-V4.1 Flash, Kimi K3.1 | A streamed real run |
 | Kimi-Audio | Real weights verified on two short clips; left: a clip over 30 s (several Whisper and tokenizer segments) and a multi-turn prompt with a spoken assistant turn on real weights |
 | LoopMap | Real weights (gated) against LoopMap's own code; speed and memory with many views (global attention over every token of every view) |

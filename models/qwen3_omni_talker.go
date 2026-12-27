@@ -212,6 +212,14 @@ type Qwen3OmniSpeechOptions struct {
 	// OnLogits, when set, sees each talker step's raw logits (V) before
 	// the penalty and the suppressed ids.
 	OnLogits func(step int, logits []float32)
+	// Force, when set (NumCodeGroups rows of frames), teacher-forces the
+	// codes: each frame takes these instead of its own picks, and the run
+	// stops after the last frame. OnForced then sees, per frame and for the
+	// step after the last, the codes the talker and the code predictor would
+	// have picked themselves (with Sample, given the forced history; after
+	// the last frame only the talker's, which should be the end code).
+	Force    [][]int64
+	OnForced func(step int, own []int64)
 }
 
 // DefaultQwen3OmniSpeechOptions are transformers' generate() defaults.
@@ -425,7 +433,9 @@ func (m *Qwen3Omni) talkerCodes(st *Qwen3OmniState, gen []int64, o Qwen3OmniSpee
 	if m.Vision != nil {
 		merge = m.Vision.Cfg.SpatialMergeSize
 	}
-	pos, delta, err := Qwen3OmniRopeIndex(talkerIDs, k.Cfg.Image, k.Cfg.Video, st.Images, st.Videos, merge, k.Cfg.PositionPerSecond)
+	// transformers runs the talker's get_rope_index without use_audio_in_video.
+	rt := Qwen3OmniRopeTokens{Image: k.Cfg.Image, Video: k.Cfg.Video, Audio: k.Cfg.Audio, VisionStart: k.Cfg.VisionStart, AudioStart: k.Cfg.AudioStart}
+	pos, delta, err := Qwen3OmniRopeIndex(talkerIDs, rt, st.Images, st.Videos, st.AudioLens, merge, k.Cfg.PositionPerSecond, false)
 	if err != nil {
 		return nil, err
 	}
@@ -476,17 +486,44 @@ func (m *Qwen3Omni) talkerCodes(st *Qwen3OmniState, gen []int64, o Qwen3OmniSpee
 	if o.Sample.Temperature > 0 {
 		predSample = SampleOpts{Temperature: 1, TopK: 50, TopP: 0.8, Rng: o.Sample.Rng}
 	}
+	forced := o.Force != nil
+	if forced {
+		if len(o.Force) != k.Cfg.NumCodeGroups {
+			return nil, fmt.Errorf("qwen3_omni: %d forced code groups, the talker has %d", len(o.Force), k.Cfg.NumCodeGroups)
+		}
+		for _, r := range o.Force {
+			if len(r) != len(o.Force[0]) {
+				return nil, fmt.Errorf("qwen3_omni: forced code groups of different lengths")
+			}
+		}
+		o.MaxCodes = len(o.Force[0]) + 1
+	}
 	code0 := pick(0, row)
 	produced := 1
-	for step := 0; code0 != k.Cfg.CodecEOS && produced < o.MaxCodes; step++ {
+	for step := 0; produced < o.MaxCodes; step++ {
+		own := code0
+		if forced {
+			code0 = o.Force[0][step]
+		} else if code0 == k.Cfg.CodecEOS {
+			break
+		}
 		prevCodes = append(prevCodes, code0)
 		e0, err := k.codecEmbed([]int64{code0}, dev)
 		if err != nil {
 			return nil, err
 		}
-		res, sum, err := k.predict(last, e0, predSample)
+		var force []int64
+		if forced {
+			for g := 1; g < k.Cfg.NumCodeGroups; g++ {
+				force = append(force, o.Force[g][step])
+			}
+		}
+		res, picks, sum, err := k.predict(last, e0, predSample, force)
 		if err != nil {
 			return nil, err
+		}
+		if forced && o.OnForced != nil {
+			o.OnForced(step, append([]int64{own}, picks...))
 		}
 		codes[0] = append(codes[0], code0)
 		for g, c := range res {
@@ -519,6 +556,9 @@ func (m *Qwen3Omni) talkerCodes(st *Qwen3OmniState, gen []int64, o Qwen3OmniSpee
 		code0 = pick(step+1, row)
 		produced++
 	}
+	if forced && o.OnForced != nil {
+		o.OnForced(len(o.Force[0]), []int64{code0})
+	}
 	return codes, nil
 }
 
@@ -531,41 +571,45 @@ func lastHidden(h *tensor.Tensor) (*tensor.Tensor, error) {
 }
 
 // predict runs the code predictor for one frame: from [talker hidden,
-// embedding of code 0] it draws the NumCodeGroups-1 residual codes and
-// returns them with the next talker input (the sum of all G codes'
-// embeddings).
-func (k *Qwen3OmniTalker) predict(hidden, e0 *tensor.Tensor, so SampleOpts) ([]int64, *tensor.Tensor, error) {
+// embedding of code 0] it draws the NumCodeGroups-1 residual codes (or
+// takes force's) and returns them, its own picks, and the next talker
+// input (the sum of all G codes' embeddings).
+func (k *Qwen3OmniTalker) predict(hidden, e0 *tensor.Tensor, so SampleOpts, force []int64) ([]int64, []int64, *tensor.Tensor, error) {
 	P := k.Predictor
 	cache := NewKVCache(P.Cfg.NumLayers)
 	in, err := ops.Concat([]*tensor.Tensor{hidden, e0}, 1)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sum := e0
-	var res []int64
+	var res, picks []int64
 	defer func() { P.LMHead = k.PredHead[0] }()
 	for g := range k.Cfg.NumCodeGroups - 1 {
 		P.LMHead = k.PredHead[g]
 		logits, err := P.ForwardEmbeds(in, cache)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		row, err := lastRow(logits)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		c := int64(SampleLogits(row, so))
+		picks = append(picks, c)
+		if force != nil {
+			c = force[g]
+		}
 		res = append(res, c)
 		ct, err := tensor.New([]int64{c}, []int{1, 1}, e0.Device())
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if in, err = k.PredEmbed[g].Forward(ct); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if sum, err = ops.Add(sum, in); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return res, sum, nil
+	return res, picks, sum, nil
 }

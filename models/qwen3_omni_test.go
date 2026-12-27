@@ -175,7 +175,8 @@ func TestQwen3OmniMatchesTransformers(t *testing.T) {
 				cmp(t, c.name+" deepstack", deep, f32(c.name+"_deep"), 1e-4)
 			}
 			images, videos := []*Qwen3OmniVisual{img}, []*Qwen3OmniVisual{vid}
-			pos, delta, err := Qwen3OmniRopeIndex(v.IDs, tk.Image, tk.Video, images, videos, m.Vision.Cfg.SpatialMergeSize, m.Cfg.PositionPerSecond)
+			rt := Qwen3OmniRopeTokens{Image: tk.Image, Video: tk.Video, Audio: tk.Audio, VisionStart: tk.VisionStart, AudioStart: tk.AudioStart}
+			pos, delta, err := Qwen3OmniRopeIndex(v.IDs, rt, images, videos, []int{v.AudioTokens}, m.Vision.Cfg.SpatialMergeSize, m.Cfg.PositionPerSecond, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -238,6 +239,27 @@ func TestQwen3OmniMatchesTransformers(t *testing.T) {
 				}
 			}
 			cmp(t, "speech wav", wav, f32("speech_wav"), 1e-4)
+
+			// Teacher-forced on the reference codes, the talker and the
+			// code predictor pick those same codes at every frame.
+			steps := 0
+			if _, _, err := m.Speak(st, gen, Qwen3OmniSpeechOptions{Speaker: "ethan", RepetitionPenalty: s.Penalty,
+				Force: s.Codes, OnForced: func(step int, own []int64) {
+					if step == len(s.Codes[0]) {
+						return // past the last frame: the reference stopped at max_new_tokens
+					}
+					steps++
+					for g, c := range own {
+						if c != s.Codes[g][step] {
+							t.Errorf("forced frame %d, group %d: picked %d, want %d", step, g, c, s.Codes[g][step])
+						}
+					}
+				}}); err != nil {
+				t.Fatal(err)
+			}
+			if steps != len(s.Codes[0]) {
+				t.Errorf("%d forced frames, want %d", steps, len(s.Codes[0]))
+			}
 		})
 	}
 }

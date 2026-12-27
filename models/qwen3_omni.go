@@ -454,65 +454,218 @@ type Qwen3OmniPrompt struct {
 	Audio  []*tensor.Tensor // projected audio (S, hidden) per <|audio_pad|> run
 	Images []*Qwen3OmniVisual
 	Videos []*Qwen3OmniVisual
+	// AudioInVideo marks the videos as carrying their own sound: an
+	// <|audio_start|> run right after a video's <|vision_start|> holds
+	// its audio and video tokens interleaved (Qwen3OmniVideoPlaceholders);
+	// transformers' use_audio_in_video.
+	AudioInVideo bool
+}
+
+// Qwen3OmniRopeTokens are the ids Qwen3OmniRopeIndex looks for (the thinker's
+// or the talker's own config).
+type Qwen3OmniRopeTokens struct {
+	Image, Video, Audio, VisionStart, AudioStart int64
 }
 
 // Qwen3OmniRopeIndex returns the three MRoPE position streams of a prompt
-// and the decode delta (transformers' get_rope_index without audio inside
-// video): text and audio tokens advance all streams together; an image or
-// video run of grid (t, h, w) takes (start + t·step, start + row, start +
-// col) over its merged grid, step position_id_per_seconds (times the
-// seconds per temporal patch for video), and the next token starts after
-// the run's largest position. Image and video runs take grids in order.
-func Qwen3OmniRopeIndex(ids []int64, image, video int64, images, videos []*Qwen3OmniVisual, merge int, perSecond float64) ([3][]int64, int64, error) {
+// and the decode delta: transformers' get_rope_index, step by step. Text
+// advances all streams together; each medium in prompt order (the next
+// <|vision_start|> or <|audio_start|>) takes its start token(s) as text,
+// then an audio run one position per token (audioLens[i] tokens), an image
+// or video run (start + t·step, start + row, start + col) over its merged
+// grid (step position_id_per_seconds, times the seconds per temporal
+// patch for video), or, for a video with its own sound (<|vision_start|>
+// right before <|audio_start|>), both runs merged by temporal position;
+// the end token(s) follow the last position written. With audioInVideo
+// false, such a video counts as its audio clip (as transformers does).
+// Without images and videos the positions are plain 0..T-1.
+func Qwen3OmniRopeIndex(ids []int64, tk Qwen3OmniRopeTokens, images, videos []*Qwen3OmniVisual, audioLens []int, merge int, perSecond float64, audioInVideo bool) ([3][]int64, int64, error) {
 	var pos [3][]int64
-	next := int64(0)
-	ni, nv := 0, 0
-	for i := 0; i < len(ids); {
-		tok := ids[i]
-		if tok != image && tok != video {
-			for s := range 3 {
-				pos[s] = append(pos[s], next)
+	if len(images) == 0 && len(videos) == 0 {
+		for s := range 3 {
+			pos[s] = make([]int64, len(ids))
+			for i := range ids {
+				pos[s][i] = int64(i)
 			}
-			next++
-			i++
-			continue
 		}
-		var v *Qwen3OmniVisual
-		step := perSecond
-		if tok == image {
-			if ni >= len(images) {
+		return pos, 0, nil
+	}
+	n := len(ids)
+	var imageNums, videoNums, audioNums int
+	has := map[int64]bool{}
+	for i, id := range ids {
+		has[id] = true
+		if id == tk.AudioStart {
+			audioNums++
+		}
+		if id == tk.VisionStart && i+1 < n {
+			switch next := ids[i+1]; {
+			case next == tk.Image:
+				imageNums++
+			case audioInVideo && next == tk.AudioStart, !audioInVideo && next == tk.Video:
+				videoNums++
+			}
+		}
+	}
+	index := func(tok int64, from int) (int, error) {
+		for i := from; i < n; i++ {
+			if ids[i] == tok {
+				return i, nil
+			}
+		}
+		return 0, fmt.Errorf("qwen3_omni: no token %d after position %d", tok, from)
+	}
+	// chunks are the [3][]float64 position blocks in order; last is the
+	// largest position of the most recent one (transformers' st_idx).
+	var t, h, w []float64
+	lastMax := -1.0
+	push := func(ct, ch, cw []float64) {
+		t, h, w = append(t, ct...), append(h, ch...), append(w, cw...)
+		lastMax = math.Inf(-1)
+		for i := range ct {
+			lastMax = max(lastMax, ct[i], ch[i], cw[i])
+		}
+	}
+	line := func(start float64, k int) {
+		c := make([]float64, k)
+		for i := range c {
+			c[i] = start + float64(i)
+		}
+		push(c, c, c)
+	}
+	visual := func(start float64, v *Qwen3OmniVisual, step float64) (ct, ch, cw []float64) {
+		gh, gw := v.Grid[1]/merge, v.Grid[2]/merge
+		for tt := range v.Grid[0] {
+			for r := range gh {
+				for c := range gw {
+					ct = append(ct, start+float64(tt)*step)
+					ch = append(ch, start+float64(r))
+					cw = append(cw, start+float64(c))
+				}
+			}
+		}
+		return
+	}
+	multimodal := imageNums + videoNums + audioNums
+	if audioInVideo {
+		multimodal = imageNums + audioNums
+	}
+	st, imageIdx, videoIdx, audioIdx := 0, 0, 0, 0
+	remainImages, remainVideos, remainAudios := imageNums, videoNums, audioNums
+	audioLen := func() (int, error) {
+		if audioIdx >= len(audioLens) {
+			return 0, fmt.Errorf("qwen3_omni: more audio runs than audio clips (%d)", len(audioLens))
+		}
+		return audioLens[audioIdx], nil
+	}
+	for range multimodal {
+		stIdx := lastMax + 1
+		edVision, edAudio := n+1, n+1
+		var err error
+		if (has[tk.Image] || has[tk.Video]) && (remainVideos > 0 || remainImages > 0) {
+			if edVision, err = index(tk.VisionStart, st); err != nil {
+				return pos, 0, err
+			}
+		}
+		if has[tk.Audio] && remainAudios > 0 {
+			if edAudio, err = index(tk.AudioStart, st); err != nil {
+				return pos, 0, err
+			}
+		}
+		minEd := min(edVision, edAudio)
+		if minEd > n {
+			return pos, 0, fmt.Errorf("qwen3_omni: media count does not match the prompt")
+		}
+		textLen := minEd - st
+		if textLen != 0 {
+			line(stIdx, textLen)
+			stIdx += float64(textLen)
+		}
+		bos, eos := 1, 1
+		if minEd == edVision && edVision+1 == edAudio {
+			bos, eos = 2, 2
+		}
+		line(stIdx, bos)
+		stIdx += float64(bos)
+		switch {
+		case minEd == edAudio:
+			al, err := audioLen()
+			if err != nil {
+				return pos, 0, err
+			}
+			line(stIdx, al)
+			st += textLen + bos + al + eos
+			audioIdx++
+			remainAudios--
+		case minEd == edVision && edVision+1 < n && ids[edVision+1] == tk.Image:
+			if imageIdx >= len(images) {
 				return pos, 0, fmt.Errorf("qwen3_omni: more image runs than images (%d)", len(images))
 			}
-			v = images[ni]
-			ni++
-		} else {
-			if nv >= len(videos) {
+			v := images[imageIdx]
+			push(visual(stIdx, v, perSecond))
+			st += textLen + bos + v.Grid[0]*v.Grid[1]*v.Grid[2]/(merge*merge) + eos
+			imageIdx++
+			remainImages--
+		case minEd == edVision && edVision+1 < n && ids[edVision+1] == tk.Video:
+			if videoIdx >= len(videos) {
 				return pos, 0, fmt.Errorf("qwen3_omni: more video runs than videos (%d)", len(videos))
 			}
-			v = videos[nv]
-			nv++
-			step = v.SecondsPerGrid * perSecond
-		}
-		t, h, w := v.Grid[0], v.Grid[1]/merge, v.Grid[2]/merge
-		n := t * h * w
-		start, top := next, next
-		for j := range n {
-			if i+j >= len(ids) || ids[i+j] != tok {
-				return pos, 0, fmt.Errorf("qwen3_omni: a visual run has %d placeholder tokens, its grid needs %d", j, n)
+			v := videos[videoIdx]
+			push(visual(stIdx, v, v.SecondsPerGrid*perSecond))
+			st += textLen + bos + v.Grid[0]*v.Grid[1]*v.Grid[2]/(merge*merge) + eos
+			videoIdx++
+			remainVideos--
+		case minEd == edVision && edVision+1 == edAudio:
+			if videoIdx >= len(videos) {
+				return pos, 0, fmt.Errorf("qwen3_omni: more video runs than videos (%d)", len(videos))
 			}
-			p := [3]int64{start + int64(math.Round(float64(j/(h*w))*step)), start + int64((j/w)%h), start + int64(j%w)}
-			for s := range 3 {
-				pos[s] = append(pos[s], p[s])
-				top = max(top, p[s])
+			al, err := audioLen()
+			if err != nil {
+				return pos, 0, err
 			}
+			v := videos[videoIdx]
+			vt, vh, vw := visual(stIdx, v, v.SecondsPerGrid*perSecond)
+			vi, ai := 0, 0
+			for vi < len(vt) && ai < al {
+				if vt[vi] <= stIdx+float64(ai) {
+					push(vt[vi:vi+1], vh[vi:vi+1], vw[vi:vi+1])
+					vi++
+				} else {
+					line(stIdx+float64(ai), 1)
+					ai++
+				}
+			}
+			if vi < len(vt) {
+				push(vt[vi:], vh[vi:], vw[vi:])
+			}
+			if ai < al {
+				line(stIdx+float64(ai), al-ai)
+			}
+			st += textLen + bos + al + len(vt) + eos
+			audioIdx++
+			videoIdx++
+			remainVideos--
+			remainAudios--
+		default:
+			return pos, 0, fmt.Errorf("qwen3_omni: unexpected token %d after <|vision_start|>", ids[min(edVision+1, n-1)])
 		}
-		next = top + 1
-		i += n
+		line(lastMax+1, eos)
 	}
-	if ni != len(images) || nv != len(videos) {
-		return pos, 0, fmt.Errorf("qwen3_omni: %d / %d image and %d / %d video runs", ni, len(images), nv, len(videos))
+	if st < n {
+		line(lastMax+1, n-st)
 	}
-	return pos, next - int64(len(ids)), nil
+	if len(t) != n {
+		return pos, 0, fmt.Errorf("qwen3_omni: %d positions for %d tokens (media placeholders do not match their grids)", len(t), n)
+	}
+	top := math.Inf(-1)
+	for s, c := range [3][]float64{t, h, w} {
+		pos[s] = make([]int64, n)
+		for i, v := range c {
+			pos[s][i] = int64(math.Round(v))
+			top = max(top, v)
+		}
+	}
+	return pos, int64(math.Round(top)) + 1 - int64(n), nil
 }
 
 // forwardMRoPEEmbeds runs embeddings h (1, T, D) at the three-stream
@@ -553,6 +706,7 @@ type Qwen3OmniState struct {
 	Hidden *tensor.Tensor
 	// The prompt's media grids (the talker's MRoPE positions need them).
 	Images, Videos []*Qwen3OmniVisual
+	AudioLens      []int // tokens per audio clip, in prompt order
 }
 
 // embedPrompt builds the input embeddings (media spliced in at their
@@ -656,7 +810,12 @@ func (m *Qwen3Omni) Prefill(p Qwen3OmniPrompt) (*Qwen3OmniState, []float32, erro
 		merge = m.Vision.Cfg.SpatialMergeSize
 	}
 	tk := m.Cfg.Tokens
-	pos, delta, err := Qwen3OmniRopeIndex(p.IDs, tk.Image, tk.Video, p.Images, p.Videos, merge, m.Cfg.PositionPerSecond)
+	var lens []int
+	for _, a := range p.Audio {
+		lens = append(lens, a.Dim(0))
+	}
+	rt := Qwen3OmniRopeTokens{Image: tk.Image, Video: tk.Video, Audio: tk.Audio, VisionStart: tk.VisionStart, AudioStart: tk.AudioStart}
+	pos, delta, err := Qwen3OmniRopeIndex(p.IDs, rt, p.Images, p.Videos, lens, merge, m.Cfg.PositionPerSecond, p.AudioInVideo)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -664,7 +823,7 @@ func (m *Qwen3Omni) Prefill(p Qwen3OmniPrompt) (*Qwen3OmniState, []float32, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	st := &Qwen3OmniState{Cache: NewKVCache(m.Thinker.Cfg.NumLayers), Delta: delta, IDs: p.IDs, Embed: h, Images: p.Images, Videos: p.Videos}
+	st := &Qwen3OmniState{Cache: NewKVCache(m.Thinker.Cfg.NumLayers), Delta: delta, IDs: p.IDs, Embed: h, Images: p.Images, Videos: p.Videos, AudioLens: lens}
 	if m.Talker != nil {
 		m.Thinker.CaptureLayer = m.Talker.Cfg.AcceptHiddenLayer
 		defer func() { m.Thinker.CaptureLayer, m.Thinker.Captured = 0, nil }()
