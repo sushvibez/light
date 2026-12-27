@@ -16,7 +16,7 @@ import (
 type cogVideoXFlags struct {
 	fs                    *flag.FlagSet
 	dev, encDev, out, neg *string
-	sched, image          *string
+	sched, image, tiling  *string
 	width, height, frames *int
 	steps                 *int
 	fps, guidance         *float64
@@ -41,6 +41,7 @@ func newCogVideoXFlags() *cogVideoXFlags {
 		guidance: fs.Float64("guidance", 6, "classifier-free guidance (1: none)"),
 		dynamic:  fs.Bool("dynamic-cfg", true, "the pipeline's use_dynamic_cfg (guidance ramped up over the steps), as CogVideo's 5B demo runs it"),
 		seed:     fs.Int64("seed", 0, "noise seed"),
+		tiling:   fs.String("vae-tiling", "auto", "VAE decode in diffusers' overlapping tiles: on, off, or auto (tiles when the whole decode would not fit in free memory)"),
 		bf16:     fs.Bool("bf16", true, "on a GPU, keep T5 and the transformer 16-bit as the checkpoint stores them (BF16, FP16 for the 2B; 16-bit matmuls), as diffusers runs them; false: F32"),
 	}
 	fs.Usage = func() {
@@ -107,7 +108,7 @@ func cmdVideoCogVideoX(args []string) error {
 	gen := time.Now()
 	r, err := p.Generate(diffusion.CogVideoXOptions{Prompt: prompt, Negative: *f.neg, Width: *f.width, Height: *f.height,
 		Frames: *f.frames, Steps: *f.steps, Guidance: *f.guidance, StaticCFG: !*f.dynamic, Scheduler: *f.sched,
-		Seed: uint64(*f.seed), Image: img, OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i, n) }})
+		Seed: uint64(*f.seed), Image: img, VAETiling: *f.tiling, OnStep: func(i, n int) { fmt.Fprintf(os.Stderr, "\rstep %d/%d", i, n) }})
 	if err != nil {
 		return err
 	}

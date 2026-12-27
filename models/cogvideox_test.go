@@ -1,6 +1,7 @@
 package models
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -61,6 +62,64 @@ func TestCogVideoXVAEDecodeTinyMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	cogCompare(t, "video", got, cogNpy(t, "video"))
+}
+
+// TestCogVideoXVAETiledDecodeTinyMatchesDiffusers checks DecodeTiled
+// against diffusers' decode after enable_tiling on the tiny VAE
+// (scripts/verify/ref_cogvideox_tiled.py): 5 latent frames in 2 x 3 tiles
+// with the default overlaps (1/6, 1/5; partial last tiles), and 3 frames in
+// 3 x 4 tiles overlapping by 1/4. Latents within one tile decode exactly as
+// Decode.
+func TestCogVideoXVAETiledDecodeTinyMatchesDiffusers(t *testing.T) {
+	v, err := LoadCogVideoXVAE(testfix.Path("testdata/cogvideox-tiny/vae"), device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fix := func(name string) *tensor.Tensor {
+		t.Helper()
+		x, err := npy.ReadFile(testfix.Path("testdata/cogvideox-tiled-tiny/")+name+".npy", device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	for _, k := range []struct {
+		name   string
+		tiling CogVideoXTiling
+	}{
+		{"a", CogVideoXTiling{SampleHeight: 48, SampleWidth: 40, OverlapHeight: 1.0 / 6, OverlapWidth: 1.0 / 5}},
+		{"b", CogVideoXTiling{SampleHeight: 32, SampleWidth: 32, OverlapHeight: 0.25, OverlapWidth: 0.25}},
+	} {
+		got, err := v.DecodeTiled(fix("z_"+k.name), k.tiling)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cogCompare(t, "tiled video "+k.name, got, fix("video_"+k.name))
+	}
+	if d := v.Tiling(); d != (CogVideoXTiling{SampleHeight: 16, SampleWidth: 24, OverlapHeight: 1.0 / 6, OverlapWidth: 1.0 / 5}) {
+		t.Errorf("default tiling %+v (config sample 32 x 48)", d)
+	}
+	z := cogNpy(t, "z")
+	whole, err := v.Decode(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := v.DecodeTiled(z, CogVideoXTiling{SampleHeight: 8 * z.Dim(3), SampleWidth: 8 * z.Dim(4), OverlapHeight: 0.25, OverlapWidth: 0.25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := tensor.MustSlice[float32](whole), tensor.MustSlice[float32](one); !slices.Equal(a, b) {
+		t.Errorf("one tile differs from the whole decode")
+	}
+	// The released VAE's sizing: 720x480 decodes whole, 1360x768 is past
+	// cuDNN's 2^31 elements.
+	r := &CogVideoXVAE{Cfg: CogVideoXVAEConfig{BlockOut: []int{128, 256, 256, 512}, TemporalCompress: 4}}
+	if r.DecodeTooLarge(13, 60, 90) || !r.DecodeTooLarge(5, 96, 170) {
+		t.Errorf("DecodeTooLarge: 720x480 %v, 1360x768 %v", r.DecodeTooLarge(13, 60, 90), r.DecodeTooLarge(5, 96, 170))
+	}
+	if got, want := r.DecodeNeed(13, 60, 90), int64(12*128*4*9*480*720); got != want {
+		t.Errorf("DecodeNeed(720x480) %d, want %d", got, want)
+	}
 }
 
 func cogI2VNpy(t *testing.T, name string) *tensor.Tensor {

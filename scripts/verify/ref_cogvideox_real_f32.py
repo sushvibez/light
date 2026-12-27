@@ -7,7 +7,8 @@ Runs CogVideoXPipeline with every model at F32 (no TF32) from the 16-bit
 reference's own noise and 16-bit text states, with its settings, and writes
 <out>/cog.ref32.safetensors (latents) and <out>/frames_f32run.npy (1, 3, F,
 H, W) in [0, 1]. Over 50 guided steps the release's 16-bit run drifts from
-this one; Light's run is held to drift no more than it does.
+this one; Light's run is held to drift no more than it does. The VAE tiles
+when the reference did.
 """
 import json
 import os
@@ -28,6 +29,8 @@ ref = load_file(os.path.join(out, "cog.ref.safetensors"))
 dev = "cuda"
 pipe = CogVideoXPipeline.from_pretrained(repo, torch_dtype=torch.float32, text_encoder=None)
 pipe.transformer.to(dev)
+if meta.get("vae_tiling"):
+    pipe.vae.enable_tiling()
 pipe.vae.to(dev)
 t0 = time.time()
 with torch.no_grad():

@@ -1,14 +1,16 @@
 """CogVideoX-5B and -2B (zai-org/CogVideoX-5b, zai-org/CogVideoX-2b) on real
 weights with diffusers' CogVideoXPipeline, for diffusion/cogvideox_real_test.go.
 
-usage: ref_cogvideox_real.py <CogVideoX-5b, -2b or 1.5-5B folder> <out dir> [steps [WxHxframes]]
+usage: ref_cogvideox_real.py <CogVideoX-5b, -2b or 1.5-5B folder> <out dir> [steps [WxHxframes [tiled]]]
 
 Text to video at 720x480, 49 frames (or the size given), guidance 6 with dynamic CFG, the
 release's DDIM scheduler, seed 42, in the 16-bit type the transformer's
 weights are stored in, as the release runs it (BF16 for the 5B, FP16 for the
 2B; the keys and files named bf16 hold that run) (the 5B
 does not fit a teacher-forced F32 loop in memory and time; F32 runs of T5,
-one transformer call and the VAE decode give the precision bars). Writes to
+one transformer call and the VAE decode give the precision bars). With
+"tiled" both VAE decodes run with enable_tiling()'s defaults (CogVideoX 1.5
+at 1360x768: the whole decode does not fit in 48 GB). Writes to
 <out>: cog.ref.safetensors, cog.ref.json, frames_bf16.npy and
 frames_f32.npy ((1, 3, F, H, W) in [0, 1]) and cog_ref.mp4:
 
@@ -39,6 +41,7 @@ repo, out = sys.argv[1], sys.argv[2]
 steps = int(sys.argv[3]) if len(sys.argv) > 3 else 50
 # optional: <width>x<height>x<frames> (CogVideoX 1.5: its training size, fewer frames for a cheaper check)
 size = [int(v) for v in sys.argv[4].split("x")] if len(sys.argv) > 4 else [720, 480, 49]
+tiled = len(sys.argv) > 5 and sys.argv[5] == "tiled"
 os.makedirs(out, exist_ok=True)
 dev = "cuda"
 
@@ -75,6 +78,8 @@ def free():
 
 
 pipe = CogVideoXPipeline.from_pretrained(repo, torch_dtype=bf)
+if tiled:
+    pipe.vae.enable_tiling()
 tok = pipe.tokenizer
 enc_ids = lambda s: tok(s, padding="max_length", max_length=226, truncation=True, add_special_tokens=True,
                         return_tensors="pt").input_ids
@@ -185,5 +190,5 @@ with open(os.path.join(out, "cog.ref.json"), "w") as f:
     json.dump({"pipe": repo, "prompt": prompt, "width": W, "height": H, "frames": frames, "steps": steps,
                "guidance": g, "seed": seed, "fps": fps, "timesteps": ts, "tf_steps": TF_STEPS,
                "scaling_factor": pipe.vae.config.scaling_factor, "dtype": str(bf).replace("torch.", ""),
-               "timing": timing}, f, indent=1)
+               "vae_tiling": tiled, "timing": timing}, f, indent=1)
 print("done", tuple(v16.shape), timing)

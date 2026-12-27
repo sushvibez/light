@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
 	"github.com/sushvibez/light/npy"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/safetensors"
@@ -30,7 +32,10 @@ import (
 //   - the DDIM step with dynamic CFG on the reference's predictions (1e-2:
 //     the reference rounds its latents to 16 bits after every step)
 //   - the VAE decode of the reference's final latents against diffusers'
-//     F32 decode (mean 2e-3)
+//     F32 decode (mean 2e-3); tiled as diffusers' enable_tiling() when the
+//     reference was ("tiled": CogVideoX 1.5 at 1360x768), and then Light's
+//     whole decode is tried too, its peak device memory logged against
+//     the estimate that picks tiling
 //
 // Then Light's own 50-step loop from the reference noise and text states.
 // Over 50 guided steps the release's 16-bit run itself drifts far from the
@@ -55,6 +60,7 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 		Timesteps                    []int
 		TFSteps                      []int `json:"tf_steps"`
 		Timing                       map[string]float64
+		VAETiling                    bool `json:"vae_tiling"`
 	}
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		t.Fatal(err)
@@ -70,6 +76,10 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 	p, err := LoadCogVideoX(meta.Pipe, dev)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("LIGHT_COGVIDEOX_F32") == "1" { // a diagnostic run: T5 and the transformer at F32
+		p.Storage16 = false
+		t.Log("T5 and the transformer at F32 (LIGHT_COGVIDEOX_F32)")
 	}
 	if got := p.Sched.Timesteps(meta.Steps); !slices.Equal(got, meta.Timesteps) {
 		t.Fatalf("timesteps %v, want %v", got, meta.Timesteps)
@@ -205,7 +215,11 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 
 	// Light's own loop from the reference noise and text states.
 	start = time.Now()
-	r, err := p.Generate(CogVideoXOptions{Prompt: meta.Prompt, Width: meta.Width, Height: meta.Height, Frames: meta.Frames,
+	tiling := "off"
+	if meta.VAETiling {
+		tiling = "on"
+	}
+	r, err := p.Generate(CogVideoXOptions{Prompt: meta.Prompt, Width: meta.Width, Height: meta.Height, Frames: meta.Frames, VAETiling: tiling,
 		Steps: meta.Steps, Guidance: meta.Guidance, Latents: on("noise"), PromptStates: on("pos_bf16"), NegativeStates: on("neg_bf16"),
 		OnStep: func(s, n int) {
 			if s%10 == 0 {
@@ -273,7 +287,16 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 		t.Fatal(err)
 	}
 	start = time.Now()
-	vid, err := p.VAE.Decode(lat)
+	var vid *tensor.Tensor
+	peak := devicePeak(func() {
+		if meta.VAETiling {
+			vid, err = p.VAE.DecodeTiled(lat, p.VAE.Tiling())
+		} else {
+			vid, err = p.VAE.Decode(lat)
+		}
+	})
+	t.Logf("VAE decode (tiled %v) peak device memory %.1f GB; Light's estimate for the whole decode %.1f GB",
+		meta.VAETiling, float64(peak)/1e9, float64(p.VAE.DecodeNeed(lat.Dim(2), lat.Dim(3), lat.Dim(4)))/1e9)
 	if err == nil {
 		vid, err = toUnitRange(vid)
 	}
@@ -287,4 +310,58 @@ func TestCogVideoXRealMatchesDiffusers(t *testing.T) {
 	} else {
 		check("VAE decode from diffusers' F32, mean absolute", meanAbs("vae", vid, tensor.MustSlice[float32](want32)), 2e-3)
 	}
+	if !meta.VAETiling {
+		return
+	}
+	// Light's whole decode at the same size: does it fit, and how far is
+	// the tiled clip from it?
+	tiledVid := vid
+	vid = nil
+	releaseMemory()
+	start = time.Now()
+	peak = devicePeak(func() { vid, err = p.VAE.Decode(lat) })
+	if err != nil {
+		t.Logf("whole VAE decode: %v (peak %.1f GB before failing)", err, float64(peak)/1e9)
+		return
+	}
+	if vid, err = toUnitRange(vid); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("whole VAE decode in %.0f s, peak device memory %.1f GB; the tiled clip %.4g from it on average",
+		time.Since(start).Seconds(), float64(peak)/1e9, meanAbs("tiled", tiledVid, host(vid)))
+}
+
+// devicePeak runs f and returns the most device memory in use above what
+// was in use before (the driver's free memory sampled every 10 ms, the
+// allocator's cache drained first).
+func devicePeak(f func()) int64 {
+	releaseMemory()
+	free0, _, err := cudart.MemInfo()
+	if err != nil {
+		f()
+		return 0
+	}
+	minFree := free0
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		tk := time.NewTicker(10 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tk.C:
+				if fr, _, err := cudart.MemInfo(); err == nil && fr < minFree {
+					minFree = fr
+				}
+			}
+		}
+	}()
+	f()
+	close(done)
+	wg.Wait()
+	return int64(free0) - int64(minFree)
 }
