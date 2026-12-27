@@ -11,6 +11,7 @@ import (
 	"github.com/sushvibez/light/audio"
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/safetensors"
+	"github.com/sushvibez/light/tensor"
 	"github.com/sushvibez/light/tokenizer"
 )
 
@@ -46,7 +47,11 @@ const asrRealEncTol = 2e-3
 // (transformers' ParakeetForTDT on nvidia/parakeet-tdt-0.6b-v3, F32,
 // greedy): per clip Light's features (relative 1e-4), the encoder output
 // on the reference features (relative 2e-3), the greedy ids and the
-// decoded text exactly, and the ids from Light's own features.
+// decoded text exactly, and the ids from Light's own features. With
+// scripts/verify/ref_parakeet_long_real.py's folder (NeMo itself on audio
+// over 40 s, with the local attention of its long-audio recipe,
+// att_context 256 in ref.json) the encoder runs EncodeLocal with that
+// context and the ids are NeMo's greedy TDT ones.
 //
 //	LIGHT_PARAKEET_REF=<out> go test ./models -run TestParakeetRealMatchesReference -v -timeout 30m
 func TestParakeetRealMatchesReference(t *testing.T) {
@@ -57,6 +62,7 @@ func TestParakeetRealMatchesReference(t *testing.T) {
 	var meta struct {
 		Repo      string `json:"repo"`
 		ModelType string `json:"model_type"`
+		Context   int    `json:"att_context"` // > 0: local attention
 		Runs      []struct {
 			Clip    string `json:"clip"`
 			IDs     []int  `json:"ids"`
@@ -110,8 +116,14 @@ func TestParakeetRealMatchesReference(t *testing.T) {
 		}
 		refMel := refF32(t, ref, fmt.Sprintf("mel.%d", i))
 		asrCmp(t, name+" features", mel, refMel)
+		encode := func(mel []float32, frames int) (*tensor.Tensor, error) {
+			if meta.Context > 0 {
+				return m.Enc.EncodeLocal(mel, frames, meta.Context)
+			}
+			return m.Enc.Encode(mel, frames)
+		}
 		t1 := time.Now()
-		enc, err := m.Enc.Encode(refMel, r.Valid)
+		enc, err := encode(refMel, r.Valid)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +151,10 @@ func TestParakeetRealMatchesReference(t *testing.T) {
 		if text := tok.Decode(toInt32(ids)); text != r.Text {
 			t.Errorf("%s: text %q, want %q", name, text, r.Text)
 		}
-		if ids, err = m.Transcribe(mel, frames); err != nil {
+		if enc, err = encode(mel, frames); err != nil {
+			t.Fatal(err)
+		}
+		if ids, err = m.Decode(enc); err != nil {
 			t.Fatal(err)
 		}
 		asrIDs(t, name+" (own features)", ids, r.IDs)

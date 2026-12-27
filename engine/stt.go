@@ -282,11 +282,21 @@ func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.Transc
 	return res, nil
 }
 
-// conformerChunkSec bounds one Parakeet / IndicConformer / Canary-Qwen
-// encoder pass: the encoder attends over the whole chunk (memory grows
+// conformerChunkSec bounds one IndicConformer / Canary-Qwen (and short
+// Parakeet) encoder pass: the encoder attends over the whole chunk (memory grows
 // with its square), so longer audio is cut into consecutive chunks whose
 // transcripts are joined. 40 s is also Canary-Qwen's training maximum.
 const conformerChunkSec = 40
+
+// Parakeet takes audio over conformerChunkSec whole, with NeMo's local
+// attention (its long-audio recipe: change_attention_model
+// "rel_pos_local_attn", context [256, 256]); only beyond parakeetMaxSec,
+// where the subsampling convolutions' activations near 4 GB, is it cut
+// into chunks of that length.
+const (
+	parakeetLocalContext = 256
+	parakeetMaxSec       = 20 * 60
+)
 
 // transcribeConformer is the Parakeet / IndicConformer / Canary-Qwen
 // pipeline: 16 kHz audio, NeMo log-mel features, the FastConformer
@@ -324,6 +334,10 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 		}
 	}
 	chunk := audio.WhisperSampleRate * conformerChunkSec
+	local := false
+	if t.Parakeet != nil && t.Canary == nil && t.Indic == nil && len(s16) > chunk {
+		chunk, local = audio.WhisperSampleRate*parakeetMaxSec, true
+	}
 	minLen := 2*t.Mel.Hop + t.Mel.NFFT/2 + 1 // two frames, and room for reflect padding
 	var parts []string
 	for off := 0; off < len(s16) || off == 0; off += chunk {
@@ -346,6 +360,8 @@ func (t *Transcriber) transcribeConformer(samples []float32, rate int, opts mode
 			enc, err = t.Canary.Encode(mel, frames)
 		} else if t.Indic != nil {
 			enc, err = t.Indic.Enc.Encode(mel, frames)
+		} else if local {
+			enc, err = t.Parakeet.Enc.EncodeLocal(mel, frames, parakeetLocalContext)
 		} else {
 			enc, err = t.Parakeet.Enc.Encode(mel, frames)
 		}

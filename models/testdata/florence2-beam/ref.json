@@ -1,0 +1,286 @@
+[
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": false,
+  "length_penalty": 1.0,
+  "max_new_tokens": 12,
+  "eos_boost": 0.0,
+  "sequence": [
+   2,
+   0,
+   260,
+   229,
+   260,
+   260,
+   260,
+   299,
+   299,
+   260,
+   260,
+   183,
+   2
+  ],
+  "score": -0.7694721221923828,
+  "steps": 12
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": true,
+  "length_penalty": 1.0,
+  "max_new_tokens": 12,
+  "eos_boost": 0.0,
+  "sequence": [
+   2,
+   0,
+   260,
+   229,
+   260,
+   260,
+   260,
+   299,
+   299,
+   260,
+   260,
+   183,
+   2
+  ],
+  "score": -0.7694721221923828,
+  "steps": 12
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 0,
+  "early_stopping": "never",
+  "length_penalty": 1.0,
+  "max_new_tokens": 12,
+  "eos_boost": 0.0,
+  "sequence": [
+   2,
+   0,
+   260,
+   299,
+   260,
+   260,
+   260,
+   299,
+   299,
+   260,
+   260,
+   260,
+   2
+  ],
+  "score": -0.5437315106391907,
+  "steps": 12
+ },
+ {
+  "num_beams": 4,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": false,
+  "length_penalty": 0.5,
+  "max_new_tokens": 10,
+  "eos_boost": 0.0,
+  "sequence": [
+   2,
+   0,
+   260,
+   299,
+   260,
+   260,
+   260,
+   299,
+   299,
+   260,
+   2
+  ],
+  "score": -1.6582467555999756,
+  "steps": 10
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": false,
+  "length_penalty": 1.0,
+  "max_new_tokens": 24,
+  "eos_boost": 12.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.011470532044768333,
+  "steps": 3
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": true,
+  "length_penalty": 1.0,
+  "max_new_tokens": 24,
+  "eos_boost": 12.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.011470532044768333,
+  "steps": 3
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": "never",
+  "length_penalty": 2.0,
+  "max_new_tokens": 24,
+  "eos_boost": 12.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.005735266022384167,
+  "steps": 24
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": false,
+  "length_penalty": 1.0,
+  "max_new_tokens": 24,
+  "eos_boost": 8.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.4092363119125366,
+  "steps": 3
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": true,
+  "length_penalty": 0.8,
+  "max_new_tokens": 24,
+  "eos_boost": 8.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.4700890779495239,
+  "steps": 3
+ },
+ {
+  "num_beams": 5,
+  "no_repeat_ngram_size": 2,
+  "early_stopping": false,
+  "length_penalty": 1.5,
+  "max_new_tokens": 24,
+  "eos_boost": 7.0,
+  "sequence": [
+   2,
+   0,
+   260,
+   252,
+   260,
+   260,
+   299,
+   219,
+   299,
+   260,
+   46,
+   299,
+   299,
+   91,
+   46,
+   219,
+   2
+  ],
+  "score": -0.323445588350296,
+  "steps": 16
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": false,
+  "length_penalty": 1.0,
+  "max_new_tokens": 24,
+  "eos_boost": 9.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.19130846858024597,
+  "steps": 3
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": true,
+  "length_penalty": 1.0,
+  "max_new_tokens": 24,
+  "eos_boost": 10.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.07913153618574142,
+  "steps": 3
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": "never",
+  "length_penalty": 1.0,
+  "max_new_tokens": 24,
+  "eos_boost": 9.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.19130846858024597,
+  "steps": 18
+ },
+ {
+  "num_beams": 3,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": false,
+  "length_penalty": 1.0,
+  "max_new_tokens": 24,
+  "eos_boost": 6.0,
+  "sequence": [
+   2,
+   0,
+   260,
+   299,
+   260,
+   260,
+   260,
+   299,
+   219,
+   2
+  ],
+  "score": -0.7402021884918213,
+  "steps": 16
+ },
+ {
+  "num_beams": 4,
+  "no_repeat_ngram_size": 3,
+  "early_stopping": "never",
+  "length_penalty": 0.5,
+  "max_new_tokens": 24,
+  "eos_boost": 10.0,
+  "sequence": [
+   2,
+   0,
+   2
+  ],
+  "score": -0.11190911382436752,
+  "steps": 9
+ }
+]

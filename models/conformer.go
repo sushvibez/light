@@ -389,6 +389,22 @@ func (w *conformerWeights) convModule(l *conformerLayer, p, bn string, D, K int,
 // Encode runs the encoder on (NumMelBins × frames) row-major features
 // (audio.NeMoLogMel) and returns (SubsampledLen(frames), Hidden).
 func (m *Conformer) Encode(mel []float32, frames int) (*tensor.Tensor, error) {
+	return m.encode(mel, frames, 0)
+}
+
+// EncodeLocal is Encode with NeMo's local attention (the encoder's
+// change_attention_model("rel_pos_local_attn", [w, w]), NeMo's recipe for
+// long audio, w = 256 there): each frame attends to the w frames on either
+// side, with the relative positions -w … w, so memory grows linearly with
+// the audio instead of with its square.
+func (m *Conformer) EncodeLocal(mel []float32, frames, w int) (*tensor.Tensor, error) {
+	if w <= 0 {
+		return nil, fmt.Errorf("Conformer.EncodeLocal: context %d, want > 0", w)
+	}
+	return m.encode(mel, frames, w)
+}
+
+func (m *Conformer) encode(mel []float32, frames, w int) (*tensor.Tensor, error) {
 	cfg := m.Cfg
 	F := cfg.NumMelBins
 	if frames <= 0 || len(mel) != F*frames {
@@ -414,12 +430,18 @@ func (m *Conformer) Encode(mel []float32, frames int) (*tensor.Tensor, error) {
 		}
 	}
 	T := x.Dim(0)
-	pos, err := relPositions(T, cfg.Hidden, m.dev)
+	var pos *tensor.Tensor
+	if w > 0 {
+		pos, err = conformerPositions(w, 2*w+1, cfg.Hidden, m.dev) // LocalAttRelPositionalEncoding: w … -w
+	} else {
+		pos, err = relPositions(T, cfg.Hidden, m.dev)
+	}
 	if err != nil {
 		return nil, err
 	}
+	la := &localAttn{w: w}
 	for _, l := range m.Layers {
-		if x, err = m.block(l, x, pos); err != nil {
+		if x, err = m.block(l, x, pos, la); err != nil {
 			return nil, err
 		}
 	}
@@ -534,14 +556,19 @@ func depthwiseStride2(x *tensor.Tensor, taps []*tensor.Tensor, bias *tensor.Tens
 // T-1 … -(T-1), sin and cos interleaved (transformers'
 // ParakeetEncoderRelPositionalEncoding, NeMo's RelPositionalEncoding).
 func relPositions(T, D int, dev device.Device) (*tensor.Tensor, error) {
-	n := 2*T - 1
+	return conformerPositions(T-1, 2*T-1, D, dev)
+}
+
+// conformerPositions is the (n, D) table for positions top, top-1, …,
+// top-n+1.
+func conformerPositions(top, n, D int, dev device.Device) (*tensor.Tensor, error) {
 	data := make([]float32, n*D)
 	inv := make([]float32, D/2)
 	for i := range D / 2 {
 		inv[i] = float32(1 / math.Pow(10000, float64(2*i)/float64(D)))
 	}
 	for r := range n {
-		pos := float32(T - 1 - r)
+		pos := float32(top - r)
 		for i := range D / 2 {
 			a := float64(pos * inv[i]) // F32 product, as the reference
 			data[r*D+2*i] = float32(math.Sin(a))
@@ -552,7 +579,7 @@ func relPositions(T, D int, dev device.Device) (*tensor.Tensor, error) {
 }
 
 // block is one Conformer layer on (T, D).
-func (m *Conformer) block(l *conformerLayer, x, pos *tensor.Tensor) (*tensor.Tensor, error) {
+func (m *Conformer) block(l *conformerLayer, x, pos *tensor.Tensor, la *localAttn) (*tensor.Tensor, error) {
 	half := func(x *tensor.Tensor, norm *nn.LayerNorm, a, b *nn.Linear) (*tensor.Tensor, error) {
 		h, err := norm.Forward(x)
 		if err != nil {
@@ -580,7 +607,12 @@ func (m *Conformer) block(l *conformerLayer, x, pos *tensor.Tensor) (*tensor.Ten
 	if err != nil {
 		return nil, err
 	}
-	if h, err = m.attend(l, h, pos); err != nil {
+	if la.w > 0 {
+		h, err = m.attendLocal(l, h, pos, la)
+	} else {
+		h, err = m.attend(l, h, pos)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if x, err = ops.Add(x, h); err != nil {
@@ -675,6 +707,194 @@ func (m *Conformer) attend(l *conformerLayer, x, pos *tensor.Tensor) (*tensor.Te
 	ctx, err := autograd.MatMul(s, v) // (H, T, HD)
 	if err != nil {
 		return nil, err
+	}
+	if ctx, err = autograd.Permute(ctx, 1, 0, 2); err != nil {
+		return nil, err
+	}
+	if ctx, err = autograd.Contiguous(ctx); err != nil {
+		return nil, err
+	}
+	if ctx, err = autograd.Reshape(ctx, T, D); err != nil {
+		return nil, err
+	}
+	return l.O.Forward(ctx)
+}
+
+// localAttnBlock, when > 0, sets attendLocal's query block (2w
+// otherwise); tests use it to cut the audio into many blocks.
+var localAttnBlock int
+
+// localAttn is the state of local attention over one Encode: the context
+// w on either side and the masks of the query blocks, by shape.
+type localAttn struct {
+	w     int
+	masks map[[3]int]*tensor.Tensor
+}
+
+// mask is the additive (1, n, m) mask of a block of n queries over a
+// window of m keys starting w - off frames before the block: key jj of
+// query ii is at row off + jj - ii of the position table, kept when within
+// 0 … 2w.
+func (la *localAttn) mask(n, m, off int, dev device.Device) (*tensor.Tensor, error) {
+	key := [3]int{n, m, off}
+	if t, ok := la.masks[key]; ok {
+		return t, nil
+	}
+	v := make([]float32, n*m)
+	for ii := range n {
+		for jj := range m {
+			if r := off + jj - ii; r < 0 || r > 2*la.w {
+				v[ii*m+jj] = -1e30
+			}
+		}
+	}
+	t, err := tensor.New(v, []int{1, n, m}, dev)
+	if err != nil {
+		return nil, err
+	}
+	if la.masks == nil {
+		la.masks = map[[3]int]*tensor.Tensor{}
+	}
+	la.masks[key] = t
+	return t, nil
+}
+
+// attendLocal is NeMo's RelPositionMultiHeadAttentionLongformer with
+// att_context_size [w, w] and no global tokens on (T, D): query i attends
+// to the keys max(0, i-w) … min(T-1, i+w) with the scores of attend
+// (Transformer-XL with biases u and v), the relative position i-j taken
+// from pos, the (2w+1, D) table for w … -w. NeMo computes it over
+// overlapping chunks of 2w frames, keys beyond the band or the audio
+// masked out; here queries go in blocks of 2w, each against its own key
+// window, the position term skewed into place.
+func (m *Conformer) attendLocal(l *conformerLayer, x, pos *tensor.Tensor, la *localAttn) (*tensor.Tensor, error) {
+	T, D, H := x.Dim(0), m.Cfg.Hidden, m.Cfg.Heads
+	HD, w := D/H, la.w
+	W := 2*w + 1
+	heads := func(lin *nn.Linear, in *tensor.Tensor, rows int) (*tensor.Tensor, error) {
+		y, err := lin.Forward(in)
+		if err != nil {
+			return nil, err
+		}
+		if y, err = headsForward(y, 1, rows, H, HD); err != nil {
+			return nil, err
+		}
+		return autograd.Reshape(y, H, rows, HD)
+	}
+	q, err := heads(l.Q, x, T)
+	if err != nil {
+		return nil, err
+	}
+	k, err := heads(l.K, x, T)
+	if err != nil {
+		return nil, err
+	}
+	v, err := heads(l.V, x, T)
+	if err != nil {
+		return nil, err
+	}
+	p, err := heads(l.Pos, pos, W)
+	if err != nil {
+		return nil, err
+	}
+	qu, err := ops.Add(q, l.BiasU)
+	if err != nil {
+		return nil, err
+	}
+	qv, err := ops.Add(q, l.BiasV)
+	if err != nil {
+		return nil, err
+	}
+	kT, err := transposeLast(k, H, T, HD) // (H, HD, T)
+	if err != nil {
+		return nil, err
+	}
+	pT, err := transposeLast(p, H, W, HD) // (H, HD, 2w+1)
+	if err != nil {
+		return nil, err
+	}
+	C := 2 * w
+	if localAttnBlock > 0 {
+		C = localAttnBlock
+	}
+	var outs []*tensor.Tensor
+	for a := 0; a < T; a += C {
+		n := min(C, T-a)
+		ka, kb := max(0, a-w), min(T, a+n+w)
+		mw, off := kb-ka, max(0, a-w)-a+w
+		quB, err := narrowContig(qu, 1, a, n)
+		if err != nil {
+			return nil, err
+		}
+		qvB, err := narrowContig(qv, 1, a, n)
+		if err != nil {
+			return nil, err
+		}
+		kw, err := narrowContig(kT, 2, ka, mw)
+		if err != nil {
+			return nil, err
+		}
+		vw, err := narrowContig(v, 1, ka, mw)
+		if err != nil {
+			return nil, err
+		}
+		ac, err := autograd.MatMul(quB, kw) // (H, n, mw)
+		if err != nil {
+			return nil, err
+		}
+		bd, err := autograd.MatMul(qvB, pT) // (H, n, 2w+1): row r is the relative position w - r
+		if err != nil {
+			return nil, err
+		}
+		// Skew: out[ii][jj] = bd[ii][off+jj-ii]. Pad each row to Wd = 2w+1+n
+		// columns, flatten, shift by off and read rows of Wd-1.
+		Wd := W + n
+		if bd, err = ops.Pad(bd, 2, 0, n); err != nil {
+			return nil, err
+		}
+		if bd, err = autograd.Reshape(bd, H, n*Wd); err != nil {
+			return nil, err
+		}
+		if bd, err = ops.Pad(bd, 1, 0, off); err != nil {
+			return nil, err
+		}
+		if bd, err = narrowContig(bd, 1, off, n*(Wd-1)); err != nil {
+			return nil, err
+		}
+		if bd, err = autograd.Reshape(bd, H, n, Wd-1); err != nil {
+			return nil, err
+		}
+		if bd, err = narrowContig(bd, 2, 0, mw); err != nil {
+			return nil, err
+		}
+		s, err := ops.Add(ac, bd)
+		if err != nil {
+			return nil, err
+		}
+		if s, err = ops.Mul(s, m.scale); err != nil {
+			return nil, err
+		}
+		mask, err := la.mask(n, mw, off, m.dev)
+		if err != nil {
+			return nil, err
+		}
+		if s, err = ops.Add(s, mask); err != nil {
+			return nil, err
+		}
+		if s, err = ops.Softmax(s, -1); err != nil {
+			return nil, err
+		}
+		ctx, err := autograd.MatMul(s, vw) // (H, n, HD)
+		if err != nil {
+			return nil, err
+		}
+		outs = append(outs, ctx)
+	}
+	ctx := outs[0]
+	if len(outs) > 1 {
+		if ctx, err = ops.Concat(outs, 1); err != nil {
+			return nil, err
+		}
 	}
 	if ctx, err = autograd.Permute(ctx, 1, 0, 2); err != nil {
 		return nil, err

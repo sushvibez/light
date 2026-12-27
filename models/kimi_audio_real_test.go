@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -26,12 +27,15 @@ import (
 // the decoder at BF16 (LIGHT_KIMI_AUDIO_F32=1: F32), stage by stage on the
 // reference's own inputs:
 //
-//   - per clip: the GLM-4-Voice tokenizer's mel (relative RMS 1e-3) and
-//     codes (equal, from the reference mel and end to end), Whisper's 30 s
-//     mel (1e-3) and the stacked encoder features against the F32 encoder
-//     (1e-3 on the reference mel, 5e-3 end to end);
+//   - per clip and 30-second segment (a clip over 30 s has several): the
+//     GLM-4-Voice tokenizer's mel (relative RMS 1e-3) and codes (equal,
+//     from the reference mel), Whisper's 30 s mel (1e-3) and the stacked
+//     encoder features against the F32 encoder (1e-3 on the reference
+//     mel); over the whole clip the codes (equal) and the features (5e-3)
+//     end to end;
 //
-//   - per case, the prompt ids equal; one teacher-forced forward over the
+//   - per case (ref.json's messages: text, audio and spoken assistant
+//     "audio-text" turns), the prompt ids equal; one teacher-forced forward over the
 //     prompt and the tokens the reference fed back: the prefill's last rows
 //     and every step's text and audio logits. At F32 against the release's
 //     F32 run (relative RMS 1e-3); at BF16 against an F32 forward on the
@@ -54,12 +58,18 @@ func TestKimiAudioRealMatchesRelease(t *testing.T) {
 	var meta struct {
 		InstructionIDs []int64 `json:"instruction_ids"`
 		Clips          map[string]struct {
-			Codes int `json:"codes"`
+			Codes    int `json:"codes"`
+			Segments int `json:"segments"`
 		} `json:"clips"`
 		Cases map[string]struct {
-			Output     string  `json:"output"`
-			Steps      int     `json:"steps"`
-			Clip       string  `json:"clip"`
+			Output   string `json:"output"`
+			Steps    int    `json:"steps"`
+			Messages []struct {
+				Role    string  `json:"role"`
+				Type    string  `json:"type"`
+				Clip    string  `json:"clip"`
+				TextIDs []int64 `json:"text_ids"`
+			} `json:"messages"`
 			AudioIDs   []int64 `json:"audio_ids"`
 			TextIDs    []int64 `json:"text_ids"`
 			Continuous []int   `json:"continuous"`
@@ -158,21 +168,16 @@ func TestKimiAudioRealMatchesRelease(t *testing.T) {
 	}
 	t.Logf("loaded in %.1f s on %v (decoder %v)", time.Since(t0).Seconds(), dev, wdt)
 
+	clipNames := slices.Sorted(maps.Keys(meta.Clips))
 	t.Run("audio_in", func(t *testing.T) {
-		for _, clip := range []string{"asr", "qa"} {
+		seg := audio.WhisperSampleRate * audio.WhisperChunkSec
+		for _, clip := range clipNames {
 			samples := f32(clip + ".wav")
-			wantMel := ref[clip+".vq_mel"]
-			vqMel, frames, err := m.VQ.VQMel(samples)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if frames != wantMel.Dim(1) {
-				t.Fatalf("%s vq mel: %d frames, want %d", clip, frames, wantMel.Dim(1))
-			}
-			check(t, clip+" tokenizer mel", vqMel, f32(clip+".vq_mel"), 1e-3)
 			want := ints(clip + ".vq_codes")
 			margins := f32(clip + ".vq_margin")
-			codeCheck := func(what string, got []int64) {
+			feat32 := f32(clip + ".feat_f32")
+			FD := ref[clip+".feat_f32"].Dim(1)
+			codeCheck := func(what string, got, want []int64, from int) {
 				if len(got) != len(want) {
 					t.Errorf("%s codes %s: %d, want %d", clip, what, len(got), len(want))
 					return
@@ -181,7 +186,7 @@ func TestKimiAudioRealMatchesRelease(t *testing.T) {
 				for i := range got {
 					if got[i] != want[i] {
 						diff++
-						t.Logf("%s codes %s: [%d] %d, want %d (VQ margin %.3g)", clip, what, i, got[i], want[i], margins[i])
+						t.Logf("%s codes %s: [%d] %d, want %d (VQ margin %.3g)", clip, what, from+i, got[i], want[i], margins[from+i])
 					}
 				}
 				t.Logf("%s codes %s: %d of %d equal", clip, what, len(got)-diff, len(got))
@@ -189,44 +194,81 @@ func TestKimiAudioRealMatchesRelease(t *testing.T) {
 					t.Errorf("%s codes %s: %d differ", clip, what, diff)
 				}
 			}
-			codes, err := m.VQ.TokenizeMel(f32(clip+".vq_mel"), frames, len(samples))
-			if err != nil {
-				t.Fatal(err)
+			nseg := meta.Clips[clip].Segments
+			if want := (len(samples) + seg - 1) / seg; nseg != want {
+				t.Fatalf("%s: %d segments in ref.json, %d from its %d samples", clip, nseg, want, len(samples))
 			}
-			codeCheck("from the reference mel", codes)
-			if codes, err = m.VQ.Tokenize(samples); err != nil {
-				t.Fatal(err)
-			}
-			codeCheck("end to end", codes)
+			at := 0 // the segment's first token
+			for s := range nseg {
+				cut := samples[s*seg : min(len(samples), (s+1)*seg)]
+				name := clip + " segment " + strconv.Itoa(s)
+				wantMel := ref[clip+".vq_mel."+strconv.Itoa(s)]
+				vqMel, frames, err := m.VQ.VQMel(cut)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if frames != wantMel.Dim(1) {
+					t.Fatalf("%s vq mel: %d frames, want %d", name, frames, wantMel.Dim(1))
+				}
+				check(t, name+" tokenizer mel", vqMel, tensor.MustSlice[float32](wantMel), 1e-3)
+				codes, err := m.VQ.TokenizeMel(tensor.MustSlice[float32](wantMel), frames, len(cut))
+				if err != nil {
+					t.Fatal(err)
+				}
+				n := len(codes)
+				if at+n > len(want) {
+					t.Fatalf("%s: %d codes after %d, the reference has %d", name, n, at, len(want))
+				}
+				codeCheck("of "+name+" from the reference mel", codes, want[at:at+n], at)
 
-			wmel := f32(clip + ".whisper_mel")
-			mel, err := audio.LogMel(samples, m.melFilters)
+				wmel := f32(clip + ".whisper_mel." + strconv.Itoa(s))
+				mel, err := audio.LogMel(cut, m.melFilters)
+				if err != nil {
+					t.Fatal(err)
+				}
+				check(t, name+" whisper mel", mel, wmel, 1e-3)
+				feat, err := m.WhisperFeaturesMel(wmel, len(cut))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if feat.Dim(0) != n {
+					t.Fatalf("%s: %d feature rows for %d codes", name, feat.Dim(0), n)
+				}
+				check(t, name+" whisper feature (F32 encoder)", host(feat), feat32[at*FD:(at+n)*FD], 1e-3)
+				at += n
+			}
+			if at != len(want) {
+				t.Errorf("%s: %d codes over the segments, the reference %d", clip, at, len(want))
+			}
+			codes, err := m.VQ.Tokenize(samples)
 			if err != nil {
 				t.Fatal(err)
 			}
-			check(t, clip+" whisper mel", mel, wmel, 1e-3)
-			feat, err := m.WhisperFeaturesMel(wmel, len(samples))
-			if err != nil {
-				t.Fatal(err)
-			}
-			fv := host(feat)
-			check(t, clip+" whisper feature (F32 encoder)", fv, f32(clip+".feat_f32"), 1e-3)
-			t.Logf("%s: the release's BF16 feature is %.3g from its F32 one, Light's F32 %.3g", clip,
-				breezeRelRMS(f32(clip+".feat_bf16"), f32(clip+".feat_f32")), breezeRelRMS(fv, f32(clip+".feat_bf16")))
+			codeCheck("end to end", codes, want, 0)
 			fe, err := m.WhisperFeatures(samples)
 			if err != nil {
 				t.Fatal(err)
 			}
-			check(t, clip+" whisper feature end to end", host(fe), f32(clip+".feat_f32"), 5e-3)
+			fv := host(fe)
+			check(t, clip+" whisper feature end to end", fv, feat32, 5e-3)
+			t.Logf("%s: the release's BF16 feature is %.3g from its F32 one, Light's F32 %.3g", clip,
+				breezeRelRMS(f32(clip+".feat_bf16"), feat32), breezeRelRMS(fv, f32(clip+".feat_bf16")))
 		}
 	})
 
 	t.Run("decoder", func(t *testing.T) {
-		for _, name := range []string{"asr_text", "qa_both"} {
-			c, ok := meta.Cases[name]
-			if !ok {
-				t.Fatalf("no case %s", name)
+		// The decoder's input in the release: the BF16 Whisper features.
+		clips := map[string]*KimiAudioClip{}
+		for _, name := range clipNames {
+			fr := ref[name+".feat_bf16"]
+			feat, err := tensor.New(tensor.MustSlice[float32](fr), []int{fr.Dim(0), fr.Dim(1)}, dev)
+			if err != nil {
+				t.Fatal(err)
 			}
+			clips[name] = &KimiAudioClip{Codes: ints(name + ".vq_codes"), Feature: feat}
+		}
+		for _, name := range slices.Sorted(maps.Keys(meta.Cases)) {
+			c := meta.Cases[name]
 			t.Run(name, func(t *testing.T) {
 				// BF16: Light and the release on the release's fed-back tokens,
 				// both measured against the F32 forward on those tokens. F32:
@@ -238,17 +280,22 @@ func TestKimiAudioRealMatchesRelease(t *testing.T) {
 					}
 					run, key, tf, tie = *c.F32, name+".f32", name+".f32", 0.02
 				}
-				fr := ref[c.Clip+".feat_bf16"] // the decoder's input in the release
-				feat, err := tensor.New(tensor.MustSlice[float32](fr), []int{fr.Dim(0), fr.Dim(1)}, dev)
-				if err != nil {
-					t.Fatal(err)
-				}
-				clip := &KimiAudioClip{Codes: ints(c.Clip + ".vq_codes"), Feature: feat}
 				var msgs []KimiAudioMessage
-				if name == "asr_text" {
-					msgs = append(msgs, KimiAudioMessage{Role: "user", Text: meta.InstructionIDs})
+				for _, d := range c.Messages {
+					msg := KimiAudioMessage{Role: d.Role, Text: d.TextIDs}
+					if d.Type != "text" {
+						if msg.Audio = clips[d.Clip]; msg.Audio == nil {
+							t.Fatalf("message %+v: no clip %q", d, d.Clip)
+						}
+					}
+					if (d.Type == "audio") != (d.TextIDs == nil) || (d.Type != "text" && d.Type != "audio" && d.Type != "audio-text") {
+						t.Fatalf("message %+v", d)
+					}
+					msgs = append(msgs, msg)
 				}
-				msgs = append(msgs, KimiAudioMessage{Role: "user", Audio: clip})
+				if len(msgs) == 0 {
+					t.Fatal("ref.json's case has no messages")
+				}
 				p, err := m.Prompt(msgs, c.Output)
 				if err != nil {
 					t.Fatal(err)
@@ -381,6 +428,9 @@ func TestKimiAudioRealMatchesRelease(t *testing.T) {
 	runtime.GC()
 
 	t.Run("detokenizer", func(t *testing.T) {
+		if meta.Detok.Chunks == 0 {
+			t.Skip("the reference ran without the detokenizer (SKIP_DETOK=1)")
+		}
 		ddev := dev
 		if os.Getenv("LIGHT_KIMI_AUDIO_DETOK_CPU") == "1" {
 			ddev = device.CPU()

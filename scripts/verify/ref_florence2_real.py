@@ -2,7 +2,8 @@
 """Real-weight Florence-2 reference for cli/florence_real_test.go:
 transformers' own Florence2ForConditionalGeneration (transformers >= 4.56)
 on florence-community/Florence-2-base or -large (the microsoft/Florence-2-*
-weights converted to transformers' layout; MIT), F32, greedy.
+weights converted to transformers' layout; MIT), F32, greedy or beam
+search.
 
     python -I scripts/verify/ref_florence2_real.py <out_dir> [repo]
 
@@ -17,12 +18,15 @@ weights. Environment:
   DEVICE   cpu (default: F32 without TF32, the closest reference) or cuda
            (TF32 off for matmuls and convolutions)
   MAX_NEW  most new tokens per task (default 256)
+  BEAMS    1 (default): generate(num_beams=1, do_sample=False,
+           no_repeat_ngram_size=3); n > 1: generate(num_beams=n,
+           do_sample=False) as the model cards call it, the rest
+           (no_repeat_ngram_size, early_stopping, length_penalty) from the
+           checkpoint's generation config, recorded in ref.json
 
 For every task (captions, OD, dense captions, proposals, grounding, OCR,
 OCR with regions, referring segmentation, region to category) it runs
-the processor and generate(num_beams=1, do_sample=False,
-no_repeat_ngram_size=3, as `light vision` decodes; the cards use 3 beams,
-which Light does not port) and writes <out_dir>/ref.safetensors:
+the processor and generate, and writes <out_dir>/ref.safetensors:
 
   pixel_values      (1, 3, 768, 768) from Florence2's image processor
   image_features    the projector's output (1, 577, D)
@@ -30,7 +34,8 @@ which Light does not port) and writes <out_dir>/ref.safetensors:
   enc.<i>           the BART encoder's output on [image tokens, prompt]
   gen.<i>           the generated sequence (decoder start first)
   margin.<i>        the top-2 logit margin at every generated position
-                    (after the n-gram ban), to tell near ties
+                    (after the n-gram ban), to tell near ties (greedy
+                    only)
   logits.<i>        the decoder's logits teacher-forced on the first (up
                     to) 16 tokens of gen.<i>
 
@@ -67,6 +72,7 @@ out_dir = sys.argv[1]
 repo = sys.argv[2] if len(sys.argv) > 2 else "florence-community/Florence-2-base"
 dev = os.environ.get("DEVICE", "cpu")
 max_new = int(os.environ.get("MAX_NEW", "256"))
+beams = int(os.environ.get("BEAMS", "1"))
 torch.backends.cuda.matmul.allow_tf32 = False
 torch.backends.cudnn.allow_tf32 = False
 os.makedirs(out_dir, exist_ok=True)
@@ -99,12 +105,16 @@ with torch.no_grad():
             tensors["image_features"] = feats.float().cpu()
         ids = inputs["input_ids"]
         t1 = time.time()
-        g = model.generate(**inputs, max_new_tokens=max_new, num_beams=1, do_sample=False, no_repeat_ngram_size=3,
-                           output_scores=True, return_dict_in_generate=True)
+        if beams > 1:
+            g = model.generate(**inputs, max_new_tokens=max_new, num_beams=beams, do_sample=False,
+                               output_scores=True, return_dict_in_generate=True)
+        else:
+            g = model.generate(**inputs, max_new_tokens=max_new, num_beams=1, do_sample=False, no_repeat_ngram_size=3,
+                               output_scores=True, return_dict_in_generate=True)
         gen_s = time.time() - t1
         seq = g.sequences[0]
         margins = []
-        for s in g.scores:
+        for s in g.scores if beams == 1 else ():
             top = s[0].float().topk(2).values
             margins.append(float(top[0] - top[1]) if torch.isfinite(top).all() else float("inf"))
         n = min(16, len(seq) - 1)
@@ -119,15 +129,20 @@ with torch.no_grad():
         tensors[f"ids.{i}"] = text_ids.long().cpu()
         tensors[f"enc.{i}"] = out.encoder_last_hidden_state.float().cpu()
         tensors[f"gen.{i}"] = seq.long().cpu()
-        tensors[f"margin.{i}"] = torch.tensor(margins, dtype=torch.float32).clamp(max=1e6)
+        if margins:
+            tensors[f"margin.{i}"] = torch.tensor(margins, dtype=torch.float32).clamp(max=1e6)
         tensors[f"logits.{i}"] = out.logits.float().cpu()
         tasks.append(dict(token=task, input=text, answer=answer, parsed=parsed, tokens=len(seq) - 1,
-                          min_margin=min(margins) if margins else None, generate_s=gen_s))
-        print(f"{task}: {len(seq) - 1} tokens in {gen_s:.1f} s, smallest margin {min(margins):.4f}: {answer[:120]!r}",
-              flush=True)
+                          min_margin=min(margins) if margins else None, generate_s=gen_s,
+                          score=float(g.sequences_scores[0]) if beams > 1 else None))
+        print(f"{task}: {len(seq) - 1} tokens in {gen_s:.1f} s, smallest margin "
+              f"{min(margins) if margins else float('nan'):.4f}: {answer[:120]!r}", flush=True)
 
 meta = dict(model="florence2", repo=repo, light_repos=[repo, repo.replace("florence-community/", "microsoft/")],
-            image=os.path.basename(path), width=W, height=H, device=dev, max_new_tokens=max_new, no_repeat_ngram=3,
+            image=os.path.basename(path), width=W, height=H, device=dev, max_new_tokens=max_new,
+            no_repeat_ngram=3 if beams == 1 else model.generation_config.no_repeat_ngram_size, num_beams=beams,
+            early_stopping=model.generation_config.early_stopping, length_penalty=model.generation_config.length_penalty,
+            generation_config=model.generation_config.to_diff_dict(),
             tasks=tasks, token_ids={t: tok.convert_tokens_to_ids(t) for t in PROBE}, load_s=load_s,
             torch=torch.__version__, transformers=__import__("transformers").__version__)
 save_file({k: v.contiguous() for k, v in tensors.items()}, os.path.join(out_dir, "ref.safetensors"))

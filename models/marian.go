@@ -6,7 +6,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/hub"
@@ -516,50 +515,15 @@ func (m *Marian) greedy(cross *MarianCross, maxLen int) ([]int32, error) {
 	return seq, nil
 }
 
-type marianCand struct {
-	score float64
-	seq   []int32
-	beam  int // parent running beam
-	hit   bool
-}
-
 // beam is transformers' _beam_search for one sequence.
 func (m *Marian) beam(cross *MarianCross, nb, maxLen int, lp float64) ([]int32, error) {
-	const neg = -1.0e9
-	start := []int32{int32(m.Cfg.DecoderStart)}
-	run := make([][]int32, nb)
-	runScore := make([]float64, nb)
-	caches := make([]*MarianCache, nb)
-	for b := range nb {
-		run[b] = start
-		caches[b] = &MarianCache{}
-		if b > 0 {
-			runScore[b] = neg
-		}
-	}
-	fin := make([][]int32, nb)
-	finScore := make([]float64, nb)
-	finDone := make([]bool, nb)
-	for b := range nb {
-		finScore[b] = neg
-		fin[b] = start
-	}
-	unsat := true
-	keep := 2 * nb
-	curLen := 1
-	var rows [][]float64
-	for {
-		// Next-token log-probabilities of every running beam. The first
-		// step's beams are all the start token: decode it once.
-		rows = rows[:0]
-		for b := range nb {
-			if curLen == 1 && b > 0 {
-				c := caches[0].Clone()
-				caches[b] = c
-				rows = append(rows, append([]float64(nil), rows[0]...))
-				continue
-			}
-			logits, err := m.Decode(cross, caches[b], run[b][len(run[b])-1:])
+	d := &seq2seqBeam[*MarianCache]{
+		Start: int32(m.Cfg.DecoderStart), EOS: m.Cfg.EOSID, MaxLen: maxLen, NumBeams: nb,
+		LengthPenalty: lp, EarlyStopping: m.Cfg.EarlyStopping,
+		NewCache: func() *MarianCache { return &MarianCache{} },
+		Clone:    func(c *MarianCache) *MarianCache { return c.Clone() },
+		Scores: func(c *MarianCache, seq []int32) ([]float64, error) {
+			logits, err := m.Decode(cross, c, seq[len(seq)-1:])
 			if err != nil {
 				return nil, err
 			}
@@ -568,114 +532,12 @@ func (m *Marian) beam(cross *MarianCross, nb, maxLen int, lp float64) ([]int32, 
 				return nil, err
 			}
 			logSoftmax(s)
-			m.process(run[b], s, maxLen)
+			m.process(seq, s, maxLen)
 			if m.Cfg.Renormalize {
 				logSoftmax(s)
 			}
-			rows = append(rows, s)
-		}
-		// The top 2·nb continuations over all beams.
-		V := len(rows[0])
-		type idx struct {
-			v float64
-			i int
-		}
-		all := make([]idx, 0, nb*V)
-		for b, s := range rows {
-			for t, v := range s {
-				all = append(all, idx{v + runScore[b], b*V + t})
-			}
-		}
-		sort.SliceStable(all, func(i, j int) bool { return all[i].v > all[j].v })
-		cands := make([]marianCand, keep)
-		allHit := true
-		for k := range keep {
-			b, t := all[k].i/V, all[k].i%V
-			seq := append(append([]int32(nil), run[b]...), int32(t))
-			hit := t == m.Cfg.EOSID || curLen+1 >= maxLen
-			cands[k] = marianCand{score: all[k].v, seq: seq, beam: b, hit: hit}
-			allHit = allHit && hit
-		}
-		// Running beams for the next step: the best that did not finish.
-		order := make([]int, keep)
-		for i := range order {
-			order[i] = i
-		}
-		adj := func(i int) float64 {
-			if cands[i].hit {
-				return cands[i].score + neg
-			}
-			return cands[i].score
-		}
-		sort.SliceStable(order, func(i, j int) bool { return adj(order[i]) > adj(order[j]) })
-		newRun := make([][]int32, nb)
-		newCaches := make([]*MarianCache, nb)
-		for j := range nb {
-			c := cands[order[j]]
-			newRun[j], runScore[j] = c.seq, adj(order[j])
-			newCaches[j] = caches[c.beam].Clone()
-		}
-		// Finished hypotheses: the top nb candidates that hit a stop,
-		// length-penalised, merged with the kept ones.
-		type hyp struct {
-			score float64
-			seq   []int32
-			done  bool
-		}
-		merged := make([]hyp, 0, nb+keep)
-		for b := range nb {
-			merged = append(merged, hyp{finScore[b], fin[b], finDone[b]})
-		}
-		allDone := true
-		for _, d := range finDone {
-			allDone = allDone && d
-		}
-		for k, c := range cands {
-			s := c.score / math.Pow(float64(curLen+1-1), lp)
-			justDone := c.hit && k < nb
-			if allDone && m.Cfg.EarlyStopping == "true" {
-				s += neg
-			}
-			if !unsat {
-				s += neg
-			}
-			if !justDone {
-				s += neg
-			}
-			merged = append(merged, hyp{s, c.seq, justDone})
-		}
-		sort.SliceStable(merged, func(i, j int) bool { return merged[i].score > merged[j].score })
-		for b := range nb {
-			fin[b], finScore[b], finDone[b] = merged[b].seq, merged[b].score, merged[b].done
-		}
-		run, caches = newRun, newCaches
-		curLen++
-		// Early-stop heuristic (early_stopping False / "never").
-		best := float64(curLen - 1)
-		if m.Cfg.EarlyStopping == "never" && lp > 0 {
-			best = float64(maxLen - 1)
-		}
-		bestRunning := runScore[0] / math.Pow(best, lp)
-		worst := math.Inf(1)
-		for b := range nb {
-			worst = min(worst, finScore[b])
-		}
-		improvable := false
-		for b := range nb {
-			w := neg
-			if finDone[b] {
-				w = worst
-			}
-			improvable = improvable || bestRunning > w
-		}
-		unsat = unsat && improvable
-		allDone = true
-		for _, d := range finDone {
-			allDone = allDone && d
-		}
-		if !unsat || allHit || (allDone && m.Cfg.EarlyStopping == "true") {
-			break
-		}
+			return s, nil
+		},
 	}
-	return fin[0], nil
+	return d.run()
 }
