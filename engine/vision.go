@@ -112,9 +112,10 @@ func LoadImage(path string) (image.Image, error) {
 	return img, nil
 }
 
+// hasImages reports whether any turn carries images or videos.
 func hasImages(msgs []Message) bool {
 	for _, m := range msgs {
-		if len(m.Images) > 0 {
+		if len(m.Images) > 0 || len(m.Videos) > 0 {
 			return true
 		}
 	}
@@ -130,6 +131,14 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	if m.Template.Source == "builtin" {
 		return nil, nil, errors.New("engine: images need the checkpoint's chat template")
 	}
+	if g, ok := m.LM.(*models.Gemma3); ok && m.modelType == "muse_glimmer" {
+		return m.multimodalMuseGlimmer(g, msgs, ids, cache)
+	}
+	for _, msg := range msgs {
+		if len(msg.Videos) > 0 {
+			return nil, nil, fmt.Errorf("engine: %s does not take video (Muse Glimmer 1.5 does)", m.Spec.ID)
+		}
+	}
 	if l, ok := m.LM.(*models.Llama); ok && l.IsQwen3VL() {
 		return m.multimodalQwen(l.Cfg.ImageTokenID, msgs, ids, cache, func(x, img *tensor.Tensor, deep []*tensor.Tensor, p [3][]int64) (*tensor.Tensor, error) {
 			return l.ForwardQwen3VL(x, img, deep, p, cache)
@@ -143,9 +152,6 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	}
 	if g, ok := m.LM.(*models.Gemma3); ok && m.modelType == "paligemma" {
 		return m.multimodalPaliGemma(g, msgs, ids, cache)
-	}
-	if g, ok := m.LM.(*models.Gemma3); ok && m.modelType == "muse_glimmer" {
-		return m.multimodalMuseGlimmer(g, msgs, ids, cache)
 	}
 	if g, ok := m.LM.(*models.Gemma4); ok {
 		return m.multimodalGemma4(g, msgs, ids, cache)

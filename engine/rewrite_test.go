@@ -28,7 +28,7 @@ func TestRewriteStyles(t *testing.T) {
 	}{
 		{"Flux2KleinPipeline", "<think>plan</think>\n\"A red fox in snow.\"", "A red fox in snow.", func(t *testing.T, m []Message) {
 			if m[0].Role != "system" || !strings.HasPrefix(m[0].Content, "You are an expert prompt engineer for FLUX.2") || m[1].Content != "a fox" {
-				t.Errorf("FLUX.2 conversation %q", m)
+				t.Errorf("FLUX.2 conversation %+v", m)
 			}
 		}},
 		{"QwenImage21Pipeline", "Rewritten Prompt: A fox.\nSnow falls.", "A fox. Snow falls.Ultra HD, 4K, cinematic composition", func(t *testing.T, m []Message) {

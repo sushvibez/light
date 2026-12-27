@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/engine"
 	"github.com/sushvibez/light/models"
+	"github.com/sushvibez/light/video"
 )
 
 // specUsage documents -spec of run and serve.
@@ -65,6 +67,8 @@ func cmdRun(args []string) error {
 	loops := fs.Int("loops", 0, "loop count of a looped model (Nemotron Dory2.0: 1-4, default the config's; also LIGHT_DORY_LOOPS)")
 	var imagePaths stringList
 	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2, Moondream 2)")
+	var videoPaths stringList
+	fs.Var(&videoPaths, "video", "attach a video (any format ffmpeg reads; ffmpeg and ffprobe on PATH) to the prompt; repeatable (Muse Glimmer 1.5, which samples about 2 frames a second)")
 	var audioPaths stringList
 	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question)")
 	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen3-Omni, 24 kHz; Kimi-Audio)")
@@ -191,6 +195,13 @@ func cmdRun(args []string) error {
 			}
 			user.Images = append(user.Images, img)
 		}
+		for _, p := range videoPaths {
+			v, err := loadVideo(p)
+			if err != nil {
+				return err
+			}
+			user.Videos = append(user.Videos, v)
+		}
 		_, err = c.reply(append(msgs, user))
 		return err
 	}
@@ -200,6 +211,26 @@ func cmdRun(args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "/help for commands, Ctrl-D to quit.")
 	return sh.run()
+}
+
+// loadVideo probes a clip for Message.Videos; the model decodes only the
+// frames it samples.
+func loadVideo(path string) (engine.Video, error) {
+	in, err := video.Probe(path)
+	if err != nil {
+		return engine.Video{}, err
+	}
+	return engine.Video{FPS: in.FPS, Total: in.Frames, Source: videoFile{path, in}}, nil
+}
+
+// videoFile decodes a clip's frames with ffmpeg.
+type videoFile struct {
+	path string
+	info video.Info
+}
+
+func (f videoFile) ReadFrames(idx []int) ([]image.Image, error) {
+	return video.ReadFrameIndices(f.path, f.info.Width, f.info.Height, idx)
 }
 
 // defaultOpts are `light run`'s flag defaults, used by the bare shell.

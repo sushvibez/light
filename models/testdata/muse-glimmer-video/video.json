@@ -1,0 +1,26 @@
+{
+ "sampled": {
+  "indices": [
+   0,
+   4,
+   8,
+   13,
+   17,
+   22
+  ],
+  "grid": [
+   3,
+   6,
+   8
+  ],
+  "replacement": "<|vid_start|>Time: 0.0s<|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|vid_frame_separator|>Time: 1.3s<|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|vid_frame_separator|>Time: 2.8s<|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|vid_end|>"
+ },
+ "unsampled": {
+  "grid": [
+   3,
+   6,
+   8
+  ],
+  "replacement": "<|vid_start|>Time: 0.0s<|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|vid_frame_separator|>Time: 0.3s<|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|vid_frame_separator|>Time: 0.7s<|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|video|><|vid_end|>"
+ }
+}

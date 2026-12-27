@@ -15,6 +15,25 @@ type Message struct {
 	// Images attached to the turn (shown before the text). Decoded from
 	// OpenAI-style content parts ({"type": "image_url"}) by UnmarshalJSON.
 	Images []image.Image `json:"-"`
+	// Videos attached to the turn (after the images, before the text);
+	// for the models that take video (Muse Glimmer 1.5).
+	Videos []Video `json:"-"`
+}
+
+// Video is a clip for Message.Videos: its frames, all one size, and its
+// frame rate (0: unknown; the processor then assumes 24). The model samples
+// the frames it reads: from Frames (every frame of the clip), or, when
+// Frames is nil, from Source, a clip of Total frames.
+type Video struct {
+	Frames []image.Image
+	FPS    float64
+	Total  int
+	Source VideoSource
+}
+
+// VideoSource decodes the frames at the given indices (ascending) of a clip.
+type VideoSource interface {
+	ReadFrames(indices []int) ([]image.Image, error)
 }
 
 // Template renders a conversation into the prompt string a model family

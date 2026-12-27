@@ -57,6 +57,8 @@ type MuseGlimmerVision struct {
 	Top        MuseGlimmerVisionTop
 	TextHidden int
 	TextEps    float64
+	// Video is the processor's video settings (processor_config.json).
+	Video MuseGlimmerVideoConfig
 
 	PatchEmbed    *nn.Linear
 	PosTable      *tensor.Tensor // (PosEmbHeight·PosEmbWidth, D), on the CPU
@@ -100,7 +102,8 @@ func newMuseGlimmerVision(top MuseGlimmerVisionTop, textHidden int, textEps floa
 		c.LayerNormEps = 1e-5
 	}
 	top.Vision = c
-	m := &MuseGlimmerVision{Cfg: c, Top: top, TextHidden: textHidden, TextEps: textEps}
+	m := &MuseGlimmerVision{Cfg: c, Top: top, TextHidden: textHidden, TextEps: textEps,
+		Video: MuseGlimmerVideoConfig{}.withDefaults()}
 	var err error
 	lin := func(name string, bias bool) *nn.Linear {
 		if err != nil {
@@ -530,7 +533,12 @@ func LoadMuseGlimmerVisionFromHF(repo string, dev device.Device) (*MuseGlimmerVi
 	if c.Text.RMSNormEps == 0 {
 		c.Text.RMSNormEps = 1e-6
 	}
-	return newMuseGlimmerVision(c.MuseGlimmerVisionTop, c.Text.HiddenSize, c.Text.RMSNormEps, hf, "model.", dev)
+	m, err := newMuseGlimmerVision(c.MuseGlimmerVisionTop, c.Text.HiddenSize, c.Text.RMSNormEps, hf, "model.", dev)
+	if err != nil {
+		return nil, err
+	}
+	m.Video = loadMuseGlimmerVideoConfig(repo)
+	return m, nil
 }
 
 // MuseGlimmerImageSize is the image processor's smart_resize: the patch
