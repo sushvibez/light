@@ -69,6 +69,8 @@ type Florence2Config struct {
 	BOS, EOS, Pad, DecoderStart                                 int
 	ForcedBOS, ForcedEOS                                        int // -1: none
 	NoRepeatNgram, NumBeams                                     int
+	LengthPenalty                                               float64 // beam search (default 1)
+	EarlyStopping                                               string  // beam search: "false" (default), "true" or "never"
 	ScaleEmbedding                                              bool
 }
 
@@ -122,24 +124,26 @@ func LoadFlorence2Config(path string) (Florence2Config, error) {
 	}
 	var j struct {
 		Text struct {
-			DModel          int    `json:"d_model"`
-			EncLayers       int    `json:"encoder_layers"`
-			DecLayers       int    `json:"decoder_layers"`
-			EncHeads        int    `json:"encoder_attention_heads"`
-			DecHeads        int    `json:"decoder_attention_heads"`
-			Vocab           int    `json:"vocab_size"`
-			BOS             *int   `json:"bos_token_id"`
-			EOS             *int   `json:"eos_token_id"`
-			Pad             *int   `json:"pad_token_id"`
-			DecStart        *int   `json:"decoder_start_token_id"`
-			ForcedBOS       *int   `json:"forced_bos_token_id"`
-			ForcedEOS       *int   `json:"forced_eos_token_id"`
-			NoRepeat        int    `json:"no_repeat_ngram_size"`
-			NumBeams        int    `json:"num_beams"`
-			Act             string `json:"activation_function"`
-			Scale           bool   `json:"scale_embedding"`
-			NormalizeBefore bool   `json:"normalize_before"`
-			FinalNorm       bool   `json:"add_final_layer_norm"`
+			DModel          int             `json:"d_model"`
+			EncLayers       int             `json:"encoder_layers"`
+			DecLayers       int             `json:"decoder_layers"`
+			EncHeads        int             `json:"encoder_attention_heads"`
+			DecHeads        int             `json:"decoder_attention_heads"`
+			Vocab           int             `json:"vocab_size"`
+			BOS             *int            `json:"bos_token_id"`
+			EOS             *int            `json:"eos_token_id"`
+			Pad             *int            `json:"pad_token_id"`
+			DecStart        *int            `json:"decoder_start_token_id"`
+			ForcedBOS       *int            `json:"forced_bos_token_id"`
+			ForcedEOS       *int            `json:"forced_eos_token_id"`
+			NoRepeat        int             `json:"no_repeat_ngram_size"`
+			NumBeams        int             `json:"num_beams"`
+			LengthPenalty   *float64        `json:"length_penalty"`
+			EarlyStopping   json.RawMessage `json:"early_stopping"`
+			Act             string          `json:"activation_function"`
+			Scale           bool            `json:"scale_embedding"`
+			NormalizeBefore bool            `json:"normalize_before"`
+			FinalNorm       bool            `json:"add_final_layer_norm"`
 		} `json:"text_config"`
 		Vision struct {
 			DimEmbed     []int    `json:"dim_embed"`
@@ -171,26 +175,41 @@ func LoadFlorence2Config(path string) (Florence2Config, error) {
 		DModel: t.DModel, EncLayers: t.EncLayers, DecLayers: t.DecLayers, EncHeads: t.EncHeads, DecHeads: t.DecHeads,
 		VocabSize: t.Vocab, BOS: or(t.BOS, 0), EOS: or(t.EOS, 2), Pad: or(t.Pad, 1), DecoderStart: or(t.DecStart, 2),
 		ForcedBOS: or(t.ForcedBOS, -1), ForcedEOS: or(t.ForcedEOS, -1), NoRepeatNgram: t.NoRepeat, NumBeams: t.NumBeams,
-		ScaleEmbedding: t.Scale,
+		ScaleEmbedding: t.Scale, LengthPenalty: 1, EarlyStopping: "false",
 	}
+	beamCfg := func(lp *float64, es json.RawMessage) {
+		if lp != nil {
+			c.LengthPenalty = *lp
+		}
+		switch string(es) {
+		case "true", "false":
+			c.EarlyStopping = string(es)
+		case `"never"`:
+			c.EarlyStopping = "never"
+		}
+	}
+	beamCfg(t.LengthPenalty, t.EarlyStopping)
 	// transformers' layout (florence-community/) keeps the generation
 	// settings in generation_config.json only (forced_eos_token_id among
 	// them); generate() reads that file first, so its values win.
 	if raw, err := os.ReadFile(filepath.Join(filepath.Dir(path), "generation_config.json")); err == nil {
 		var g struct {
-			BOS       *int `json:"bos_token_id"`
-			EOS       *int `json:"eos_token_id"`
-			Pad       *int `json:"pad_token_id"`
-			DecStart  *int `json:"decoder_start_token_id"`
-			ForcedBOS *int `json:"forced_bos_token_id"`
-			ForcedEOS *int `json:"forced_eos_token_id"`
-			NoRepeat  *int `json:"no_repeat_ngram_size"`
-			NumBeams  *int `json:"num_beams"`
+			BOS           *int            `json:"bos_token_id"`
+			EOS           *int            `json:"eos_token_id"`
+			Pad           *int            `json:"pad_token_id"`
+			DecStart      *int            `json:"decoder_start_token_id"`
+			ForcedBOS     *int            `json:"forced_bos_token_id"`
+			ForcedEOS     *int            `json:"forced_eos_token_id"`
+			NoRepeat      *int            `json:"no_repeat_ngram_size"`
+			NumBeams      *int            `json:"num_beams"`
+			LengthPenalty *float64        `json:"length_penalty"`
+			EarlyStopping json.RawMessage `json:"early_stopping"`
 		}
 		if json.Unmarshal(raw, &g) == nil {
 			c.BOS, c.EOS, c.Pad, c.DecoderStart = or(g.BOS, c.BOS), or(g.EOS, c.EOS), or(g.Pad, c.Pad), or(g.DecStart, c.DecoderStart)
 			c.ForcedBOS, c.ForcedEOS = or(g.ForcedBOS, c.ForcedBOS), or(g.ForcedEOS, c.ForcedEOS)
 			c.NoRepeatNgram, c.NumBeams = or(g.NoRepeat, c.NoRepeatNgram), or(g.NumBeams, c.NumBeams)
+			beamCfg(g.LengthPenalty, g.EarlyStopping)
 		}
 	}
 	if c.Dims == nil {
@@ -749,34 +768,65 @@ func (m *Florence2) Decode(enc *tensor.Tensor, c *Florence2Cache, ids []int32) (
 type Florence2GenOptions struct {
 	MaxNewTokens  int // default 1024
 	NoRepeatNgram int // 0: none (the checkpoints' generation config uses 3)
+	// NumBeams > 1 runs beam search (the model cards use 3), with
+	// LengthPenalty and EarlyStopping ("false", "true" or "never"; empty:
+	// the model's config).
+	NumBeams      int
+	LengthPenalty *float64
+	EarlyStopping string
 }
 
-// Generate decodes greedily from the encoder output as transformers'
-// generate does with num_beams=1: the decoder start token, the forced
-// <s> first (forced_bos_token_id), no_repeat_ngram_size bans, </s> forced
-// as the last of MaxNewTokens, stopping at </s>. It returns the whole
-// sequence, decoder start included.
+// Generate decodes from the encoder output as transformers' generate
+// does: the decoder start token, the forced <s> first
+// (forced_bos_token_id), no_repeat_ngram_size bans, </s> forced as the last
+// of MaxNewTokens; greedy stopping at </s> for one beam, transformers' beam
+// search otherwise. It returns the whole sequence, decoder start included.
 func (m *Florence2) Generate(enc *tensor.Tensor, opt Florence2GenOptions) ([]int32, error) {
 	maxNew := opt.MaxNewTokens
 	if maxNew <= 0 {
 		maxNew = 1024
 	}
+	if opt.NumBeams > 1 {
+		lp, es := m.Cfg.LengthPenalty, m.Cfg.EarlyStopping
+		if opt.LengthPenalty != nil {
+			lp = *opt.LengthPenalty
+		}
+		if opt.EarlyStopping != "" {
+			es = opt.EarlyStopping
+		}
+		if es != "false" && es != "true" && es != "never" {
+			return nil, fmt.Errorf("florence2: early stopping %q, want false, true or never", es)
+		}
+		maxLen := 1 + maxNew
+		d := &seq2seqBeam[*Florence2Cache]{
+			Start: int32(m.Cfg.DecoderStart), EOS: m.Cfg.EOS, MaxLen: maxLen, NumBeams: opt.NumBeams,
+			LengthPenalty: lp, EarlyStopping: es,
+			NewCache: func() *Florence2Cache { return &Florence2Cache{} },
+			Clone:    func(c *Florence2Cache) *Florence2Cache { return c.clone() },
+			Scores: func(c *Florence2Cache, seq []int32) ([]float64, error) {
+				s, err := m.nextLogits(enc, c, seq[len(seq)-1:])
+				if err != nil {
+					return nil, err
+				}
+				row := make([]float64, len(s))
+				for i, v := range s {
+					row[i] = float64(v)
+				}
+				logSoftmax(row)
+				m.process(seq, row, opt.NoRepeatNgram, maxLen)
+				return row, nil
+			},
+		}
+		return d.run()
+	}
 	seq := []int32{int32(m.Cfg.DecoderStart)}
 	c := &Florence2Cache{}
 	next := seq
 	for len(seq) < 1+maxNew {
-		logits, err := m.Decode(enc, c, next)
+		s, err := m.nextLogits(enc, c, next)
 		if err != nil {
 			return nil, err
 		}
-		if logits, err = logits.To(device.CPU()); err == nil {
-			logits, err = logits.Contiguous()
-		}
-		if err != nil {
-			return nil, err
-		}
-		all := tensor.MustSlice[float32](logits)
-		s := all[len(all)-logits.Dim(2):]
 		for _, t := range florence2BannedNgram(seq, opt.NoRepeatNgram) {
 			s[t] = float32(math.Inf(-1))
 		}
@@ -800,6 +850,53 @@ func (m *Florence2) Generate(enc *tensor.Tensor, opt Florence2GenOptions) ([]int
 		next = []int32{tok}
 	}
 	return seq, nil
+}
+
+// nextLogits decodes ids after c's tokens and returns the last position's
+// logits on the host.
+func (m *Florence2) nextLogits(enc *tensor.Tensor, c *Florence2Cache, ids []int32) ([]float32, error) {
+	logits, err := m.Decode(enc, c, ids)
+	if err != nil {
+		return nil, err
+	}
+	if logits, err = logits.To(device.CPU()); err == nil {
+		logits, err = logits.Contiguous()
+	}
+	if err != nil {
+		return nil, err
+	}
+	all := tensor.MustSlice[float32](logits)
+	return all[len(all)-logits.Dim(2):], nil
+}
+
+// process is the logits processors of beam search on next-token
+// log-probabilities after seq (max_length maxLen): the n-gram bans, then
+// <s> forced first and </s> forced last (each leaves its token at 0, the
+// rest -inf).
+func (m *Florence2) process(seq []int32, s []float64, ngram, maxLen int) {
+	inf := math.Inf(-1)
+	for _, t := range florence2BannedNgram(seq, ngram) {
+		s[t] = inf
+	}
+	force := -1
+	switch {
+	case len(seq) == 1 && m.Cfg.ForcedBOS >= 0:
+		force = m.Cfg.ForcedBOS
+	case len(seq) == maxLen-1 && m.Cfg.ForcedEOS >= 0:
+		force = m.Cfg.ForcedEOS
+	}
+	if force >= 0 {
+		for i := range s {
+			s[i] = inf
+		}
+		s[force] = 0
+	}
+}
+
+// clone is a cache that shares the tensors (Decode replaces rather than
+// writes them) but not the slices, to branch a beam.
+func (c *Florence2Cache) clone() *Florence2Cache {
+	return &Florence2Cache{K: slices.Clone(c.K), V: slices.Clone(c.V), CrossK: c.CrossK, CrossV: c.CrossV, Len: c.Len}
 }
 
 // florence2BannedNgram is NoRepeatNGramLogitsProcessor: the tokens that

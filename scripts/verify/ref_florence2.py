@@ -29,6 +29,16 @@ F32. Writes to <out_dir>:
                                    decoder ids and greedy generations (12 new
                                    tokens, forced <s> first, with and without
                                    no_repeat_ngram_size 3)
+  beam.json                        beam search (generate with num_beams):
+                                   per case the settings (beams,
+                                   no_repeat_ngram_size, early_stopping,
+                                   length_penalty, max_new_tokens, and
+                                   eos_boost: a bias added to the </s> logit
+                                   through an lm_head bias, so that beams
+                                   finish before max_length) and the returned
+                                   sequence with its score; models/testdata/
+                                   florence2-beam holds it (the tiny model is
+                                   rebuilt bit for bit: same seed)
 """
 import json, os, re, sys
 
@@ -149,6 +159,43 @@ with torch.no_grad():
                 margins.append(float(top[0] - top[1]))
         gen[ngram] = seq.sequences[0].tolist()
         print("greedy (no_repeat %d):" % ngram, gen[ngram], "smallest top-2 margin %.4f" % min(margins))
+
+# Beam search: transformers' _beam_search through generate(num_beams=...).
+BEAM = [  # beams, no_repeat, early_stopping, length_penalty, max_new_tokens, eos_boost
+    (3, 3, False, 1.0, 12, 0.0),
+    (3, 3, True, 1.0, 12, 0.0),
+    (3, 0, "never", 1.0, 12, 0.0),
+    (4, 3, False, 0.5, 10, 0.0),
+    (3, 3, False, 1.0, 24, 12.0),
+    (3, 3, True, 1.0, 24, 12.0),
+    (3, 3, "never", 2.0, 24, 12.0),
+    (3, 3, False, 1.0, 24, 8.0),
+    (3, 3, True, 0.8, 24, 8.0),
+    (5, 2, False, 1.5, 24, 7.0),
+    (3, 3, False, 1.0, 24, 9.0),
+    (3, 3, True, 1.0, 24, 10.0),
+    (3, 3, "never", 1.0, 24, 9.0),
+    (3, 3, False, 1.0, 24, 6.0),
+    (4, 3, "never", 0.5, 24, 10.0),
+]
+beam = []
+with torch.no_grad():
+    for nb, ngram, es, lp, mx, boost in BEAM:
+        bias = torch.zeros(V)
+        bias[2] = boost
+        model.lm_head.bias = torch.nn.Parameter(bias) if boost else None
+        out = model.generate(input_ids=input_ids, pixel_values=pixel_values, max_new_tokens=mx, num_beams=nb,
+                             do_sample=False, no_repeat_ngram_size=ngram, early_stopping=es, length_penalty=lp,
+                             forced_bos_token_id=0, forced_eos_token_id=2, eos_token_id=2, decoder_start_token_id=2,
+                             output_scores=True, return_dict_in_generate=True)
+        seq = out.sequences[0].tolist()
+        beam.append({"num_beams": nb, "no_repeat_ngram_size": ngram, "early_stopping": es, "length_penalty": lp,
+                     "max_new_tokens": mx, "eos_boost": boost, "sequence": seq,
+                     "score": float(out.sequences_scores[0]), "steps": len(out.scores)})
+        print(f"beam {nb} no_repeat {ngram} early {es} lp {lp} max {mx} boost {boost}: {len(seq) - 1} tokens "
+              f"after {len(out.scores)} steps, score {float(out.sequences_scores[0]):.4f}: {seq}")
+    model.lm_head.bias = None
+json.dump(beam, open(os.path.join(out_dir, "beam.json"), "w"), indent=1)
 
 print("image_features", tuple(feats.shape), "encoder", tuple(enc.shape), "logits", tuple(logits.shape),
       "logit std %.3f" % logits.std())

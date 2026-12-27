@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -281,5 +282,89 @@ func TestFlorence2Tasks(t *testing.T) {
 	r, _ = Florence2Parse("<REFERRING_EXPRESSION_SEGMENTATION>", "<s><loc_10><loc_20><loc_30><loc_40><loc_50><loc_60><sep><loc_1><loc_2><loc_3><loc_4><loc_5></s>", 1000, 500)
 	if len(r.Polygons) != 1 || len(r.Polygons[0].Polygons) != 2 || !slices.Equal(r.Polygons[0].Polygons[1], []float64{1.5, 1.25, 3.5, 2.25}) {
 		t.Errorf("polygons %+v", r.Polygons)
+	}
+}
+
+// TestFlorence2TinyBeamMatchesTransformers replays the beam searches of
+// scripts/verify/ref_florence2.py (beam.json, in testdata/florence2-beam):
+// transformers' generate with num_beams 3 to 5, no_repeat_ngram_size,
+// early_stopping False / True / "never" and several length penalties on the
+// tiny model, some with a bias on the </s> logit (through an lm_head bias)
+// so that hypotheses finish before max_length. The returned sequence must
+// be equal.
+func TestFlorence2TinyBeamMatchesTransformers(t *testing.T) {
+	testfix.Need(t)
+	dir := testfix.Path("testdata/florence2-tiny")
+	raw, err := os.ReadFile(dir + "/ref.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct {
+		Prompt []int32 `json:"prompt"`
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err = os.ReadFile(testfix.Path("testdata/florence2-beam/ref.json")); err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		NumBeams      int             `json:"num_beams"`
+		NoRepeat      int             `json:"no_repeat_ngram_size"`
+		EarlyStopping json.RawMessage `json:"early_stopping"`
+		LengthPenalty float64         `json:"length_penalty"`
+		MaxNew        int             `json:"max_new_tokens"`
+		EOSBoost      float32         `json:"eos_boost"`
+		Sequence      []int32         `json:"sequence"`
+		Score         float64         `json:"score"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := safetensors.LoadFiles([]string{dir + "/ref.safetensors"}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := device.CPU()
+	m, err := LoadFlorence2(dir, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feats, err := m.ImageFeatures(want["pixel_values"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := m.Encode(feats, ref.Prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bias0 := slices.Clone(tensor.MustSlice[float32](m.LMHead.B))
+	early := 0
+	for _, c := range cases {
+		es := strings.Trim(string(c.EarlyStopping), `"`)
+		name := fmt.Sprintf("beams %d, no_repeat %d, early %s, length penalty %g, max %d, eos boost %g",
+			c.NumBeams, c.NoRepeat, es, c.LengthPenalty, c.MaxNew, c.EOSBoost)
+		b := slices.Clone(bias0)
+		b[m.Cfg.EOS] += c.EOSBoost
+		if m.LMHead.B, err = tensor.New(b, []int{len(b)}, dev); err != nil {
+			t.Fatal(err)
+		}
+		lp := c.LengthPenalty
+		seq, err := m.Generate(enc, Florence2GenOptions{MaxNewTokens: c.MaxNew, NoRepeatNgram: c.NoRepeat, NumBeams: c.NumBeams,
+			LengthPenalty: &lp, EarlyStopping: es})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Sequence) < c.MaxNew+1 {
+			early++
+		}
+		if !slices.Equal(seq, c.Sequence) {
+			t.Errorf("%s:\n got %v\nwant %v", name, seq, c.Sequence)
+		} else {
+			t.Logf("%s: %d tokens, equal", name, len(seq)-1)
+		}
+	}
+	if early == 0 {
+		t.Error("no case finished before max_length: the </s> paths are untested")
 	}
 }

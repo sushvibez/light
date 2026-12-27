@@ -20,7 +20,8 @@ import (
 
 // TestFlorence2RealMatchesTransformers replays scripts/verify/ref_florence2_real.py
 // (transformers' Florence2ForConditionalGeneration on florence-community/
-// Florence-2-base or -large, F32, greedy with no_repeat_ngram_size 3) with
+// Florence-2-base or -large, F32, greedy with no_repeat_ngram_size 3, or
+// with BEAMS=3 beam search as the model cards run it) with
 // `light vision`'s path, on CUDA when present (else the CPU;
 // LIGHT_FLORENCE2_CPU=1 forces it), for the reference's repo and the
 // microsoft/ original (LIGHT_FLORENCE2_REPOS, comma separated, overrides).
@@ -36,7 +37,9 @@ import (
 // logits over the vocabulary both checkpoints have, microsoft's lm_head
 // being 51289 rows and florence-community's 51328); from Light's own
 // pixels, the greedy answer exact, except where it parts at a
-// near tie (the reference's top-2 margin there under 0.05: logged); boxes
+// near tie (the reference's top-2 margin there under 0.05: logged), the
+// beam search answer exact, with the beam settings Light reads from the
+// checkpoint equal to transformers' generation config; boxes
 // of the parsed answers within 1 px (transformers truncates the bin
 // centres Light keeps).
 func TestFlorence2RealMatchesTransformers(t *testing.T) {
@@ -49,6 +52,9 @@ func TestFlorence2RealMatchesTransformers(t *testing.T) {
 		LightRepos []string         `json:"light_repos"`
 		MaxNew     int              `json:"max_new_tokens"`
 		NoRepeat   int              `json:"no_repeat_ngram"`
+		NumBeams   int              `json:"num_beams"`
+		Early      json.RawMessage  `json:"early_stopping"`
+		LengthPen  *float64         `json:"length_penalty"` // null: generate's default, 1
 		TokenIDs   map[string]int32 `json:"token_ids"`
 		Tasks      []struct {
 			Token, Input, Answer string
@@ -105,6 +111,22 @@ func TestFlorence2RealMatchesTransformers(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%s loaded in %.1f s on %v", repo, time.Since(t0).Seconds(), dev)
+			opt := models.Florence2GenOptions{MaxNewTokens: meta.MaxNew, NoRepeatNgram: meta.NoRepeat}
+			if meta.NumBeams > 1 {
+				// As `light vision` runs it: the checkpoint's own settings.
+				es := strings.Trim(string(meta.Early), `"`)
+				lp := 1.0
+				if meta.LengthPen != nil {
+					lp = *meta.LengthPen
+				}
+				if m.Cfg.NoRepeatNgram != meta.NoRepeat || m.Cfg.LengthPenalty != lp || m.Cfg.EarlyStopping != es {
+					t.Errorf("beam settings: no_repeat %d, length penalty %g, early stopping %s; transformers' generation config %d, %g, %s",
+						m.Cfg.NoRepeatNgram, m.Cfg.LengthPenalty, m.Cfg.EarlyStopping, meta.NoRepeat, lp, es)
+				}
+				opt = models.Florence2GenOptions{MaxNewTokens: meta.MaxNew, NoRepeatNgram: m.Cfg.NoRepeatNgram, NumBeams: meta.NumBeams}
+				t.Logf("beam search: %d beams, no_repeat %d, length penalty %g, early stopping %s (checkpoint num_beams %d)",
+					meta.NumBeams, m.Cfg.NoRepeatNgram, m.Cfg.LengthPenalty, m.Cfg.EarlyStopping, m.Cfg.NumBeams)
+			}
 			for name, want := range meta.TokenIDs {
 				if got := tok.TokenToID(name); got != want {
 					t.Errorf("token %s: id %d, transformers %d", name, got, want)
@@ -180,7 +202,7 @@ func TestFlorence2RealMatchesTransformers(t *testing.T) {
 					t.Fatal(err)
 				}
 				t1 := time.Now()
-				seq, err := m.Generate(ownEnc, models.Florence2GenOptions{MaxNewTokens: meta.MaxNew, NoRepeatNgram: meta.NoRepeat})
+				seq, err := m.Generate(ownEnc, opt)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -193,10 +215,9 @@ func TestFlorence2RealMatchesTransformers(t *testing.T) {
 					for k < min(len(seq), len(want)) && seq[k] == want[k] {
 						k++
 					}
-					margins := tensor.MustSlice[float32](ref[fmt.Sprintf("margin.%d", i)])
-					mg := float32(math.Inf(1))
-					if k >= 1 && k-1 < len(margins) {
-						mg = margins[k-1] // margin of the step that produced token k
+					mg := float32(math.Inf(1)) // beam search: no margins
+					if mt := ref[fmt.Sprintf("margin.%d", i)]; mt != nil && k >= 1 && k-1 < mt.Dim(0) {
+						mg = tensor.MustSlice[float32](mt)[k-1] // margin of the step that produced token k
 					}
 					if mg < 0.05 {
 						t.Logf("%s: parts from transformers at token %d of %d, a near tie (margin %.3g)", task.Token, k, len(want), mg)
