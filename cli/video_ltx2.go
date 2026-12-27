@@ -30,6 +30,7 @@ type ltx2Flags struct {
 	slots, maxSeq, crf                 *int
 	img, upsampler, tUpsampler, stgBlk *string
 	upscale, tUpscale                  *bool
+	dfr, dfrNoTemporal                 *bool
 	stg, audioSTG                      *float64
 	adain, toneMap                     *float64
 	fps, guidance, audioGuidance       *float64
@@ -163,6 +164,8 @@ func newLTX2Flags() *ltx2Flags {
 	f.upsampler = fs.String("upsampler", "", "with -upscale: latent upsampler folder (default: the pipeline's latent_upsampler/, ~1 GB)")
 	f.tUpscale = fs.Bool("temporal-upscale", false, "two stages in time: generate (-frames - 1)/2 + 1 frames at half -fps, the 2x temporal latent upsampler, then the 3-step refinement at full -frames and -fps (-frames 1 + 16k)")
 	f.tUpsampler = fs.String("temporal-upsampler", "", "with -temporal-upscale: temporal upsampler folder (default: the pipeline's temporal_latent_upsampler/; Lightricks/LTX-2's ltx-2-temporal-upscaler-x2 converted to diffusers)")
+	f.dfr = fs.Bool("dfr", false, "LTX-2.5's DFR recipe (Diffusion Fidelity Rendering): keyframe slots on a canvas padded to 24/32-frame segments, a pass at half -width x -height, the 2x latent upsampler on the video and the slots, a 3-step pass at full size, then a temporal refine round (the temporal upsampler, tiles cut at the keyframes, ancestral Euler): (-frames - 1)*2 + 1 frames played at 2x -fps. Without the Pixel Spatial Upscaler IC-LoRA of Lightricks' recipe")
+	f.dfrNoTemporal = fs.Bool("dfr-no-temporal", false, "with -dfr: stop after the full-size pass (no temporal round: -frames at -fps)")
 	f.adain = fs.Float64("adain", 0, "with -upscale / -temporal-upscale: AdaIN of the upsampled latents toward the first stage's statistics (0: off)")
 	f.toneMap = fs.Float64("tone-map", 0, "with -upscale / -temporal-upscale: tone-map compression of the upsampled latents, 0-1 (0: off)")
 	f.batch = fs.String("batch", "", "make several clips with one model load: a JSON-lines file, one clip a line: prompt, o and optionally image, seed, frames, width, height, negative (left out: the flags' values); with -keep-loaded nothing reloads between clips")
@@ -388,7 +391,35 @@ func cmdVideoLTX2(args []string) error {
 			o.Keyframes = append(o.Keyframes, kf)
 		}
 		var res *diffusion.LTX2Result
-		if *f.upscale || *f.tUpscale {
+		playFPS := *f.fps
+		if *f.dfr {
+			if *f.upscale || *f.tUpscale {
+				return errors.New("-dfr has its own stages: not with -upscale / -temporal-upscale")
+			}
+			if o.Image != nil {
+				o.Keyframes = append([]diffusion.LTX2Keyframe{{Image: o.Image, Index: 0, Strength: 1, CRF: o.ImageCRF}}, o.Keyframes...)
+			}
+			if !*f.dfrNoTemporal {
+				playFPS = 2 * *f.fps
+			}
+			fmt.Fprintf(os.Stderr, "DFR: %d x %d with keyframe slots, 2x latent upsampler, 3 steps at %d x %d", j.Width/2, j.Height/2, j.Width, j.Height)
+			if !*f.dfrNoTemporal {
+				fmt.Fprint(os.Stderr, ", a temporal refine round (2x frames)")
+			}
+			fmt.Fprintln(os.Stderr, "; without Lightricks' Pixel Spatial Upscaler IC-LoRA")
+			names := []string{"", "half size", "full size", "temporal round", "decode"}
+			res, err = p.GenerateDFRRecipe(diffusion.LTX2DFRRecipe{Prompt: j.Prompt, MaxSequenceLength: *f.maxSeq,
+				Width: j.Width, Height: j.Height, Frames: j.Frames, FPS: *f.fps, Conditions: o.Keyframes, Seed: j.Seed,
+				NoTemporal: *f.dfrNoTemporal, DecodeAudio: !*f.noAudio, DecoderSteps: *f.decSteps, DecoderTiling: decTiling,
+				OnStage: func(s int) {
+					fmt.Fprintf(os.Stderr, "stage %d (%s) at %.1f s\n", s, names[s], time.Since(t1).Seconds())
+					tStep = time.Now()
+				},
+				OnStep: func(i int, _, _ []float32) {
+					fmt.Fprintf(os.Stderr, "step %d  %.1f s\n", i+1, time.Since(tStep).Seconds())
+					tStep = time.Now()
+				}})
+		} else if *f.upscale || *f.tUpscale {
 			res, err = p.GenerateTwoStage(o, diffusion.LTX2TwoStage{Temporal: *f.tUpscale,
 				Upsample: diffusion.LTX2UpsampleOptions{AdaIN: float32(*f.adain), ToneMap: float32(*f.toneMap)},
 				OnStage: func(s int) {
@@ -405,7 +436,7 @@ func cmdVideoLTX2(args []string) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "decoded in %.1f s; generated in %.1f s\n", time.Since(tStep).Seconds(), time.Since(t1).Seconds())
-		files, err := diffusion.SaveLTX2(ltx2OutPath(j.Out), res, *f.fps)
+		files, err := diffusion.SaveLTX2(ltx2OutPath(j.Out), res, playFPS)
 		if err != nil {
 			return err
 		}

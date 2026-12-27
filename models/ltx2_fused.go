@@ -76,7 +76,7 @@ func (m *LTX2Transformer) fusedOK(idx int, b *ltx2Block, x, ax *tensor.Tensor, s
 		return false
 	}
 	D, Da := x.Dim(2), ax.Dim(2)
-	if D%4 != 0 || Da%4 != 0 || D > ops.H3FusedMaxDim || Da > ops.H3FusedMaxDim || x.Dim(1)%st.G != 0 {
+	if D%4 != 0 || Da%4 != 0 || D > ops.H3FusedMaxDim || Da > ops.H3FusedMaxDim || (st.runs == nil && x.Dim(1)%st.G != 0) {
 		return false
 	}
 	if !ltx2Lin16(b.FF1) || !ltx2Lin16(b.FF2) || !ltx2Lin16(b.AudioFF1) || !ltx2Lin16(b.AudioFF2) {
@@ -90,7 +90,7 @@ func (m *LTX2Transformer) fusedOK(idx int, b *ltx2Block, x, ax *tensor.Tensor, s
 
 // newLTX2Fused builds the per-token tables for B·S video tokens in G
 // groups and B·A audio tokens.
-func newLTX2Fused(B, S, G, A, D, Da int, dev device.Device) (*ltx2Fused, error) {
+func newLTX2Fused(B, S, G, A, D, Da int, runs []int, dev device.Device) (*ltx2Fused, error) {
 	f := &ltx2Fused{}
 	idx := func(n int, row func(i int) int64) (*tensor.Tensor, error) {
 		v := make([]int64, n)
@@ -107,7 +107,17 @@ func newLTX2Fused(B, S, G, A, D, Da int, dev device.Device) (*ltx2Fused, error) 
 			*dst, err = idx(n, row)
 		}
 	}
-	set(&f.vIdx, B*S, func(i int) int64 { return int64(i/S*G + i%S/per) })
+	rowOf := func(i int) int64 { return int64(i/S*G + i%S/per) }
+	if runs != nil { // B = 1: each token its run's row
+		rows := make([]int64, 0, S)
+		for j, n := range runs {
+			for range n {
+				rows = append(rows, int64(j))
+			}
+		}
+		rowOf = func(i int) int64 { return rows[i] }
+	}
+	set(&f.vIdx, B*S, rowOf)
 	set(&f.aIdx, B*A, func(i int) int64 { return int64(i / A) })
 	set(&f.vbIdx, B*S, func(i int) int64 { return int64(i / S) })
 	f.abIdx = f.aIdx
