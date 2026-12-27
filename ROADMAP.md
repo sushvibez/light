@@ -15,11 +15,8 @@ Analysis open-weights arena where listed (Qwen-Image 911, FLUX.1 dev 808).
 
 | # | Model | Family | Quality | What is needed | Licence |
 |---|-------|--------|---------|----------------|---------|
-| 1 | HiDream-O1-Image (8B, + Dev) | Unified pixel-space flow transformer, no VAE, no text encoder | Arena 978, editing, 2048 px | Done, verified on real weights (full and Dev) | MIT |
-| 2 | GLM-Image | Autoregressive (GLM-4 9B over VQ tokens) + DiT decoder | Arena 888, best text rendering, editing | Done, verified on real weights | MIT |
-| 3 | BitDance-14B (64x, 16x) | Autoregressive with binary tokens and a small diffusion head | GenEval 0.86, DPG 88.3 (about Qwen-Image) | Done, verified on real weights (64x). Left: speed (a 1024 px image takes 217 s, the release 39 s on the same card; not profiled yet); the decoder's image steps with an F32 residual stream as the release's autocast keeps them; a run of the 16x repo | Apache 2.0 |
+| 3 | BitDance-14B (64x, 16x) | Autoregressive with binary tokens and a small diffusion head | GenEval 0.86, DPG 88.3 (about Qwen-Image) | Verified on real weights (64x). Left: speed (a 1024 px image takes 217 s, the release 39 s on the same card; not profiled yet); the decoder's image steps with an F32 residual stream as the release's autocast keeps them; a run of the 16x repo | Apache 2.0 |
 | 4 | Lumina-DiMOO | Masked discrete diffusion on LLaDA | GenEval 0.88, editing and understanding | Done, verified on real weights (`light dimoo`). Left: speed (a 1024 px image takes 757 s; at 512 px 162 s against the release's 28 s on the same card; an understanding answer 968 s, the release 153 s); the release's ML-Cache option (cache_ratio, refresh) | Apache 2.0 |
-| 5 | Helios (14B: Base, Mid, Distilled) | Causal video on Wan | Minute-long video; the distilled one at 17 to 19 FPS on an H100 | Done, verified on real weights (Base, Mid, Distilled) | Apache 2.0 (all three repos and the code) |
 | 6 | NextStep-1.1 (+ Large-Edit) | Autoregressive with a flow head | Best of its kind per its paper | Done, verified on real weights (both repos). Left: speed (a 512 x 512 image takes 239 s with 1.1, the release 153 s on the same card; Edit 458 s, the release 244 s): the flow head alone takes 164 s for 1.1's 1024 tokens (about 5.7 ms per sampling step; not profiled), and the guidance rows run as separate passes (batch them) | Apache 2.0 |
 | 7 | Emu3.5-Image (+ Emu3.5) | Pure next-token image generation, 34B | Claims Nano Banana level; slow | Verified on real weights (BF16, 96 GB card; 0.106 s a token, about 7 min for a default 55 x 73 image). Left: speed (one batch of 2 for the two prompts, as its vLLM path does) and FP8 to fit 48 GB cards. Not ported: DiDA (weights not out), the interleaved tasks (story, howto, explore, vla) of Emu3.5 | Apache 2.0 |
 
@@ -150,8 +147,8 @@ Code done and tiny-verified; a real run against the reference is left.
 
 ## 3. Model coverage gaps
 
-- Vision towers: Gemma 3 SigLIP, Gemma 4 audio, Muse Glimmer's ViT, EmbeddingGemma 2 vision / audio.
-- Images in the interactive shell, video frames as input.
+- Vision towers: Gemma 3 SigLIP, Gemma 4 audio, EmbeddingGemma 2 vision / audio.
+- Images in the interactive shell.
 - Gemma 4 26B-A4B MoE blocks; Nemotron-H MoE layers.
 - DeepSeek-V3 MTP layer; Muse Glimmer DFlash drafter.
 - Nemotron-Mini-4B from `pytorch_model.bin`.

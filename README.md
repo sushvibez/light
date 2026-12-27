@@ -32,18 +32,18 @@ Virtual try-on (OOTDiffusion, half-body model) and video with sound
 
 ## What is in the box
 
-About 170 models; [`STATUS.md`](STATUS.md) lists each one and what it was
+About 175 models; [`STATUS.md`](STATUS.md) lists each one and what it was
 verified against.
 
 | Models | |
 |---|---|
-| **Language** | • Llama 3.x, Mistral, Mixtral<br>• Qwen2 to Qwen4 (dense, MoE, Gated DeltaNet)<br>• DeepSeek-V2 / V3 / V4.1, GLM-4 / 5.3, Kimi K3.1<br>• Phi-1 to Phi-4, Gemma 1 to 4<br>• Nemotron, Nemotron-H, MiniMax-Text-01<br>• RWKV, Mamba; diffusion LMs (SDAR, LLaDA, Dream) |
-| **Vision-language** | • Qwen3-VL, LLaVA 1.5 / 1.6<br>• PaliGemma 1 / 2, Pixtral, Gemma 4<br>• Muse Glimmer 1.5, Florence-2, Moondream 2, WeVisOne-VL |
-| **Speech and audio** | • Speech to text: Whisper, Qwen3-ASR, Parakeet, Canary-Qwen, IndicWhisper, IndicConformer<br>• Text to speech: Kokoro, Parler-TTS, Veena, Breeze TTS 2, Caramel-2<br>• Spoken chat: Moshi, GLM-4-Voice, Qwen2.5-Omni, Qwen3-Omni<br>• Music: ACE Music V1 Flash (songs with vocals)<br>• Codecs: SNAC, EnCodec, Mimi |
-| **Images** | • Stable Diffusion 1.5 / SDXL / SD3.5<br>• FLUX.1 / FLUX.2 / FLUX 3 Klein, Z-Image<br>• Qwen-Image and its editors, HiDream-O1, Krea 2<br>• Ideogram 4, GLM-Image, Ming-Image<br>• img2img, inpainting, ControlNet, IP-Adapter, LoRAs<br>• Virtual try-on, background removal |
+| **Language** | • Llama 3.x, Mistral, Mixtral<br>• Qwen2 to Qwen4 (dense, MoE, Gated DeltaNet)<br>• DeepSeek-V2 / V3 / V4.1, GLM-4 / 5.3, Kimi K3.1<br>• Phi-1 to Phi-4, Gemma 1 to 4<br>• Nemotron, Nemotron-H, Nemotron Dory 2.0, MiniMax-Text-01<br>• RWKV, Mamba; diffusion LMs (SDAR, LLaDA, Dream) |
+| **Vision-language** | • Qwen3-VL, LLaVA 1.5 / 1.6<br>• PaliGemma 1 / 2, Pixtral, Gemma 4<br>• Muse Glimmer 1.5 (images and video), Florence-2, Moondream 2, WeVisOne-VL<br>• Inkling-2-Mini, Mistral 5 Nano |
+| **Speech and audio** | • Speech to text: Whisper, Qwen3-ASR, Parakeet, Canary-Qwen, IndicWhisper, IndicConformer, Cohere Transcribe 2, Kyutai STT (streaming)<br>• Text to speech: Kokoro, Parler-TTS, Veena, Breeze TTS 2, Caramel-2, NeuTTS Mini 1<br>• Spoken chat: Moshi, GLM-4-Voice, Kimi-Audio, Qwen2.5-Omni, Qwen3-Omni<br>• Music: ACE Music V1 Flash (songs with vocals), DeFormer (12-stem separation)<br>• Codecs: SNAC, EnCodec, Mimi |
+| **Images** | • Stable Diffusion 1.5 / SDXL / SD3.5<br>• FLUX.1 / FLUX.2 / FLUX 3 Klein, Z-Image<br>• Qwen-Image and its editors, HiDream-O1, Krea 2<br>• Ideogram 4, GLM-Image, Ming-Image<br>• Autoregressive and masked: BitDance, Lumina-DiMOO, NextStep-1.1, Emu3.5-Image<br>• img2img, inpainting, ControlNet, IP-Adapter, LoRAs<br>• Virtual try-on, background removal |
 | **Video** | • Wan 2.1 / 2.2, LTX-2 / 2.3 / 2.5, Helios<br>• MiniMax-H3 and Kandinsky 6, with sound<br>• PAN 2 world model, CogVideoX (2B, 5B, 1.5)<br>• Streaming video restyle |
 | **3D and motion** | • TRELLIS, TRELLIS.2, Pixal3D, AniGen, FLiTo<br>• Idol, TripoSplat<br>• MotionBricks, NeDO cloth |
-| **Vision** | • DINOv2 / v3, CLIP, SigLIP, SAM<br>• Depth-Anything V2, YOLOv5<br>• torchvision classifiers, segmenters and detectors<br>• Super-resolution |
+| **Vision** | • DINOv2 / v3, CLIP, SigLIP, SAM<br>• Depth-Anything V2, YOLOv5<br>• torchvision classifiers, video classifiers, RAFT flow, segmenters and detectors<br>• Super-resolution |
 | **Embeddings** | • BERT, RoBERTa, ModernBERT<br>• Qwen3-Embedding, EmbeddingGemma 2, Nemotron Embed |
 
 | Runtime, engine and CLI | |

@@ -646,7 +646,7 @@ Legend: ✅ have · ⚠️ partial · ❌ missing · — not applicable.
 | **Quantized inference** | GGUF Q4_0…Q8_K matmul on CPU/CUDA/Metal, MMVQ/MMQ fast kernels, quantized MoE, quantized embeddings | GGUF dequant for all 12 types; fused dequant-matmul Q4_0/Q5_0/Q8_0/Q4_K/Q5_K/Q6_K on CUDA (v1 kernels), AVX2 CPU kernels, WebGPU GEMV; quantized MoE and embeddings; GPTQ / AWQ 4-bit; FP8 per-tensor and blockwise; int8 per-column | ⚠️ CUDA kernel speed (MMVQ/MMQ); Light ahead on GPTQ / AWQ / FP8 |
 | MoE | fused `moe_gemm` (f16/bf16/GGUF, CUDA) | ✅ `ops.MoEGemm` F32/BF16/F16 + `ops.MoEGemmQ` GGUF + `ops.MoEInt4`, `MoERoute` / `MoERouteFromIDs`, `nn.SparseMoE` with custom routers (DeepSeek V2 / V3) | WMMA tensor-core tiles are a perf item |
 | Models | ~110 modules (see §4.4) | see §1 | large, by design |
-| Audio | whisper, encodec, mimi, dac, snac, metavoice, parler_tts, csm | Whisper, IndicWhisper, Qwen3-ASR, Parakeet, Canary-Qwen and IndicConformer (STT), Mimi codec (streaming), Moshi speech-to-speech LM (real time on an L4), Kokoro-82M TTS, Parler-TTS + DAC decoder, EnCodec and SNAC codecs, Vocos, Veena, IndicF5, indic-speak | metavoice / csm TTS, the DAC encoder |
+| Audio | whisper, encodec, mimi, dac, snac, metavoice, parler_tts, csm | Whisper, IndicWhisper, Qwen3-ASR, Parakeet, Canary-Qwen, IndicConformer, Cohere Transcribe 2 and Kyutai STT (STT), Mimi codec (streaming), Moshi speech-to-speech LM (real time on an L4), Kokoro-82M TTS, Parler-TTS + DAC decoder, EnCodec and SNAC codecs, Vocos, Veena, IndicF5, indic-speak, Breeze TTS 2, Caramel-2, NeuTTS Mini 1 | metavoice / csm TTS, the DAC encoder |
 | Training | tape autograd, SGD (no momentum), AdamW, 5 losses; no schedulers; 2 examples | dynamic DAG autograd, SGD+momentum, AdamW, CosineLR, 10+ training examples, 90% CIFAR recipe | Light ahead (but LLM fine-tune blocked, see §4.6) |
 | ONNX | candle-onnx, ~80 ops | ❌ | ecosystem |
 | Tokenizers | `tokenizers` crate (everything) + GGUF-metadata tokenizer | BPE byte-level, BPE SentencePiece, WordPiece, Unigram, raw SentencePiece `.model`, CLIP, GGUF-metadata tokenizer (llama.cpp-exact), Jinja chat templates (byte-identical to transformers) | none |
@@ -700,12 +700,12 @@ Candle's `candle-transformers/src/models` (Dec 2026) by group; details per model
 | Group | Light ✅ | Partial ⚠️ | Missing ❌ |
 |-------|---------|------------|-----------|
 | LLMs (dense) | llama, mistral, phi3 (+ Phi-4-mini), phi-1/2, gemma v1 / 2 / 3 / 4, qwen2, qwen3, deepseek2, falcon, glm4, granite, starcoder2, mpt, stable_lm, olmo 2, smol (SmolLM3) | — | chatglm, codegeex4, persimmon, olmo (v1), helium, lfm2, llama2_c |
-| LLMs (MoE / recurrent) | qwen3_moe, mamba, rwkv v5 / v6 | mixtral, qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers), mamba2 (Nemotron-H only) | rwkv v7, based, recurrent_gemma |
+| LLMs (MoE / recurrent) | qwen3_moe, mixtral, mamba, rwkv v5 / v6 | qwen2_moe (loaders not wired), granitemoehybrid (no Mamba layers), mamba2 (Nemotron-H only) | rwkv v7, based, recurrent_gemma |
 | GGUF | llama / qwen2 / qwen3 / mistral / qwen3moe, qwen35, muse-glimmer, moshi | — | the other Candle quantized modules |
 | Encoders | bert, roberta, modernbert, embedding_gemma2, qwen3 and nemotron 3.5 embedders, t5 (encoder), marian (encoder-decoder) | xlm-roberta (loads as roberta, unchecked) | distilbert, jina / nomic bert, deberta, stella, nvembed, colpali |
-| Vision | resnet, vgg, vit (+ mobilenetv2, yolov5) | — | dinov2, beit, eva2, convnext, efficientnet, mobileone, fastvit, hiera, repvgg, segformer, SAM, depth-anything, trocr |
-| Multimodal | llava (1.5, NeXT), paligemma (1, 2), pixtral, moondream (2) | clip (SD text tower) | siglip, blip, qwen3_vl, paddleocr_vl, voxtral |
-| Diffusion | flux, stable_diffusion (1.5, XL) | SD 2.x (tiny weights only) | mmdit (SD3), wuerstchen, z_image |
+| Vision | resnet, vgg, vit, dinov2, convnext, efficientnet, SAM, depth-anything (+ mobilenetv2, yolov5) | segformer (tiny weights only) | beit, eva2, mobileone, fastvit, hiera, repvgg, trocr |
+| Multimodal | llava (1.5, NeXT), paligemma (1, 2), pixtral, moondream (2), clip, siglip, qwen3_vl | — | blip, paddleocr_vl, voxtral |
+| Diffusion | flux, stable_diffusion (1.5, XL), mmdit (SD3), z_image | SD 2.x (tiny weights only) | wuerstchen |
 | Audio | whisper, mimi, moshi, parler_tts, dac (decoder), encodec, snac (+ qwen3_asr) | kokoro (+ misaki G2P) | metavoice, csm |
 
 Light-only: Qwen3.5, LFM3, Spark-X, Muse Glimmer, Mellum, Nemotron, MiMo (+ MTP), MiniMax-Text-01, SDAR, Qwen3-ASR, EmbeddingGemma 2, Ministral 3.
