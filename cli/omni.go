@@ -15,6 +15,7 @@ import (
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tensor"
 	"github.com/sushvibez/light/tokenizer"
+	"github.com/sushvibez/light/video"
 )
 
 // omniRequest is one `light run` turn on a Qwen3-Omni checkpoint.
@@ -22,6 +23,8 @@ type omniRequest struct {
 	repo, device, dtype string
 	system, prompt      string
 	images, audios      []string
+	videos              []string // clips (ffmpeg); videoSound: hear their sound tracks too
+	videoSound          bool
 	speak, speaker      string // speak: WAV path for the spoken reply ("" = text only)
 	maxTokens           int
 	temp, topP          float64
@@ -95,7 +98,7 @@ func omniTokenizer(repo string) (tokenizer.Tokenizer, error) {
 	return tokenizer.Parse(data)
 }
 
-// runOmni answers one prompt with Qwen3-Omni: images and audio in, text out
+// runOmni answers one prompt with Qwen3-Omni: images, videos and audio in, text out
 // (streamed), and with r.speak the spoken reply in a 24 kHz WAV.
 func runOmni(r omniRequest) error {
 	dev, err := engine.PickDevice(r.device)
@@ -170,6 +173,74 @@ func runOmni(r omniRequest) error {
 		ids = append(ids, tk.VisionEnd)
 	}
 	filters := audio.MelFilterBank(m.Audio.Cfg.NumMelBins, 400, 16000, 0, 8000)
+	encodeAudio := func(samples []float32) (*tensor.Tensor, error) {
+		mel, _, err := audio.LogMelFrames(samples, filters)
+		if err != nil {
+			return nil, err
+		}
+		mel, valid, err := m.PadMel(mel)
+		if err != nil {
+			return nil, err
+		}
+		return m.EncodeAudio(mel, valid)
+	}
+	vc := models.DefaultQwen3OmniVideoConfig()
+	for _, path := range r.videos {
+		if m.Vision == nil {
+			return fmt.Errorf("%s has no vision tower", r.repo)
+		}
+		clip, err := loadVideo(path)
+		if err != nil {
+			return err
+		}
+		cfg := m.Vision.ImageConfig()
+		cfg.MinPixels, cfg.MaxPixels = vc.MinPixels, vc.MaxPixels
+		idx := models.QwenSampleFrames(clip.Total, clip.FPS, vc.FPS, vc.MinFrames, vc.MaxFrames, cfg.TemporalPatchSize)
+		frames, err := clip.Source.ReadFrames(idx)
+		if err != nil {
+			return err
+		}
+		px, grid, err := models.QwenVideoPatches(frames, cfg)
+		if err != nil {
+			return err
+		}
+		n := grid[0] * grid[1] * grid[2]
+		pt, err := tensor.New(px, []int{n, len(px) / n}, dev)
+		if err != nil {
+			return err
+		}
+		spg := float64(cfg.TemporalPatchSize) / vc.FPS
+		v, err := m.EncodeVision(pt, grid, spg)
+		if err != nil {
+			return err
+		}
+		p.Videos = append(p.Videos, v)
+		sound := 0
+		if r.videoSound {
+			has, err := video.HasAudio(path)
+			if err != nil {
+				return err
+			}
+			if has {
+				samples, err := video.ReadAudio(path, 16000)
+				if err != nil {
+					return err
+				}
+				a, err := encodeAudio(samples)
+				if err != nil {
+					return err
+				}
+				p.Audio = append(p.Audio, a)
+				p.AudioInVideo = true
+				sound = a.Dim(0)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "%s: %d frames at %dx%d, %d video and %d audio tokens\n", path, len(frames),
+			grid[2]*cfg.PatchSize, grid[1]*cfg.PatchSize, v.Merged.Dim(0), sound)
+		ids = append(ids, tk.VisionStart)
+		ids = append(ids, models.Qwen3OmniVideoPlaceholders(tk, grid, cfg.MergeSize, spg, m.Cfg.PositionPerSecond, sound)...)
+		ids = append(ids, tk.VisionEnd)
+	}
 	for _, path := range r.audios {
 		samples, rate, err := audio.ReadWAV(path)
 		if err != nil {
@@ -178,15 +249,7 @@ func runOmni(r omniRequest) error {
 		if samples, err = audio.Resample(samples, rate, 16000); err != nil {
 			return err
 		}
-		mel, _, err := audio.LogMelFrames(samples, filters)
-		if err != nil {
-			return err
-		}
-		mel, valid, err := m.PadMel(mel)
-		if err != nil {
-			return err
-		}
-		a, err := m.EncodeAudio(mel, valid)
+		a, err := encodeAudio(samples)
 		if err != nil {
 			return err
 		}

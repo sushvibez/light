@@ -68,7 +68,8 @@ func cmdRun(args []string) error {
 	var imagePaths stringList
 	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2, Moondream 2)")
 	var videoPaths stringList
-	fs.Var(&videoPaths, "video", "attach a video (any format ffmpeg reads; ffmpeg and ffprobe on PATH) to the prompt; repeatable (Muse Glimmer 1.5, which samples about 2 frames a second)")
+	fs.Var(&videoPaths, "video", "attach a video (any format ffmpeg reads; ffmpeg and ffprobe on PATH) to the prompt; repeatable (Muse Glimmer 1.5 and Qwen3-Omni, which sample about 2 frames a second)")
+	videoSound := fs.Bool("video-sound", true, "Qwen3-Omni: also hear each -video's sound track, interleaved with its frames by time")
 	var audioPaths stringList
 	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question)")
 	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen3-Omni, 24 kHz; Kimi-Audio)")
@@ -139,7 +140,8 @@ func cmdRun(args []string) error {
 	if name := fs.Arg(0); len(audioPaths) > 0 || *speak != "" || strings.Contains(strings.ToLower(name), "omni") {
 		if models.IsQwen3OmniRepo(name) {
 			return runOmni(omniRequest{repo: name, device: mf.device, dtype: mf.dtype, system: *system,
-				prompt: strings.Join(fs.Args()[1:], " "), images: imagePaths, audios: audioPaths, speak: *speak,
+				prompt: strings.Join(fs.Args()[1:], " "), images: imagePaths, audios: audioPaths, videos: videoPaths,
+				videoSound: *videoSound, speak: *speak,
 				speaker: *speaker, maxTokens: *maxTok, temp: *temp, topP: *topP, topK: *topK, seed: *seed})
 		}
 		if len(audioPaths) > 0 || *speak != "" {
