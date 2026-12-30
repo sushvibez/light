@@ -183,7 +183,7 @@ func (f *wanFused) attention(a *wanAttention, x, kv *tensor.Tensor, rope bool) *
 	vb := m.f32(o, a.V.B)
 	v := o.do(func() (*tensor.Tensor, error) { return ops.WanBias(vy, vb, false, f.dt) })
 	q, k, v = f.heads(q), f.heads(k), f.heads(v)
-	at := o.do(func() (*tensor.Tensor, error) {
+	attend := func(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
 		if f.dt == dtype.F32 {
 			if m.Cfg.HeadDim == 128 && os.Getenv("LIGHT_WAN_F32_ATTN") != "gemm" {
 				return ops.WanFlashAttention(q, k, v)
@@ -195,7 +195,12 @@ func (f *wanFused) attention(a *wanAttention, x, kv *tensor.Tensor, rope bool) *
 			return nil, err
 		}
 		return ops.WanBias(r, nil, false, dtype.BF16)
-	})
+	}
+	tok := 0
+	if rope { // self-attention
+		tok = m.causalTok
+	}
+	at := o.do(func() (*tensor.Tensor, error) { return blockCausal(q, k, v, tok, attend) })
 	at = o.do(func() (*tensor.Tensor, error) { return at.Reshape(x.Dim(0), x.Dim(1), m.Cfg.inner()) })
 	return f.gemm(a.Out, at)
 }

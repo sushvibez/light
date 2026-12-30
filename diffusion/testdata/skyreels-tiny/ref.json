@@ -1,0 +1,59 @@
+{
+ "matrices": {
+  "sync": [
+   5,
+   0,
+   0,
+   1
+  ],
+  "async": [
+   5,
+   2,
+   0,
+   1
+  ],
+  "prefix": [
+   6,
+   3,
+   2,
+   1
+  ],
+  "block": [
+   6,
+   4,
+   2,
+   2
+  ]
+ },
+ "matrix_steps": 6,
+ "cases": {
+  "t2v": {
+   "num_frames": 9,
+   "base_num_frames": 9,
+   "fps": 24,
+   "draws": 1
+  },
+  "async": {
+   "num_frames": 13,
+   "base_num_frames": 13,
+   "ar_step": 2,
+   "causal_block_size": 2,
+   "fps": 16,
+   "draws": 1
+  },
+  "long": {
+   "num_frames": 25,
+   "base_num_frames": 13,
+   "overlap_history": 5,
+   "addnoise_condition": 20,
+   "fps": 24,
+   "draws": 11
+  },
+  "i2v": {
+   "num_frames": 9,
+   "base_num_frames": 9,
+   "fps": 24,
+   "draws": 1
+  }
+ }
+}

@@ -483,6 +483,11 @@ func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadO
 	lin(m.TextL2, "condition_embedder.text_embedder.linear_2")
 	cp(m.OutTable, "scale_shift_table")
 	lin(m.ProjOut, "proj_out")
+	if cfg.InjectSampleInfo {
+		cp(m.FPSEmbed, "fps_embedding.weight")
+		lin(m.FPSL1, "fps_projection.net.0.proj")
+		lin(m.FPSL2, "fps_projection.net.2")
+	}
 	for i, b := range m.Blocks {
 		loadWanBlock(b, i, lin, cp, true)
 	}
