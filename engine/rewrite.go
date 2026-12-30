@@ -24,6 +24,9 @@ type RewriteStyle struct {
 	Suffix string
 	// OneLine joins the reply's lines with spaces (Qwen-Image).
 	OneLine bool
+	// NoThink asks a reasoning chat model for a direct answer
+	// (GenOpts.NoThink).
+	NoThink bool
 }
 
 // rewriteGeneric is Light's own instruction for pipelines without an
@@ -96,7 +99,7 @@ func RewritePrompt(ctx context.Context, g Generator, st RewriteStyle, prompt str
 	if maxTokens <= 0 {
 		maxTokens = 512
 	}
-	reply, _, err := g.Generate(ctx, st.Messages(prompt), GenOpts{MaxTokens: maxTokens}, nil)
+	reply, _, err := g.Generate(ctx, st.Messages(prompt), GenOpts{MaxTokens: maxTokens, NoThink: st.NoThink}, nil)
 	if err != nil {
 		return "", err
 	}

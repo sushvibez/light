@@ -218,7 +218,7 @@ func ilog2(n int) int {
 	return -1
 }
 
-func (v *HunyuanVideo15VAE) res(r *hv15Res, x *tensor.Tensor) (*tensor.Tensor, error) {
+func (r *hv15Res) forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 	h, err := chanRMSAct(x, r.N1, dtype.F32)
 	if err != nil {
 		return nil, err
@@ -314,7 +314,7 @@ func (v *HunyuanVideo15VAE) attn(a *hv15VAttn, x *tensor.Tensor) (*tensor.Tensor
 }
 
 func (v *HunyuanVideo15VAE) mid(m *hv15Mid, x *tensor.Tensor) (*tensor.Tensor, error) {
-	x, err := v.res(m.Res[0], x)
+	x, err := m.Res[0].forward(x)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +323,7 @@ func (v *HunyuanVideo15VAE) mid(m *hv15Mid, x *tensor.Tensor) (*tensor.Tensor, e
 			return nil, err
 		}
 	}
-	return v.res(m.Res[1], x)
+	return m.Res[1].forward(x)
 }
 
 // dcaeUp is (1, r1·2·2·c, f, h, w) → (1, c, r1·f, 2h, 2w), the sub-pixel
@@ -540,7 +540,7 @@ func (v *HunyuanVideo15VAE) encodeRaw(x *tensor.Tensor) (*tensor.Tensor, error) 
 	}
 	for _, s := range v.Downs {
 		for _, r := range s.Res {
-			if h, err = v.res(r, h); err != nil {
+			if h, err = r.forward(h); err != nil {
 				return nil, err
 			}
 		}
@@ -585,7 +585,7 @@ func (v *HunyuanVideo15VAE) decodeRaw(z *tensor.Tensor) (*tensor.Tensor, error) 
 	}
 	for _, s := range v.Ups {
 		for _, r := range s.Res {
-			if x, err = v.res(r, x); err != nil {
+			if x, err = r.forward(x); err != nil {
 				return nil, err
 			}
 		}

@@ -1,0 +1,11 @@
+{
+ "_class_name": "SRTo1080pUpsampler",
+ "block_out_channels": [
+  8,
+  16
+ ],
+ "is_residual": false,
+ "num_res_blocks": 2,
+ "out_channels": 4,
+ "z_channels": 4
+}

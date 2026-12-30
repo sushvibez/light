@@ -1,0 +1,40 @@
+{
+ "_class_name": "HunyuanVideo_1_5_DiffusionTransformer",
+ "concat_condition": false,
+ "glyph_byT5_v2": true,
+ "guidance_embed": false,
+ "heads_num": 2,
+ "hidden_size": 16,
+ "ideal_resolution": "720p",
+ "ideal_task": null,
+ "in_channels": 14,
+ "is_reshape_temporal_channels": false,
+ "mlp_act_type": "gelu_tanh",
+ "mlp_width_ratio": 2,
+ "mm_double_blocks_depth": 2,
+ "mm_single_blocks_depth": 0,
+ "out_channels": 4,
+ "patch_size": [
+  1,
+  1,
+  1
+ ],
+ "qk_norm": true,
+ "qk_norm_type": "rms",
+ "qkv_bias": true,
+ "rope_dim_list": [
+  2,
+  2,
+  4
+ ],
+ "rope_theta": 256,
+ "text_pool_type": null,
+ "text_projection": "single_refiner",
+ "text_states_dim": 12,
+ "text_states_dim_2": null,
+ "use_attention_mask": true,
+ "use_cond_type_embedding": true,
+ "use_meanflow": true,
+ "vision_projection": "linear",
+ "vision_states_dim": 6
+}

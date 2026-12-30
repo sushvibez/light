@@ -48,9 +48,92 @@ type HunyuanVideo15Config struct {
 	TargetSize    int     `json:"target_size"`
 	TaskType      string  `json:"task_type"`
 	UseMeanflow   bool    `json:"use_meanflow"`
+	// Release marks a checkpoint in the release's own layout
+	// (tencent/HunyuanVideo-1.5 transformer/<version>: its
+	// HunyuanVideo_1_5_DiffusionTransformer names, as the super-resolution
+	// transformers only ship); the loader renames its tensors as diffusers'
+	// conversion script does.
+	Release bool `json:"-"`
 }
 
-// ReadHunyuanVideo15Config reads <dir>/config.json with diffusers' defaults.
+// hv15ReleaseConfig is the release's transformer config.json.
+type hv15ReleaseConfig struct {
+	Class           string  `json:"_class_name"`
+	InChannels      int     `json:"in_channels"`
+	OutChannels     int     `json:"out_channels"`
+	ConcatCondition *bool   `json:"concat_condition"`
+	Heads           int     `json:"heads_num"`
+	Hidden          int     `json:"hidden_size"`
+	Double          int     `json:"mm_double_blocks_depth"`
+	Single          int     `json:"mm_single_blocks_depth"`
+	MLPRatio        float64 `json:"mlp_width_ratio"`
+	MLPAct          string  `json:"mlp_act_type"`
+	Patch           []int   `json:"patch_size"`
+	QKNorm          bool    `json:"qk_norm"`
+	QKNormType      string  `json:"qk_norm_type"`
+	RopeAxes        []int   `json:"rope_dim_list"`
+	RopeTheta       float64 `json:"rope_theta"`
+	TextDim         int     `json:"text_states_dim"`
+	ImageDim        int     `json:"vision_states_dim"`
+	Resolution      string  `json:"ideal_resolution"`
+	Task            *string `json:"ideal_task"`
+	UseMeanflow     bool    `json:"use_meanflow"`
+	Reshape         bool    `json:"is_reshape_temporal_channels"`
+	TextProjection  string  `json:"text_projection"`
+	GuidanceEmbed   bool    `json:"guidance_embed"`
+	TextPool        *string `json:"text_pool_type"`
+}
+
+// hv15TargetSizes is the release's SizeMap: a resolution name's bucket
+// base size in pixels.
+var hv15TargetSizes = map[string]int{"480p": 640, "720p": 960, "1080p": 1440}
+
+// HunyuanVideo15TargetSize is the bucket base size of a resolution name
+// ("480p", "720p", "1080p"), 0 for others.
+func HunyuanVideo15TargetSize(res string) int { return hv15TargetSizes[res] }
+
+func (r *hv15ReleaseConfig) config() (HunyuanVideo15Config, error) {
+	c := HunyuanVideo15Config{InChannels: r.InChannels, OutChannels: r.OutChannels, Heads: r.Heads, Layers: r.Double,
+		RefinerLayers: 2, MLPRatio: r.MLPRatio, PatchSize: 1, PatchSizeT: 1, QKNorm: "rms_norm", TextDim: r.TextDim,
+		Text2Dim: 1472, ImageDim: r.ImageDim, RopeTheta: r.RopeTheta, RopeAxes: r.RopeAxes,
+		TargetSize: hv15TargetSizes[r.Resolution], TaskType: "t2v", UseMeanflow: r.UseMeanflow, Release: true}
+	if r.Task != nil && *r.Task != "" {
+		c.TaskType = *r.Task
+	}
+	if r.Heads > 0 {
+		c.HeadDim = r.Hidden / r.Heads
+	}
+	switch {
+	case r.Heads <= 0 || r.Hidden%r.Heads != 0:
+		return c, fmt.Errorf("hunyuanvideo15: hidden_size %d with %d heads", r.Hidden, r.Heads)
+	case r.Single != 0:
+		return c, fmt.Errorf("hunyuanvideo15: %d single-stream blocks not supported", r.Single)
+	case len(r.Patch) != 3 || r.Patch[0] != 1 || r.Patch[1] != 1 || r.Patch[2] != 1:
+		return c, fmt.Errorf("hunyuanvideo15: patch_size %v not supported (the releases use 1)", r.Patch)
+	case !r.QKNorm || r.QKNormType != "rms":
+		return c, fmt.Errorf("hunyuanvideo15: qk_norm %v %q not supported", r.QKNorm, r.QKNormType)
+	case r.MLPAct != "" && r.MLPAct != "gelu_tanh":
+		return c, fmt.Errorf("hunyuanvideo15: mlp_act_type %q not supported", r.MLPAct)
+	case r.TextProjection != "single_refiner" || r.GuidanceEmbed || (r.TextPool != nil && *r.TextPool != "") || r.Reshape:
+		return c, fmt.Errorf("hunyuanvideo15: a release config this port does not cover (text_projection %q, guidance_embed %v)",
+			r.TextProjection, r.GuidanceEmbed)
+	case c.TargetSize == 0:
+		return c, fmt.Errorf("hunyuanvideo15: ideal_resolution %q", r.Resolution)
+	}
+	// PatchEmbed concatenates the condition latents and mask itself unless
+	// concat_condition is off (the super-resolution transformers take their
+	// whole 3C+2 input as in_channels).
+	if r.ConcatCondition == nil || *r.ConcatCondition {
+		c.InChannels = 2*r.InChannels + 1
+	}
+	if c.OutChannels == 0 {
+		c.OutChannels = r.InChannels
+	}
+	return c, nil
+}
+
+// ReadHunyuanVideo15Config reads <dir>/config.json with diffusers' defaults
+// (or a release config, see HunyuanVideo15Config.Release).
 func ReadHunyuanVideo15Config(dir string) (HunyuanVideo15Config, error) {
 	c := HunyuanVideo15Config{InChannels: 65, OutChannels: 32, Heads: 16, HeadDim: 128, Layers: 54, RefinerLayers: 2,
 		MLPRatio: 4, PatchSize: 1, PatchSizeT: 1, QKNorm: "rms_norm", TextDim: 3584, Text2Dim: 1472, ImageDim: 1152,
@@ -59,7 +142,21 @@ func ReadHunyuanVideo15Config(dir string) (HunyuanVideo15Config, error) {
 	if err != nil {
 		return c, err
 	}
-	if err := json.Unmarshal(raw, &c); err != nil {
+	var probe struct {
+		Class string `json:"_class_name"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return c, fmt.Errorf("hunyuanvideo15 config: %w", err)
+	}
+	if probe.Class == "HunyuanVideo_1_5_DiffusionTransformer" {
+		var rel hv15ReleaseConfig
+		if err := json.Unmarshal(raw, &rel); err != nil {
+			return c, fmt.Errorf("hunyuanvideo15 config: %w", err)
+		}
+		if c, err = rel.config(); err != nil {
+			return c, err
+		}
+	} else if err := json.Unmarshal(raw, &c); err != nil {
 		return c, fmt.Errorf("hunyuanvideo15 config: %w", err)
 	}
 	if len(c.RopeAxes) != 3 || c.RopeAxes[0]+c.RopeAxes[1]+c.RopeAxes[2] != c.HeadDim {
@@ -122,7 +219,7 @@ type HunyuanVideo15Transformer struct {
 }
 
 // LoadHunyuanVideo15Transformer reads a transformer folder (diffusers
-// names). Under nn.WithWeightStorage16Mixed the large linears are BF16
+// names, or the release's: HunyuanVideo15Config.Release). Under nn.WithWeightStorage16Mixed the large linears are BF16
 // (BF16 compute on CUDA); the time embeddings and modulations stay F32.
 func LoadHunyuanVideo15Transformer(dir string, dev device.Device) (*HunyuanVideo15Transformer, error) {
 	cfg, err := ReadHunyuanVideo15Config(dir)
@@ -132,6 +229,14 @@ func LoadHunyuanVideo15Transformer(dir string, dev device.Device) (*HunyuanVideo
 	hf, err := loadCheckpointTensors(dir)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Release {
+		if hf, err = hv15FromReleaseNames(hf, cfg); err != nil {
+			return nil, err
+		}
+		if w, ok := hf["context_embedder_2.norm.weight"]; ok { // the ByT5 width is not in the release's config
+			cfg.Text2Dim = w.Dim(0)
+		}
 	}
 	return hunyuanVideo15FromTensors(cfg, hf, dev)
 }

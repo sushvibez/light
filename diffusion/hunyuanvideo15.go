@@ -97,6 +97,12 @@ type HunyuanVideo15Options struct {
 	OnStep func(i int, latents []float32)
 	// Embeds overrides the conditioning (reference checks).
 	Embeds *HunyuanVideo15Embeds
+	// SR runs a super-resolution stage on the base stage's latents (nil:
+	// none), with SROptions (Seed and Image default to the clip's).
+	SR        *HunyuanVideo15SR
+	SROptions HunyuanVideo15SROptions
+	// BaseVideo also decodes the base stage's latents when SR is set.
+	BaseVideo bool
 }
 
 // HunyuanVideo15Embeds is one prompt's (and image's) conditioning.
@@ -116,6 +122,11 @@ type HunyuanVideo15Result struct {
 	Embeds  *HunyuanVideo15Embeds
 	Width   int
 	Height  int
+	// With a super-resolution stage: the base stage's latents, size and
+	// (with BaseVideo) frames.
+	BaseLatents           []float32
+	BaseWidth, BaseHeight int
+	BaseVideo             *tensor.Tensor
 }
 
 // LoadHunyuanVideo15 opens a HunyuanVideo 1.5 diffusers repo (T2V or I2V,
@@ -701,9 +712,33 @@ func (p *HunyuanVideo15) Generate(o HunyuanVideo15Options) (*HunyuanVideo15Resul
 	}
 	tr = nil
 	releaseMemory()
+
+	// 4. Super-resolution.
+	if o.SR != nil {
+		res.BaseLatents, res.BaseWidth, res.BaseHeight = x, W, H
+		if o.BaseVideo {
+			bv, err := p.DecodeLatents(x, T, h, w)
+			if err != nil {
+				return nil, err
+			}
+			res.BaseVideo = bv
+		}
+		so := o.SROptions
+		if so.Seed == 0 {
+			so.Seed = o.Seed
+		}
+		if so.Image == nil {
+			so.Image = o.Image
+		}
+		hr, W2, H2, err := p.SuperResolve(o.SR, x, T, h, w, e, so)
+		if err != nil {
+			return nil, err
+		}
+		x, h, w, res.Width, res.Height = hr, H2/16, W2/16, W2, H2
+	}
 	res.Latents = x
 
-	// 4. Decode.
+	// 5. Decode.
 	v, err := p.DecodeLatents(x, T, h, w)
 	if err != nil {
 		return nil, err
