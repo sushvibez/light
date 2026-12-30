@@ -44,6 +44,9 @@ type WanTransformerLoadOptions struct {
 	// .safetensors file (the Wan repo's own layout, e.g. ComfyUI's
 	// wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors).
 	ConfigDir string
+	// Config, when set, is the configuration instead of a config.json
+	// (diffusers' names; defaults filled in).
+	Config *WanConfig
 	// HostCast, with Stream and 16-bit storage, narrows the streamed
 	// blocks' F32 checkpoint weights to the storage dtype once at load,
 	// into host memory (pinned on CUDA when it can be had): each forward
@@ -318,7 +321,7 @@ var wanOriginalRenames = [][2]string{
 }
 
 // wanFromOriginal renames a checkpoint in the Wan repo's layout (an
-// optional model.diffusion_model. prefix, self_attn / cross_attn, head.head)
+// optional model.diffusion_model. or model. prefix, self_attn / cross_attn, head.head)
 // to diffusers' names, dropping ComfyUI's scaled_fp8 marker and the FP8
 // input scales (weight-only FP8 here). Diffusers-named checkpoints are left
 // as they are.
@@ -333,9 +336,20 @@ func wanFromOriginal(hf map[string]*tensor.Tensor) map[string]*tensor.Tensor {
 	if !orig {
 		return hf
 	}
+	// Matrix-Game 4.0 saves the wrapper's state dict: every name under model.
+	bare := true
+	for k := range hf {
+		if !strings.HasPrefix(k, "model.") || strings.HasPrefix(k, "model.diffusion_model.") {
+			bare = false
+			break
+		}
+	}
 	out := make(map[string]*tensor.Tensor, len(hf))
 	for k, v := range hf {
 		k = strings.TrimPrefix(k, "model.diffusion_model.")
+		if bare {
+			k = strings.TrimPrefix(k, "model.")
+		}
 		if k == "scaled_fp8" || strings.HasSuffix(k, ".scale_input") {
 			continue
 		}
@@ -390,12 +404,12 @@ func loadWanPT(path string) (map[string]*tensor.Tensor, error) {
 // wanCheckpoint is the tensors of a transformer folder or single
 // safetensors file, under diffusers' names, and its config (single files:
 // from configDir).
-func wanCheckpoint(path, configDir string) (map[string]*tensor.Tensor, WanConfig, error) {
+func wanCheckpoint(path, configDir string, given *WanConfig) (map[string]*tensor.Tensor, WanConfig, error) {
 	cdir := path
 	var hf map[string]*tensor.Tensor
 	var err error
 	if st, serr := os.Stat(path); serr == nil && !st.IsDir() {
-		if configDir == "" {
+		if configDir == "" && given == nil {
 			return nil, WanConfig{}, fmt.Errorf("wan: %s is a single checkpoint file: its config.json folder is needed", path)
 		}
 		cdir = configDir
@@ -410,7 +424,13 @@ func wanCheckpoint(path, configDir string) (map[string]*tensor.Tensor, WanConfig
 	if err != nil {
 		return nil, WanConfig{}, err
 	}
-	cfg, err := ReadWanConfig(cdir)
+	var cfg WanConfig
+	if given != nil {
+		cfg = *given
+		err = wanDefaults(&cfg)
+	} else {
+		cfg, err = ReadWanConfig(cdir)
+	}
 	if err != nil {
 		return nil, WanConfig{}, err
 	}
@@ -421,7 +441,7 @@ func wanCheckpoint(path, configDir string) (map[string]*tensor.Tensor, WanConfig
 // single .safetensors file in diffusers' or the Wan repo's naming (with
 // o.ConfigDir).
 func LoadWanTransformerOpts(dir string, dev device.Device, o WanTransformerLoadOptions) (*WanTransformer, error) {
-	hf, cfg, err := wanCheckpoint(dir, o.ConfigDir)
+	hf, cfg, err := wanCheckpoint(dir, o.ConfigDir, o.Config)
 	if err != nil {
 		return nil, err
 	}

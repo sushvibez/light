@@ -14,6 +14,7 @@ import (
 	"github.com/sushvibez/light/hub"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/pth"
 	"github.com/sushvibez/light/tensor"
 )
 
@@ -382,4 +383,56 @@ func LoadT5EncoderTensors(cfg T5Config, hf map[string]*tensor.Tensor, prefix str
 		return nil, err
 	}
 	return m, nil
+}
+
+// UMT5XXLConfig is google/umt5-xxl's encoder, Wan's text encoder.
+func UMT5XXLConfig() T5Config {
+	return T5Config{VocabSize: 256384, DModel: 4096, DKV: 64, DFF: 10240, NumLayers: 24, NumHeads: 64,
+		NumBuckets: 32, MaxDistance: 128, Eps: 1e-6, FeedForwardProj: "gated-gelu", ModelType: "umt5"}
+}
+
+// LoadT5EncoderWan loads the Wan repo's own UMT5-XXL encoder file
+// (models_t5_umt5-xxl-enc-bf16.pth: token_embedding, blocks.i.attn /
+// norm1 / norm2 / ffn.gate.0 / ffn.fc1 / ffn.fc2 / pos_embedding, norm) at
+// dt, through the HF names.
+func LoadT5EncoderWan(path string, dev device.Device, dt dtype.DType) (*T5Encoder, error) {
+	src, err := pth.Load(path, "", device.CPU())
+	if err != nil {
+		return nil, err
+	}
+	cfg := UMT5XXLConfig()
+	hf := make(map[string]*tensor.Tensor, len(src))
+	for k, v := range src {
+		var i int
+		var rest string
+		if n, _ := fmt.Sscanf(k, "blocks.%d.%s", &i, &rest); n == 2 {
+			p := fmt.Sprintf("encoder.block.%d.layer.", i)
+			name, ok := map[string]string{
+				"norm1.weight":                   "0.layer_norm.weight",
+				"attn.q.weight":                  "0.SelfAttention.q.weight",
+				"attn.k.weight":                  "0.SelfAttention.k.weight",
+				"attn.v.weight":                  "0.SelfAttention.v.weight",
+				"attn.o.weight":                  "0.SelfAttention.o.weight",
+				"pos_embedding.embedding.weight": "0.SelfAttention.relative_attention_bias.weight",
+				"norm2.weight":                   "1.layer_norm.weight",
+				"ffn.gate.0.weight":              "1.DenseReluDense.wi_0.weight",
+				"ffn.fc1.weight":                 "1.DenseReluDense.wi_1.weight",
+				"ffn.fc2.weight":                 "1.DenseReluDense.wo.weight",
+			}[rest]
+			if !ok {
+				return nil, fmt.Errorf("T5 %s: unexpected tensor %s", path, k)
+			}
+			hf[p+name] = v
+			continue
+		}
+		switch k {
+		case "token_embedding.weight":
+			hf["shared.weight"] = v
+		case "norm.weight":
+			hf["encoder.final_layer_norm.weight"] = v
+		default:
+			return nil, fmt.Errorf("T5 %s: unexpected tensor %s", path, k)
+		}
+	}
+	return LoadT5EncoderTensors(cfg, hf, "", dev, dt)
 }
