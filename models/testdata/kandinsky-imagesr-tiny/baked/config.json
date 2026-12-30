@@ -1,0 +1,30 @@
+{
+  "_class_name": "KandinskyImageSRBakedTransformer3DModel",
+  "_diffusers_version": "0.42.1",
+  "attention_type": "regular",
+  "axes_dims": [
+    2,
+    2,
+    4
+  ],
+  "baked_latent_size": 8,
+  "baked_timesteps": [
+    0.05,
+    0.15,
+    0.244
+  ],
+  "baked_visual_modulation": true,
+  "ff_dim": 32,
+  "flash_layout": null,
+  "in_visual_dim": 4,
+  "model_dim": 16,
+  "num_visual_blocks": 2,
+  "out_visual_dim": 4,
+  "patch_size": [
+    1,
+    2,
+    2
+  ],
+  "time_dim": 12,
+  "visual_cond": false
+}

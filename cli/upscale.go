@@ -34,14 +34,15 @@ var upscaleWeightFiles = map[string]string{
 func cmdUpscale(args []string) error {
 	fs := flag.NewFlagSet("upscale", flag.ContinueOnError)
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	model := fs.String("model", "fsrcnn-x2", "fsrcnn-x2|x3|x4, espcn-x2|x3|x4, realesr-animevideov3, realesr-general-x4v3 or srvgg; temporal (frame-recurrent): tecogan-bd|bi, frvsr-bd|bi")
+	model := fs.String("model", "fsrcnn-x2", "fsrcnn-x2|x3|x4, espcn-x2|x3|x4, realesr-animevideov3, realesr-general-x4v3 or srvgg; temporal (frame-recurrent): tecogan-bd|bi, frvsr-bd|bi; diffusion: kandinsky-imagesr")
 	weights := fs.String("weights", "", "the model's state dict, .pth or .safetensors (default: its released file name in the current folder)")
 	bench := fs.Int("bench", 0, "time N frames back to back on a synthetic frame (-bench-size) after warm-up, instead of upscaling an image")
 	benchSize := fs.String("bench-size", "1920x1080", "input frame size for -bench, WxH")
 	replay := fs.Bool("replay", false, "with -bench on webgpu: also record the forward once (realtime.Record) and time replayed frames (one submit, no per-op host work)")
 	list := fs.Bool("list", false, "list the models and where their weights come from, then exit")
+	ksr := kandinskyImageSRFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light upscale -model fsrcnn-x2 [flags] <in.png> <out.png>\n       light upscale -model tecogan-bd [flags] <frames folder> <out folder>\n       light upscale -model fsrcnn-x2 -bench 100 -device webgpu\n\nPer-frame super-resolution: FSRCNN and ESPCN on the luma channel (the chroma resized\nbicubic, as yjn870's reference scripts do), or Real-ESRGAN's compact SRVGG networks on RGB.\nTemporal: TecoGAN / FRVSR (4x) warp their last output onto each new frame with\nestimated motion and refine it; give a folder of frames (PNG / JPEG, name order).\nWith -bench, times frames on the device and prints ms per frame against a 1-2 ms\nupscale budget.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light upscale -model fsrcnn-x2 [flags] <in.png> <out.png>\n       light upscale -model tecogan-bd [flags] <frames folder> <out folder>\n       light upscale -model fsrcnn-x2 -bench 100 -device webgpu\n       light upscale -model kandinsky-imagesr -scale 4 -creativity 4 <in.png> <out.png>\n\nPer-frame super-resolution: FSRCNN and ESPCN on the luma channel (the chroma resized\nbicubic, as yjn870's reference scripts do), or Real-ESRGAN's compact SRVGG networks on RGB.\nTemporal: TecoGAN / FRVSR (4x) warp their last output onto each new frame with\nestimated motion and refine it; give a folder of frames (PNG / JPEG, name order).\nWith -bench, times frames on the device and prints ms per frame against a 1-2 ms\nupscale budget.\nkandinsky-imagesr: Kandinsky ImageSR 2.0 (4B one-step diffusion, x1 / x2 / x4, 1024-pixel\ntiles); -weights is its folder or Hub repo (default kandinskylab/Kandinsky-ImageSR-2.0).\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -54,7 +55,11 @@ func cmdUpscale(args []string) error {
 		for _, m := range models.TemporalUpscalerModels {
 			fmt.Printf("%-22s %-7s %s\n", m.Name, "frnet", m.Weights)
 		}
+		fmt.Printf("%-22s %-7s %s\n", "kandinsky-imagesr", "dit", kandinskyImageSRRepo)
 		return nil
+	}
+	if *model == "kandinsky-imagesr" {
+		return runKandinskyImageSR(fs, ksr, *weights, *dev)
 	}
 	if isTemporalUpscaler(*model) {
 		return runTemporalUpscale(fs, *model, *weights, *dev, *bench, *benchSize)
