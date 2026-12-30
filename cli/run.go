@@ -71,9 +71,10 @@ func cmdRun(args []string) error {
 	fs.Var(&videoPaths, "video", "attach a video (any format ffmpeg reads; ffmpeg and ffprobe on PATH) to the prompt; repeatable (Muse Glimmer 1.5 and Qwen3-Omni, which sample about 2 frames a second)")
 	videoSound := fs.Bool("video-sound", true, "Qwen3-Omni: also hear each -video's sound track, interleaved with its frames by time")
 	var audioPaths stringList
-	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question)")
+	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question; Haru, the user's side of a call, answered frame by frame into -speak, the prompt being the character card)")
 	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen3-Omni, 24 kHz; Kimi-Audio)")
-	speaker := fs.String("speaker", "", "voice for -speak (Qwen3-Omni: ethan, chelsie, aiden; default the first)")
+	speakFirst := fs.Bool("speak-first", false, "Haru: the model opens the conversation")
+	speaker := fs.String("speaker", "", "voice for -speak (Qwen3-Omni: ethan, chelsie, aiden; default the first; Haru: a WAV of the voice, 3 s to 3 min of one speaker)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
 		fs.PrintDefaults()
@@ -117,6 +118,24 @@ func cmdRun(args []string) error {
 	// Kimi-Audio and Qwen3-Omni (audio in, text and speech out) run their
 	// own one-shot pipelines, outside the chat engine; -audio and -speak
 	// dispatch by the model.
+	// Haru (full-duplex speech to speech) answers a recording with the
+	// release's offline inference: -audio in, -speak out, -speaker the voice.
+	if name := fs.Arg(0); models.IsHaruRepo(name) {
+		if len(audioPaths) != 1 || len(imagePaths) > 0 {
+			return errors.New("Haru takes one -audio recording (the user's side of the call), no -image")
+		}
+		r := haruRun{model: name, card: strings.Join(fs.Args()[1:], " "), userPath: audioPaths[0], voicePath: *speaker,
+			out: *speak, mf: mf, seed: *seed, verbose: *verbose, speakFirst: *speakFirst}
+		if *system != "" {
+			r.card = *system
+		}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "temp" {
+				r.temp, r.tempSet = *temp, true
+			}
+		})
+		return r.run()
+	}
 	if name := fs.Arg(0); engine.IsKimiAudio(name) {
 		if len(audioPaths) > 1 {
 			return errors.New("Kimi-Audio takes one -audio clip")

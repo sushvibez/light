@@ -251,10 +251,6 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 	if cfg.Qwen4 != nil && (cfg.mlx != nil || meta["format"] == "mlx") {
 		return nil, fmt.Errorf("LoadQwen35FromHF: %s: MLX checkpoints of Qwen4 are not supported", repo)
 	}
-	m, err := NewQwen35(cfg, dev)
-	if err != nil {
-		return nil, err
-	}
 	prefix, found := "", false
 	// "": a bare Qwen3_5TextModel (a pipeline's text encoder, e.g. IFM/PAN2), no LM head;
 	// "language_model.": a bare Qwen3_5Model (MOSS-Image's), also without one.
@@ -266,6 +262,32 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 	}
 	if !found {
 		return nil, fmt.Errorf("LoadQwen35FromHF: no embed_tokens.weight under model., model.language_model., language_model.model., language_model. or the top level")
+	}
+	m, err := loadQwen35Tensors(cfg, hf, meta, prefix, dev, o)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyQwen35LoRA(m, repo, dev); err != nil {
+		return nil, err
+	}
+	if cfg.Qwen4 != nil {
+		if err := qwen4AllRead(hf); err != nil {
+			return nil, err
+		}
+		if device.IsCUDA(dev) {
+			m.placeQwen4Ngrams(dev)
+		}
+	}
+	return m, nil
+}
+
+// loadQwen35Tensors builds the model of cfg from Hub-layout tensors whose
+// names start with prefix (consumed as they are read); prefix "" or
+// "language_model." without a head tensor and untied means no LM head.
+func loadQwen35Tensors(cfg Qwen35Config, hf map[string]*tensor.Tensor, meta map[string]string, prefix string, dev device.Device, o Qwen35LoadOptions) (*Qwen35, error) {
+	m, err := NewQwen35(cfg, dev)
+	if err != nil {
+		return nil, err
 	}
 	headMod := "lm_head"
 	if prefix == "language_model.model." {
@@ -346,17 +368,6 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 		}
 	} else if err := r.setLinear(m.LMHead, headMod); err != nil {
 		return nil, err
-	}
-	if err := applyQwen35LoRA(m, repo, dev); err != nil {
-		return nil, err
-	}
-	if cfg.Qwen4 != nil {
-		if err := qwen4AllRead(hf); err != nil {
-			return nil, err
-		}
-		if device.IsCUDA(dev) {
-			m.placeQwen4Ngrams(dev)
-		}
 	}
 	return m, nil
 }
