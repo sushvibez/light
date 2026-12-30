@@ -42,6 +42,17 @@ Speech-to-text of WAV files (any rate, mono or mixed down) with:
                                 prints the text as it is decided, feeding
                                 the file 80 ms at a time; -dtype f32 or q8
                                 for the LM weights (default BF16)
+  TelegramMessenger/TinyASR[/<pack>]
+                                TinyASR: small Zipformer transducers (CPU),
+                                one pack per language group (default
+                                en-ru-uk; also en-es-it-pt, pl-cs-sk, fr-de,
+                                ar, zh, ...: models/<pack>.tzf.gz, ~35 MB),
+                                punctuated and cased, beam 4 (-decoder
+                                greedy for greedy), -language picks the
+                                pack's language (default its first),
+                                -timestamps for word times; a local .tzf /
+                                .tzf.gz file or float32 checkpoint folder
+                                (checkpoints/float32/<pack>) works too
 
 Examples:
   light transcribe clip.wav
@@ -50,19 +61,20 @@ Examples:
   light transcribe -model ./hindi_models/whisper-medium-hi_alldata_multigpu -language hi clip.wav
   light transcribe -model CohereLabs/cohere-transcribe-2.0-nano -mode clean -timestamps clip.wav
   light transcribe -model kyutai/stt-1b-en_fr -stream clip.wav
+  light transcribe -model TelegramMessenger/TinyASR/en-es-it-pt -language es -timestamps clip.wav
 
 flags:`
 
 func cmdTranscribe(args []string) error {
 	fs := flag.NewFlagSet("transcribe", flag.ContinueOnError)
-	model := fs.String("model", "nvidia/parakeet-tdt-0.6b-v3", "speech-to-text repo or folder (Parakeet, Canary-Qwen, IndicConformer, Whisper, IndicWhisper, Qwen3-ASR, Cohere Transcribe 2, Kyutai STT)")
+	model := fs.String("model", "nvidia/parakeet-tdt-0.6b-v3", "speech-to-text repo or folder (Parakeet, Canary-Qwen, IndicConformer, Whisper, IndicWhisper, Qwen3-ASR, Cohere Transcribe 2, Kyutai STT, TelegramMessenger/TinyASR[/<pack>])")
 	lang := fs.String("language", "", "spoken language code (IndicConformer: required, e.g. hi, ta, bn; Whisper / IndicWhisper / Qwen3-ASR: optional, none = no language token)")
-	decoder := fs.String("decoder", "ctc", "IndicConformer decoder: ctc or rnnt")
+	decoder := fs.String("decoder", "ctc", "IndicConformer decoder: ctc or rnnt; TinyASR: greedy (default beam 4)")
 	prompt := fs.String("prompt", "", "Qwen3-ASR context / hotwords; Canary-Qwen user turn (holds <|audioplaceholder|>, else appended)")
 	mode := fs.String("mode", "", "Cohere Transcribe 2 transcript: verbatim (default, keeps fillers and repetitions) or clean")
 	alignText := fs.String("align", "", "Cohere Transcribe 2: time the words of this text (forced alignment, over the whole audio) instead of transcribing")
 	maxTokens := fs.Int("max-tokens", 0, "most tokens to decode per chunk (0: the model's default)")
-	words := fs.Bool("timestamps", false, "Cohere Transcribe 2, Kyutai STT: word start and end times")
+	words := fs.Bool("timestamps", false, "Cohere Transcribe 2, Kyutai STT, TinyASR: word start and end times")
 	stream := fs.Bool("stream", false, "Kyutai STT: print the text as it is decided while the file is fed 80 ms at a time (and with -timestamps each word once timed)")
 	dt := fs.String("dtype", "", "Cohere Transcribe 2, Canary-Qwen, Qwen3-ASR: f32 for F32 weights (default: the checkpoint's 16 bits); Kyutai STT: f32 or q8")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
