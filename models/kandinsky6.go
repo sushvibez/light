@@ -144,8 +144,16 @@ type Kandinsky6Transformer struct {
 	// QKEps is the q / k RMSNorm epsilon: nn.RMSNorm(eps=None) uses the
 	// input dtype's machine epsilon (F32 1.19e-7; BF16 runs 2^-7).
 	QKEps float64
+	k6Common
+}
+
+// k6Common is what the Kandinsky transformers' attention and AdaLN share.
+type k6Common struct {
 	mixed bool
-	unit  map[int][2]*tensor.Tensor // LayerNorm ones / zeros per width
+	// roundQK rounds q / k to BF16 after RoPE in F32 runs, as Kandinsky 5's
+	// attention processor does (apply_rotary returns BF16).
+	roundQK bool
+	unit    map[int][2]*tensor.Tensor // LayerNorm ones / zeros per width
 }
 
 // LoadKandinsky6Transformer reads a transformer folder (diffusers names).
@@ -331,7 +339,7 @@ type k6Rope struct{ cos, sin *tensor.Tensor }
 
 // attend is a's attention: queries from x (1, S, D), keys / values from kv
 // (x when nil); RoPE on the queries with rq, on the keys with rk.
-func (m *Kandinsky6Transformer) attend(a *k6Attn, x, kv *tensor.Tensor, rq, rk *k6Rope) (*tensor.Tensor, error) {
+func (m *k6Common) attend(a *k6Attn, x, kv *tensor.Tensor, rq, rk *k6Rope) (*tensor.Tensor, error) {
 	if kv == nil {
 		kv = x
 	}
@@ -348,10 +356,16 @@ func (m *Kandinsky6Transformer) attend(a *k6Attn, x, kv *tensor.Tensor, rq, rk *
 				return nil, err
 			}
 		}
-		if r != nil {
-			return applyFluxRoPE(y, r.cos, r.sin)
+		if r == nil {
+			return y, nil
 		}
-		return y, nil
+		if y, err = applyFluxRoPE(y, r.cos, r.sin); err != nil || !m.roundQK || m.mixed {
+			return y, err
+		}
+		if y, err = ops.Cast(y, dtype.BF16); err != nil {
+			return nil, err
+		}
+		return ops.Cast(y, dtype.F32)
 	}
 	q, err := head(a.Q, a.NormQ, x, rq)
 	if err != nil {
@@ -421,7 +435,7 @@ func k6Same(n, d int) []int {
 }
 
 // norm is LayerNorm without affine parameters (eps 1e-5) of x (1, S, D).
-func (m *Kandinsky6Transformer) norm(x *tensor.Tensor) (*tensor.Tensor, error) {
+func (m *k6Common) norm(x *tensor.Tensor) (*tensor.Tensor, error) {
 	d := x.Dim(-1)
 	if m.unit == nil {
 		m.unit = map[int][2]*tensor.Tensor{}
@@ -465,7 +479,7 @@ func k6Gate(x, f, gate *tensor.Tensor) (*tensor.Tensor, error) {
 }
 
 // modulated is k6ScaleShift(LayerNorm(x), scale, shift).
-func (m *Kandinsky6Transformer) modulated(x, scale, shift *tensor.Tensor) (*tensor.Tensor, error) {
+func (m *k6Common) modulated(x, scale, shift *tensor.Tensor) (*tensor.Tensor, error) {
 	n, err := m.norm(x)
 	if err != nil {
 		return nil, err

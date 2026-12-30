@@ -1,0 +1,30 @@
+{
+  "_class_name": "KandinskyImageSRPipeline",
+  "_diffusers_version": "0.42.1",
+  "one_step_t_by_factor": {
+    "1": 0.05,
+    "2": 0.15,
+    "4": 0.244
+  },
+  "overlap": 0.25,
+  "scale_factor": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "text_sequence_length": 4,
+  "tile_size": 64,
+  "transformer": [
+    "kandinsky_image_sr",
+    "KandinskyImageSRBakedTransformer3DModel"
+  ],
+  "upscale_factors": [
+    1,
+    2,
+    4
+  ],
+  "vae": [
+    "diffusers",
+    "AutoencoderKL"
+  ]
+}
