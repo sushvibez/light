@@ -77,7 +77,7 @@ comparison only.
 | 38 | Direct3D-V3 (wushuang98/Direct3D-V3) | Image to 3D mesh | Read the release; port and check against its code | MIT |
 | 39 | mundus-dev (speridlabs/mundus-dev) | From the makers of idol (in Light); 3D generation | Read the release and its licence terms first | mundus-dev open weights (check terms) |
 | 40 | phonon-31m-en (gradium/phonon-31m-en) | Tiny English TTS, 31M, transformers format; runs on a laptop CPU | Verified on real weights (see STATUS). Left: the codec decode is 2-5x slower than torch on the CPU, voice cloning from a recording (the speaker encoder), streaming, `light serve` and an interactive session | Apache 2.0 |
-| 41 | voice-isolator (inworld/voice-isolator, v1.5) | Speech isolation from noise and music, 0.5 GB | Read the release; port and check against its code on CPU | Apache 2.0 |
+| 41 | voice-isolator (inworld/voice-isolator, v1.5) | Speech isolation from noise and music, 0.5 GB | Offline checkpoints verified on real weights (see STATUS). Left: CPU speed (about 2x slower than the release's default scan; the Mamba scans, then time attention over 800 frames), the vocals policy and stereo branch of v1.5, the causal realtime checkpoint (denoiser_realtime) and streaming | Apache 2.0 |
 | 42 | duplex-v0 (RightNowAI/duplex-v0) | Small full-duplex speech model, 0.5 GB | Read the release; port and check on CPU | Apache 2.0 |
 | 43 | Haru-4B (higurashi-ai/Haru-4B) | Speech to speech, 11 GB | Read the release; port and check against its code | Apache 2.0 |
 | 44 | drama-3 (fishaudio/drama-3) | Expressive TTS from Fish Audio, 42 GB | Read the release and licence; port and check against its code | Fish Audio Community |

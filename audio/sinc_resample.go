@@ -11,6 +11,12 @@ import (
 // rates over their gcd. lowpass is lowpass_filter_width (6 by default),
 // rolloff the cutoff over the lower Nyquist (0.99).
 func SincKernel(from, to, lowpass int, rolloff float64) (kernel []float32, rows, taps, w int) {
+	return sincKernel(from, to, lowpass, rolloff, 0)
+}
+
+// sincKernel builds the Hann window kernel (beta 0) or, for beta > 0,
+// sinc_interp_kaiser's: i0(beta·sqrt(1 − (t/lowpass)²)) / i0(beta).
+func sincKernel(from, to, lowpass int, rolloff, beta float64) (kernel []float32, rows, taps, w int) {
 	g := gcd(from, to)
 	orig, nw := from/g, to/g
 	base := float64(min(orig, nw)) * rolloff
@@ -27,6 +33,10 @@ func SincKernel(from, to, lowpass int, rolloff float64) (kernel []float32, rows,
 			t = min(max(t, -lw), lw)
 			c := math.Cos(t * math.Pi / lw / 2)
 			window := c * c
+			if beta > 0 {
+				r := t / lw
+				window = besselI0(beta*math.Sqrt(1-r*r)) / besselI0(beta)
+			}
 			t *= math.Pi
 			v := 1.0
 			if t != 0 {
@@ -52,7 +62,24 @@ func ResampleSinc(x []float32, from, to int) ([]float32, error) {
 	if from == to {
 		return x, nil
 	}
-	kernel, nw, taps, w := SincKernel(from, to, 6, 0.99)
+	return resampleKernel(x, from, to, 6, 0.99, 0), nil
+}
+
+// ResampleKaiserBest is torchaudio.functional.resample with the
+// "kaiser_best" settings (librosa's): sinc_interp_kaiser, lowpass_filter_width
+// 64, rolloff 0.9475937167399596, beta 14.769656459379492.
+func ResampleKaiserBest(x []float32, from, to int) ([]float32, error) {
+	if from <= 0 || to <= 0 {
+		return nil, fmt.Errorf("audio.ResampleKaiserBest: sample rates must be positive, got %d → %d", from, to)
+	}
+	if from == to {
+		return x, nil
+	}
+	return resampleKernel(x, from, to, 64, 0.9475937167399596, 14.769656459379492), nil
+}
+
+func resampleKernel(x []float32, from, to, lowpass int, rolloff, beta float64) []float32 {
+	kernel, nw, taps, w := sincKernel(from, to, lowpass, rolloff, beta)
 	orig := from / gcd(from, to)
 	n := len(x)
 	padded := make([]float32, w+n+w+orig)
@@ -70,5 +97,20 @@ func ResampleSinc(x []float32, from, to int) ([]float32, error) {
 		}
 		out[i] = float32(s)
 	}
-	return out, nil
+	return out
+}
+
+// besselI0 is the modified Bessel function of the first kind, order 0
+// (power series; converges for every argument).
+func besselI0(x float64) float64 {
+	sum, term := 1.0, 1.0
+	q := x * x / 4
+	for k := 1; k < 500; k++ {
+		term *= q / float64(k*k)
+		sum += term
+		if term < sum*1e-17 {
+			break
+		}
+	}
+	return sum
 }
