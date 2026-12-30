@@ -66,7 +66,7 @@ func cmdImage(args []string) error {
 	trueCFG := fs.Float64("true-cfg", 0, "FLUX.1 / Qwen-Image 2.1 / Qwen-Image-Edit (default 4 there): true classifier-free guidance scale (above 1: a second transformer pass per step on -negative, which may be empty; twice the cost). XLabs' IP-Adapter recipe: 4")
 	noTerminal := fs.Bool("no-shift-terminal", false, "Qwen-Image 2.1 / Qwen-Image-Edit: drop the scheduler's stretch of the last step to its shift_terminal, as 4- and 8-step LoRAs need (with -steps 4 or 8 and no -true-cfg; Qwen-Image-Edit also -true-cfg 1 -shift 3)")
 	shift := fs.Float64("shift", 0, "Qwen-Image-Edit: one exponential time shift at every image size in place of the scheduler's size-dependent one; few-step LoRAs (lightx2v/Qwen-Image-Edit-2511-Lightning) are distilled at 3")
-	skipLayers := fs.String("skip-layers", "", "SD3.5: skip-layer guidance over these transformer blocks, comma-separated (SD3.5 Medium's recipe: 7,8,9; scale 2.8 over steps 1-20%)")
+	skipLayers := fs.String("skip-layers", "", "SD3.5: skip-layer guidance over these transformer blocks, comma-separated (SD3.5 Medium's recipe: 7,8,9; scale 2.8 over steps 1-20%); MOSS-Image: the blocks its negative branch skips (default 22; none: plain guidance)")
 	ipImage := fs.String("ip-image", "", "SD 1.5 / SDXL / FLUX.1: IP-Adapter image prompt (the generated image takes after it)")
 	ipScale := fs.Float64("ip-scale", 0.6, "IP-Adapter strength (diffusers' set_ip_adapter_scale; FLUX.1 default 1)")
 	ipAdapter := fs.String("ip-adapter", "", "IP-Adapter weights: a .safetensors file or org/repo/path/file.safetensors (default h94/IP-Adapter's ip-adapter_sd15 / ip-adapter_sdxl, FLUX.1: XLabs-AI/flux-ip-adapter-v2/ip_adapter.safetensors; plain adapters only, not Plus / FaceID)")
@@ -81,7 +81,7 @@ func cmdImage(args []string) error {
 	fs.Var(&loraSpecs, "lora", "FLUX.1 / FLUX.2 / FLUX 3 / Z-Image / Qwen-Image 2.1 / Krea 2: LoRA adapter for the transformer, <file.safetensors or Hub org/repo[/file]>[:strength] (default strength 1; repeatable, they add up). Reads diffusers / PEFT, ai-toolkit / ComfyUI and kohya files; applied as a side path next to each adapted layer, whatever the weight format (16-bit, FP8, streamed). A session adds and removes them with /lora and /nolora, without reloading")
 	fs.Var(&refs, "image", "FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image / Qwen-Image-Edit / GLM-Image: reference image for editing (repeatable; Qwen-Image-Edit: 1 to 3, \"picture 1\" ... in the prompt; FLUX.2 and Qwen-Image 2.1 with an explicit -strength: the init image instead); the other pipelines: init image for image-to-image. The output size defaults to the (first) image's (MiniMax-H3-Image: its shape, at about 2048x2048 pixels; Qwen-Image 2.1: the last one's shape, at about -output-resolution squared). A session changes it with /image last (the previous output), /image FILE and /noimage")
 	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n       light image -batch prompts.csv [flags] <org/repo>\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands), or from the rows of a CSV file with -batch.\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), GlmImagePipeline (zai-org/GLM-Image, MIT: text to image, and editing with any number of -image files; put a text to draw in quotes; 50 steps; a 9B decoder, then a 7B transformer, loaded in turn), Ideogram4Pipeline (ideogram-ai/ideogram-4-fp8, gated; Ideogram non-commercial licence; text to image, 48 steps at 2048x2048 with two 9.3B transformers, so -stream on 16 GB cards), PixelGen (pixel space, no VAE, Apache 2.0: BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 takes an ImageNet class id or name as the prompt, 256 x 256; .../PixelGen-XXL-16-512-t2i takes text, 512 x 512), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; QwenImageEditPipeline, the first Qwen-Image-Edit: one -image; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB; lightx2v/Qwen-Image-Edit-2511-Lightning's 4-step LoRA, about 10 times faster: -lora lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image / GLM-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
+		fmt.Fprintln(os.Stderr, "usage: light image [flags] <org/repo> [prompt]\n       light image -batch prompts.csv [flags] <org/repo>\n\nWithout a prompt, loads the pipeline once and reads prompts from stdin (an interactive session; /help lists its commands), or from the rows of a CSV file with -batch.\n\nPipelines: Flux2KleinPipeline (FLUX.2 klein) and Flux2Pipeline (FLUX.2 [dev]), text-to-image and editing; ZImagePipeline (Z-Image / Turbo), FluxPipeline (FLUX.1) and FluxFillPipeline (FLUX.1 Fill: -image + -mask), StableDiffusionPipeline (SD 1.5) and StableDiffusionXLPipeline (SDXL), DDIM, with their inpainting checkpoints (-mask) and ControlNets (-controlnet / -control), QwenImage21Pipeline (Qwen-Image 2.1, RGBA; Qwen Research License, non-commercial), FLUX 3 Image Klein (modular; give a full scene caption), StableDiffusion3Pipeline (SD3 Medium, SD3.5 Large / Large Turbo / Medium; Stability AI Community License), Krea2Pipeline (Krea-2-Turbo, Krea-2-Raw; Krea 2 Community License), MiniMaxH3ImagePipeline (MiniMax-H3-Image, 6 steps; its license excludes the EU, UK, South Korea and the US), Ming-Image-0.2-Design (text to image, RGBA, 12 steps; the prompt may be the name of a text or JSON file), GlmImagePipeline (zai-org/GLM-Image, MIT: text to image, and editing with any number of -image files; put a text to draw in quotes; 50 steps; a 9B decoder, then a 7B transformer, loaded in turn), MOSSImagePipeline (OpenMOSS-Team/MOSS-Image-SFT and -Base, Apache 2.0: text to image, 50 steps at 1024x1024, guidance 3 against the empty prompt with block 22 skipped, -skip-layers to change that, none for plain guidance; a seed gives the release's noise), Ideogram4Pipeline (ideogram-ai/ideogram-4-fp8, gated; Ideogram non-commercial licence; text to image, 48 steps at 2048x2048 with two 9.3B transformers, so -stream on 16 GB cards), PixelGen (pixel space, no VAE, Apache 2.0: BiliSakura/PixelGen-diffusers/PixelGen-XL-16-256 takes an ImageNet class id or name as the prompt, 256 x 256; .../PixelGen-XXL-16-512-t2i takes text, 512 x 512), QwenImageEditPlusPipeline (Qwen-Image-Edit-2509 / 2511, Apache 2.0: 1 to 3 -image files and an instruction; QwenImageEditPipeline, the first Qwen-Image-Edit: one -image; true CFG 4 by default; a 20B transformer, so -stream on cards under about 48 GB; lightx2v/Qwen-Image-Edit-2511-Lightning's 4-step LoRA, about 10 times faster: -lora lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors -steps 4 -true-cfg 1 -shift 3 -no-shift-terminal).\n\nEditing: -image + -strength is image-to-image (SDEdit) everywhere but FLUX.2 / FLUX 3 / Qwen-Image 2.1 / MiniMax-H3-Image / GLM-Image, where -image alone is a reference image; -image + -mask inpaints.\n\nflags:")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -781,6 +781,47 @@ func cmdImage(args []string) error {
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.Ideogram4Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
 				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed})
+			if err != nil {
+				return diffusion.Image{}, err
+			}
+			return diffusion.Image{Pixels: res.Image}, nil
+		}
+	case diffusion.MOSSImageClass:
+		switch {
+		case len(imgs) > 0 || strengthSet || *mask != "":
+			return fmt.Errorf("%s: MOSS-Image is text-to-image only (no -image, -strength or -mask)", repo)
+		case len(controls)+len(controlNets) > 0:
+			return fmt.Errorf("%s: no -control or -controlnet", repo)
+		case *stream || *hostCache:
+			return fmt.Errorf("%s: no -stream or -host-cache (the text encoder and the transformer load in turn: 17 GB at the peak)", repo)
+		}
+		// -skip-layers: the blocks the negative branch skips (default the release's 22; none: plain CFG).
+		var skip []int
+		noSkip := *skipLayers == "none"
+		if *skipLayers != "" && !noSkip {
+			for _, f := range strings.Split(*skipLayers, ",") {
+				n, err := strconv.Atoi(strings.TrimSpace(f))
+				if err != nil || n < 0 {
+					return fmt.Errorf("-skip-layers %q: want comma-separated block numbers, or none", *skipLayers)
+				}
+				skip = append(skip, n)
+			}
+		}
+		resident = "loading the text encoder, then the transformer, in turn for each image"
+		if !seq {
+			resident = "keeping the text encoder and the transformer loaded"
+		}
+		p, err := diffusion.LoadMOSSImage(repo, d, diffusion.MOSSImageLoadOptions{Storage16: s16, EncoderDevice: ed, Sequential: seq, Components: comp})
+		if err != nil {
+			return err
+		}
+		if interactive {
+			p.Notes = msg // "reusing prompt embeddings"
+		}
+		neg := *negative
+		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
+			res, err := p.Generate(diffusion.MOSSImageOptions{Prompt: r.prompt, Negative: neg, Width: r.width, Height: r.height,
+				Steps: r.steps, Guidance: float32(r.guidance), SkipLayers: skip, NoSkip: noSkip, Seed: r.seed, OnStep: onStep})
 			if err != nil {
 				return diffusion.Image{}, err
 			}

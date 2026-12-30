@@ -34,6 +34,7 @@ type FluxVAE struct {
 type autoencoderKLConfig struct {
 	LatentChannels   int     `json:"latent_channels"`
 	BlockOut         []int   `json:"block_out_channels"`
+	DecoderBlockOut  []int   `json:"decoder_block_out_channels"` // AutoencoderKLFlux2's smaller decoder (nil: BlockOut)
 	LayersPerBlock   int     `json:"layers_per_block"`
 	UsePostQuantConv *bool   `json:"use_post_quant_conv"`
 	UseQuantConv     *bool   `json:"use_quant_conv"`
@@ -66,7 +67,11 @@ func LoadFluxVAE(dir string, dev device.Device) (*FluxVAE, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := loadVAEDecoder(w, cfg, dtype.F32, dev)
+	dcfg := cfg
+	if len(c.DecoderBlockOut) > 0 { // FLUX.2's small decoder (MOSS-Image)
+		dcfg.BlockOut = c.DecoderBlockOut
+	}
+	d, err := loadVAEDecoder(w, dcfg, dtype.F32, dev)
 	if err != nil {
 		return nil, fmt.Errorf("LoadFluxVAE: %w", err)
 	}
