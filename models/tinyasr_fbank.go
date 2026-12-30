@@ -221,16 +221,27 @@ func (l *taLinear) applyInto(x []float32, m int, out []float32) {
 	}
 	work := m * n * k
 	if m >= 16 {
-		// blocks of rows
-		parallel.For((m+7)/8, max(1, (1<<17)/(8*n*k+1)), func(lo, hi int) {
-			for b := lo; b < hi; b++ {
-				r0, r1 := b*8, min(b*8+8, m)
-				for j0 := 0; j0 < n; j0 += 64 {
-					j1 := min(j0+64, n)
+		// tasks of 64 rows x 192 outputs; inside, 48 weight rows at a time
+		// run past the task's rows (both stay in L2: the weights are read
+		// once per 64 rows, not once per tile row)
+		const rb, cb, wb = 64, 192, 48
+		nr, nc := (m+rb-1)/rb, (n+cb-1)/cb
+		parallel.For(nr*nc, 1, func(lo, hi int) {
+			for u := lo; u < hi; u++ {
+				r0, c0 := (u/nc)*rb, (u%nc)*cb
+				r1, c1 := min(r0+rb, m), min(c0+cb, n)
+				for j0 := c0; j0 < c1; j0 += wb {
+					j1 := min(j0+wb, c1)
 					simd.MatTB(x[r0*k:], k, l.W[j0*k:], k, out[r0*n+j0:], n, r1-r0, j1-j0, k)
+				}
+				if l.B != nil {
+					for i := r0; i < r1; i++ {
+						taAdd(out[i*n+c0:i*n+c1], l.B[c0:c1])
+					}
 				}
 			}
 		})
+		return
 	} else if work >= 1<<16 {
 		parallel.For(n, max(16, (1<<15)/(m*k+1)), func(lo, hi int) {
 			simd.MatTB(x, k, l.W[lo*k:], k, out[lo:], n, m, hi-lo, k)
@@ -248,22 +259,22 @@ func (l *taLinear) applyInto(x []float32, m int, out []float32) {
 	}
 }
 
-func taSoftplus(x float32) float32 {
-	return max(x, 0) + float32(math.Log1p(math.Exp(-math.Abs(float64(x)))))
-}
+// The release's polynomial exp and ln (kernels.rs; simd.ExpPoly, LnPoly):
+// following its arithmetic keeps Light on the same side of near ties.
+func taExp(x float32) float32 { return simd.ExpPoly(x) }
 
 // taSwoosh: softplus(v - shift) - 0.08 v - c, in place.
 func taSwoosh(x []float32, shift, c float32) {
-	for i, v := range x {
-		x[i] = taSoftplus(v-shift) - 0.08*v - c
-	}
+	parallel.For((len(x)+7)/8, 1<<11, func(lo, hi int) {
+		simd.Swoosh(x[lo*8:min(hi*8, len(x))], shift, c)
+	})
 }
 
 func taSwooshL(x []float32) { taSwoosh(x, 4, 0.035) }
 func taSwooshR(x []float32) { taSwoosh(x, 1, 0.3132617) }
 
-func taSigmoid(x float32) float32 { return float32(1 / (1 + math.Exp(-float64(x)))) }
-func taTanh(x float32) float32    { return float32(math.Tanh(float64(x))) }
+func taSigmoid(x float32) float32 { return 1 / (1 + taExp(-x)) }
+func taTanh(x float32) float32    { return 1 - 2/(taExp(2*x)+1) }
 
 func taAdd(x, y []float32) {
 	for i := range x {
@@ -302,11 +313,7 @@ func taSoftmaxInPlace(x []float32) {
 	for _, v := range x {
 		m = max(m, v)
 	}
-	var s float32
-	for i, v := range x {
-		x[i] = float32(math.Exp(float64(v - m)))
-		s += x[i]
-	}
+	s := simd.ExpSum(x, x, m)
 	inv := 1 / s
 	for i := range x {
 		x[i] *= inv

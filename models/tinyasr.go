@@ -63,8 +63,12 @@ type taLSTM struct {
 }
 
 func (l *taLSTM) step(x, h, c []float32) {
-	g := l.ih.apply(x, 1)
-	r := l.hh.apply(h, 1)
+	l.gates(l.ih.apply(x, 1), l.hh.apply(h, 1), h, c)
+}
+
+// gates turns the input and hidden products g, r (4 x hidden) into the new
+// h and c (c updated in place).
+func (l *taLSTM) gates(g, r, h, c []float32) {
 	n := l.hidden
 	for j := 0; j < n; j++ {
 		gi, gf, gg, go_ := taSigmoid(g[j]+r[j]), taSigmoid(g[n+j]+r[n+j]), taTanh(g[2*n+j]+r[2*n+j]), taSigmoid(g[3*n+j]+r[3*n+j])
@@ -680,12 +684,73 @@ func taPushHyp(list []*taHyp, hy *taHyp) []*taHyp {
 }
 
 func (m *TinyASR) settle(hs []*taHyp) {
+	var ds []*taDecoding
+	var ids []int32
+	var at []*taHyp
 	for _, h := range hs {
 		if h.pending {
-			h.dec = m.advance(h.dec, h.toks[len(h.toks)-1].ID)
-			h.pending = false
+			ds = append(ds, h.dec)
+			ids = append(ids, h.toks[len(h.toks)-1].ID)
+			at = append(at, h)
 		}
 	}
+	for i, d := range m.advanceMany(ds, ids) {
+		at[i].dec = d
+		at[i].pending = false
+	}
+}
+
+// advanceMany is advance for several states at once: the LSTM, its
+// projection and the joiner's decoder projection run as one product each.
+func (m *TinyASR) advanceMany(ds []*taDecoding, ids []int32) []*taDecoding {
+	n := len(ds)
+	if n <= 1 {
+		if n == 1 {
+			return []*taDecoding{m.advance(ds[0], ids[0])}
+		}
+		return nil
+	}
+	out := make([]*taDecoding, n)
+	dd := m.decDim
+	y := make([]float32, n*dd)
+	for b, d := range ds {
+		nd := &taDecoding{lang: d.lang, skip: d.skip, run: d.run}
+		nd.ctx = append(append(make([]int32, 0, len(d.ctx)+1), d.ctx...), ids[b])
+		copy(y[b*dd:(b+1)*dd], m.decoderY(nd.ctx))
+		out[b] = nd
+	}
+	if l := m.lstm; l != nil {
+		hn := l.hidden
+		x := make([]float32, n*dd)
+		hs := make([]float32, n*hn)
+		for b, d := range ds {
+			copy(x[b*dd:], m.embRow(ids[b]))
+			copy(hs[b*hn:], d.h)
+		}
+		g := l.ih.apply(x, n)
+		r := l.hh.apply(hs, n)
+		for b, d := range ds {
+			h, c := make([]float32, hn), append([]float32(nil), d.c...)
+			l.gates(g[b*4*hn:(b+1)*4*hn], r[b*4*hn:(b+1)*4*hn], h, c)
+			out[b].h, out[b].c = h, c
+			copy(hs[b*hn:], h)
+		}
+		p := l.proj.apply(hs, n)
+		for i := range y {
+			y[i] += l.gate * p[i]
+		}
+	}
+	for b, d := range out {
+		if d.lang < len(m.langDec) {
+			taAdd(y[b*dd:(b+1)*dd], m.langDec[d.lang])
+		}
+	}
+	jo := m.jDec.apply(y, n)
+	jn := m.jDec.N
+	for b, d := range out {
+		d.out = jo[b*jn : (b+1)*jn : (b+1)*jn]
+	}
+	return out
 }
 
 func (m *TinyASR) jointRows(ep []float32, i int, hs []*taHyp) []float32 {

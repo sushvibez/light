@@ -26,18 +26,20 @@ type taBiasNorm struct {
 
 func (n *taBiasNorm) apply(x []float32) {
 	d := len(n.bias)
-	for r := 0; r+d <= len(x); r += d {
-		row := x[r : r+d]
-		var ss float32
-		for i, v := range row {
-			e := v - n.bias[i]
-			ss += e * e
+	parallel.For(len(x)/d, max(1, 8192/d), func(lo, hi int) {
+		for r := lo * d; r < hi*d; r += d {
+			row := x[r : r+d]
+			var ss float32
+			for i, v := range row {
+				e := v - n.bias[i]
+				ss += e * e
+			}
+			s := n.scale / float32(math.Sqrt(float64(ss/float32(d))))
+			for i := range row {
+				row[i] *= s
+			}
 		}
-		s := n.scale / float32(math.Sqrt(float64(ss/float32(d))))
-		for i := range row {
-			row[i] *= s
-		}
-	}
+	})
 }
 
 func loadTABiasNorm(f *tinyASRFile, k string, dim int) (taBiasNorm, error) {
@@ -109,10 +111,18 @@ type taAttnWeights struct {
 	heads, qd, pd int
 }
 
-// apply returns the attention weights heads x t x (left + t). keys: cached
-// keys (left x heads*qd), updated; masked: key slots to ignore (left + t);
-// pe: encodings of the relative positions -(left + t - 1) .. t - 1.
-func (a *taAttnWeights) apply(x []float32, t int, keys *[]float32, left int, masked []bool, pe []float32) []float32 {
+// taRowBlock is the number of query rows one attention task handles.
+const taRowBlock = 32
+
+// taPad8 rounds n up to a multiple of 8 (the AVX2 path of simd.MatTB).
+func taPad8(n int) int { return (n + 7) &^ 7 }
+
+// apply returns the attention weights heads x t x (left + t), each row
+// padded with zeros to taPad8(left + t) (the row stride, also returned).
+// keys: cached keys (left x heads*qd), updated; masked: key slots to
+// ignore (left + t); pe: encodings of the relative positions
+// -(left + t - 1) .. t - 1.
+func (a *taAttnWeights) apply(x []float32, t int, keys *[]float32, left int, masked []bool, pe []float32) ([]float32, int) {
 	h, qd, pd := a.heads, a.qd, a.pd
 	y := a.inProj.apply(x, t)
 	w := a.inProj.N
@@ -123,24 +133,29 @@ func (a *taAttnWeights) apply(x []float32, t int, keys *[]float32, left int, mas
 	}
 	k = taCatCache(keys, k)
 	tk := left + t
+	ts := taPad8(tk)
 	np := left + 2*t - 1
 	p := a.pos.apply(pe, np)
-	out := make([]float32, h*t*tk)
-	parallel.For(h, 1, func(lo, hi int) {
-		for hh := lo; hh < hi; hh++ {
-			o := out[hh*t*tk : (hh+1)*t*tk]
-			for i := 0; i < t; i++ {
-				q := y[i*w+hh*qd : i*w+(hh+1)*qd]
-				row := o[i*tk : (i+1)*tk]
-				for j := 0; j < tk; j++ {
-					row[j] = simd.Dot(q, k[j*qdim+hh*qd:j*qdim+(hh+1)*qd])
-				}
-				n0 := t - 1 - i
-				for c := 0; c < pd; c++ {
-					pq := y[i*w+2*qdim+hh*pd+c]
-					for j := 0; j < tk; j++ {
-						row[j] += pq * p[(n0+j)*h*pd+hh*pd+c]
+	out := make([]float32, h*t*ts)
+	nb := (t + taRowBlock - 1) / taRowBlock
+	hp := h * pd
+	parallel.For(h*nb, 1, func(lo, hi int) {
+		for u := lo; u < hi; u++ {
+			hh, i0 := u/nb, (u%nb)*taRowBlock
+			i1 := min(i0+taRowBlock, t)
+			o := out[hh*t*ts:]
+			simd.MatTB(y[i0*w+hh*qd:], w, k[hh*qd:], qdim, o[i0*ts:], ts, i1-i0, tk, qd)
+			for i := i0; i < i1; i++ {
+				row := o[i*ts : i*ts+tk]
+				pq := y[i*w+2*qdim+hh*pd : i*w+2*qdim+(hh+1)*pd]
+				pp := p[(t-1-i)*hp+hh*pd:]
+				for j := range row {
+					s := row[j]
+					pj := pp[j*hp : j*hp+pd]
+					for c, q := range pq {
+						s += q * pj[c]
 					}
+					row[j] = s
 				}
 				for j, m := range masked[:tk] {
 					if m {
@@ -151,26 +166,33 @@ func (a *taAttnWeights) apply(x []float32, t int, keys *[]float32, left int, mas
 			}
 		}
 	})
-	return out
+	return out, ts
 }
 
-// taWeighted: out (t x heads*d), per head the weights (t x tk) times the
-// values' head slice (tk x d of rows vd wide).
-func taWeighted(wts []float32, heads, t, tk int, v []float32, d int) []float32 {
+// taWeighted: out (t x heads*d), per head the weights (t x tk, rows ts
+// apart, zero beyond tk) times the values' head slice (tk x d of rows vd
+// wide).
+func taWeighted(wts []float32, heads, t, tk, ts int, v []float32, d int) []float32 {
 	vd := len(v) / tk
-	out := make([]float32, t*heads*d)
-	parallel.For(heads, 1, func(lo, hi int) {
-		for hh := lo; hh < hi; hh++ {
-			for i := 0; i < t; i++ {
-				o := out[i*heads*d+hh*d : i*heads*d+(hh+1)*d]
-				wr := wts[hh*t*tk+i*tk : hh*t*tk+(i+1)*tk]
-				for j, wv := range wr {
-					vr := v[j*vd+hh*d : j*vd+(hh+1)*d]
-					for c := range o {
-						o[c] += wv * vr[c]
-					}
-				}
+	// values per head transposed (d x ts, zero padded)
+	vt := make([]float32, heads*d*ts)
+	parallel.For(heads*d, max(1, 4096/(tk+1)), func(lo, hi int) {
+		for u := lo; u < hi; u++ {
+			hh, c := u/d, u%d
+			r := vt[u*ts : u*ts+tk]
+			src := v[hh*d+c:]
+			for j := range r {
+				r[j] = src[j*vd]
 			}
+		}
+	})
+	out := make([]float32, t*heads*d)
+	nb := (t + taRowBlock - 1) / taRowBlock
+	parallel.For(heads*nb, 1, func(lo, hi int) {
+		for u := lo; u < hi; u++ {
+			hh, i0 := u/nb, (u%nb)*taRowBlock
+			i1 := min(i0+taRowBlock, t)
+			simd.MatTB(wts[hh*t*ts+i0*ts:], ts, vt[hh*d*ts:], ts, out[i0*heads*d+hh*d:], heads*d, i1-i0, d, ts)
 		}
 	})
 	return out
@@ -181,10 +203,10 @@ type taSelfAttn struct {
 	heads   int
 }
 
-func (s *taSelfAttn) addTo(x []float32, t int, wts []float32, tk int, cache *[]float32) {
+func (s *taSelfAttn) addTo(x []float32, t int, wts []float32, tk, ts int, cache *[]float32) {
 	v := taCatCache(cache, s.in.apply(x, t))
 	d := s.in.N / s.heads
-	o := taWeighted(wts, s.heads, t, tk, v, d)
+	o := taWeighted(wts, s.heads, t, tk, ts, v, d)
 	taAdd(x, s.out.apply(o, t))
 }
 
@@ -193,18 +215,20 @@ type taNonlinAttn struct {
 	hid     int
 }
 
-func (s *taNonlinAttn) addTo(x []float32, t int, wts []float32, tk int, cache *[]float32) {
+func (s *taNonlinAttn) addTo(x []float32, t int, wts []float32, tk, ts int, cache *[]float32) {
 	hid := s.hid
 	z := s.in.apply(x, t)
 	xs := make([]float32, t*hid)
-	for i := 0; i < t; i++ {
-		r := z[i*3*hid : (i+1)*3*hid]
-		for c := 0; c < hid; c++ {
-			xs[i*hid+c] = r[hid+c] * taTanh(r[c])
+	parallel.For(t, max(1, 4096/hid), func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			r := z[i*3*hid : (i+1)*3*hid]
+			for c := 0; c < hid; c++ {
+				xs[i*hid+c] = r[hid+c] * taTanh(r[c])
+			}
 		}
-	}
+	})
 	xs = taCatCache(cache, xs)
-	o := taWeighted(wts[:t*tk], 1, t, tk, xs, hid)
+	o := taWeighted(wts[:t*ts], 1, t, tk, ts, xs, hid)
 	for i := 0; i < t; i++ {
 		zr := z[i*3*hid+2*hid : (i+1)*3*hid]
 		row := o[i*hid : (i+1)*hid]
@@ -231,12 +255,14 @@ func (cv *taConv) addTo(x []float32, t int, cache *[]float32) {
 	lp := k / 2
 	z := cv.in.apply(x, t)
 	g := make([]float32, t*d)
-	for i := 0; i < t; i++ {
-		zr := z[i*2*d : (i+1)*2*d]
-		for c := 0; c < d; c++ {
-			g[i*d+c] = zr[c] * taSigmoid(zr[d+c])
+	parallel.For(t, max(1, 4096/d), func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			zr := z[i*2*d : (i+1)*2*d]
+			for c := 0; c < d; c++ {
+				g[i*d+c] = zr[c] * taSigmoid(zr[d+c])
+			}
 		}
-	}
+	})
 	var pad []float32
 	if cache != nil {
 		pad = append(append([]float32(nil), *cache...), g...)
@@ -252,18 +278,12 @@ func (cv *taConv) addTo(x []float32, t int, cache *[]float32) {
 			a := yo[i*d : (i+1)*d]
 			copy(a, cv.causalB)
 			for u := 0; u < half; u++ {
-				wt, src := cv.causalT[u*d:(u+1)*d], pad[(i+u)*d:(i+u+1)*d]
-				for c := range a {
-					a[c] += wt[c] * src[c]
-				}
+				simd.MulAdd(a, cv.causalT[u*d:(u+1)*d], pad[(i+u)*d:(i+u+1)*d])
 			}
 			u0, u1 := max(lp-i, 0), min(k, t+lp-i)
 			copy(b, cv.chunkB)
 			for u := u0; u < u1; u++ {
-				wt, src := cv.chunkT[u*d:(u+1)*d], g[(i+u-lp)*d:(i+u-lp+1)*d]
-				for c := range b {
-					b[c] += wt[c] * src[c]
-				}
+				simd.MulAdd(b, cv.chunkT[u*d:(u+1)*d], g[(i+u-lp)*d:(i+u-lp+1)*d])
 			}
 			l, r := -1, -1
 			if t < k {
@@ -323,14 +343,14 @@ func (l *taLayer) forward(x []float32, t int, st *taLayerState, left int, masked
 	if st != nil {
 		key, nl, v1, v2, c1, c2 = &st.key, &st.nonlin, &st.val1, &st.val2, &st.conv1, &st.conv2
 	}
-	w := l.attn.apply(x, t, key, left, masked, pe)
+	w, ts := l.attn.apply(x, t, key, left, masked, pe)
 	l.ff1.addTo(x, t)
-	l.nonlin.addTo(x, t, w, tk, nl)
-	l.sa1.addTo(x, t, w, tk, v1)
+	l.nonlin.addTo(x, t, w, tk, ts, nl)
+	l.sa1.addTo(x, t, w, tk, ts, v1)
 	l.conv1.addTo(x, t, c1)
 	l.ff2.addTo(x, t)
 	taBypass(orig, x, l.bypassMid)
-	l.sa2.addTo(x, t, w, tk, v2)
+	l.sa2.addTo(x, t, w, tk, ts, v2)
 	l.conv2.addTo(x, t, c2)
 	l.ff3.addTo(x, t)
 	l.norm.apply(x)
@@ -474,11 +494,7 @@ func (e *taEmbed) convnext(rows []float32, tIn int) []float32 {
 				for dt := 0; dt < 7; dt++ {
 					for df := f0; df < f1; df++ {
 						ff := f + df - 3
-						wt := e.dwT[(dt*7+df)*taC3 : (dt*7+df+1)*taC3]
-						src := rows[(i+dt)*row+ff*taC3 : (i+dt)*row+(ff+1)*taC3]
-						for c := range a {
-							a[c] += wt[c] * src[c]
-						}
+						simd.MulAdd(a, e.dwT[(dt*7+df)*taC3:(dt*7+df+1)*taC3], rows[(i+dt)*row+ff*taC3:(i+dt)*row+(ff+1)*taC3])
 					}
 				}
 			}

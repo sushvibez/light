@@ -243,6 +243,12 @@ func checkTinyASRRef(t *testing.T, m *TinyASR, audio []float32, dir string, tol 
 	if d := taMaxDiff(s.Enc, rse); d > tol*max(1, taMaxAbs(rse)) {
 		t.Errorf("streaming encoder differs by %g (%d vs %d values)", d, len(s.Enc), len(rse))
 	}
+	// teacher-forced: the streaming decode (chunk by chunk, state and TDT
+	// skips carried) on the reference's streaming encoder output
+	ts := m.streamDecodeEnc(rse, r.Lang)
+	if !tokensEqual(ts, r.Stream) {
+		t.Errorf("streaming tokens on the reference's encoder output differ (%s):\n light %v\n ref   %v", firstTokenDiff(ts, r.Stream), tokIDs(ts), refIDs(r.Stream))
+	}
 	if !tokensEqual(st, r.Stream) {
 		t.Errorf("streaming tokens differ (%s):\n light %v\n ref   %v", firstTokenDiff(st, r.Stream), tokIDs(st), refIDs(r.Stream))
 	}
@@ -266,4 +272,20 @@ func TestTinyASRReference(t *testing.T) {
 			checkTinyASRRef(t, m, audio, filepath.Join(refRoot, c.ref), 1e-4)
 		})
 	}
+}
+
+// streamDecodeEnc decodes a streaming encoder output (whole chunks of
+// Chunk/2 frames) as TinyASRStream does: greedy chunk by chunk, the
+// decoder state and TDT skips carried.
+func (m *TinyASR) streamDecodeEnc(enc []float32, lang int) []TinyASRToken {
+	te := m.Chunk / 2
+	n := len(enc) / m.EncDim
+	d := m.newDecoding(lang)
+	var out []TinyASRToken
+	for c := 0; c*te < n; c++ {
+		k := min(te, n-c*te)
+		toks, nd := m.greedy(enc[c*te*m.EncDim:(c*te+k)*m.EncDim], k, lang, d, c*te)
+		out, d = append(out, toks...), nd
+	}
+	return out
 }
