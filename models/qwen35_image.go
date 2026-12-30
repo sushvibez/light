@@ -236,6 +236,14 @@ func ImageRGB(img image.Image) ([]uint8, int, int) { return rgbBytes(img) }
 // ResizeRGB resizes row-major RGB bytes with Pillow's antialiased bicubic.
 func ResizeRGB(src []uint8, w, h, ow, oh int) []uint8 { return pilResizeRGB(src, w, h, ow, oh) }
 
+// ResizeRGBBilinearPIL resizes row-major RGB bytes with Pillow's BILINEAR
+// (antialiased triangle filter; torchvision's Resize on a PIL image).
+func ResizeRGBBilinearPIL(src []uint8, w, h, ow, oh int) []uint8 {
+	return pilResizeRGBWith(src, w, h, ow, oh, func(in, out int) ([]int, [][]int32) {
+		return pilCoeffsWith(in, out, pilTriangle, 1)
+	})
+}
+
 // ResizeRGBLanczos resizes row-major RGB bytes with Pillow's LANCZOS (as
 // diffusers' image processors resize by default).
 func ResizeRGBLanczos(src []uint8, w, h, ow, oh int) []uint8 {

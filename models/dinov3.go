@@ -179,6 +179,33 @@ func dinov3Rotate(o *iop, x, cos, sin *tensor.Tensor) *tensor.Tensor {
 // normalised), H and W multiples of the patch size: what TRELLIS.2's
 // DinoV3FeatureExtractor reads.
 func (m *DINOv3) Hidden(pixels *tensor.Tensor) (*tensor.Tensor, error) {
+	return m.hidden(pixels, nil)
+}
+
+// HiddenAt returns the hidden states after each of the given blocks
+// (1-based depths, increasing), before the final LayerNorm: what
+// Direct3D-V3's DINOv3FeatureExtractor reads (blocks 4, 8, 16, 32).
+func (m *DINOv3) HiddenAt(pixels *tensor.Tensor, depths []int) ([]*tensor.Tensor, error) {
+	var out []*tensor.Tensor
+	want := map[int]bool{}
+	for _, d := range depths {
+		if d < 1 || d > len(m.Layers) {
+			return nil, fmt.Errorf("dinov3: block %d of %d", d, len(m.Layers))
+		}
+		want[d] = true
+	}
+	_, err := m.hidden(pixels, func(depth int, x *tensor.Tensor) bool {
+		if want[depth] {
+			out = append(out, x)
+		}
+		return depth < depths[len(depths)-1]
+	})
+	return out, err
+}
+
+// hidden runs the blocks, calling each (when set) with the 1-based depth
+// and the hidden states after it; returning false stops early.
+func (m *DINOv3) hidden(pixels *tensor.Tensor, each func(depth int, x *tensor.Tensor) bool) (*tensor.Tensor, error) {
 	o := &iop{}
 	cfg := m.Cfg
 	B, C, H, W := pixels.Dim(0), pixels.Dim(1), pixels.Dim(2), pixels.Dim(3)
@@ -211,7 +238,7 @@ func (m *DINOv3) Hidden(pixels *tensor.Tensor) (*tensor.Tensor, error) {
 	}
 	L := x.Dim(1)
 	heads := func(t *tensor.Tensor) *tensor.Tensor { return o.perm(o.reshape(t, B, L, NH, Dh), 0, 2, 1, 3) }
-	for _, ly := range m.Layers {
+	for li, ly := range m.Layers {
 		n := o.do(func() (*tensor.Tensor, error) { return ops.LayerNorm(x, ly.Norm1W, ly.Norm1B, cfg.LayerNormEps) })
 		q := dinov3Rotate(o, heads(o.lin(ly.Q, n)), cos, sin)
 		k := dinov3Rotate(o, heads(o.lin(ly.K, n)), cos, sin)
@@ -253,6 +280,9 @@ func (m *DINOv3) Hidden(pixels *tensor.Tensor) (*tensor.Tensor, error) {
 			f = m.act(o, o.lin(ly.Up, n))
 		}
 		x = o.add(x, o.mul(o.lin(ly.Down, f), ly.LS2))
+		if each != nil && o.err == nil && !each(li+1, x) {
+			break
+		}
 	}
 	return x, o.err
 }

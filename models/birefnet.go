@@ -41,7 +41,10 @@ type BiRefNet struct {
 	// resize of the 8-bit image, the map truncated to 8 bits and resized
 	// back with Pillow's bicubic.
 	RMBG bool
-	dev  device.Device
+	// PILMatte runs RemoveBackground with RMBG's Pillow pipeline on
+	// ZhengPeng7's network (Direct3D-V3's BackgroundRemover).
+	PILMatte bool
+	dev      device.Device
 }
 
 // IsRMBG reports whether a weights name (repo, folder or file) is
@@ -225,7 +228,7 @@ func (m *BiRefNet) RemoveBackground(rgb []float32, w, h int) ([]uint8, error) {
 	if len(rgb) != 3*w*h {
 		return nil, fmt.Errorf("birefnet: %d values for a %d x %d RGB image", len(rgb), w, h)
 	}
-	if m.RMBG {
+	if m.RMBG || m.PILMatte {
 		return m.rmbgMatte(rgb, w, h)
 	}
 	o := &iop{}
