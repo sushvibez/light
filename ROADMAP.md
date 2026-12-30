@@ -76,7 +76,7 @@ comparison only.
 | 37 | Matrix-Game 4.0 (Skywork/Matrix-Game-4.0) | Interactive world model: video steered by actions, built on Wan 2.2 Fun 5B Control | The action conditioning and streaming generation on Light's Wan 2.2 5B; check against the release's code | Apache 2.0 |
 | 38 | Direct3D-V3 (wushuang98/Direct3D-V3) | Image to 3D mesh | Read the release; port and check against its code | MIT |
 | 39 | mundus-dev (speridlabs/mundus-dev) | From the makers of idol (in Light); 3D generation | Read the release and its licence terms first | mundus-dev open weights (check terms) |
-| 40 | phonon-31m-en (gradium/phonon-31m-en) | Tiny English TTS, 31M, transformers format; runs on a laptop CPU | Port and check against transformers on CPU | Apache 2.0 |
+| 40 | phonon-31m-en (gradium/phonon-31m-en) | Tiny English TTS, 31M, transformers format; runs on a laptop CPU | Verified on real weights (see STATUS). Left: the codec decode is 2-5x slower than torch on the CPU, voice cloning from a recording (the speaker encoder), streaming, `light serve` and an interactive session | Apache 2.0 |
 | 41 | voice-isolator (inworld/voice-isolator, v1.5) | Speech isolation from noise and music, 0.5 GB | Read the release; port and check against its code on CPU | Apache 2.0 |
 | 42 | duplex-v0 (RightNowAI/duplex-v0) | Small full-duplex speech model, 0.5 GB | Read the release; port and check on CPU | Apache 2.0 |
 | 43 | Haru-4B (higurashi-ai/Haru-4B) | Speech to speech, 11 GB | Read the release; port and check against its code | Apache 2.0 |

@@ -1,0 +1,16 @@
+{
+ "s": {
+  "text": "Hello world, how are you?",
+  "sample": true,
+  "frames": 10,
+  "frames_after_eos": 1,
+  "max_new_tokens": 10
+ },
+ "g": {
+  "text": "Hi there.",
+  "sample": false,
+  "frames": 10,
+  "frames_after_eos": 3,
+  "max_new_tokens": 10
+ }
+}
