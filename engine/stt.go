@@ -35,6 +35,7 @@ type Transcriber struct {
 	Cohere   *models.CohereASR      // Family "cohere_asr_v2" (Cohere Transcribe 2)
 	CohereTk *models.CohereASRTokens
 	Kyutai   *models.KyutaiSTT // Family "stt" (Kyutai STT, streaming)
+	TinyASR  *models.TinyASR   // Family "tinyasr" (Telegram TinyASR, Zipformer packs)
 	Tok      *tokenizer.BPE    // nil for IndicConformer (vocab.json per language)
 	Filters  [][]float32
 	Mel      audio.NeMoMelConfig // Parakeet / IndicConformer / Canary-Qwen front end
@@ -67,6 +68,18 @@ func LoadTranscriber(spec Spec) (*Transcriber, error) {
 	}
 	if spec.Repo == "" {
 		return nil, errors.New("engine: transcriber spec needs Repo")
+	}
+	if p, ok, err := models.ResolveTinyASR(spec.Repo); ok || err != nil {
+		if err != nil {
+			return nil, err
+		}
+		tr := &Transcriber{Spec: spec}
+		if tr.TinyASR, err = models.LoadTinyASR(p); err != nil {
+			return nil, err
+		}
+		tr.Spec.Family = "tinyasr"
+		tr.LoadTime = time.Since(t0)
+		return tr, nil
 	}
 	modelType, err := models.SpeechModelType(spec.Repo) // config.json's model_type, repo or folder
 	if err != nil {
@@ -225,6 +238,9 @@ func (t *Transcriber) Transcribe(samples []float32, rate int, opts models.Transc
 	}
 	if t.Kyutai != nil {
 		return t.transcribeKyutai(samples, rate, opts, nil)
+	}
+	if t.TinyASR != nil {
+		return t.transcribeTinyASR(samples, rate, opts)
 	}
 	if t.Parakeet != nil || t.Indic != nil || t.Canary != nil {
 		return t.transcribeConformer(samples, rate, opts)
@@ -662,6 +678,8 @@ func (t *Transcriber) Describe() string {
 		n = t.Cohere.ParamCount()
 	} else if t.Kyutai != nil {
 		n = t.Kyutai.LM.ParamCount() + t.Kyutai.Mimi.ParamCount()
+	} else if t.TinyASR != nil {
+		n = t.TinyASR.ParamCount()
 	}
 	return fmt.Sprintf("%s (%.0fM params)", t.Spec.ID, float64(n)/1e6)
 }
@@ -730,4 +748,37 @@ func (t *Transcriber) StreamWAV(path string, opts models.TranscribeOpts, onUpdat
 		return nil, err
 	}
 	return t.transcribeKyutai(samples, rate, opts, onUpdate)
+}
+
+// transcribeTinyASR is TinyASR's full-context pass over 16 kHz audio
+// (pieces of at most 20 s, cut at the quietest 40 ms of each one's last
+// 5 s), beam search of width 4 (opts.Decoder "greedy": greedy), in
+// opts.Language (a code the model names; default its first language).
+// The words, with times, come out with opts.Words.
+func (t *Transcriber) transcribeTinyASR(samples []float32, rate int, opts models.TranscribeOpts) (*TranscribeResult, error) {
+	start := time.Now()
+	lang, err := t.TinyASR.LangIndex(opts.Language)
+	if err != nil {
+		return nil, err
+	}
+	s16, err := audio.Resample(samples, rate, 16000)
+	if err != nil {
+		return nil, err
+	}
+	beam := 4
+	if strings.EqualFold(opts.Decoder, "greedy") {
+		beam = 1
+	}
+	ws := t.TinyASR.Transcribe(s16, lang, beam)
+	res := &TranscribeResult{Text: models.TinyASRText(ws), Language: t.TinyASR.Langs[lang].Code, AudioSec: float64(len(s16)) / 16000, Tokens: len(ws)}
+	if opts.Words {
+		for _, w := range ws {
+			res.Words = append(res.Words, models.CohereASRWord{Text: w.Text, Start: float64(w.Start), End: float64(w.End)})
+		}
+	}
+	res.DecodeMS = ms(time.Since(start))
+	if wall := time.Since(start).Seconds(); wall > 0 {
+		res.RealTimeX = res.AudioSec / wall
+	}
+	return res, nil
 }

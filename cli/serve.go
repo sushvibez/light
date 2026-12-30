@@ -9,6 +9,7 @@ import (
 
 	"github.com/sushvibez/light/engine"
 	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/models"
 )
 
 // cmdServe exposes the engine through an OpenAI-compatible HTTP API
@@ -42,7 +43,14 @@ func cmdServe(args []string) error {
 	}
 	lim := engine.DefaultLimits
 	lim.AllowDownload = *allowDL
-	if *model != "" {
+	if *model != "" && models.IsTinyASRSpec(*model) {
+		// TinyASR packs are .tzf files, not in the catalog
+		lim.Allow = append(lim.Allow, *model)
+		if _, err := rt.LoadSTT(engine.Spec{ID: *model, Repo: *model, Device: "cpu"}); err != nil {
+			return err
+		}
+		log.Printf("loaded %s", rt.Describe())
+	} else if *model != "" {
 		entries, err := catalog()
 		if err != nil {
 			return err
