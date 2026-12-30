@@ -36,6 +36,9 @@ type promptRewriter struct {
 
 	// gen replaces the chat model in tests.
 	gen engine.Generator
+	// style, when set, replaces the pipeline class's style (video
+	// pipelines with their own rewriters).
+	style func(edit bool) (engine.RewriteStyle, error)
 }
 
 // setModel resolves a chat model by catalog name, Hub repo or folder and
@@ -87,6 +90,12 @@ func (r *promptRewriter) rewrite(prompt string, edit bool) (string, error) {
 		g = r.rt
 	}
 	st := engine.RewriteStyleFor(r.class, edit)
+	if r.style != nil {
+		var err error
+		if st, err = r.style(edit); err != nil {
+			return "", err
+		}
+	}
 	t0 := time.Now()
 	out, err := engine.RewritePrompt(context.Background(), g, st, prompt, r.tokens)
 	if r.gen == nil && !r.keep {
