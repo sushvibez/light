@@ -1,0 +1,36 @@
+{
+ "frames": 9,
+ "steps": 3,
+ "cases": [
+  {
+   "name": "t2v_glyph",
+   "prompt": "A neon sign reads \"OPEN 24h\" above a rainy street",
+   "image": false,
+   "guidance": 1.0,
+   "width": 96,
+   "height": 64,
+   "text_tokens": 20,
+   "glyph_tokens": 18
+  },
+  {
+   "name": "t2v_cfg",
+   "prompt": "a red fox walks through deep snow",
+   "image": false,
+   "guidance": 3.0,
+   "width": 80,
+   "height": 64,
+   "text_tokens": 12,
+   "glyph_tokens": 0
+  },
+  {
+   "name": "i2v",
+   "prompt": "the fox turns its head",
+   "image": true,
+   "guidance": 1.0,
+   "width": 64,
+   "height": 48,
+   "text_tokens": 10,
+   "glyph_tokens": 0
+  }
+ ]
+}

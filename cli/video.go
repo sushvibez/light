@@ -40,6 +40,9 @@ func cmdVideo(args []string) error {
 	if isKandinsky6Video(args) { // a Kandinsky 6 pipeline: cli/video_kandinsky6.go
 		return cmdVideoKandinsky6(args)
 	}
+	if isHV15Video(args) { // a HunyuanVideo 1.5 pipeline: cli/video_hunyuanvideo15.go
+		return cmdVideoHV15(args)
+	}
 	if isPAN2Video(args) { // a PAN 2 pipeline: cli/video_pan2.go
 		return cmdVideoPAN2(args)
 	}
@@ -85,7 +88,7 @@ func cmdVideo(args []string) error {
 		fs.PrintDefaults()
 	}
 	if describing != nil { // every pipeline's flags, by variant
-		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"pan2", newPAN2Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs}, flagVariant{"helios", newHeliosFlags().fs})
+		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"pan2", newPAN2Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs}, flagVariant{"helios", newHeliosFlags().fs}, flagVariant{"hunyuanvideo-1.5", newHV15Flags().fs})
 	}
 	if err := h3OnlyFlags(args); err != nil {
 		return err

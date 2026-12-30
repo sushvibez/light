@@ -1,0 +1,20 @@
+{
+  "_class_name": "AutoencoderKLHunyuanVideo15",
+  "_diffusers_version": "0.42.1",
+  "block_out_channels": [
+    8,
+    8,
+    16,
+    16,
+    16
+  ],
+  "downsample_match_channel": true,
+  "in_channels": 3,
+  "latent_channels": 4,
+  "layers_per_block": 1,
+  "out_channels": 3,
+  "scaling_factor": 1.03682,
+  "spatial_compression_ratio": 16,
+  "temporal_compression_ratio": 4,
+  "upsample_match_channel": true
+}
