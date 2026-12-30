@@ -78,7 +78,7 @@ comparison only.
 | 39 | mundus-dev (speridlabs/mundus-dev) | From the makers of idol (in Light); 3D generation | Read the release and its licence terms first | mundus-dev open weights (check terms) |
 | 40 | phonon-31m-en (gradium/phonon-31m-en) | Tiny English TTS, 31M, transformers format; runs on a laptop CPU | Port and check against transformers on CPU | Apache 2.0 |
 | 41 | voice-isolator (inworld/voice-isolator, v1.5) | Speech isolation from noise and music, 0.5 GB | Read the release; port and check against its code on CPU | Apache 2.0 |
-| 42 | duplex-v0 (RightNowAI/duplex-v0) | Small full-duplex speech model, 0.5 GB | Read the release; port and check on CPU | Apache 2.0 |
+| 42 | duplex-v0 (RightNowAI/duplex-v0) | Full-duplex turn taking (WAIT / START / STOP / BACKCHANNEL per 80 ms) for a voice endpoint; 0.5 GB | The encoder and controller are verified on real weights (see STATUS; `light duplex`). Left: the endpoint itself, which needs Step-Audio R1.1 (33B, the speech model, not in Light) and the Step-Audio 2 token2wav decoder; a live session in `light serve` (a WebSocket of 80 ms frames, the agent's reply resampled to 16 kHz and fed back, as serving/server.py does); offline speed (a 40 s clip 11.3 s on one thread: attention runs row by row) | Apache 2.0 |
 | 43 | Haru-4B (higurashi-ai/Haru-4B) | Speech to speech, 11 GB | Read the release; port and check against its code | Apache 2.0 |
 | 44 | drama-3 (fishaudio/drama-3) | Expressive TTS from Fish Audio, 42 GB | Read the release and licence; port and check against its code | Fish Audio Community |
 | 45 | stem-fission (facebook/stem-fission) | Music stem separation, 9.5 GB; compare with DeFormer | Read the release; port and check against its code | MIT |
