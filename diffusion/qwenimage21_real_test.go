@@ -10,7 +10,10 @@ import (
 // (diffusers' QwenImage21Pipeline on Qwen/Qwen-Image-2.1, BF16 on CUDA) with
 // Light on CUDA at BF16 (Mixed16), from the reference's noise: the templated
 // ids, the prompt embeddings, the latents after every step, the RGBA image,
-// time per step and peak memory (image_real_check_test.go).
+// time per step and peak memory (image_real_check_test.go). The same test
+// replays a Qwen/Qwen-Image-2.1-Turbo reference (the script's second
+// argument; 8 steps, its sample_sigmas), and with ref_vf32.safetensors holds
+// each teacher-forced step to the F32 yardstick.
 //
 //	LIGHT_QWENIMAGE21_REF=<out>/qwenimage21 [LIGHT_QWENIMAGE21_PIPE=<folder or repo>] [LIGHT_REAL_TEACHER=1] \
 //	  go test ./diffusion -run TestQwenImage21RealMatchesDiffusers -v -timeout 60m
