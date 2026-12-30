@@ -557,13 +557,31 @@ func wanTimestepEmbedding64(ts []float32, dim int, dev device.Device) (*tensor.T
 // cache, batch element b's frames starting at token starts[b] (frame
 // starts[b] / FrameTokens for RoPE). The cache must hold B elements.
 func (m *WanTransformer) ForwardCached(latents *tensor.Tensor, timesteps []float32, cross *WanCrossKV, c *WanKVCache, starts []int) (*tensor.Tensor, error) {
+	if latents.Rank() != 5 || latents.Dim(1) != m.Cfg.InChannels {
+		return nil, fmt.Errorf("wan: latents %v, want (B, %d, F, H, W)", latents.Shape(), m.Cfg.InChannels)
+	}
+	B, F := latents.Dim(0), latents.Dim(2)
+	if len(timesteps) != B || len(starts) != B || c.Batch() != B {
+		return nil, fmt.Errorf("wan: %d timesteps, %d starts and a cache of %d for a batch of %d", len(timesteps), len(starts), c.Batch(), B)
+	}
+	return m.forwardCachedWith(latents, timesteps, cross, c.FrameTokens,
+		func(i int, a *wanAttention, n *tensor.Tensor, h, w int) (*tensor.Tensor, error) {
+			return m.cachedSelfAttn(a, n, c, i, starts, F, h, w)
+		})
+}
+
+// forwardCachedWith is the cached forward with the self-attention given:
+// one timestep per batch element, every token of an element modulated by
+// it, cross-attention from cross; frameTokens is the cache's.
+func (m *WanTransformer) forwardCachedWith(latents *tensor.Tensor, timesteps []float32, cross *WanCrossKV, frameTokens int,
+	self func(i int, a *wanAttention, n *tensor.Tensor, h, w int) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
 	cfg := m.Cfg
 	if latents.Rank() != 5 || latents.Dim(1) != cfg.InChannels {
 		return nil, fmt.Errorf("wan: latents %v, want (B, %d, F, H, W)", latents.Shape(), cfg.InChannels)
 	}
 	B, F := latents.Dim(0), latents.Dim(2)
-	if len(timesteps) != B || len(starts) != B || c.Batch() != B {
-		return nil, fmt.Errorf("wan: %d timesteps, %d starts and a cache of %d for a batch of %d", len(timesteps), len(starts), c.Batch(), B)
+	if len(timesteps) != B {
+		return nil, fmt.Errorf("wan: %d timesteps for a batch of %d", len(timesteps), B)
 	}
 	dev := latents.Device()
 	D := cfg.inner()
@@ -571,8 +589,8 @@ func (m *WanTransformer) ForwardCached(latents *tensor.Tensor, timesteps []float
 	if err != nil {
 		return nil, err
 	}
-	if h*w != c.FrameTokens {
-		return nil, fmt.Errorf("wan: %d x %d tokens a frame, the cache has %d", h, w, c.FrameTokens)
+	if h*w != frameTokens {
+		return nil, fmt.Errorf("wan: %d x %d tokens a frame, the cache has %d", h, w, frameTokens)
 	}
 	if x, err = m.PatchEmbed.Forward(x); err != nil {
 		return nil, err
@@ -600,7 +618,7 @@ func (m *WanTransformer) ForwardCached(latents *tensor.Tensor, timesteps []float
 		var err error
 		x, err = m.blockWith(b, x, tproj,
 			func(n *tensor.Tensor) (*tensor.Tensor, error) {
-				return m.cachedSelfAttn(&b.Attn1, n, c, i, starts, F, h, w)
+				return self(i, &b.Attn1, n, h, w)
 			},
 			func(n *tensor.Tensor) (*tensor.Tensor, error) { return m.cachedCrossAttn(&b.Attn2, n, cross, i) })
 		if err != nil {
