@@ -1,0 +1,19 @@
+{
+  "_class_name": "Kandinsky6SRLatentUpscalerBank",
+  "_diffusers_version": "0.42.1",
+  "in_channels": 4,
+  "num_mid_blocks": 2,
+  "num_post_blocks": 1,
+  "num_pre_blocks": 2,
+  "num_x2_adapter_blocks": 1,
+  "scales": [
+    2,
+    4
+  ],
+  "scaling_factor": 0.9,
+  "stage_channels": [
+    8,
+    8,
+    4
+  ]
+}

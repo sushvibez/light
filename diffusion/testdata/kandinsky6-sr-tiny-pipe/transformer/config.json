@@ -1,0 +1,45 @@
+{
+  "_class_name": "Kandinsky6SRTransformer3DModel",
+  "_diffusers_version": "0.42.1",
+  "axes_dims": [
+    4,
+    6,
+    6
+  ],
+  "ff_dim": 64,
+  "in_visual_dim": 4,
+  "model_dim": 32,
+  "nabla_threshold": 0.8,
+  "nabla_window": [
+    3,
+    1,
+    1
+  ],
+  "num_visual_blocks": 2,
+  "out_visual_dim": 40,
+  "patch_size": [
+    1,
+    1,
+    1
+  ],
+  "scale_factor": [
+    1.0,
+    2.0,
+    2.0
+  ],
+  "tile_sizes": [
+    [
+      128,
+      128
+    ],
+    [
+      128,
+      256
+    ],
+    [
+      256,
+      128
+    ]
+  ],
+  "time_dim": 16
+}
