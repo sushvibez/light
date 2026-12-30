@@ -60,12 +60,41 @@ func STFT(x []float32, nfft, hop int, window []float64, normalized bool) (re, im
 		}
 		padded[i] = float64(x[j])
 	}
-	frames = 1 + n/hop
-	bins = half + 1
 	scale := 1.0
 	if normalized {
 		scale = 1 / math.Sqrt(float64(nfft))
 	}
+	re, im, frames, bins = stftFrames(padded, nfft, hop, window, factors, scale)
+	return re, im, frames, bins, nil
+}
+
+// STFTValid is torch.stft(x, nfft, hop, window=window, center=False,
+// onesided=True): frames start at 0, hop apart, and lie wholly inside x,
+// 1 + (len(x)-nfft)/hop of them. The layout is STFT's (bin-major).
+func STFTValid(x []float32, nfft, hop int, window []float64) (re, im []float32, frames, bins int, err error) {
+	if nfft%2 != 0 || hop < 1 || len(x) < nfft {
+		return nil, nil, 0, 0, fmt.Errorf("audio.STFTValid: nfft %d, hop %d, %d samples", nfft, hop, len(x))
+	}
+	if window != nil && len(window) != nfft {
+		return nil, nil, 0, 0, fmt.Errorf("audio.STFTValid: window of %d samples for nfft %d", len(window), nfft)
+	}
+	factors := fftFactors(nfft)
+	if factors == nil {
+		return nil, nil, 0, 0, fmt.Errorf("audio.STFTValid: nfft %d has a prime factor above 5", nfft)
+	}
+	padded := make([]float64, len(x))
+	for i, v := range x {
+		padded[i] = float64(v)
+	}
+	re, im, frames, bins = stftFrames(padded, nfft, hop, window, factors, 1)
+	return re, im, frames, bins, nil
+}
+
+// stftFrames transforms the frames of padded that start hop apart and fit
+// in it.
+func stftFrames(padded []float64, nfft, hop int, window []float64, factors []int, scale float64) (re, im []float32, frames, bins int) {
+	frames = 1 + (len(padded)-nfft)/hop
+	bins = nfft/2 + 1
 	tw := twiddles(nfft)
 	re = make([]float32, bins*frames)
 	im = make([]float32, bins*frames)
@@ -87,7 +116,7 @@ func STFT(x []float32, nfft, hop int, window []float64, normalized bool) (re, im
 			}
 		}
 	})
-	return re, im, frames, bins, nil
+	return re, im, frames, bins
 }
 
 // ISTFT is torch.istft(X, nfft, hop, window=window, center=True,
