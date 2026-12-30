@@ -175,11 +175,19 @@ func (p *MOSSImage) loadEncoder() error {
 	return nil
 }
 
+// loadTransformer loads the transformer; with Storage16 its matmuls run at
+// BF16 on CUDA (F32 accumulation, F32 elsewhere), as the release runs it.
 func (p *MOSSImage) loadTransformer() error {
-	err := p.load16(func() (err error) {
+	load := func() (err error) {
 		p.Transformer, err = models.LoadMOSSImageTransformer(p.sub("transformer"), p.Dev)
 		return
-	})
+	}
+	var err error
+	if p.opts.Storage16 {
+		err = nn.WithWeightStorage16Mixed(dtype.BF16, load)
+	} else {
+		err = load()
+	}
 	if err != nil {
 		return fmt.Errorf("moss-image transformer: %w", err)
 	}
