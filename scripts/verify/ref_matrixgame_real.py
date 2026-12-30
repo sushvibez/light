@@ -22,6 +22,7 @@ Wan2.2_VAE.pth and google/umt5-xxl/. The frames dir holds 864 x 480 PNGs
    inputs (the same sink, each step's recorded input, each chunk's recorded
    latent for the clean cache write), through the release's
    WanDiffusionWrapper / CausalV2VRollout caches, recording x0.
+3. The release's F32 free run from the same noise, chunk by chunk.
 Writes <out>/ref.safetensors and ref.json.
 """
 import argparse
@@ -200,6 +201,37 @@ with torch.no_grad():
 
 def rel(a, b):
     return float((a - b).norm() / b.norm())
+
+
+# 3. The release's own F32 free run from the same noise (its re-noising
+# draws replayed: the device generator draws in the DiT's dtype), the
+# like-for-like reference for Light's free run. BF16 and F32 part ways
+# within a chunk or two (the history feeds every later chunk).
+orig_add_noise = s32.add_noise
+cur = {"i": 0, "k": 0}
+
+
+def replay(x, noise, t):
+    r = ref[f"c{cur['i']}.renoise{cur['k']}"].to(x.device, x.dtype).reshape(noise.shape)
+    cur["k"] += 1
+    return orig_add_noise(x, r, t)
+
+
+s32.add_noise = replay
+fs = CastleStream(g32, comp.vae, prompt32, seed=0, vae_backend=args.vae_backend, steps=args.steps,
+                  first_steps=args.first_steps, sink_latent=comp.sink_latent.float(), sink_mode=args.sink_mode,
+                  sink_rope_mode=args.sink_rope_mode)
+free = []
+written = 0
+for i, raw in enumerate(chunks):
+    cur.update(i=i, k=0)
+    res = fs.push(frames_to_tensor(raw), frame_start=written, initial_noise=ref[f"c{i}.noise"])
+    written += len(raw)
+    ref[f"f32free.c{i}.pred"] = res.latent.float().cpu()
+    free.append(rel(ref[f"f32free.c{i}.pred"], ref[f"c{i}.pred"]))
+fs.close()
+meta["f32_vs_bf16_free_rel"] = free
+print("release F32 vs BF16 free run, latent rel L2 per chunk:", " ".join(f"{e:.3f}" for e in free), flush=True)
 
 
 yard = [rel(ref[k[4:]], ref[k]) for k in ref if k.startswith("f32.")]

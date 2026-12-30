@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ import (
 // (scripts/verify/ref_matrixgame_real.py: matrix-game render's quality
 // preset streamed through CastleStream.push at BF16, and its DiT at F32
 // teacher-forced on that run as the yardstick). Stage by stage:
-//   - UMT5 (Light at F32 on the CPU) against the release's BF16 caption states;
+//   - UMT5 (BF16 weights, as the release runs it) against the release's BF16 caption states;
 //   - the Wan2.2 VAE (F32): the sink image's latent, every chunk's streamed
 //     control latent from the same low-poly PNGs, and the streamed decode of
 //     the release's latents against its frames;
@@ -33,8 +34,10 @@ import (
 //     inputs, control, sink, caption and history): Light F32 against the
 //     release's F32, then Light BF16 held to 1.5x the release's own BF16
 //     error (mean and max over the calls);
-//   - Light's own BF16 run from the release's noise, chunk by chunk, with
-//     its decoded frames (written to <dir>/light.mp4) against the release's.
+//   - Light's own run (BF16 weights) from the release's noise, chunk by
+//     chunk, against the release's F32 run from the same noise (its BF16
+//     run drifts away from both within two chunks: the history feeds every
+//     later chunk), its decoded frames written to <dir>/light.mp4.
 //
 // LIGHT_MG4_REF is the reference folder; LIGHT_MG4_CKPT the scene's
 // model.safetensors, LIGHT_MG4_BASE the base folder, LIGHT_MG4_FRAMES the
@@ -77,10 +80,13 @@ func TestMatrixGameRealMatchesRelease(t *testing.T) {
 		return x
 	}
 	has := func(name string) bool { _, ok := ref[name]; return ok }
-	lat := func(name string) *tensor.Tensor { // [1, 1, C, h, w] as (1, C, 1, h, w)
+	lat := func(name string) *tensor.Tensor { // [1, 1, C, h, w] as (1, C, 1, h, w), on the device
 		x := get(name)
 		r, err := x.Reshape(1, x.Dim(2), 1, x.Dim(3), x.Dim(4))
 		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err = r.To(dev); err != nil {
 			t.Fatal(err)
 		}
 		return r
@@ -98,19 +104,26 @@ func TestMatrixGameRealMatchesRelease(t *testing.T) {
 		}
 		return math.Sqrt(d / max(n, 1e-30))
 	}
+	prompt, err := get("prompt").To(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
 	scene := MatrixGameScenes["castle"]
 	cfg := MatrixGameDefaults()
 
-	// UMT5 at F32 on the CPU.
+	// UMT5 with BF16 weights.
 	t0 := time.Now()
-	w := &Wan{Dev: device.CPU(), encDev: device.CPU()}
+	w := &Wan{Dev: dev, encDev: dev}
 	if w.Tok, err = tokenizer.Load(filepath.Join(base, "google/umt5-xxl/tokenizer.json")); err != nil {
 		t.Fatal(err)
 	}
-	if w.TextEncoder, err = models.LoadT5EncoderWan(filepath.Join(base, "models_t5_umt5-xxl-enc-bf16.pth"), device.CPU(), dtype.F32); err != nil {
+	if err := nn.WithWeightStorage16(dtype.BF16, func() (err error) {
+		w.TextEncoder, err = models.LoadT5EncoderWan(filepath.Join(base, "models_t5_umt5-xxl-enc-bf16.pth"), dev, dtype.F32)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	pt := &MatrixGame{Text: w, Scene: scene, Cfg: cfg, Dev: device.CPU()}
+	pt := &MatrixGame{Text: w, Scene: scene, Cfg: cfg, Dev: dev}
 	text, err := pt.EncodePrompt("")
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +131,7 @@ func TestMatrixGameRealMatchesRelease(t *testing.T) {
 	if e := rel(text, get("prompt")); e > 0.05 {
 		t.Errorf("UMT5 states: rel L2 %.4f > 0.05", e)
 	} else {
-		t.Logf("UMT5 states (Light F32 vs release BF16): rel L2 %.4f (%v)", e, time.Since(t0).Round(time.Second))
+		t.Logf("UMT5 states (Light BF16 weights vs release BF16): rel L2 %.4f (%v)", e, time.Since(t0).Round(time.Second))
 	}
 	pt.FreeText()
 	w = nil
@@ -244,7 +257,7 @@ func TestMatrixGameRealMatchesRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := &MatrixGame{Transformer: tr, Scene: scene, Cfg: cfg, Dev: dev}
-		s, err := p.Start(get("prompt"), lat("sink"))
+		s, err := p.Start(prompt, lat("sink"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +275,7 @@ func TestMatrixGameRealMatchesRelease(t *testing.T) {
 			}
 		}
 		if storage16 {
-			freeRun(t, p, meta.Chunks, ref, lat, rel, psnr, decodeChunks, vae, dir)
+			freeRun(t, p, meta.Chunks, ref, prompt, lat, rel, psnr, decodeChunks, vae, dir)
 		}
 		p.Transformer = nil
 		tr = nil
@@ -297,10 +310,10 @@ func TestMatrixGameRealMatchesRelease(t *testing.T) {
 	}
 }
 
-// freeRun is Light's own BF16 stream from the release's noise: each
-// chunk's latent against the release's, the decoded frames against its
-// frames, and the clip written to <dir>/light.mp4.
-func freeRun(t *testing.T, p *MatrixGame, chunks int, ref map[string]*tensor.Tensor, lat func(string) *tensor.Tensor,
+// freeRun is Light's own stream (BF16 weights) from the release's noise:
+// each chunk's latent against the release's F32 run (and, for the record,
+// its BF16 run), and the clip written to <dir>/light.mp4.
+func freeRun(t *testing.T, p *MatrixGame, chunks int, ref map[string]*tensor.Tensor, prompt *tensor.Tensor, lat func(string) *tensor.Tensor,
 	rel func(a, b *tensor.Tensor) float64, psnr func(a, want *tensor.Tensor) float64,
 	decode func(*models.WanDecodeSession, *tensor.Tensor) *tensor.Tensor, vae *models.WanVAE, dir string) {
 	var queue []*tensor.Tensor
@@ -322,12 +335,13 @@ func freeRun(t *testing.T, p *MatrixGame, chunks int, ref map[string]*tensor.Ten
 		queue = queue[1:]
 		return n, nil
 	}
-	s, err := p.Start(ref["prompt"], lat("sink"))
+	s, err := p.Start(prompt, lat("sink"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dec := vae.NewDecodeSession()
-	var sum, worst float64
+	var sum, worst, sum16 float64
+	var curve []string
 	var dit time.Duration
 	var clip []*tensor.Tensor
 	for i := range chunks {
@@ -336,26 +350,32 @@ func freeRun(t *testing.T, p *MatrixGame, chunks int, ref map[string]*tensor.Ten
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := rel(pred, lat(fmt.Sprintf("c%d.pred", i))) // reads back: waits for the device
+		e := rel(pred, lat(fmt.Sprintf("f32free.c%d.pred", i))) // reads back: waits for the device
 		if i > 0 {
 			dit += time.Since(t0)
 		}
 		sum += e
 		worst = max(worst, e)
+		e16 := rel(pred, lat(fmt.Sprintf("c%d.pred", i)))
+		sum16 += e16
+		curve = append(curve, fmt.Sprintf("%.4f", e))
 		o := decode(dec, pred)
 		clip = append(clip, o)
 		if want, ok := ref[fmt.Sprintf("c%d.rgb", i)]; ok {
-			t.Logf("free run chunk %d: latent rel L2 %.4f, frames PSNR %.1f dB against the release's", i, e, psnr(o, want))
+			t.Logf("free run chunk %d: latent rel L2 %.4f against the release's F32 run; %.4f and frames PSNR %.1f dB against its BF16 run",
+				i, e, e16, psnr(o, want))
 		}
 	}
 	if len(queue) != 0 {
 		t.Errorf("%d reference draws left over", len(queue))
 	}
 	mean := sum / float64(chunks)
-	t.Logf("free run (Light BF16 vs release BF16, the same noise): latent rel L2 mean %.4f, worst %.4f; DiT %.0f ms a chunk",
-		mean, worst, float64(dit.Milliseconds())/float64(max(1, chunks-1)))
-	if mean > 0.15 {
-		t.Errorf("free run: mean latent rel L2 %.4f > 0.15", mean)
+	t.Logf("free run, %d chunks from the same noise: latent rel L2 against the release's F32 run mean %.5f, worst %.5f; "+
+		"against its BF16 run mean %.4f (the release's own F32 run is as far from it); DiT %.0f ms a chunk",
+		chunks, mean, worst, sum16/float64(chunks), float64(dit.Milliseconds())/float64(max(1, chunks-1)))
+	t.Logf("free run against the release's F32 run, chunk by chunk: %s", strings.Join(curve, " "))
+	if worst > 0.01 {
+		t.Errorf("free run: worst latent rel L2 %.5f against the release's F32 run > 0.01", worst)
 	}
 	all, err := ops.Concat(clip, 2)
 	if err != nil {
