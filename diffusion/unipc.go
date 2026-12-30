@@ -32,6 +32,12 @@ type FlowUniPC struct {
 	// it with its shift; Wan with 1): sigma_max is the shifted first one,
 	// and SetTimesteps shifts the spaced sigmas again.
 	InitShift float64 `json:"-"`
+	// AliasLast is diffusers' SkyReels-V2 DF pipelines' use: they step each
+	// frame on a view of the latents that the step's result then overwrites,
+	// so after a step without the corrector the stored last sample has become
+	// the next step's input (the corrector after the first step sees x1, not
+	// x0).
+	AliasLast bool `json:"-"`
 
 	Sigmas    []float32 // n+1, the last 0 (set by SetTimesteps)
 	Timesteps []int64   // n, the model's timesteps (sigma·T, truncated)
@@ -39,6 +45,7 @@ type FlowUniPC struct {
 	step, lowerOrderNums, thisOrder int
 	outputs                         []*tensor.Tensor // x0 predictions, oldest first
 	last                            *tensor.Tensor   // the sample before the last predictor
+	lastIsInput                     bool             // last is the sample the step was given (no corrector ran)
 }
 
 // NewFlowUniPC is the scheduler with Wan's settings at shift.
@@ -129,7 +136,7 @@ func (s *FlowUniPC) SetTimesteps(n int) {
 	}
 	s.step, s.lowerOrderNums, s.thisOrder = 0, 0, 0
 	s.outputs = make([]*tensor.Tensor, s.SolverOrder)
-	s.last = nil
+	s.last, s.lastIsInput = nil, false
 }
 
 // lambda is log(alpha) − log(sigma) with alpha = 1 − sigma, in F32.
@@ -292,7 +299,12 @@ func (s *FlowUniPC) Step(modelOutput, sample *tensor.Tensor) (*tensor.Tensor, er
 	if err != nil {
 		return nil, err
 	}
+	if s.AliasLast && s.lastIsInput {
+		s.last = sample
+	}
+	s.lastIsInput = true
 	if i > 0 && s.last != nil && !slices.Contains(s.DisableCorrector, i-1) {
+		s.lastIsInput = false
 		si := make([]int, 0, s.thisOrder)
 		for j := 1; j < s.thisOrder; j++ {
 			si = append(si, i-(j+1))

@@ -49,6 +49,9 @@ func cmdVideo(args []string) error {
 	if isHeliosVideo(args) { // a Helios pipeline: cli/video_helios.go
 		return cmdVideoHelios(args)
 	}
+	if isSkyReelsVideo(args) { // SkyReels-V2: cli/video_skyreels.go
+		return cmdVideoSkyReels(args)
+	}
 	if isCogVideoXVideo(args) { // a CogVideoX pipeline: cli/video_cogvideox.go
 		return cmdVideoCogVideoX(args)
 	}
@@ -88,7 +91,7 @@ func cmdVideo(args []string) error {
 		fs.PrintDefaults()
 	}
 	if describing != nil { // every pipeline's flags, by variant
-		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"pan2", newPAN2Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs}, flagVariant{"helios", newHeliosFlags().fs}, flagVariant{"hunyuanvideo-1.5", newHV15Flags().fs})
+		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"pan2", newPAN2Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs}, flagVariant{"helios", newHeliosFlags().fs}, flagVariant{"hunyuanvideo-1.5", newHV15Flags().fs}, flagVariant{"skyreels-v2", newSkyReelsFlags().fs})
 	}
 	if err := h3OnlyFlags(args); err != nil {
 		return err

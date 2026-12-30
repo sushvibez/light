@@ -37,6 +37,13 @@ type WanConfig struct {
 	GuidanceCrossAttn bool  `json:"guidance_cross_attn"`         // no cross-attention for the history tokens
 	ZeroHistoryTime   bool  `json:"zero_history_timestep"`       // the history tokens are modulated for timestep 0
 	AmplifyHistory    bool  `json:"is_amplify_history"`
+
+	// SkyReelsV2Transformer3DModel (diffusion/skyreels.go): F64 sinusoids,
+	// an fps embedding added to the modulations, and block-causal
+	// self-attention over groups of latent frames.
+	Class            string `json:"_class_name"`
+	InjectSampleInfo bool   `json:"inject_sample_info"`
+	NumFramePerBlock int    `json:"num_frame_per_block"`
 }
 
 func (c WanConfig) inner() int { return c.NumHeads * c.HeadDim }
@@ -87,6 +94,17 @@ type WanTransformer struct {
 	// of 1x, 2x and 4x the patch size.
 	PatchShort, PatchMid, PatchLong *nn.Linear
 	histRope                        map[string][2]*tensor.Tensor // RoPE tables per grid and frame indices
+
+	// SkyReels-V2's sample conditioning (inject_sample_info; nil otherwise):
+	// fps_embedding (2, D), row 0 for 16 fps and 1 for any other rate, through
+	// fps_projection (Linear, SiLU, Linear to 6D) onto every modulation.
+	FPSEmbed     *tensor.Tensor
+	FPSL1, FPSL2 *nn.Linear
+	// SampleFPS is the frame rate the clip is conditioned on (0: 24, the
+	// pipelines' default).
+	SampleFPS int
+
+	causalTok int // this forward's block-causal query block in tokens (0: full attention)
 
 	stream   *wanBlockStream                   // nil: every block is in Blocks
 	rope     *wanRoPE                          // the last grid's tables (the same every step)
@@ -207,6 +225,9 @@ func newWanTransformer(cfg WanConfig, dev device.Device, alloc bool, layers int)
 		OutTable: zeros(1, 2, D), ProjOut: lin(D, cfg.OutChannels*P)}
 	if cfg.HistoryPatches {
 		m.PatchShort, m.PatchMid, m.PatchLong = lin(cfg.InChannels*P, D), lin(cfg.InChannels*P*8, D), lin(cfg.InChannels*P*64, D)
+	}
+	if cfg.InjectSampleInfo {
+		m.FPSEmbed, m.FPSL1, m.FPSL2 = zeros(2, D), lin(D, D), lin(D, 6*D)
 	}
 	if layers < 0 || layers > cfg.NumLayers {
 		layers = cfg.NumLayers
@@ -432,11 +453,52 @@ func (m *WanTransformer) selfAttn(a *wanAttention, x, cos, sin *tensor.Tensor) (
 	if err != nil {
 		return nil, err
 	}
-	o, err := attendOpt(q, k, v, cos, sin, a.Q.Mixed16)
+	if q, err = applyFluxRoPE(q, cos, sin); err != nil {
+		return nil, err
+	}
+	if k, err = applyFluxRoPE(k, cos, sin); err != nil {
+		return nil, err
+	}
+	o, err := blockCausal(q, k, v, m.causalTok, func(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
+		return attendRotated(q, k, v, a.Q.Mixed16)
+	})
 	if err != nil {
 		return nil, err
 	}
 	return a.Out.Forward(o)
+}
+
+// blockCausal runs attn on q, k, v (B, S, H, Dh) as SkyReels-V2's causal
+// mask does: query block i (tok tokens: whole latent frames) attends to the
+// keys of blocks 0..i. tok 0 (or S and more) is plain attention. The block
+// outputs are joined along the tokens.
+func blockCausal(q, k, v *tensor.Tensor, tok int, attn func(q, k, v *tensor.Tensor) (*tensor.Tensor, error)) (*tensor.Tensor, error) {
+	S := q.Dim(1)
+	if tok <= 0 || tok >= S {
+		return attn(q, k, v)
+	}
+	var outs []*tensor.Tensor
+	for s := 0; s < S; s += tok {
+		e := min(s+tok, S)
+		qs, err := narrowContig(q, 1, s, e-s)
+		if err != nil {
+			return nil, err
+		}
+		ks, err := narrowContig(k, 1, 0, e)
+		if err != nil {
+			return nil, err
+		}
+		vs, err := narrowContig(v, 1, 0, e)
+		if err != nil {
+			return nil, err
+		}
+		o, err := attn(qs, ks, vs)
+		if err != nil {
+			return nil, err
+		}
+		outs = append(outs, o)
+	}
+	return ops.Concat(outs, 1)
 }
 
 func (m *WanTransformer) crossAttn(a *wanAttention, x, ctx *tensor.Tensor) (*tensor.Tensor, error) {
@@ -567,6 +629,13 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 	if err != nil {
 		return nil, err
 	}
+	m.causalTok = 0
+	if n := cfg.NumFramePerBlock; n > 1 {
+		if F%n != 0 {
+			return nil, fmt.Errorf("wan: %d latent frames in causal blocks of %d", F, n)
+		}
+		m.causalTok = n * h * w
+	}
 	if x, err = m.PatchEmbed.Forward(x); err != nil {
 		return nil, err
 	}
@@ -625,7 +694,11 @@ func (m *WanTransformer) Forward(latents *tensor.Tensor, timesteps []float32, te
 // timeStates embeds timesteps (n): (n, D) for the output norm and (n, 6, D),
 // the blocks' modulations.
 func (m *WanTransformer) timeStates(timesteps []float32, dev device.Device) (temb, tproj *tensor.Tensor, err error) {
-	p, err := wanTimestepEmbedding(timesteps, m.Cfg.FreqDim, dev)
+	embed := wanTimestepEmbedding
+	if m.Cfg.Class == SkyReelsTransformerClass {
+		embed = wanTimestepEmbedding64 // get_1d_sincos_pos_embed_from_grid at F64
+	}
+	p, err := embed(timesteps, m.Cfg.FreqDim, dev)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -639,8 +712,47 @@ func (m *WanTransformer) timeStates(timesteps []float32, dev device.Device) (tem
 	if tproj, err = m.TimeProj.Forward(act); err != nil {
 		return nil, nil, err
 	}
-	tproj, err = tproj.Reshape(len(timesteps), 6, m.Cfg.inner())
-	return temb, tproj, err
+	if tproj, err = tproj.Reshape(len(timesteps), 6, m.Cfg.inner()); err != nil {
+		return nil, nil, err
+	}
+	if m.FPSEmbed != nil {
+		f, err := m.fpsModulation()
+		if err != nil {
+			return nil, nil, err
+		}
+		if tproj, err = ops.Add(tproj, f); err != nil {
+			return nil, nil, err
+		}
+	}
+	return temb, tproj, nil
+}
+
+// SkyReelsTransformerClass is SkyReels-V2's DiT: Wan2.1's with the changes
+// noted on WanConfig.
+const SkyReelsTransformerClass = "SkyReelsV2Transformer3DModel"
+
+// fpsModulation is SkyReels-V2's fps_projection(fps_embedding(i)) as
+// (1, 6, D), added to every timestep's block modulations (not to the
+// output norm's).
+func (m *WanTransformer) fpsModulation() (*tensor.Tensor, error) {
+	row := 1
+	if m.SampleFPS == 16 {
+		row = 0
+	}
+	e, err := narrowContig(m.FPSEmbed, 0, row, 1)
+	if err != nil {
+		return nil, err
+	}
+	if e, err = m.FPSL1.Forward(e); err != nil {
+		return nil, err
+	}
+	if e, err = ops.SiLU(e); err != nil {
+		return nil, err
+	}
+	if e, err = m.FPSL2.Forward(e); err != nil {
+		return nil, err
+	}
+	return e.Reshape(1, 6, m.Cfg.inner())
 }
 
 // textStates projects the text encoder's states to the DiT's width.
