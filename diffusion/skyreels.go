@@ -99,6 +99,16 @@ type SkyReelsOptions struct {
 	// AddNoiseCondition (DF) noises those history frames to this timestep
 	// at every step (x·(1 − a/1000) + noise·a/1000; 20 recommended, up to 50).
 	AddNoiseCondition float64
+	// PixelHistory extends as the Skywork release does instead of as
+	// diffusers: each window is decoded, the last OverlapHistory frames of
+	// the clip so far are encoded again by the VAE as the next window's
+	// history, and the clip is the windows' decoded frames. Diffusers hands
+	// the next window the history's latents as they are; with the
+	// 1.3B DF model such clips break up into noise after the first window
+	// (the history then starts on a latent the VAE made for four frames,
+	// where the model expects one made for a single frame). The result then
+	// holds no latents.
+	PixelHistory bool
 	// ARStep (DF) is the lag in steps between causal blocks (0: all frames
 	// together; 5 with CausalBlockSize 5 for the asynchronous mode).
 	ARStep int
@@ -311,12 +321,19 @@ func (p *SkyReels) Generate(o SkyReelsOptions) (*WanResult, error) {
 	sched.FlowShift = o.Shift
 	sched.AliasLast = true // as the pipeline steps views of its latents
 	sched.SetTimesteps(o.Steps)
-	var acc []*tensor.Tensor // the clip's latent frames (1, C, 1, h, w)
+	var acc []*tensor.Tensor    // the clip's latent frames (1, C, 1, h, w)
+	var pixels []*tensor.Tensor // PixelHistory: the windows' new frames (1, 3, f, H, W) in [-1, 1] on the CPU
 	for win := range windows {
 		cur := base
 		var prefix []*tensor.Tensor
 		if win > 0 {
-			prefix = acc[len(acc)-overlap:]
+			if o.PixelHistory {
+				if prefix, err = p.skyReelsHistory(pixels, o.OverlapHistory); err != nil {
+					return nil, err
+				}
+			} else {
+				prefix = acc[len(acc)-overlap:]
+			}
 			prefix = prefix[:len(prefix)-len(prefix)%block]
 			finished := win*(base-overlap) + overlap
 			cur = min(total-finished+overlap, base)
@@ -391,6 +408,19 @@ func (p *SkyReels) Generate(o SkyReelsOptions) (*WanResult, error) {
 				o.OnStep(SkyReelsStep{Window: win, Windows: windows, Step: i, Steps: len(rows)})
 			}
 		}
+		if o.PixelHistory && long {
+			px, err := p.skyReelsDecode(x)
+			if err != nil {
+				return nil, err
+			}
+			if win > 0 {
+				if px, err = px.Narrow(2, o.OverlapHistory, px.Dim(2)-o.OverlapHistory); err != nil {
+					return nil, err
+				}
+			}
+			pixels = append(pixels, px)
+			continue
+		}
 		if win == 0 {
 			acc = x
 		} else {
@@ -400,6 +430,9 @@ func (p *SkyReels) Generate(o SkyReelsOptions) (*WanResult, error) {
 	if p.opts.Sequential && o.Velocity == nil {
 		p.Transformer = nil
 		releaseMemory()
+	}
+	if len(pixels) > 0 {
+		return p.skyReelsPixelResult(pixels, ids, o.OnFrames)
 	}
 	lat, err := ops.Concat(acc, 2)
 	if err != nil {
@@ -476,4 +509,76 @@ func skyReelsNoiseHistory(in *tensor.Tensor, n int, a float64, draw func([]int) 
 		return nil, err
 	}
 	return ops.Concat([]*tensor.Tensor{hist, rest}, 2)
+}
+
+// skyReelsDecode decodes a window's latent frames to (1, 3, f, H, W) in
+// [-1, 1] on the CPU.
+func (p *SkyReels) skyReelsDecode(x []*tensor.Tensor) (*tensor.Tensor, error) {
+	lat, err := ops.Concat(x, 2)
+	if err != nil {
+		return nil, err
+	}
+	z, err := p.VAE.DenormalizeLatents(lat)
+	if err != nil {
+		return nil, err
+	}
+	px, err := p.VAE.Decode(z)
+	if err != nil {
+		return nil, err
+	}
+	return px.To(device.CPU())
+}
+
+// skyReelsHistory is the release's history for the next window: the last n
+// pixel frames of the clip so far through the VAE encoder's mean,
+// normalised, as latent frames.
+func (p *SkyReels) skyReelsHistory(pixels []*tensor.Tensor, n int) ([]*tensor.Tensor, error) {
+	clip, err := ops.Concat(pixels, 2)
+	if err != nil {
+		return nil, err
+	}
+	if n > clip.Dim(2) {
+		n = clip.Dim(2)
+	}
+	if clip, err = clip.Narrow(2, clip.Dim(2)-n, n); err != nil {
+		return nil, err
+	}
+	if clip, err = clip.Contiguous(); err != nil {
+		return nil, err
+	}
+	if clip, err = clip.To(p.Dev); err != nil {
+		return nil, err
+	}
+	z, err := p.VAE.EncodeMean(clip)
+	if err != nil {
+		return nil, err
+	}
+	if z, err = p.VAE.NormalizeLatents(z); err != nil {
+		return nil, err
+	}
+	return splitFrames(z)
+}
+
+// skyReelsPixelResult joins PixelHistory's decoded windows into the result
+// (or hands them to onFrames).
+func (p *SkyReels) skyReelsPixelResult(pixels []*tensor.Tensor, ids []int64, onFrames func(*tensor.Tensor) error) (*WanResult, error) {
+	res := &WanResult{IDs: ids}
+	if onFrames != nil {
+		for _, px := range pixels {
+			u, err := toUnitRange(px)
+			if err != nil {
+				return nil, err
+			}
+			if err := onFrames(u); err != nil {
+				return nil, err
+			}
+		}
+		return res, nil
+	}
+	clip, err := ops.Concat(pixels, 2)
+	if err != nil {
+		return nil, err
+	}
+	res.Video, err = toUnitRange(clip)
+	return res, err
 }

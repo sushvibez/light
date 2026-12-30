@@ -234,3 +234,24 @@ func TestSkyReelsPipelineTinyMatchesDiffusers(t *testing.T) {
 		})
 	}
 }
+
+// PixelHistory (the release's extension through the VAE) on the tiny
+// pipeline: 25 frames from 13-frame windows, overlap 5, come out whole.
+func TestSkyReelsPixelHistoryTiny(t *testing.T) {
+	ref := skyReelsRef(t)
+	p, err := LoadSkyReels(skyReelsTinyPipe(t), device.CPU(), WanLoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, neg := tensor.MustSlice[int64](ref["ids"]), tensor.MustSlice[int64](ref["neg_ids"])
+	var chunks []int
+	res, err := p.Generate(SkyReelsOptions{PromptIDs: ids, NegativeIDs: neg, Width: 64, Height: 64, Frames: 25, BaseFrames: 13,
+		OverlapHistory: 5, AddNoiseCondition: 20, Steps: 3, Guidance: 5, MaxSequenceLength: 16, PixelHistory: true,
+		OnFrames: func(f *tensor.Tensor) error { chunks = append(chunks, f.Dim(2)); return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(chunks, []int{13, 8, 4}) || res.Latents != nil {
+		t.Fatalf("frames per window %v (latents %v), want [13 8 4]", chunks, res.Latents)
+	}
+}
