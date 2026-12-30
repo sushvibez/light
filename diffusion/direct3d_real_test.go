@@ -203,7 +203,7 @@ func TestDirect3DRealStages(t *testing.T) {
 			fg.Set(x, y, fgi.At(x, y))
 		}
 	}
-	p, err := LoadDirect3DPipeline(r.repo, r.dev, Direct3DLoadOptions{DINOv3: os.Getenv("LIGHT_D3D_DINOV3"), Matte: os.Getenv("LIGHT_D3D_MATTE")})
+	p, err := LoadDirect3DPipeline(r.repo, r.dev, Direct3DLoadOptions{DINOv3: os.Getenv("LIGHT_D3D_DINOV3"), Matte: os.Getenv("LIGHT_D3D_MATTE"), MaxStage: r.stage[len(r.stage)-1]})
 	if err != nil {
 		t.Fatal(err)
 	}

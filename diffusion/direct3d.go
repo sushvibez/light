@@ -83,9 +83,14 @@ func LoadDirect3DPipeline(repo string, dev device.Device, o Direct3DLoadOptions)
 		name = strings.TrimPrefix(name, "./")
 		sd := filepath.Join(dir, filepath.FromSlash(name))
 		if _, err := os.Stat(filepath.Join(sd, "config.json")); err != nil {
-			if d, err := fetchFiles(repo, name+"/config.json"); err == nil {
-				sd = filepath.Join(d, filepath.FromSlash(name))
+			if st, err := os.Stat(repo); err == nil && st.IsDir() {
+				continue // a local folder without this stage
 			}
+			d, err := fetchFiles(repo, name+"/config.json", name+"/model.safetensors")
+			if err != nil {
+				return nil, err
+			}
+			sd = filepath.Join(d, filepath.FromSlash(name))
 		}
 		cfg, err := models.LoadDirect3DConfig(sd)
 		if err != nil {

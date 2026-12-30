@@ -68,16 +68,16 @@ func SurfacePatches(vertices []float32, faces []int32, dim, patch int) [][3]int3
 
 // voxelizeTriangle calls mark for every voxel the triangle touches. The CUDA
 // kernel scans the triangle's voxel bounding box widened by 9 voxels; the
-// cube-axis tests reject everything beyond one voxel of the box, so two
-// suffice here.
+// cube-axis tests reject everything beyond one voxel of the box, so one
+// suffices here.
 func voxelizeTriangle(t [3][3]float32, dim int, mark func(i, j, k int)) {
 	var lo, hi [3]int
 	for a := range 3 {
 		mn := min(t[0][a], t[1][a], t[2][a])
 		mx := max(t[0][a], t[1][a], t[2][a])
 		// floorf((min + 0.5) * (DIM − 1)): the sum and product in double.
-		lo[a] = max(0, int(math.Floor(float64(float32((float64(mn)+0.5)*float64(dim-1)))))-2)
-		hi[a] = min(dim-1, int(math.Floor(float64(float32((float64(mx)+0.5)*float64(dim-1)))))+2)
+		lo[a] = max(0, int(math.Floor(float64(float32((float64(mn)+0.5)*float64(dim-1)))))-1)
+		hi[a] = min(dim-1, int(math.Floor(float64(float32((float64(mx)+0.5)*float64(dim-1)))))+1)
 	}
 	h := float32(0.5) / float32(dim-1)
 	for i := lo[0]; i <= hi[0]; i++ {

@@ -59,7 +59,7 @@ func RenderViews(m *Mesh, views, w, h int) *image.NRGBA {
 			x, y, z := float64(m.Vertices[3*i])-c[0], float64(m.Vertices[3*i+1])-c[1], float64(m.Vertices[3*i+2])-c[2]
 			x, z = cy*x+sy*z, -sy*x+cy*z // turn about y
 			y, z = cp*y-sp*z, sp*y+cp*z  // tilt: look slightly down
-			proj[i] = [3]float64{float64(w)/2 + x*scale, float64(h)/2 - y*scale, z}
+			proj[i] = [3]float64{float64(w)/2 + x*scale, float64(h)/2 - y*scale, z * scale}
 		}
 		for i := range depth {
 			depth[i] = math.Inf(-1)
