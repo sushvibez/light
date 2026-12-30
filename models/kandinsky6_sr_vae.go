@@ -412,6 +412,12 @@ type Kandinsky6SRVAE struct {
 	Ups        []*k6vLevel
 	DecNormOut k6vNorm
 	DecOut     *k6vConv
+	// DecodeSegment is the latent frames per decode segment after the
+	// first (which has one more); 0 means 1. The causal caches make the
+	// result the same for any segment length (the release decodes 4 at a
+	// time); shorter segments bound the decoder's activations, which at
+	// 512 x 512 pixels are several GB per pixel frame.
+	DecodeSegment int
 }
 
 // SpatialScale is the pixels per latent along each side (16).
@@ -686,7 +692,7 @@ func (v *Kandinsky6SRVAE) Decode(z *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	T := z.Dim(2)
-	seg := k6vSegment / v.Cfg.TemporalRatio
+	seg := max(v.DecodeSegment, 1)
 	lens := []int{1}
 	if T > 1 {
 		lens = nil
