@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -461,7 +462,11 @@ func (r *d3dReal) noise(s, N, P3 int) func(i int) ([]float32, error) {
 func TestDirect3DRealFreeRun(t *testing.T) {
 	r := newD3DReal(t)
 	defer r.save()
+	only := os.Getenv("LIGHT_D3D_STAGES") // e.g. "512": free-run only these stages
 	for _, s := range r.stage {
+		if only != "" && !strings.Contains(","+only+",", ","+strconv.Itoa(s)+",") {
+			continue
+		}
 		cfg := r.config(s)
 		P := cfg.Denoiser.PatchSize
 		coords := r.coords(s)
@@ -532,8 +537,8 @@ func TestDirect3DRealFreeRun(t *testing.T) {
 		if dv > 0.01 || df > 0.01 {
 			t.Errorf("stage %d: mesh counts differ by %.2f %% / %.2f %%", s, 100*dv, 100*df)
 		}
-		if s == r.stage[len(r.stage)-1] {
-			if err := mesh.WriteGLB(filepath.Join(r.dir, "light_teacher.glb"), m); err != nil {
+		if s == r.stage[len(r.stage)-1] || only != "" {
+			if err := mesh.WriteGLB(filepath.Join(r.dir, fmt.Sprintf("light_free_%d.glb", s)), m); err != nil {
 				t.Error(err)
 			}
 		}

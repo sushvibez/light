@@ -14,6 +14,7 @@ install(src, ...) puts the release checkout <src> on the path and registers:
                  and scikit-image is not installed
 """
 
+import importlib.machinery
 import importlib.util
 import os
 import sys
@@ -58,7 +59,20 @@ def flash_attn_qkvpacked_func(qkv, **_):
 
 def install(src, stub_fill=False, luts=None):
     sys.path.insert(0, src)
+    # transformers probes for the flash_attn package: keep it answering "no"
+    # for the shim (its DINOv3 runs on SDPA).
+    from transformers.utils import import_utils
+
+    probe = import_utils._is_package_available
+
+    def no_flash(name, *a, **k):
+        if name == "flash_attn":
+            name = "flash_attn_shim_absent"  # the "missing" answer, in this version's shape
+        return probe(name, *a, **k)
+
+    import_utils._is_package_available = no_flash
     fa = types.ModuleType("flash_attn")
+    fa.__spec__ = importlib.machinery.ModuleSpec("flash_attn", None)
     fa.flash_attn_varlen_kvpacked_func = flash_attn_varlen_kvpacked_func
     fa.flash_attn_varlen_qkvpacked_func = flash_attn_varlen_qkvpacked_func
     fa.flash_attn_qkvpacked_func = flash_attn_qkvpacked_func
