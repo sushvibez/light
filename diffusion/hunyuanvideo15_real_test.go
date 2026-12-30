@@ -239,8 +239,13 @@ func TestHunyuanVideo15RealMatchesDiffusers(t *testing.T) {
 			rel("final latents vs the F32 run", last, f("latents_f32"), 0.05)
 		} else {
 			rel("final latents vs the BF16 run", last, f("latents"), 0.15)
-			t.Logf("final latents: Light BF16 %.3g from diffusers F32 (diffusers BF16: %.3g)",
-				relRMS(last, f("latents_f32")), relRMS(f("latents"), f("latents_f32")))
+			// The F32 yardstick: Light's BF16 run within half the distance
+			// of diffusers' own BF16 run from the F32 run.
+			lf, df := relRMS(last, f("latents_f32")), relRMS(f("latents"), f("latents_f32"))
+			t.Logf("final latents: Light BF16 %.3g from diffusers F32 (diffusers BF16: %.3g)", lf, df)
+			if lf > df/2 {
+				t.Errorf("final latents: Light BF16 %.3g from diffusers F32, over half diffusers' BF16 distance %.3g", lf, df)
+			}
 		}
 	}
 	// The frames, against the reference's decode of its own BF16 latents.
