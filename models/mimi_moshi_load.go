@@ -69,8 +69,6 @@ func LoadMimiMoshi(path string, cfg MimiConfig, dev device.Device) (*Mimi, error
 		}
 		return nil
 	}
-	NH, HD := cfg.NumHeads, cfg.HeadDim
-	inner := NH * HD
 	tf := func(prefix string, t *mimiTransformer) error {
 		for i, l := range t.Layers {
 			p := prefix + ".transformer.layers." + strconv.Itoa(i) + "."
@@ -88,41 +86,8 @@ func LoadMimiMoshi(path string, cfg MimiConfig, dev device.Device) (*Mimi, error
 					return err
 				}
 			}
-			qkv, err := idx.load(p+"self_attn.in_proj_weight", dtype.F32, device.CPU())
-			if err != nil {
+			if err := loadMoshiQKV(idx, p+"self_attn.in_proj_weight", cfg, [3]*tensor.Tensor{l.QProj.W, l.KProj.W, l.VProj.W}, dev); err != nil {
 				return err
-			}
-			D := cfg.HiddenSize
-			if qkv.Rank() != 2 || qkv.Dim(0) != 3*inner || qkv.Dim(1) != D {
-				return fmt.Errorf("%sself_attn.in_proj_weight: shape %v, want [%d %d]", p, qkv.Shape(), 3*inner, D)
-			}
-			if qkv, err = qkv.Contiguous(); err != nil {
-				return err
-			}
-			all := tensor.MustSlice[float32](qkv)
-			for j, dst := range []*tensor.Tensor{l.QProj.W, l.KProj.W, l.VProj.W} {
-				part := all[j*inner*D : (j+1)*inner*D]
-				rows := make([]float32, inner*D)
-				for h := range NH {
-					for r := range HD {
-						src := h*HD + r
-						if j < 2 { // q, k: interleaved pair (2i, 2i+1) → (i, i+HD/2)
-							if r < HD/2 {
-								src = h*HD + 2*r
-							} else {
-								src = h*HD + 2*(r-HD/2) + 1
-							}
-						}
-						copy(rows[(h*HD+r)*D:(h*HD+r+1)*D], part[src*D:(src+1)*D])
-					}
-				}
-				w, err := tensor.New(rows, []int{inner, D}, dev)
-				if err != nil {
-					return err
-				}
-				if err := dst.CopyFrom(w); err != nil {
-					return fmt.Errorf("%sself_attn.in_proj_weight: %w", p, err)
-				}
 			}
 		}
 		return nil
@@ -174,4 +139,50 @@ func LoadMimiMoshi(path string, cfg MimiConfig, dev device.Device) (*Mimi, error
 		return nil, err
 	}
 	return m, nil
+}
+
+// loadMoshiQKV splits a moshi fused attention projection (3·heads·headDim,
+// hidden) into q, k and v, reordering the rows of q and k within each head
+// from moshi's interleaved RoPE pairs (2i, 2i+1) to the rotate-half pairs
+// (i, i+headDim/2) that ops.RoPE applies, as transformers' conversions do:
+// q·k is unchanged.
+func loadMoshiQKV(idx *safetensorsIndex, name string, cfg MimiConfig, dsts [3]*tensor.Tensor, dev device.Device) error {
+	NH, HD, D := cfg.NumHeads, cfg.HeadDim, cfg.HiddenSize
+	inner := NH * HD
+	qkv, err := idx.load(name, dtype.F32, device.CPU())
+	if err != nil {
+		return err
+	}
+	if qkv.Rank() != 2 || qkv.Dim(0) != 3*inner || qkv.Dim(1) != D {
+		return fmt.Errorf("%s: shape %v, want [%d %d]", name, qkv.Shape(), 3*inner, D)
+	}
+	if qkv, err = qkv.Contiguous(); err != nil {
+		return err
+	}
+	all := tensor.MustSlice[float32](qkv)
+	for j, dst := range dsts {
+		part := all[j*inner*D : (j+1)*inner*D]
+		rows := make([]float32, inner*D)
+		for h := range NH {
+			for r := range HD {
+				src := h*HD + r
+				if j < 2 { // q, k: interleaved pair (2i, 2i+1) → (i, i+HD/2)
+					if r < HD/2 {
+						src = h*HD + 2*r
+					} else {
+						src = h*HD + 2*(r-HD/2) + 1
+					}
+				}
+				copy(rows[(h*HD+r)*D:(h*HD+r+1)*D], part[src*D:(src+1)*D])
+			}
+		}
+		w, err := tensor.New(rows, []int{inner, D}, dev)
+		if err != nil {
+			return err
+		}
+		if err := dst.CopyFrom(w); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
 }

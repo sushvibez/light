@@ -234,7 +234,9 @@ func (n *textNormalizer) addStep(cfg *normalizerJSON) error {
 		})
 	case "Replace":
 		content := cfg.Content
-		if cfg.Pattern.Regex != "" {
+		if f, ok := lookaroundReplacers[cfg.Pattern.Regex]; ok {
+			n.steps = append(n.steps, func(s string) string { return f(s, content) })
+		} else if cfg.Pattern.Regex != "" {
 			re, err := regexp.Compile(cfg.Pattern.Regex)
 			if err != nil {
 				return fmt.Errorf("tokenizer: Replace normalizer regex %q: %w", cfg.Pattern.Regex, err)
