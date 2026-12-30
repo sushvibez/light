@@ -256,22 +256,23 @@ func LoadQwen35FromHFWith(repo string, dev device.Device, weightDT dtype.DType, 
 		return nil, err
 	}
 	prefix, found := "", false
-	// "": a bare Qwen3_5TextModel (a pipeline's text encoder, e.g. IFM/PAN2), no LM head.
-	for _, p := range []string{"model.language_model.", "language_model.model.", "model.", ""} {
+	// "": a bare Qwen3_5TextModel (a pipeline's text encoder, e.g. IFM/PAN2), no LM head;
+	// "language_model.": a bare Qwen3_5Model (MOSS-Image's), also without one.
+	for _, p := range []string{"model.language_model.", "language_model.model.", "language_model.", "model.", ""} {
 		if _, ok := hf[p+"embed_tokens.weight"]; ok {
 			prefix, found = p, true
 			break
 		}
 	}
 	if !found {
-		return nil, fmt.Errorf("LoadQwen35FromHF: no embed_tokens.weight under model., model.language_model., language_model.model. or the top level")
+		return nil, fmt.Errorf("LoadQwen35FromHF: no embed_tokens.weight under model., model.language_model., language_model.model., language_model. or the top level")
 	}
 	headMod := "lm_head"
 	if prefix == "language_model.model." {
 		headMod = "language_model.lm_head"
 	}
 	_, hasHead := hf[headMod+".weight"]
-	headless := prefix == "" && !hasHead && !cfg.TieEmbed
+	headless := (prefix == "" || prefix == "language_model.") && !hasHead && !cfg.TieEmbed
 	r := newQwen35Reader(cfg, hf, meta, dev)
 	act := r.act
 	var emb *tensor.Tensor

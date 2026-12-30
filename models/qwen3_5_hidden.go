@@ -44,3 +44,16 @@ func (m *Qwen35) HiddenAfter(tokens *tensor.Tensor, n int) (*tensor.Tensor, erro
 	}
 	return h, nil
 }
+
+// HiddenFinal is HiddenAfter over every layer, then the final norm:
+// transformers' last_hidden_state (MOSS-Image's text encoder output).
+func (m *Qwen35) HiddenFinal(tokens *tensor.Tensor) (*tensor.Tensor, error) {
+	if m.FinalNorm == nil {
+		return nil, fmt.Errorf("Qwen35.HiddenFinal: no final norm")
+	}
+	h, err := m.HiddenAfter(tokens, len(m.Blocks))
+	if err != nil {
+		return nil, err
+	}
+	return m.FinalNorm.Forward(h)
+}

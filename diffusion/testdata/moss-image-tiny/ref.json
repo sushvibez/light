@@ -1,0 +1,22 @@
+{
+ "prompt": "  a red cube on a blue table, studio light \n",
+ "neg": "blurry, dark",
+ "a": {
+  "height": 64,
+  "width": 48,
+  "steps": 4,
+  "guidance": 3.0,
+  "skip": [
+   1
+  ],
+  "negative": ""
+ },
+ "b": {
+  "height": 48,
+  "width": 64,
+  "steps": 3,
+  "guidance": 2.5,
+  "skip": [],
+  "negative": "blurry, dark"
+ }
+}

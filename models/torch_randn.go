@@ -86,3 +86,9 @@ func torchRandnN(seed uint32, n int) []float32 {
 	}
 	return out
 }
+
+// TorchRandn is torch.randn(n) in float32 from a CPU generator seeded with
+// seed (torch.Generator().manual_seed(seed); torch's Mersenne Twister takes
+// the seed's low 32 bits), n ≥ 16: pipelines whose release samples its
+// noise that way reproduce its images for a seed.
+func TorchRandn(seed uint64, n int) []float32 { return torchRandnN(uint32(seed), n) }
