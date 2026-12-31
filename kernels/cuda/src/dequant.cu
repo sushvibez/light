@@ -189,7 +189,7 @@ extern "C" __global__ void dequant_q4_k_f32(
 
 // ---- Q3_K (110B per super-block, 256 elements) ----
 // bytes:  [ u8 hmask[32] | u8 qs[64] | u8 scales[12] | F16 d ]
-// 3-bit quants: low2 from qs via shift=2j, high bit from hmask[bit=half].
+// 3-bit quants: low2 from qs via shift=2j, high bit from hmask[idx%32] bit idx/32.
 //   q = low2 - (hmask_bit ? 0 : 4)   → signed [-4, 3]
 // Scales: 16 signed 6-bit values packed per ggml Q3_K shuffle into 12 bytes.
 // y = d * (scale_raw - 32) * q.
@@ -251,7 +251,7 @@ extern "C" __global__ void dequant_q3_k_f32(
   unsigned qsByte = qs[half * 32u + subIdx * 16u + l];
   int q = (int)((qsByte >> shift) & 3u);
   unsigned hmByte = hmask[subIdx * 16u + l];
-  if (((hmByte >> half) & 1u) == 0u) q -= 4;
+  if (((hmByte >> (idx >> 5)) & 1u) == 0u) q -= 4;
   out[i] = d * (float)sc * (float)q;
 }
 

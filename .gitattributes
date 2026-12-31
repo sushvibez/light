@@ -13,3 +13,5 @@ models/testdata/indicf5-tiny/vocab.txt -text
 # Embedded chat templates (go:embed) are rendered byte-for-byte.
 chattemplate/*.jinja -text
 tokenizer/testdata/** -text
+# gguf-py reference blocks and floats, compared bit for bit.
+quant/testdata/ggufref/** -text

@@ -59,8 +59,8 @@ func DequantQ5_1(src *tensor.Tensor) (*tensor.Tensor, error) {
 			xh1 := int((qh >> (j + 16)) & 1)
 			lo := int(qs[j]&0x0F) | (xh0 << 4)
 			hi := int(qs[j]>>4) | (xh1 << 4)
-			putF32(outBuf[base+(j)*4:], delta*float32(lo)+minV)
-			putF32(outBuf[base+(j+16)*4:], delta*float32(hi)+minV)
+			putF32(outBuf[base+(j)*4:], float32(delta*float32(lo))+minV)
+			putF32(outBuf[base+(j+16)*4:], float32(delta*float32(hi))+minV)
 		}
 	}
 	return out, nil

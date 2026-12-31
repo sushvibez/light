@@ -18,7 +18,8 @@ import (
 //
 //	x:   F32 (M, K)
 //	w:   quantized (N, K) — Q4_0 / Q5_0 / Q8_0 / Q4_K / Q5_K / Q6_K have fused
-//	     CUDA kernels; every other GGUF type (and the CPU device) falls back
+//	     CUDA kernels, and every GGUF type plus FV5 / FV5B fused CPU ones
+//	     (rows decoded to quant.Dequantize's floats); the rest fall back
 //	     to quant.Dequantize + MatMul, which costs a full F32 copy of w.
 //	returns F32 (M, N)
 //

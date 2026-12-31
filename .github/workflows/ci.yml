@@ -56,7 +56,8 @@ jobs:
 
   macos:
     name: macos arm64 (cgo, -tags nocuda)
-    # Apple Silicon. No CUDA on macOS; WebGPU tests skip unless a
+    # Apple Silicon (the runner exposes a Metal device, so kernels/metal's
+    # parity tests run). No CUDA on macOS; WebGPU tests skip unless a
     # libwgpu_native.dylib is found.
     runs-on: macos-latest
     steps:

@@ -52,8 +52,8 @@ func DequantQ4_1(src *tensor.Tensor) (*tensor.Tensor, error) {
 		for j := range 16 {
 			lo := int(qs[j] & 0x0F)
 			hi := int(qs[j] >> 4)
-			putF32(outBuf[base+(j)*4:], delta*float32(lo)+minV)
-			putF32(outBuf[base+(j+16)*4:], delta*float32(hi)+minV)
+			putF32(outBuf[base+(j)*4:], float32(delta*float32(lo))+minV)
+			putF32(outBuf[base+(j+16)*4:], float32(delta*float32(hi))+minV)
 		}
 	}
 	return out, nil

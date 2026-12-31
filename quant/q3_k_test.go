@@ -62,8 +62,7 @@ func packQ3KScales(raw [16]uint8) [12]byte {
 func buildQ3_KBlock(d float32, rawScales [16]uint8, rawQ2 [256]uint8, highBit [256]uint8) []byte {
 	buf := make([]byte, quant.Q3_KBlockBytes)
 
-	// hmask: 32 bytes; bit `half` of hmask[k] encodes the high bit for
-	// the element whose hmask_byte_idx is k in that half.
+	// hmask: 32 bytes; bit idx/32 of hmask[idx%32] is element idx's high bit.
 	hmask := buf[0:32]
 	// qs: 64 bytes, 4 elements per byte via shift 0/2/4/6.
 	qs := buf[32:96]
@@ -82,7 +81,7 @@ func buildQ3_KBlock(d float32, rawScales [16]uint8, rawQ2 [256]uint8, highBit [2
 
 		hmByteIdx := subIdx*16 + l
 		if highBit[idx] != 0 {
-			hmask[hmByteIdx] |= 1 << half
+			hmask[hmByteIdx] |= 1 << (idx / 32) // ggml: bit idx/32 of byte idx%32
 		}
 	}
 

@@ -18,3 +18,7 @@ var errContigNoCUDA = errors.New("tensor.Contiguous: no CUDA handler registered 
 // errNoWebGPU is returned whenever WebGPU functionality is requested at
 // runtime but the binary was built without the "webgpu" build tag.
 var errNoWebGPU = errors.New("tensor: WebGPU support not compiled (built with -tags nowebgpu)")
+
+// errNoMetal is returned for Metal tensors on builds without the native
+// Metal backend (anything but darwin/arm64, or -tags nometal).
+var errNoMetal = errors.New("tensor: Metal support not compiled (darwin/arm64 only, not with -tags nometal)")
