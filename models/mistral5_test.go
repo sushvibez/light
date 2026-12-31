@@ -12,6 +12,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/testtmp"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
@@ -207,7 +208,7 @@ func m5Logits(t *testing.T, m *Mistral5, ids []int64, c *Mistral5Cache) []float3
 // keys, indexer keys; sparse selection past top-4, a shared sparse block)
 // gives the logits of the whole-prompt forward.
 func TestMistral5TinyCacheMatchesFull(t *testing.T) {
-	dir := t.TempDir()
+	dir := testtmp.Dir(t) // the model's weights map the checkpoint
 	cfg := mistral5TinyCheckpoint(t, dir)
 	m, err := LoadMistral5(dir, device.CPU())
 	if err != nil {
