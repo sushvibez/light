@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/sushvibez/light/device"
 )
 
 // Every module has a compute_75 build for Turing GPUs (T4) or is listed as
@@ -58,4 +60,23 @@ func TestModulePTXByComputeCapability(t *testing.T) {
 		}
 	}
 	t.Logf("%d modules: %d with a compute_75 build, sm_80 only: %v", len(all), len(sm75PTX), sm75Only8)
+}
+
+// On a GPU below compute capability 8.0 a kernel of an sm_80-only module
+// fails with that module's error (naming Ampere), not another module's.
+func TestSM80OnlyKernelsRefuseClearly(t *testing.T) {
+	if _, err := device.CUDA(0); err != nil {
+		t.Skip("no CUDA device")
+	}
+	if cc, err := currentCC(); err != nil || cc >= 80 {
+		t.Skipf("compute capability %d (want 7.x)", cc)
+	}
+	for kernel, module := range map[string]string{"flash_attn_bf16_d64": "flash_attn_bf16",
+		"flash_attn_hopper_d128": "flash_attn_hopper", "moe_nvfp4_gemv_f32": "nvfp4"} {
+		_, err := GetKernel(kernel)
+		if err == nil || !strings.Contains(err.Error(), "module "+module+" needs a GPU of compute capability 8.0") {
+			t.Errorf("GetKernel(%s): %v", kernel, err)
+		}
+		t.Logf("%s: %v", kernel, err)
+	}
 }

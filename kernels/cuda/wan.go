@@ -62,6 +62,9 @@ func wanFlashCUDA(ctx *registry.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := flashSmemFits("wan_flash_attention", wanFlashSmem, out.Device().Ordinal()); err != nil {
+		return err
+	}
 	var aerr error
 	wanFlashAttr.Do(func() { aerr = fn.SetMaxDynamicSharedMemory(wanFlashSmem) })
 	if aerr != nil {
@@ -76,6 +79,28 @@ func wanFlashCUDA(ctx *registry.Context) error {
 		return nil
 	}
 	return cudart.LaunchKernel(fn, uint32((Sq+63)/64), uint32(B*H), 1, 256, 1, 1, wanFlashSmem, 0, args)
+}
+
+var smemOptin sync.Map // device ordinal -> device.CUDASharedMemOptin
+
+// flashSmemFits is nil when a block of op may use smem bytes of dynamic
+// shared memory on the GPU at ord, else an error naming both sizes
+// (Turing allows 64 KiB per block; ops.SDFlashOK and ops.WanFlashOK send
+// such shapes to the cuBLAS attention instead).
+func flashSmemFits(op string, smem, ord int) error {
+	v, ok := smemOptin.Load(ord)
+	if !ok {
+		n, err := device.CUDASharedMemOptin(ord)
+		if err != nil {
+			return nil
+		}
+		v, _ = smemOptin.LoadOrStore(ord, n)
+	}
+	optin := v.(int)
+	if smem <= optin {
+		return nil
+	}
+	return fmt.Errorf("cuda %s: needs %d bytes of shared memory per block; CUDA(%d) allows %d", op, smem, ord, optin)
 }
 
 // wanPtr is t's device address at its offset, 0 for a nil (optional) tensor.

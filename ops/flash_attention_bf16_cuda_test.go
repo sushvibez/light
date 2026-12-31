@@ -46,6 +46,7 @@ func TestFlashAttentionBF16MatchesReference(t *testing.T) {
 		kr, k := mk(1)
 		vr, v := mk(1)
 		out, err := ops.FlashAttentionBF16(q, k, v, c.causal)
+		skipIfNeedsAmpere(t, gpu, err)
 		if err != nil {
 			t.Fatal(err)
 		}

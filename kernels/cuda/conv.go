@@ -34,7 +34,61 @@ func init() {
 // accumulate / BF16 out on tensor cores. Bias is added by cuDNN's
 // `cudnnAddTensor` after conv.
 func conv2dBF16Launcher(ctx *registry.Context) error {
+	if convBF16ViaF32(ctx.Output) {
+		return bf16ViaF32(ctx, conv2dF32Launcher)
+	}
 	return conv2dCudnnLauncher(ctx, cudart.DnnBF16, dtype.BF16)
+}
+
+// convBF16ViaF32 reports whether a BF16 cuDNN convolution into out runs as
+// F32 (bf16ViaF32): on GPUs below compute capability 8.0 (Turing) cuDNN has
+// no BF16 convolution (CUDNN_STATUS_NOT_SUPPORTED_ARCH_MISMATCH).
+func convBF16ViaF32(out *tensor.Tensor) bool {
+	if cudart.SetDevice(out.Device().Ordinal()) != nil {
+		return false
+	}
+	cc, err := currentCC()
+	return err == nil && cc < 80
+}
+
+// bf16ViaF32 runs the F32 kernel f for the BF16 ctx: every input is widened
+// into an F32 copy, f writes an F32 output and that is rounded into
+// ctx.Output. The result is the F32 convolution of the BF16 operands
+// rounded once, at least as close to exact as cuDNN's BF16 path.
+func bf16ViaF32(ctx *registry.Context, f registry.Kernel) error {
+	c := *ctx
+	c.Inputs = make([]*tensor.Tensor, len(ctx.Inputs))
+	for i, t := range ctx.Inputs {
+		if t == nil {
+			continue
+		}
+		if t.DType() != dtype.BF16 {
+			return fmt.Errorf("cuda: BF16 kernel input %d is %v", i, t.DType())
+		}
+		w, err := tensor.Empty(dtype.F32, t.Shape().Dims(), t.Device())
+		if err != nil {
+			return err
+		}
+		if n := uint64(t.NumElements()); n > 0 {
+			if err := launchCast(dtype.BF16, dtype.F32, wanPtr(t), w.Storage().CUDAPtr(), n); err != nil {
+				return err
+			}
+		}
+		c.Inputs[i] = w
+	}
+	o, err := tensor.Empty(dtype.F32, ctx.Output.Shape().Dims(), ctx.Output.Device())
+	if err != nil {
+		return err
+	}
+	c.Output = o
+	if err := f(&c); err != nil {
+		return err
+	}
+	n := uint64(o.NumElements())
+	if n == 0 {
+		return nil
+	}
+	return launchCast(dtype.F32, dtype.BF16, o.Storage().CUDAPtr(), wanPtr(ctx.Output), n)
 }
 
 func upsampleNearestBF16Launcher(ctx *registry.Context) error {

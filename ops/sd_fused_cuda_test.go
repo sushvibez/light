@@ -67,6 +67,15 @@ func TestSDFlashAttentionCUDA(t *testing.T) {
 			}
 			want := wanAttnRef(cont(q), cont(k), cont(v), B, Sq, Sk, H, D)
 			o, err := ops.SDFlashAttention(qg, kg, vg, H)
+			if !ops.SDFlashOK(D, gpu) {
+				// Not enough shared memory per block (Turing: 64 KiB):
+				// the kernel must refuse clearly; models take the GEMM path.
+				if err == nil {
+					t.Errorf("D %d: SDFlashOK false but SDFlashAttention ran", D)
+				}
+				t.Logf("D %d, Sk %d: %v", D, Sk, err)
+				continue
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

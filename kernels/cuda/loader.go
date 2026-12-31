@@ -292,11 +292,15 @@ func GetKernel(name string) (*cudart.Function, error) {
 	if ok {
 		return fn, nil
 	}
-	var lastErr, loadErr error
+	var lastErr, loadErr, ownErr error
+	entry := []byte(".entry " + name + "(")
 	for _, lm := range modules {
 		mod, err := lm.load()
 		if err != nil {
 			loadErr = err
+			if ownErr == nil && bytes.Contains(lm.data, entry) {
+				ownErr = err // the module that defines name (e.g. sm_80 only)
+			}
 			continue
 		}
 		fn, err := mod.GetFunction(name)
@@ -312,6 +316,9 @@ func GetKernel(name string) (*cudart.Function, error) {
 		funcCache[name] = fn
 		funcCacheMu.Unlock()
 		return fn, nil
+	}
+	if ownErr != nil {
+		return nil, fmt.Errorf("kernel %q: %w", name, ownErr)
 	}
 	if loadErr != nil {
 		// A module that failed to load is the more likely explanation

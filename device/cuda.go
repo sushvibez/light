@@ -48,6 +48,16 @@ func CUDAComputeCapability(ordinal int) (major, minor int, err error) {
 	return p.ComputeMajor, p.ComputeMinor, nil
 }
 
+// CUDASharedMemOptin returns the most dynamic shared memory, in bytes, a
+// kernel block can opt in to on the GPU at ordinal (64 KiB on Turing).
+func CUDASharedMemOptin(ordinal int) (int, error) {
+	p, err := cudart.GetDeviceProperties(ordinal)
+	if err != nil {
+		return 0, fmt.Errorf("device: %w", err)
+	}
+	return int(p.SharedMemPerBlockOptin), nil
+}
+
 // CUDAMemInfo returns the free and total memory, in bytes, of the GPU at
 // ordinal. It makes that GPU the calling thread's current device.
 func CUDAMemInfo(ordinal int) (free, total uint64, err error) {
