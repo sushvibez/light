@@ -10,11 +10,13 @@ import (
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/cudart"
 	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 func init() {
 	registry.Register(registry.Key{Op: "conv2d", Dev: device.KindCUDA, DType: dtype.F32}, conv2dF32Launcher)
 	registry.Register(registry.Key{Op: "conv2d", Dev: device.KindCUDA, DType: dtype.BF16}, conv2dBF16Launcher)
+	registry.Register(registry.Key{Op: "conv2d_fused", Dev: device.KindCUDA, DType: dtype.F32}, conv2dFusedF32Launcher)
 	registry.Register(registry.Key{Op: "conv1d", Dev: device.KindCUDA, DType: dtype.F32}, conv1dF32Launcher)
 	registry.Register(registry.Key{Op: "maxpool2d", Dev: device.KindCUDA, DType: dtype.F32}, pool2dLauncher("maxpool2d_f32"))
 	registry.Register(registry.Key{Op: "avgpool2d", Dev: device.KindCUDA, DType: dtype.F32}, pool2dLauncher("avgpool2d_f32"))
@@ -164,11 +166,54 @@ func upsampleNearestLauncher(ctx *registry.Context) error {
 	return nil
 }
 
-// conv2dF32Launcher dispatches F32 conv2d through cuDNN. Same heuristic
-// algorithm pick as the BF16 path; tensor cores aren't enabled on F32 since
-// CUDNN_TENSOR_OP_MATH would silently downcast filter to BF16/TF32.
+// conv2dF32Launcher runs F32 conv2d on Light's kernels (conv_light.go) where
+// they take the shape, else through cuDNN: same heuristic algorithm pick as
+// the BF16 path; tensor cores aren't enabled on F32 since
+// CUDNN_TENSOR_OP_MATH would silently downcast filter to BF16/TF32
+// (LIGHT_CONV_TF32=1 allows it, and keeps every F32 conv on cuDNN).
 func conv2dF32Launcher(ctx *registry.Context) error {
+	if a, ok := conv2dLightArgs(ctx, ""); ok {
+		if len(ctx.Inputs) > 2 {
+			a.bias = ctx.Inputs[2]
+		}
+		return lightConv(a)
+	}
 	return conv2dCudnnLauncher(ctx, cudart.DnnF32, dtype.F32)
+}
+
+// conv2dLightArgs describes an F32 conv2d (ctx as conv2d's or
+// conv2d_fused's) for Light's kernels; ok false when they don't take it.
+func conv2dLightArgs(ctx *registry.Context, act any) (*lightConvArgs, bool) {
+	in, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
+	if in.DType() != dtype.F32 || w.DType() != dtype.F32 || out.DType() != dtype.F32 {
+		return nil, false
+	}
+	code, err := epilogueAct(act)
+	if err != nil {
+		return nil, false
+	}
+	stride := ctx.Attrs["stride"].([2]int)
+	pad := ctx.Attrs["padding"].([2]int)
+	dil := [2]int{1, 1}
+	if d, ok := ctx.Attrs["dilation"].([2]int); ok {
+		dil = d
+	}
+	r := 1
+	if v, ok := ctx.Attrs["shuffle"].(int); ok && v > 1 {
+		r = v
+	}
+	id, wd := in.Shape().Dims(), w.Shape().Dims()
+	a := &lightConvArgs{x: in, w: w, out: out,
+		N: id[0], Cin: id[1], D: 1, H: id[2], W: id[3],
+		Cout: wd[0], kD: 1, kH: wd[2], kW: wd[3],
+		Do: 1, Ho: out.Dim(2) / r, Wo: out.Dim(3) / r,
+		s: [3]int{1, stride[0], stride[1]}, p: [3]int{0, pad[0], pad[1]}, d: [3]int{1, dil[0], dil[1]},
+		r: r, act: code}
+	a.alpha, _ = ctx.Attrs["alpha"].(float64)
+	if !lightConvTakes(a) {
+		return nil, false
+	}
+	return a, true
 }
 
 // conv2dCudnnLauncher is the shared cuDNN dispatch used by the F32, BF16
@@ -222,6 +267,119 @@ func conv2dCudnnLauncher(ctx *registry.Context, dt cudart.DnnDType, expect dtype
 		Hout, Wout,
 		stride[0], stride[1], pad[0], pad[1], dil[0], dil[1],
 	)
+}
+
+// conv2dFusedF32Launcher is ops.Conv2dFused on CUDA: Light's convolution
+// kernel with the bias, activation, pixel shuffle and residual in its
+// epilogue where it takes the shape; else the cuDNN convolution without its
+// bias, then conv_epilogue_f32 for the rest in one pass (in place when there
+// is no shuffle). The separate kernels (cudnnAddTensor, relu / leaky_relu /
+// prelu, PixelShuffle's copy, add) read and write the activation once each;
+// either way the result is the unfused ops' bit for bit on the same
+// convolution path. Inputs: x, w, bias, PReLU slopes,
+// residual (each but x and w may be nil). Light's kernel takes the extra
+// end padding (Attrs "pad_end": out is that much taller and wider; the rows
+// past the input read as zeros); ErrUnsupported for it on cuDNN's path and
+// for the input upsample and reflection pad, which take the separate ops.
+func conv2dFusedF32Launcher(ctx *registry.Context) error {
+	in, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
+	if up, _ := ctx.Attrs["upsample"].(int); up > 1 {
+		return registry.ErrUnsupported
+	}
+	if rp, _ := ctx.Attrs["reflect_pad"].(int); rp > 0 {
+		return registry.ErrUnsupported
+	}
+	act, err := epilogueAct(ctx.Attrs["act"])
+	if err != nil {
+		return err
+	}
+	if a, ok := conv2dLightArgs(ctx, ctx.Attrs["act"]); ok {
+		a.bias, a.slope, a.res = ctx.Inputs[2], ctx.Inputs[3], ctx.Inputs[4]
+		return lightConv(a)
+	}
+	if pe, _ := ctx.Attrs["pad_end"].([2]int); pe != [2]int{} {
+		return registry.ErrUnsupported // cuDNN pads symmetrically
+	}
+	r := 1
+	if v, ok := ctx.Attrs["shuffle"].(int); ok && v > 1 {
+		r = v
+	}
+	stride := ctx.Attrs["stride"].([2]int)
+	pad := ctx.Attrs["padding"].([2]int)
+	id, wd := in.Shape().Dims(), w.Shape().Dims()
+	N, Cout := id[0], wd[0]
+	Hc, Wc := out.Dim(2)/r, out.Dim(3)/r
+	y := out
+	if r > 1 {
+		if y, err = tensor.Empty(dtype.F32, []int{N, Cout, Hc, Wc}, out.Device()); err != nil {
+			return err
+		}
+	}
+	if err := cudart.SetDevice(out.Device().Ordinal()); err != nil {
+		return err
+	}
+	h, err := cudart.GetDnnHandle(out.Device().Ordinal())
+	if err != nil {
+		return err
+	}
+	if err := cudart.Conv2DForward(h, cudart.DnnF32,
+		in.Storage().CUDAPtr(), w.Storage().CUDAPtr(), 0, y.Storage().CUDAPtr(),
+		N, id[1], id[2], id[3], Cout, wd[2], wd[3], Hc, Wc,
+		stride[0], stride[1], pad[0], pad[1]); err != nil {
+		return err
+	}
+	alpha, _ := ctx.Attrs["alpha"].(float64)
+	return convEpilogue(y, out, ctx.Inputs[2], ctx.Inputs[3], ctx.Inputs[4], N, Cout, Hc, Wc, r, act, alpha)
+}
+
+// epilogueAct is conv_epilogue_f32's activation code.
+func epilogueAct(a any) (int32, error) {
+	switch s, _ := a.(string); s {
+	case "":
+		return 0, nil
+	case "relu":
+		return 1, nil
+	case "leaky":
+		return 2, nil
+	case "prelu":
+		return 3, nil
+	case "silu":
+		return 4, nil
+	default:
+		return 0, fmt.Errorf("cuda conv epilogue: unknown activation %q", s)
+	}
+}
+
+// convEpilogue launches conv_epilogue_f32 from y (N, C, H, W) to out; bias,
+// slope and res may be nil.
+func convEpilogue(y, out, bias, slope, res *tensor.Tensor, N, C, H, W, r int, act int32, alpha float64) error {
+	fn, err := GetKernel("conv_epilogue_f32")
+	if err != nil {
+		return err
+	}
+	ptr := func(t *tensor.Tensor) uintptr {
+		if t == nil {
+			return 0
+		}
+		return t.Storage().CUDAPtr()
+	}
+	yPtr, oPtr, bPtr, sPtr, rPtr := ptr(y), ptr(out), ptr(bias), ptr(slope), ptr(res)
+	if act == 3 && slope == nil {
+		return fmt.Errorf("cuda conv epilogue: prelu without slopes")
+	}
+	n, c, hh, ww := int64(N), int64(C), int64(H), int64(W)
+	rr := int32(r)
+	a := float32(alpha)
+	shared := int32(0)
+	if slope != nil && slope.NumElements() == 1 {
+		shared = 1
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&yPtr), unsafe.Pointer(&bPtr), unsafe.Pointer(&sPtr), unsafe.Pointer(&rPtr), unsafe.Pointer(&oPtr),
+		unsafe.Pointer(&n), unsafe.Pointer(&c), unsafe.Pointer(&hh), unsafe.Pointer(&ww),
+		unsafe.Pointer(&rr), unsafe.Pointer(&act), unsafe.Pointer(&a), unsafe.Pointer(&shared),
+	}
+	return Launch1D(fn, uint64(N*C*H*W), args)
 }
 
 func pool2dLauncher(kname string) registry.Kernel {

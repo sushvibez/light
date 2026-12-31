@@ -9,16 +9,20 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-// ConvFusion is what Conv2dFused does around the convolution. Before it, on
-// the input: a nearest upsample by Upsample, then a reflection pad of
-// ReflectPad on every side (StyleNet's upsample-and-pad convs). After it,
-// in this order: the activation (on the conv's channels), a pixel shuffle,
-// then the residual.
+// ConvFusion is what Conv2dFused (and Conv3dFused) does around the
+// convolution. Before it, on the input: a nearest upsample by Upsample, then
+// a reflection pad of ReflectPad on every side (StyleNet's upsample-and-pad
+// convs); PadEnd zero rows and columns past the bottom and right edges, on
+// top of the conv's own zero padding (a sub-pixel 2x2 conv), and for 3-D
+// CausalPad zero frames in front. After it, in this order: the activation
+// (on the conv's channels), a pixel shuffle, then the residual.
 type ConvFusion struct {
-	Upsample   int // nearest upsample factor of the input; 0 or 1: none
-	ReflectPad int // reflection padding of the (upsampled) input, before the conv's zero padding
+	Upsample   int    // nearest upsample factor of the input; 0 or 1: none
+	ReflectPad int    // reflection padding of the (upsampled) input, before the conv's zero padding
+	PadEnd     [2]int // 2-D: extra zero rows (bottom) and columns (right)
+	CausalPad  int    // 3-D: extra zero frames in front
 
-	Act     string         // "", "relu", "prelu" or "leaky"
+	Act     string         // "", "relu", "prelu", "leaky" or "silu"
 	Slope   *tensor.Tensor // prelu: (C,) or (1,), like PReLU's weight
 	Alpha   float64        // leaky: the negative slope
 	Shuffle int            // PixelShuffle factor after the activation; 0 or 1: none
@@ -30,12 +34,14 @@ type ConvFusion struct {
 
 // Conv2dFused is Conv2d (stride, padding, dilation 1, one group) with the
 // fusion's input and output steps: one kernel on WebGPU when the tiled conv
-// takes the shape, else the separate ops (UpsampleNearest,
-// ReflectionPad2d, Conv2d, the activation, PixelShuffle, Add), with the
-// same result.
+// takes the shape (not SiLU) and on CUDA (F32: Light's convolution kernel
+// with the output steps in its epilogue, or cuDNN's and one epilogue
+// kernel; the input upsample and pad as separate ops), else the separate
+// ops (UpsampleNearest, ReflectionPad2d, Conv2d, the activation,
+// PixelShuffle, Add), with the same result.
 func Conv2dFused(input, weight, bias *tensor.Tensor, stride, padding [2]int, f ConvFusion) (*tensor.Tensor, error) {
 	switch f.Act {
-	case "", "relu", "leaky":
+	case "", "relu", "leaky", "silu":
 	case "prelu":
 		if f.Slope == nil {
 			return nil, fmt.Errorf("Conv2dFused: prelu without slopes")
@@ -43,8 +49,11 @@ func Conv2dFused(input, weight, bias *tensor.Tensor, stride, padding [2]int, f C
 	default:
 		return nil, fmt.Errorf("Conv2dFused: unknown activation %q", f.Act)
 	}
-	if f.Upsample < 0 || f.ReflectPad < 0 || f.Shuffle < 0 {
+	if f.Upsample < 0 || f.ReflectPad < 0 || f.Shuffle < 0 || f.PadEnd[0] < 0 || f.PadEnd[1] < 0 {
 		return nil, fmt.Errorf("Conv2dFused: negative upsample, pad or shuffle")
+	}
+	if f.CausalPad != 0 {
+		return nil, fmt.Errorf("Conv2dFused: CausalPad is 3-D only")
 	}
 	r := max(f.Shuffle, 1)
 	if y, ok, err := conv2dFusedKernel(input, weight, bias, stride, padding, f, r); ok || err != nil {
@@ -52,6 +61,20 @@ func Conv2dFused(input, weight, bias *tensor.Tensor, stride, padding [2]int, f C
 	}
 	x := input
 	var err error
+	if f.PadEnd != [2]int{} {
+		// The pads as ops, before the kernel is tried again without them.
+		if f.Upsample > 1 || f.ReflectPad > 0 {
+			return nil, fmt.Errorf("Conv2dFused: PadEnd with an input upsample or reflection pad")
+		}
+		if x, err = Pad(x, 3, 0, f.PadEnd[1]); err != nil {
+			return nil, err
+		}
+		if x, err = Pad(x, 2, 0, f.PadEnd[0]); err != nil {
+			return nil, err
+		}
+		f.PadEnd = [2]int{}
+		return Conv2dFused(x, weight, bias, stride, padding, f)
+	}
 	if f.Upsample > 1 {
 		if x, err = UpsampleNearest(x, [2]int{f.Upsample, f.Upsample}); err != nil {
 			return nil, err
@@ -73,6 +96,8 @@ func Conv2dFused(input, weight, bias *tensor.Tensor, stride, padding [2]int, f C
 		y, err = PReLU(y, f.Slope)
 	case "leaky":
 		y, err = LeakyReLU(y, f.Alpha)
+	case "silu":
+		y, err = SiLU(y)
 	}
 	if err == nil && r > 1 {
 		y, err = PixelShuffle(y, r)
@@ -104,7 +129,7 @@ func conv2dFusedKernel(input, weight, bias *tensor.Tensor, stride, padding [2]in
 	if rp >= H || rp >= W { // ReflectionPad2d's limit
 		return nil, false, nil
 	}
-	H, W = H+2*rp, W+2*rp
+	H, W = H+2*rp+f.PadEnd[0], W+2*rp+f.PadEnd[1]
 	Cout, kH, kW := weight.Dim(0), weight.Dim(2), weight.Dim(3)
 	if stride[0] <= 0 || stride[1] <= 0 || Cout%(r*r) != 0 {
 		return nil, false, nil
@@ -164,7 +189,7 @@ func conv2dFusedKernel(input, weight, bias *tensor.Tensor, stride, padding [2]in
 		Output: out,
 		Attrs: map[string]any{
 			"stride": stride, "padding": padding, "act": f.Act, "alpha": f.Alpha, "shuffle": r,
-			"upsample": up, "reflect_pad": rp,
+			"upsample": up, "reflect_pad": rp, "pad_end": f.PadEnd,
 		},
 	})
 	if errors.Is(err, registry.ErrUnsupported) {

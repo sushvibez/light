@@ -99,6 +99,9 @@ func conv2dFusedF32(ctx *registry.Context) error {
 	if in.DType() != dtype.F32 || w.DType() != dtype.F32 || naiveConv {
 		return registry.ErrUnsupported
 	}
+	if pe, _ := ctx.Attrs["pad_end"].([2]int); pe != [2]int{} {
+		return registry.ErrUnsupported // ops pads, then calls again without
+	}
 	stride := ctx.Attrs["stride"].([2]int)
 	pad := ctx.Attrs["padding"].([2]int)
 	dil := [2]int{1, 1}
@@ -118,6 +121,8 @@ func conv2dFusedF32(ctx *registry.Context) error {
 	case "leaky":
 		a, _ := ctx.Attrs["alpha"].(float64)
 		ep.act, ep.alpha = 3, float32(a)
+	case "silu":
+		return registry.ErrUnsupported
 	default:
 		return fmt.Errorf("webgpu conv2d_fused: unknown activation %q", act)
 	}

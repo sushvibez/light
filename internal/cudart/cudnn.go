@@ -252,6 +252,13 @@ func (h *DnnHandle) buildConvPlan(k convKey) (*convPlan, error) {
 		var n C.int
 		if rc := C.cudnnFindConvolutionForwardAlgorithm(h.handle, p.xDesc, p.wDesc, p.convDesc, p.yDesc,
 			C.int(len(perfs)), &n, &perfs[0]); rc == C.CUDNN_STATUS_SUCCESS {
+			if convProfile {
+				for i := 0; i < int(n); i++ {
+					pf := perfs[i]
+					fmt.Fprintf(os.Stderr, "  cudnn timed (%d,%d,%d,%d)->%d k%d: algo %d status %d math %d %.3f ms ws %d MB\n",
+						k.n, k.cin, k.hIn, k.wIn, k.cout, k.kH, int(pf.algo), int(pf.status), int(pf.mathType), float32(pf.time), int(pf.memory)>>20)
+				}
+			}
 			for i := 0; i < int(n); i++ {
 				pf := perfs[i]
 				if pf.status != C.CUDNN_STATUS_SUCCESS || pf.memory > C.size_t(convFindMaxWS) || (math == C.CUDNN_FMA_MATH && pf.mathType != C.CUDNN_FMA_MATH) {

@@ -59,7 +59,7 @@ func conv3dMaxAbs(t *testing.T, x *tensor.Tensor) float64 {
 }
 
 // TestCUDAConv3dCudnn checks the cuDNN 3-D convolution (F32, BF16, F16)
-// against the CPU on the Wan VAE's layer kinds (causal k3 with the time
+// and Light's F32 kernels against the CPU on the Wan VAE's layer kinds (causal k3 with the time
 // padding already applied outside the op, so pD = 0; the (3, 1, 1) time
 // convs; the (1, 3, 3) stride-(1, 2, 2) downsamplers after their outside
 // right / bottom pad; 1x1x1 shortcuts) plus random shapes, strides and
@@ -113,12 +113,18 @@ func TestCUDAConv3dCudnn(t *testing.T) {
 				t.Fatal(err)
 			}
 			scale := conv3dMaxAbs(t, want)
-			for _, dt := range []dtype.DType{dtype.F32, dtype.BF16, dtype.F16} {
+			for k, dt := range []dtype.DType{dtype.F32, dtype.F32, dtype.BF16, dtype.F16} {
 				var bg *tensor.Tensor
 				if b != nil {
 					bg = to(b, dt)
 				}
-				got, err := ops.Conv3d(to(x, dt), to(w, dt), bg, c.stride, c.pad)
+				var got *tensor.Tensor
+				var err error
+				impl := ""
+				if k == 1 {
+					impl = "cudnn" // F32 on cuDNN; k == 0 on Light's kernels
+				}
+				withConvImpl(impl, func() { got, err = ops.Conv3d(to(x, dt), to(w, dt), bg, c.stride, c.pad) })
 				if err != nil {
 					t.Fatalf("%v %v: %v", c, dt, err)
 				}
@@ -155,9 +161,9 @@ func TestCUDAConv3dCudnn(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := maxAbsDiff(t, naive, fast) / conv3dMaxAbs(t, naive)
-	t.Logf("%v naive vs cuDNN F32: rel max diff %.3g", c, d)
+	t.Logf("%v naive vs Light's F32 kernel: rel max diff %.3g", c, d)
 	if d > 1e-5 { // 5184-term F32 sums in different orders
-		t.Errorf("naive vs cuDNN rel max diff %.3g", d)
+		t.Errorf("naive vs Light's kernel rel max diff %.3g", d)
 	}
 }
 

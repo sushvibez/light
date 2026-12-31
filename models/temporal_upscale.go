@@ -302,10 +302,9 @@ func (u *TemporalUpscaler) SR(cur, prevWarpS2D *tensor.Tensor) (*tensor.Tensor, 
 		// ConvTranspose2d(3, stride 2, padding 1, output_padding 1): a 2x2
 		// conv over the input padded by one zero row and column at the end,
 		// then a pixel shuffle.
-		x = o.do(func() (*tensor.Tensor, error) { return ops.Pad(x, 3, 0, 1) })
-		x = o.do(func() (*tensor.Tensor, error) { return ops.Pad(x, 2, 0, 1) })
 		x = o.do(func() (*tensor.Tensor, error) {
-			return ops.Conv2dFused(x, c.w, c.b, [2]int{1, 1}, [2]int{0, 0}, ops.ConvFusion{Act: "relu", Shuffle: 2})
+			return ops.Conv2dFused(x, c.w, c.b, [2]int{1, 1}, [2]int{0, 0},
+				ops.ConvFusion{PadEnd: [2]int{1, 1}, Act: "relu", Shuffle: 2})
 		})
 	}
 	x = o.convF(u.convOut, x, ops.ConvFusion{Residual: u.upsample(o, cur)})

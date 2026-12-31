@@ -1,8 +1,11 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/internal/registry"
 	"github.com/sushvibez/light/tensor"
 )
@@ -17,6 +20,58 @@ import (
 //
 // Returns (N, Cout, Dout, Hout, Wout) with Dout = (D + 2*pD - kD)/sD + 1 etc.
 func Conv3d(input, weight, bias *tensor.Tensor, stride, padding [3]int) (*tensor.Tensor, error) {
+	return conv3dOp("conv3d", input, weight, bias, stride, padding, ConvFusion{})
+}
+
+// Conv3dFused is Conv3d over the input with the fusion's CausalPad zero
+// frames in front, followed by its activation ("", "relu", "leaky" or
+// "silu") and residual (the output's shape): one kernel on CUDA (F32,
+// Light's convolution kernel; cuDNN's and one epilogue kernel when there is
+// no causal pad), else Pad, Conv3d, the activation and Add, with the same
+// result. Upsample, ReflectPad, PadEnd, Shuffle and PReLU are not taken.
+func Conv3dFused(input, weight, bias *tensor.Tensor, stride, padding [3]int, f ConvFusion) (*tensor.Tensor, error) {
+	switch f.Act {
+	case "", "relu", "leaky", "silu":
+	default:
+		return nil, fmt.Errorf("Conv3dFused: activation %q not supported", f.Act)
+	}
+	if f.Upsample > 1 || f.ReflectPad > 0 || f.Shuffle > 1 || f.PadEnd != [2]int{} {
+		return nil, fmt.Errorf("Conv3dFused: upsample, reflection pad, end pad and shuffle are 2-D only")
+	}
+	if f.CausalPad < 0 {
+		return nil, fmt.Errorf("Conv3dFused: negative causal pad")
+	}
+	y, err := conv3dOp("conv3d_fused", input, weight, bias, stride, padding, f)
+	if err == nil || !errors.Is(err, registry.ErrUnsupported) && !errors.Is(err, registry.ErrKernelNotFound) {
+		return y, err
+	}
+	if f.CausalPad > 0 {
+		// The pad as an op, before the kernel is tried again without it.
+		x, err := Pad(input, 2, f.CausalPad, 0)
+		if err != nil {
+			return nil, err
+		}
+		f.CausalPad = 0
+		return Conv3dFused(x, weight, bias, stride, padding, f)
+	}
+	if y, err = Conv3d(input, weight, bias, stride, padding); err != nil {
+		return nil, err
+	}
+	switch f.Act {
+	case "relu":
+		y, err = Relu(y)
+	case "leaky":
+		y, err = LeakyReLU(y, f.Alpha)
+	case "silu":
+		y, err = SiLU(y)
+	}
+	if err != nil || f.Residual == nil {
+		return y, err
+	}
+	return Add(y, f.Residual)
+}
+
+func conv3dOp(op string, input, weight, bias *tensor.Tensor, stride, padding [3]int, f ConvFusion) (*tensor.Tensor, error) {
 	if input.Rank() != 5 {
 		return nil, fmt.Errorf("Conv3d: input must be (N, Cin, D, H, W); got rank %d", input.Rank())
 	}
@@ -45,7 +100,11 @@ func Conv3d(input, weight, bias *tensor.Tensor, stride, padding [3]int) (*tensor
 	N, Cout := inDims[0], wDims[0]
 	outSp := [3]int{}
 	for i := range 3 {
-		outSp[i] = (inDims[2+i]+2*padding[i]-wDims[2+i])/stride[i] + 1
+		front := 0
+		if i == 0 {
+			front = f.CausalPad
+		}
+		outSp[i] = (inDims[2+i]+front+2*padding[i]-wDims[2+i])/stride[i] + 1
 		if outSp[i] <= 0 {
 			return nil, fmt.Errorf("Conv3d: output spatial dim %d non-positive", i)
 		}
@@ -72,19 +131,37 @@ func Conv3d(input, weight, bias *tensor.Tensor, stride, padding [3]int) (*tensor
 		}
 		inputs = append(inputs, bC)
 	}
-	out, err := tensor.Zeros(input.DType(), []int{N, Cout, outSp[0], outSp[1], outSp[2]}, input.Device())
+	outDims := []int{N, Cout, outSp[0], outSp[1], outSp[2]}
+	attrs := map[string]any{"stride": stride, "padding": padding}
+	if op == "conv3d_fused" {
+		var bC, rC *tensor.Tensor
+		if bias != nil {
+			bC = inputs[2]
+		}
+		if r := f.Residual; r != nil {
+			if !slices.Equal(r.Shape().Dims(), outDims) || r.DType() != input.DType() || !r.Device().SameAs(input.Device()) {
+				return nil, fmt.Errorf("Conv3dFused: residual %v, want %v", r.Shape(), outDims)
+			}
+			if rC, err = ensureContig(r); err != nil {
+				return nil, err
+			}
+		}
+		inputs = []*tensor.Tensor{src, wC, bC, rC}
+		attrs["act"], attrs["alpha"], attrs["causal_pad"] = f.Act, f.Alpha, f.CausalPad
+	}
+	k, err := registry.Lookup(registry.Key{Op: op, Dev: input.Device().Kind(), DType: input.DType()})
 	if err != nil {
 		return nil, err
 	}
-	k, err := registry.Lookup(registry.Key{Op: "conv3d", Dev: input.Device().Kind(), DType: input.DType()})
+	alloc := tensor.Zeros
+	if input.Device().Kind() == device.KindCUDA {
+		alloc = tensor.Empty // cuDNN and Light's kernels write all of it
+	}
+	out, err := alloc(input.DType(), outDims, input.Device())
 	if err != nil {
 		return nil, err
 	}
-	if err := k(&registry.Context{
-		Inputs: inputs,
-		Output: out,
-		Attrs:  map[string]any{"stride": stride, "padding": padding},
-	}); err != nil {
+	if err := k(&registry.Context{Inputs: inputs, Output: out, Attrs: attrs}); err != nil {
 		return nil, err
 	}
 	return out, nil

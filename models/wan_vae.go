@@ -188,11 +188,25 @@ func (c *wanConv) inDType() dtype.DType {
 	return dtype.F32
 }
 
-func (c *wanConv) conv(x *tensor.Tensor) (*tensor.Tensor, error) {
+func (c *wanConv) conv(x *tensor.Tensor) (*tensor.Tensor, error) { return c.convAdd(x, nil) }
+
+// convAdd is conv(x) + res (res nil: none); at F32 one fused kernel on CUDA.
+func (c *wanConv) convAdd(x, res *tensor.Tensor) (*tensor.Tensor, error) {
 	pad := [3]int{0, c.padHW[0], c.padHW[1]}
 	if !c.use16 {
+		if res != nil {
+			return ops.Conv3dFused(x, c.W, c.B, c.stride, pad, ops.ConvFusion{Residual: res})
+		}
 		return ops.Conv3d(x, c.W, c.B, c.stride, pad)
 	}
+	y, err := c.conv16(x, pad)
+	if err != nil || res == nil {
+		return y, err
+	}
+	return ops.Add(y, res)
+}
+
+func (c *wanConv) conv16(x *tensor.Tensor, pad [3]int) (*tensor.Tensor, error) {
 	var err error
 	if c.w16 == nil {
 		if c.w16, err = ops.Cast(c.W, c.dt16); err != nil {
@@ -221,8 +235,13 @@ func (c *wanConv) conv(x *tensor.Tensor) (*tensor.Tensor, error) {
 // prefixed with the cached frames of the stream (or zeros at its start) and
 // the last two frames of the stream so far are kept for the next chunk.
 func (c *wanConv) forward(x *tensor.Tensor, s *wanStream) (*tensor.Tensor, error) {
+	return c.forwardAdd(x, s, nil)
+}
+
+// forwardAdd is forward(x, s) + res (res nil: none).
+func (c *wanConv) forwardAdd(x *tensor.Tensor, s *wanStream, res *tensor.Tensor) (*tensor.Tensor, error) {
 	if c.padT == 0 {
-		return c.conv(x)
+		return c.convAdd(x, res)
 	}
 	prev := s.cache[c]
 	var next *tensor.Tensor
@@ -245,6 +264,13 @@ func (c *wanConv) forward(x *tensor.Tensor, s *wanStream) (*tensor.Tensor, error
 		}
 		pad -= prev.Dim(2)
 	}
+	if pad > 0 && in.DType() == dtype.F32 && !c.use16 {
+		// The zero frames in front inside the convolution (CUDA: read as
+		// zeros by the kernel; elsewhere Pad).
+		s.cache[c] = next
+		return ops.Conv3dFused(in, c.W, c.B, c.stride, [3]int{0, c.padHW[0], c.padHW[1]},
+			ops.ConvFusion{CausalPad: pad, Residual: res})
+	}
 	if pad > 0 && in.DType() == dtype.F32 {
 		if in, err = ops.Pad(in, 2, pad, 0); err != nil {
 			return nil, err
@@ -261,7 +287,7 @@ func (c *wanConv) forward(x *tensor.Tensor, s *wanStream) (*tensor.Tensor, error
 		}
 	}
 	s.cache[c] = next
-	return c.conv(in)
+	return c.convAdd(in, res)
 }
 
 // chanRMS is WanRMS_norm over the channels (dim 1) of an (N, C, ...)
@@ -324,10 +350,7 @@ func (b *wanRes) forward(x *tensor.Tensor, s *wanStream, _ bool) (*tensor.Tensor
 	if y, err = chanRMSAct(y, b.Norm2, b.Conv2.inDType()); err != nil {
 		return nil, err
 	}
-	if y, err = b.Conv2.forward(y, s); err != nil {
-		return nil, err
-	}
-	return ops.Add(y, h)
+	return b.Conv2.forwardAdd(y, s, h)
 }
 
 // forward is WanAttentionBlock: single-head attention over each frame's

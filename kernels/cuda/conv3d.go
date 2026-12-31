@@ -17,6 +17,34 @@ func init() {
 	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.F32}, conv3dF32Launcher)
 	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.BF16}, conv3dCudnnLauncher(cudart.DnnBF16, dtype.BF16))
 	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.F16}, conv3dCudnnLauncher(cudart.DnnF16, dtype.F16))
+	registry.Register(registry.Key{Op: "conv3d_fused", Dev: device.KindCUDA, DType: dtype.F32}, conv3dFusedF32Launcher)
+}
+
+// conv3dFusedF32Launcher is ops.Conv3dFused on CUDA: Light's convolution
+// kernel with the bias, activation and residual in its epilogue where it
+// takes the shape, else cuDNN's convolution without the bias and
+// conv_epilogue_f32 in place (not with a causal pad: Attrs "causal_pad"
+// zero frames in front, which Light's kernel reads as zeros). Inputs: x, w,
+// bias, residual (the last two may be nil).
+func conv3dFusedF32Launcher(ctx *registry.Context) error {
+	if Conv3dNaive {
+		return registry.ErrUnsupported
+	}
+	if a, ok := conv3dLightArgs(ctx); ok {
+		return lightConv(a)
+	}
+	act, err := epilogueAct(ctx.Attrs["act"])
+	if cp, _ := ctx.Attrs["causal_pad"].(int); err != nil || act == 3 || cp > 0 {
+		return registry.ErrUnsupported
+	}
+	out := ctx.Output
+	bare := &registry.Context{Inputs: ctx.Inputs[:2], Output: out, Attrs: ctx.Attrs}
+	if err := conv3dCudnnLauncher(cudart.DnnF32, dtype.F32)(bare); err != nil {
+		return err
+	}
+	od := out.Shape().Dims()
+	alpha, _ := ctx.Attrs["alpha"].(float64)
+	return convEpilogue(out, out, ctx.Inputs[2], nil, ctx.Inputs[3], od[0], od[1], od[2]*od[3]*od[4], 1, 1, act, alpha)
 }
 
 // Conv3dNaive routes F32 conv3d to the one-thread-per-output kernel instead
@@ -27,7 +55,46 @@ func conv3dF32Launcher(ctx *registry.Context) error {
 	if Conv3dNaive {
 		return conv3dF32CUDA(ctx)
 	}
+	if a, ok := conv3dLightArgs(ctx); ok {
+		return lightConv(a)
+	}
 	return conv3dCudnnLauncher(cudart.DnnF32, dtype.F32)(ctx)
+}
+
+// conv3dLightArgs describes an F32 conv3d (Inputs x, w, bias, and for
+// conv3d_fused the residual; Attrs stride, padding, "act", "alpha") for
+// Light's kernels; ok false when they don't take it.
+func conv3dLightArgs(ctx *registry.Context) (*lightConvArgs, bool) {
+	in, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
+	if in.DType() != dtype.F32 || w.DType() != dtype.F32 || out.DType() != dtype.F32 {
+		return nil, false
+	}
+	code, err := epilogueAct(ctx.Attrs["act"])
+	if err != nil || code == 3 {
+		return nil, false
+	}
+	id, wd, od := in.Shape().Dims(), w.Shape().Dims(), out.Shape().Dims()
+	a := &lightConvArgs{x: in, w: w, out: out,
+		N: id[0], Cin: id[1], D: id[2], H: id[3], W: id[4],
+		Cout: wd[0], kD: wd[2], kH: wd[3], kW: wd[4],
+		Do: od[2], Ho: od[3], Wo: od[4],
+		s: ctx.Attrs["stride"].([3]int), p: ctx.Attrs["padding"].([3]int), d: [3]int{1, 1, 1},
+		r: 1, act: code}
+	// Causal frames in front: the kernel reads frames before the first as
+	// zeros, and Do already counts them.
+	cp, _ := ctx.Attrs["causal_pad"].(int)
+	a.p[0] += cp
+	a.alpha, _ = ctx.Attrs["alpha"].(float64)
+	if len(ctx.Inputs) > 2 {
+		a.bias = ctx.Inputs[2]
+	}
+	if len(ctx.Inputs) > 3 {
+		a.res = ctx.Inputs[3]
+	}
+	if !lightConvTakes(a) {
+		return nil, false
+	}
+	return a, true
 }
 
 // conv3dCudnnLauncher runs conv3d through cuDNN's N-d convolution (5-D
