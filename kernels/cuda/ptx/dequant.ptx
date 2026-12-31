@@ -564,32 +564,32 @@ $L__BB6_5:
 	.reg .pred 	%p<6>;
 	.reg .b16 	%rs<23>;
 	.reg .f32 	%f<7>;
-	.reg .b32 	%r<41>;
-	.reg .b64 	%rd<34>;
+	.reg .b32 	%r<45>;
+	.reg .b64 	%rd<37>;
 
 
 	ld.param.u64 	%rd4, [dequant_q3_k_f32_param_0];
 	ld.param.u64 	%rd5, [dequant_q3_k_f32_param_1];
 	ld.param.u64 	%rd6, [dequant_q3_k_f32_param_2];
-	mov.u32 	%r5, %ctaid.x;
-	mov.u32 	%r6, %ntid.x;
-	mul.wide.u32 	%rd7, %r5, %r6;
-	mov.u32 	%r7, %tid.x;
-	cvt.u64.u32 	%rd8, %r7;
+	mov.u32 	%r6, %ctaid.x;
+	mov.u32 	%r7, %ntid.x;
+	mul.wide.u32 	%rd7, %r6, %r7;
+	mov.u32 	%r8, %tid.x;
+	cvt.u64.u32 	%rd8, %r8;
 	add.s64 	%rd1, %rd7, %rd8;
 	setp.ge.u64 	%p1, %rd1, %rd6;
 	@%p1 bra 	$L__BB7_9;
 
 	cvta.to.global.u64 	%rd9, %rd4;
 	shr.u64 	%rd10, %rd1, 8;
-	cvt.u32.u64 	%r8, %rd1;
-	and.b32  	%r1, %r8, 128;
+	cvt.u32.u64 	%r9, %rd1;
+	and.b32  	%r1, %r9, 255;
 	mul.lo.s64 	%rd2, %rd10, 110;
-	and.b32  	%r9, %r8, 96;
-	and.b32  	%r10, %r8, 31;
-	or.b32  	%r11, %r1, %r9;
-	or.b32  	%r12, %r11, %r10;
-	shr.u32 	%r13, %r12, 4;
+	shr.u32 	%r2, %r1, 7;
+	and.b32  	%r10, %r9, 112;
+	shl.b32 	%r11, %r2, 3;
+	shr.u32 	%r12, %r10, 4;
+	or.b32  	%r13, %r12, %r11;
 	and.b32  	%r14, %r13, 3;
 	cvt.u64.u32 	%rd11, %r14;
 	add.s64 	%rd12, %rd2, %rd11;
@@ -602,15 +602,16 @@ $L__BB6_5:
 	{  cvt.f32.f16 %f2, %rs11;}
 
 	// end inline asm
-	shr.u32 	%r2, %r9, 4;
-	and.b32  	%r3, %r8, 15;
-	shr.u32 	%r4, %r12, 6;
-	setp.eq.s32 	%p2, %r4, 0;
+	and.b32  	%r18, %r9, 96;
+	shr.u32 	%r3, %r18, 4;
+	and.b32  	%r4, %r9, 15;
+	shr.u32 	%r5, %r13, 2;
+	setp.eq.s32 	%p2, %r5, 0;
 	add.s64 	%rd14, %rd9, %rd12;
 	add.s64 	%rd3, %rd14, 96;
 	@%p2 bra 	$L__BB7_7;
 
-	setp.eq.s32 	%p3, %r4, 1;
+	setp.eq.s32 	%p3, %r5, 1;
 	@%p3 bra 	$L__BB7_6;
 	bra.uni 	$L__BB7_3;
 
@@ -621,17 +622,17 @@ $L__BB7_6:
 	bra.uni 	$L__BB7_8;
 
 $L__BB7_7:
-	and.b32  	%r19, %r8, 48;
-	shr.u32 	%r20, %r19, 4;
-	cvt.u64.u32 	%rd17, %r20;
-	add.s64 	%rd18, %rd2, %rd17;
-	add.s64 	%rd20, %rd9, %rd18;
-	ld.global.u8 	%rs21, [%rd20+96];
-	ld.global.u8 	%rs22, [%rd20+104];
+	and.b32  	%r23, %r9, 48;
+	shr.u32 	%r24, %r23, 4;
+	cvt.u64.u32 	%rd20, %r24;
+	add.s64 	%rd21, %rd2, %rd20;
+	add.s64 	%rd23, %rd9, %rd21;
+	ld.global.u8 	%rs21, [%rd23+96];
+	ld.global.u8 	%rs22, [%rd23+104];
 	bra.uni 	$L__BB7_8;
 
 $L__BB7_3:
-	setp.eq.s32 	%p4, %r4, 2;
+	setp.eq.s32 	%p4, %r5, 2;
 	@%p4 bra 	$L__BB7_5;
 	bra.uni 	$L__BB7_4;
 
@@ -653,37 +654,37 @@ $L__BB7_8:
 	and.b16  	%rs18, %rs17, 48;
 	and.b16  	%rs19, %rs21, 15;
 	or.b16  	%rs20, %rs18, %rs19;
-	cvt.u32.u16 	%r21, %rs20;
-	add.s32 	%r22, %r21, -32;
-	and.b32  	%r27, %r8, 16;
-	or.b32  	%r28, %r3, %r27;
-	shr.u32 	%r29, %r1, 2;
-	add.s32 	%r30, %r28, %r29;
-	cvt.u64.u32 	%rd24, %r30;
-	add.s64 	%rd25, %rd2, %rd24;
-	add.s64 	%rd27, %rd9, %rd25;
-	ld.global.u8 	%r31, [%rd27+32];
-	shr.u32 	%r32, %r31, %r2;
-	and.b32  	%r33, %r32, 3;
-	cvt.u64.u32 	%rd28, %r28;
-	add.s64 	%rd29, %rd2, %rd28;
-	add.s64 	%rd30, %rd9, %rd29;
-	ld.global.u8 	%r34, [%rd30];
-	shr.u32 	%r35, %r12, 5;
-	mov.u32 	%r36, 1;
-	shl.b32 	%r37, %r36, %r35;
-	and.b32  	%r38, %r37, %r34;
-	setp.eq.s32 	%p5, %r38, 0;
-	or.b32  	%r39, %r33, -4;
-	selp.b32 	%r40, %r39, %r33, %p5;
-	cvt.rn.f32.s32 	%f3, %r22;
+	cvt.u32.u16 	%r25, %rs20;
+	add.s32 	%r26, %r25, -32;
+	and.b32  	%r31, %r9, 16;
+	or.b32  	%r32, %r4, %r31;
+	shl.b32 	%r33, %r2, 5;
+	or.b32  	%r34, %r32, %r33;
+	cvt.u64.u32 	%rd27, %r34;
+	add.s64 	%rd28, %rd2, %rd27;
+	add.s64 	%rd30, %rd9, %rd28;
+	ld.global.u8 	%r35, [%rd30+32];
+	shr.u32 	%r36, %r35, %r3;
+	and.b32  	%r37, %r36, 3;
+	cvt.u64.u32 	%rd31, %r32;
+	add.s64 	%rd32, %rd2, %rd31;
+	add.s64 	%rd33, %rd9, %rd32;
+	ld.global.u8 	%r38, [%rd33];
+	shr.u32 	%r39, %r1, 5;
+	mov.u32 	%r40, 1;
+	shl.b32 	%r41, %r40, %r39;
+	and.b32  	%r42, %r41, %r38;
+	setp.eq.s32 	%p5, %r42, 0;
+	or.b32  	%r43, %r37, -4;
+	selp.b32 	%r44, %r43, %r37, %p5;
+	cvt.rn.f32.s32 	%f3, %r26;
 	mul.ftz.f32 	%f4, %f2, %f3;
-	cvt.rn.f32.s32 	%f5, %r40;
+	cvt.rn.f32.s32 	%f5, %r44;
 	mul.ftz.f32 	%f6, %f4, %f5;
-	cvta.to.global.u64 	%rd31, %rd5;
-	shl.b64 	%rd32, %rd1, 2;
-	add.s64 	%rd33, %rd31, %rd32;
-	st.global.f32 	[%rd33], %f6;
+	cvta.to.global.u64 	%rd34, %rd5;
+	shl.b64 	%rd35, %rd1, 2;
+	add.s64 	%rd36, %rd34, %rd35;
+	st.global.f32 	[%rd36], %f6;
 
 $L__BB7_9:
 	ret;

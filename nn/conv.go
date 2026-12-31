@@ -111,23 +111,13 @@ func (c *Conv2d) Forward(x *tensor.Tensor) (*tensor.Tensor, error) {
 }
 
 // forward16 is the convolution in BF16 or F16 between F32 tensors, the F32 bias added
-// in F32 (inference only).
+// in F32 (inference only): one kernel with an F32 output on CUDA 8.0 and newer.
 func (c *Conv2d) forward16(x *tensor.Tensor) (*tensor.Tensor, error) {
 	h, err := ops.Cast(x, c.Weight.DType())
 	if err != nil {
 		return nil, err
 	}
-	if h, err = ops.Conv2d(h, c.Weight, nil, c.stride, c.padding); err != nil {
-		return nil, err
-	}
-	if h, err = ops.Cast(h, dtype.F32); err != nil || c.Bias == nil {
-		return h, err
-	}
-	b, err := c.Bias.Reshape(1, c.Bias.Dim(0), 1, 1)
-	if err != nil {
-		return nil, err
-	}
-	return ops.Add(h, b)
+	return ops.Conv2dFused(h, c.Weight, c.Bias, c.stride, c.padding, ops.ConvFusion{OutF32: true})
 }
 
 func (c *Conv2d) Parameters() []*tensor.Tensor {
