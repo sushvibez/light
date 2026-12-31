@@ -37,6 +37,9 @@ func conv3dF32Launcher(ctx *registry.Context) error {
 func conv3dCudnnLauncher(dt cudart.DnnDType, expect dtype.DType) registry.Kernel {
 	return func(ctx *registry.Context) error {
 		in, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
+		if dt == cudart.DnnBF16 && convBF16ViaF32(out) {
+			return bf16ViaF32(ctx, conv3dCudnnLauncher(cudart.DnnF32, dtype.F32))
+		}
 		if in.DType() != expect || w.DType() != expect || out.DType() != expect {
 			return fmt.Errorf("cuda conv3d %v: dtype mismatch (in=%v w=%v out=%v)", expect, in.DType(), w.DType(), out.DType())
 		}

@@ -329,6 +329,11 @@ type DeviceProperties struct {
 	// bytes (cudaDeviceProp.sharedMemPerBlock); kernels that tile through
 	// shared memory size their tiles from it.
 	SharedMemPerBlock uintptr
+	// SharedMemPerBlockOptin is the most dynamic shared memory a block can
+	// opt in to with SetMaxDynamicSharedMemory
+	// (cudaDeviceProp.sharedMemPerBlockOptin: 64 KiB on Turing, 163 KiB on
+	// the A100).
+	SharedMemPerBlockOptin uintptr
 }
 
 // GetDeviceProperties fetches a (subset) of cudaDeviceProp for ordinal.
@@ -339,12 +344,13 @@ func GetDeviceProperties(ordinal int) (DeviceProperties, error) {
 	}
 	name := C.GoString(&prop.name[0])
 	return DeviceProperties{
-		Name:              name,
-		ComputeMajor:      int(prop.major),
-		ComputeMinor:      int(prop.minor),
-		TotalGlobalMem:    uintptr(prop.totalGlobalMem),
-		MultiProcCount:    int(prop.multiProcessorCount),
-		SharedMemPerBlock: uintptr(prop.sharedMemPerBlock),
+		Name:                   name,
+		ComputeMajor:           int(prop.major),
+		ComputeMinor:           int(prop.minor),
+		TotalGlobalMem:         uintptr(prop.totalGlobalMem),
+		MultiProcCount:         int(prop.multiProcessorCount),
+		SharedMemPerBlock:      uintptr(prop.sharedMemPerBlock),
+		SharedMemPerBlockOptin: uintptr(prop.sharedMemPerBlockOptin),
 	}, nil
 }
 

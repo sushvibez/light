@@ -85,6 +85,17 @@ func TestWanAttentionCUDA(t *testing.T) {
 		}{{"gemm f32", ops.WanAttention, dtype.F32, 2e-6}, {"flash f32", ops.WanFlashAttention, dtype.F32, 2e-6},
 			{"flash bf16", ops.WanAttentionBF16, dtype.BF16, 3e-2}} {
 			o, err := c.f(up(q, c.dt), up(k, c.dt), up(v, c.dt))
+			// On Turing the F32 flash kernel's 86 KiB of shared memory does
+			// not fit and the BF16 one needs sm_80: both must refuse with
+			// an error (models then use the cuBLAS attention).
+			major, _, _ := device.CUDAComputeCapability(gpu.Ordinal())
+			if (c.name == "flash f32" && !ops.WanFlashOK(gpu)) || (c.name == "flash bf16" && major < 8) {
+				if err == nil {
+					t.Errorf("Sk %d, %s: ran on a GPU it does not support", Sk, c.name)
+				}
+				t.Logf("Sk %d, %s: %v", Sk, c.name, err)
+				continue
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

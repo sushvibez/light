@@ -195,6 +195,7 @@ func TestMoEGemmNVFP4(t *testing.T) {
 								tw = route.Weights
 							}
 							y, err := ops.MoEGemmNVFP4(xt, wd, route, tw, c.tk)
+							skipIfNeedsAmpere(t, dev, err)
 							if err != nil {
 								t.Fatal(err)
 							}

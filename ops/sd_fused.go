@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
@@ -23,8 +24,29 @@ func SDFlashOK(d int, dev device.Device) bool {
 		return false
 	}
 	_, err := registry.Lookup(registry.Key{Op: "sd_flash_attention", Dev: dev.Kind(), DType: dtype.F32})
-	return err == nil
+	dp := (d + 15) / 16 * 16
+	return err == nil && flashSmemFits(dev, (2*64*(dp+4)+64*80)*4)
 }
+
+// flashSmemFits reports whether a block of an F32 flash kernel may use
+// smem bytes of dynamic shared memory on dev (the sizes mirror
+// kernels/cuda's sdFlashSmem and wanFlashSmem). Turing allows 64 KiB, so
+// head dim 128 takes the cuBLAS attention there. True when the limit
+// cannot be read (the kernel then reports any problem).
+func flashSmemFits(dev device.Device, smem int) bool {
+	ord := dev.Ordinal()
+	v, ok := smemOptin.Load(ord)
+	if !ok {
+		n, err := device.CUDASharedMemOptin(ord)
+		if err != nil {
+			return true
+		}
+		v, _ = smemOptin.LoadOrStore(ord, n)
+	}
+	return smem <= v.(int)
+}
+
+var smemOptin sync.Map // CUDA ordinal -> device.CUDASharedMemOptin
 
 // sdRows returns t's row distance when t (B, S, C) is rows of unit-stride
 // columns spaced evenly over the batch (a contiguous tensor or a column

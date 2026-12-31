@@ -2,6 +2,7 @@ package ops_test
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -47,4 +48,18 @@ func f32(t *testing.T, x *tensor.Tensor) []float32 {
 		}
 	}
 	return tensor.MustSlice[float32](c)
+}
+
+// skipIfNeedsAmpere skips t when err is the loader's refusal of an sm_80-only
+// kernel (BF16 / F16 flash attention, NVFP4) on a CUDA GPU below compute
+// capability 8.0 (Turing); any other error is left to the caller.
+func skipIfNeedsAmpere(t *testing.T, dev device.Device, err error) {
+	t.Helper()
+	if err == nil || !device.IsCUDA(dev) {
+		return
+	}
+	major, _, e := device.CUDAComputeCapability(dev.Ordinal())
+	if e == nil && major < 8 && strings.Contains(err.Error(), "needs a GPU of compute capability 8.0") {
+		t.Skip(err)
+	}
 }

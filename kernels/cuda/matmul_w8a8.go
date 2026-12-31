@@ -61,7 +61,12 @@ func matmulW8A8CUDA(ctx *registry.Context) error {
 		return err
 	}
 	if err := cudart.GemmInt8RowMajorTransB(h, M, N, K, xqPtr, wq.Storage().CUDAPtr(), acc.Storage().CUDAPtr()); err != nil {
-		return err
+		if N%16 == 0 {
+			return err
+		}
+		if err := gemmInt8PadN(h, M, N, K, xqPtr, wq, acc); err != nil {
+			return err
+		}
 	}
 	dfn, err := GetKernel("dequant_i32_rowcol_f32")
 	if err != nil {
@@ -72,4 +77,33 @@ func matmulW8A8CUDA(ctx *registry.Context) error {
 	dargs := []unsafe.Pointer{unsafe.Pointer(&accPtr), unsafe.Pointer(&xsPtr), unsafe.Pointer(&wsPtr), unsafe.Pointer(&oPtr), unsafe.Pointer(&mm), unsafe.Pointer(&nn)}
 	total := uint64(M) * uint64(N)
 	return cudart.LaunchKernel(dfn, uint32((total+255)/256), 1, 1, 256, 1, 1, 0, 0, dargs)
+}
+
+// gemmInt8PadN is GemmInt8RowMajorTransB for N not a multiple of 16, which
+// Turing's IMMA GEMM refuses (CUBLAS_STATUS_NOT_SUPPORTED) beyond a few rows
+// of x: wq is copied into an (N16, K) block with zero rows after N, the
+// product lands in an (M, N16) scratch and its first N columns are copied
+// into acc. The int32 sums are the same.
+func gemmInt8PadN(h *cudart.BlasHandle, M, N, K int, xqPtr uintptr, wq, acc *tensor.Tensor) error {
+	N16 := (N + 15) / 16 * 16
+	dev := acc.Device()
+	wp, err := tensor.Empty(dtype.I8, []int{N16, K}, dev)
+	if err != nil {
+		return err
+	}
+	ap, err := tensor.Empty(dtype.I32, []int{M, N16}, dev)
+	if err != nil {
+		return err
+	}
+	wpPtr := wp.Storage().CUDAPtr()
+	if err := cudart.MemcpyDtoD(wpPtr, wq.Storage().CUDAPtr(), uintptr(N*K)); err != nil {
+		return err
+	}
+	if err := cudart.Memset(wpPtr+uintptr(N*K), 0, uintptr((N16-N)*K)); err != nil {
+		return err
+	}
+	if err := cudart.GemmInt8RowMajorTransB(h, M, N16, K, xqPtr, wpPtr, ap.Storage().CUDAPtr()); err != nil {
+		return err
+	}
+	return cudart.Memcpy2DDtoD(acc.Storage().CUDAPtr(), uintptr(N*4), ap.Storage().CUDAPtr(), uintptr(N16*4), uintptr(N*4), uintptr(M))
 }

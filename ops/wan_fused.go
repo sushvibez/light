@@ -270,6 +270,16 @@ func WanAttention(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
 	return out, kern(&registry.Context{Inputs: in, Output: out})
 }
 
+// WanFlashOK reports whether WanFlashAttention runs on dev (CUDA with room
+// for its 86 KiB of shared memory per block: not Turing).
+func WanFlashOK(dev device.Device) bool {
+	if !device.IsCUDA(dev) {
+		return false
+	}
+	_, err := registry.Lookup(registry.Key{Op: "wan_flash_attention", Dev: dev.Kind(), DType: dtype.F32})
+	return err == nil && flashSmemFits(dev, (2*64*132+64*80)*4)
+}
+
 // WanFlashAttention is WanAttention as one F32 FlashAttention kernel (no
 // scores in memory; F32 FMAs, online softmax): head dim 128 on CUDA.
 func WanFlashAttention(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {

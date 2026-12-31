@@ -185,7 +185,7 @@ func (f *wanFused) attention(a *wanAttention, x, kv *tensor.Tensor, rope bool) *
 	q, k, v = f.heads(q), f.heads(k), f.heads(v)
 	attend := func(q, k, v *tensor.Tensor) (*tensor.Tensor, error) {
 		if f.dt == dtype.F32 {
-			if m.Cfg.HeadDim == 128 && os.Getenv("LIGHT_WAN_F32_ATTN") != "gemm" {
+			if m.Cfg.HeadDim == 128 && os.Getenv("LIGHT_WAN_F32_ATTN") != "gemm" && ops.WanFlashOK(q.Device()) {
 				return ops.WanFlashAttention(q, k, v)
 			}
 			return ops.WanAttention(q, k, v)

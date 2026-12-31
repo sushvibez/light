@@ -65,6 +65,9 @@ func sdFlashCUDA(ctx *registry.Context) error {
 	smem := sdFlashSmem(D)
 	if smem > 48<<10 {
 		if _, ok := sdFlashAttr.Load(name); !ok {
+			if err := flashSmemFits("sd_flash_attention", smem, out.Device().Ordinal()); err != nil {
+				return err
+			}
 			if err := fn.SetMaxDynamicSharedMemory(smem); err != nil {
 				return err
 			}
