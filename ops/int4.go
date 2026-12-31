@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/sushvibez/light/device"
@@ -58,11 +59,19 @@ func dequantizeInt4At(w quant.Int4, out *tensor.Tensor, off int) error {
 // int4GEMVMaxM is INT4_GEMV_MAXM in kernels/cuda/src/int4.cu.
 const int4GEMVMaxM = 8
 
+// int4TCMaxRowsBF16: with BF16 activations, from 1024 rows the BF16
+// expansion + cuBLAS GEMM is faster than the tensor-core kernel (RTX 5060
+// Ti, g128: 0.99 against 1.18 ms for 4096 x 4096 at 1024 rows, 0.45
+// against 0.32 ms at 256).
+const int4TCMaxRowsBF16 = 512
+
 // MatMulInt4 computes x · Wᵀ for a 4-bit weight w: x is (M, K) F32 or BF16,
 // the result (M, N) at x's dtype. Up to 8 rows (decode) on CUDA it runs a
 // fused GEMV reading the packed codes directly (half a byte per weight);
-// otherwise the weight is expanded into the shared scratch buffer
-// (see fp8Scratch) and multiplied by the regular GEMM.
+// past that, on compute capability 8.0+, the tensor-core kernel decoding
+// the codes into shared memory (BF16 x at BF16, F32 x at F16: see
+// QuantPrefillF16); otherwise the weight is expanded into the shared
+// scratch buffer (see fp8Scratch) and multiplied by the regular GEMM.
 func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 	if x.Rank() != 2 || x.Dim(1) != w.K() {
 		return nil, fmt.Errorf("ops.MatMulInt4: x %v, weight (%d, %d)", x.Shape(), w.N(), w.K())
@@ -95,6 +104,30 @@ func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 				return nil, err
 			}
 			return out, nil
+		}
+	}
+	// Prefill on tensor cores (CUDA, compute capability 8.0+): BF16 x at
+	// BF16, as the dequantize + MatMulMixed route below rounds it, up to
+	// int4TCMaxRowsBF16 rows; F32 x at F16 when QuantPrefillF16 allows it.
+	if device.IsCUDA(x.Device()) && M >= MatMulQTCMinRows &&
+		(x.DType() == dtype.BF16 && M <= int4TCMaxRowsBF16 || x.DType() == dtype.F32 && QuantPrefillF16) {
+		half := dtype.BF16
+		if x.DType() == dtype.F32 {
+			half = dtype.F16
+		}
+		if k, err := registry.Lookup(registry.Key{Op: "int4_matmul_tc", Dev: x.Device().Kind(), DType: x.DType()}); err == nil {
+			out, err := tensor.Empty(x.DType(), []int{M, N}, x.Device())
+			if err != nil {
+				return nil, err
+			}
+			err = k(&registry.Context{Inputs: []*tensor.Tensor{xc, w.Codes, w.Scales, w.Zeros}, Output: out,
+				Attrs: map[string]any{"group": w.Group, "half": half}})
+			if err == nil {
+				return out, nil
+			}
+			if !errors.Is(err, registry.ErrUnsupported) {
+				return nil, err
+			}
 		}
 	}
 	gemm := func(dq *tensor.Tensor) (*tensor.Tensor, error) {

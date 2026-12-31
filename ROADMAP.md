@@ -177,7 +177,7 @@ Code done and tiny-verified; a real run against the reference is left.
 **Kernel queue, in order:**
 
 1. WebGPU 16-bit maths (`shader-f16`): matmul and attention in real F16 where the device has the feature, F32 fallback, opt-in and labelled approximate.
-2. CUDA prefill for GGUF and INT4 on tensor cores (today one warp per output column in F32, or dequant + cuBLAS).
+2. CUDA prefill for GGUF and INT4 on tensor cores, the rest: the kernels are in (`matmul_q_tc.cu`, default for BF16 compute, opt-in `LIGHT_QUANT_TC=1` at F16 for F32 activations); left: a near-F32 variant (split F16, three mma per step) so F32 activations get it by default within the F32 routes' 2e-4 bars; a cp.async pipeline or a 64-wide K step (30 TFLOP/s against cuBLAS BF16's 42; Q6_K / Q8_0 20 to 25); a small-row (2 to 16) path nearer the weight bandwidth; Q2_K / Q3_K / Q4_1 / Q5_1; GGUF and 4-bit MoE prefill on it.
 3. CPU on arm64 (NEON), the rest: `Dot` / `Axpy` / `MatTB` / 16-bit widening / polynomial activations are in (bits checked only by the macOS CI job); still plain Go: the `simd.Exp` family, GGUF / INT4 / FV5 row decoders, the fused attention (needs the row helpers and `ExpSum`), the Mamba scan.
 4. A T4 (7.5) fallback for BF16 / F16 flash attention.
 

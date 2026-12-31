@@ -416,12 +416,12 @@ behind each row are in its commits.
 - [x] Block-scaled FP8 for any loader using the shared helper (ragged edge blocks and non-FP8 devices widened on the host), FP4 / MXFP4 experts with E8M0 scales widened at load (DeepSeek-V4.1, Kimi K3.1), GPTQ / AWQ for Gemma 4
 - [x] **NVFP4 experts** (Model Optimizer checkpoints, `ops.MoENVFP4`): E2M1 codes, FP8 scales per 16 values and a per-tensor scale stay 4-bit on the device (or pinned host RAM when the card is full); CUDA decode GEMV, a fused decode pair (gate / up with SwiGLU, down with the routing-weighted sum) and BF16 tensor-core tiles for prefill (parity tests pass on an RTX 5060 Ti), CPU and WebGPU reference kernels; `light bench -preset basalt` runs Basalt's community preset
 - [x] **INT8 W8A8 GEMM** (`ops.MatMulW8A8`): activations quantised per row to int8 on the device, int8 × int8 → int32 through `cublasGemmEx(CUBLAS_COMPUTE_32I)` (tensor-core IMMA), row × column scale epilogue; Go reference on other devices (bit-exact int32 path); 88–93 TOPS at M ≥ 512 vs 41–44 TFLOPS for BF16 cuBLAS on the RTX 5060 Ti
-- [x] **GGUF quantized inference**: `ops.MatMulQ` (fused dequant-matmul CUDA kernels for Q4_0 / Q5_0 / Q8_0 / Q4_K / Q5_K / Q6_K; dequant+matmul fallback for the rest), `nn.Linear` accepts quantized weights, `models.LoadLlamaGGUF` (Q/K un-permute for llama arch, `rope_freqs` factors). Qwen2-0.5B Q8_0 / Q4_K_M and Llama-3.2-1B Q4_K_M match transformers greedy; logits within quant noise
+- [x] **GGUF quantized inference**: `ops.MatMulQ` (fused dequant-matmul CUDA kernels for Q4_0 / Q5_0 / Q8_0 / Q4_K / Q5_K / Q6_K; dequant+matmul fallback for the rest; tensor-core prefill for the same six and GPTQ / AWQ 4-bit on compute capability 8.0+ (`matmul_q_tc.cu`: weight tiles decoded to BF16 / F16 in shared memory, mma.sync m16n8k16, F32 accumulation, the weight never expanded in device memory): by default for `MatMulQMixed` (Mixed16 linears, 8 to 1024 rows) and BF16 activations on 4-bit weights (9 to 512 rows), with the rounding of the routes they replace; for F32 activations opt-in (`LIGHT_QUANT_TC=1`, `ops.QuantPrefillF16`) at F16 with a power-of-two row scale, approximate: 2.3e-4 relative RMS and 3.9e-4 max over the output's max from the F32 product on random weights, within the 16-bit matmul bars but over the 2e-4 that `TestCUDAMatMulQParity` and `TestFluxGGUFMatchesDequantized` hold the F32 routes to. RTX 5060 Ti, Q4_K 11008 x 4096: 0.33 ms from 2 to 64 rows (F32 routes 1.1 to 2 ms), 3.0 ms at 1024 rows (dequant + cuBLAS F32 7.9 ms, dequant + cuBLAS BF16 3.8 ms), about 30 TFLOP/s against cuBLAS BF16's 42 on the expanded weight; Q6_K and Q8_0 20 to 25 TFLOP/s. A random-weight Llama-2-7B-shaped 4-layer stack prefills 2.1 to 4.1x faster with it (Q4_K: 5623 to 14629 tok/s at 512 tokens; 4-bit g128: 5837 to 14374), logits 2e-5 to 3e-4 (relative RMS) from the F32 route), `nn.Linear` accepts quantized weights, `models.LoadLlamaGGUF` (Q/K un-permute for llama arch, `rope_freqs` factors). Qwen2-0.5B Q8_0 / Q4_K_M and Llama-3.2-1B Q4_K_M match transformers greedy; logits within quant noise
 - [x] **Quantized CPU kernels**: GGUF `matmul_q` and `moe_gemm_q` for every GGUF type (Q2_K..Q8_K, Q4_1 / Q5_1 / Q8_1; rows decode to `quant.Dequantize`'s floats bit for bit, which match gguf-py's; Q5_K 4096 x 4096 at 1 thread: 2.8 ms vs 34 ms for dequant + GEMM at M = 1, 23 vs 56-70 ms at M = 64) and GPTQ / AWQ `int4_gemv` keep weights quantized; AVX2 row decoders for Q2_K..Q6_K, Q4_0 / Q5_0 / Q8_0 (`kernels/cpu/qdecode_amd64.s`, bit-identical to the Go decoders, 5–9× faster per row) feed 48-row tiles into `simd.MatTB`; GGUF tied heads stay quantized (`MatMulQFusedOn`)
 - [x] Quantized embedding lookup: `IndexSelect` on every GGUF block format and the narrow fixed-width dtypes (byte-row gather, CPU + CUDA + WebGPU); `nn.Embedding` with a quantized table dequantizes only the gathered rows; `LoadLlamaGGUF` keeps `token_embd` quantized (tied head via `ops.MatMulQFused`)
 - [x] Tokenizer from GGUF metadata (`tokenizer.LoadGGUF`)
 - [x] **MLX affine quantization + LoRA** (`quant.FromMLX` keeps 4-bit codes packed as `quant.Int4`, other widths expanded, an untied embedding kept packed (rows expanded on lookup); stacked `switch_mlp` experts packed or streamed; `nn.LoRA` side path from edge0 / PEFT / mlx-lm adapters, `LIGHT_LORA`)
-- [x] **GPTQ / AWQ 4-bit** (`quant.Int4` canonical layout, `quant.FromGPTQ` incl. act-order `Perm`, `quant.FromAWQ`; `ops.DequantizeInt4`, `ops.MatMulInt4` with fused CUDA `int4_gemv` for ≤ 8 rows and dequant-into-scratch + GEMM above; CPU and WebGPU kernels; 4-bit MoE experts)
+- [x] **GPTQ / AWQ 4-bit** (`quant.Int4` canonical layout, `quant.FromGPTQ` incl. act-order `Perm`, `quant.FromAWQ`; `ops.DequantizeInt4`, `ops.MatMulInt4` with fused CUDA `int4_gemv` for ≤ 8 rows, the tensor-core kernel above (BF16 activations up to 512 rows; F32 with `LIGHT_QUANT_TC=1`) and dequant-into-scratch + GEMM otherwise; CPU and WebGPU kernels; 4-bit MoE experts)
 - [x] FP8 E4M3 tensor-core GEMM (cuBLASLt) + safetensors `F8_E4M3` load/save; blockwise (DeepSeek / Qwen `weight_scale_inv`) scales with fused kernels
 
 ### Backends
@@ -492,7 +492,7 @@ behind each row are in its commits.
 **Generated, not hand-edited:** run `go run ./scripts/opmatrix -md` and paste
 the table here after adding kernels.
 
-Current table (125 registered ops): the CPU and WebGPU columns come from
+Current table (127 registered ops): the CPU and WebGPU columns come from
 `CGO_ENABLED=0 go run ./scripts/opmatrix -md`; the CUDA column from the last
 CUDA build plus the CUDA registrations added since. Rows list the dtypes with
 a registered kernel per device.
@@ -568,6 +568,7 @@ and logical ops also take integer and U8 tensors.
 | `index_select` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 F8E4M3 Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K | F16 BF16 F32 U8 U16 U32 I8 I16 U64 F8E4M3 Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K | F16 BF16 F32 F64 U32 I32 I64 U64 Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
 | `int4_dequant` | BF16 F32 | BF16 F32 | F32 |
 | `int4_gemv` | F32 | BF16 F32 | F32 |
+| `int4_matmul_tc` | — | BF16 F32 | — |
 | `kv_ring_write` | F32 | F32 | F32 |
 | `l2norm` | F32 F64 | F32 F64 | F32 |
 | `layernorm` | BF16 F32 F64 | BF16 F32 | F32 |
@@ -589,6 +590,7 @@ and logical ops also take integer and U8 tensors.
 | `matmul_int8` | F32 | F32 | F32 |
 | `matmul_mixed` | F16 BF16 F32 | F16 BF16 F32 | F32 |
 | `matmul_q` | Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K FV5 FV5B | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
+| `matmul_q_tc` | — | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | — |
 | `matmul_w16` | F16 BF16 | F16 BF16 | F16 BF16 |
 | `matmul_w8` | F8E4M3 | — | F8E4M3 |
 | `max` | F32 F64 I32 I64 | F32 F64 | F32 |
