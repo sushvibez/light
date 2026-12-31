@@ -12,8 +12,8 @@ import (
 
 // matmulHalfFast runs a matmul whose B operand is a 16-bit (BF16 / F16)
 // weight in nn.Linear's x · Wᵀ layout (b[k, j] at k + j·K) through the
-// quantized path's machinery: weight rows are decoded to F32 (AVX2 for
-// BF16), multiplied with 4 × 3 register tiles, accumulated in F32 and
+// quantized path's machinery: weight rows are decoded to F32 (AVX2 / F16C
+// on amd64, NEON on arm64), multiplied with 4 × 3 register tiles, accumulated in F32 and
 // rounded once to the output dtype — the same contract as the reference
 // loops, with a different summation order. A may be F32 / BF16 / F16;
 // roundA rounds F32 activations to the weight's dtype first (the mixed
@@ -53,6 +53,10 @@ func matmulHalfFast(a, b, out *tensor.Tensor, roundA bool) bool {
 		switch {
 		case bdt == dtype.BF16 && decodeAVX2:
 			bf16RowAVX2(&src[0], &dst[0], K)
+		case bdt == dtype.BF16 && decodeNEON:
+			bf16RowNEON(&src[0], &dst[0], K)
+		case bdt == dtype.F16 && decodeNEON:
+			f16RowNEON(&src[0], &dst[0], K)
 		case bdt == dtype.BF16:
 			for k, v := range src {
 				dst[k] = math.Float32frombits(uint32(v) << 16)
@@ -115,6 +119,10 @@ func matmulW16CPU(ctx *registry.Context) error {
 		switch {
 		case bf16 && decodeAVX2 && K%8 == 0:
 			bf16RowAVX2(&src[0], &dst[0], K)
+		case decodeNEON && K%8 == 0 && bf16:
+			bf16RowNEON(&src[0], &dst[0], K)
+		case decodeNEON && K%8 == 0:
+			f16RowNEON(&src[0], &dst[0], K)
 		case bf16:
 			for k, v := range src {
 				dst[k] = math.Float32frombits(uint32(v) << 16)

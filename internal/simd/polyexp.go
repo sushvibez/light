@@ -9,7 +9,10 @@ import "math"
 // [sqrt(1/2), sqrt 2) and sums 2 atanh((m - 1) / (m + 1)) to s^11 (normal
 // x > 0). Swoosh is softplus(v - shift) - 0.08 v - c in place (icefall's
 // SwooshL / SwooshR) from those two; its AVX2 kernel does the same float32
-// operations in the same order, so it gives the scalar form's bits.
+// operations in the same order, so it gives the scalar form's bits. Every
+// product feeding a sum is rounded first (the float32() conversions: the
+// release's Rust does not fuse, and arm64's Go compiler would), so every
+// architecture computes the same bits, and the NEON kernel matches too.
 
 // ExpPoly is e^x by the polynomial above.
 func ExpPoly(x float32) float32 {
@@ -19,8 +22,8 @@ func ExpPoly(x float32) float32 {
 		r--
 	}
 	f := t - r
-	p := 1 + f*(0.6931472+f*(0.2402265+f*(0.05550411+f*(0.009618129+f*0.001333355))))
-	return math.Float32frombits((math.Float32bits(r+127+8388608)-0x4b000000)<<23) * p
+	p := 1 + float32(f*(0.6931472+float32(f*(0.2402265+float32(f*(0.05550411+float32(f*(0.009618129+float32(f*0.001333355)))))))))
+	return float32(math.Float32frombits((math.Float32bits(r+127+8388608)-0x4b000000)<<23) * p)
 }
 
 // LnPoly is ln x by the series above.
@@ -30,8 +33,8 @@ func LnPoly(x float32) float32 {
 	m := math.Float32frombits(b - uint32(e)<<23)
 	s := (m - 1) / (m + 1)
 	z := s * s
-	p := 2 + z*(0.6666667+z*(0.4+z*(0.2857143+z*(0.2222222+z*0.1818182))))
-	return float32(e)*math.Ln2 + s*p
+	p := 2 + float32(z*(0.6666667+float32(z*(0.4+float32(z*(0.2857143+float32(z*(0.2222222+float32(z*0.1818182)))))))))
+	return float32(float32(e)*math.Ln2) + float32(s*p)
 }
 
 // SoftplusPoly is log(1 + e^x) = max(x, 0) + ln(1 + e^-|x|).
@@ -50,7 +53,7 @@ func Swoosh(x []float32, shift, c float32) {
 	}
 	for i := n8; i < len(x); i++ {
 		v := x[i]
-		x[i] = SoftplusPoly(v-shift) - 0.08*v - c
+		x[i] = SoftplusPoly(v-shift) - float32(0.08*v) - c
 	}
 }
 
@@ -110,7 +113,7 @@ func TanhPoly(x float32) float32 { return 1 - 2/(ExpPoly(2*x)+1) }
 
 // ExpPolyTo, SigmoidPolyTo and TanhPolyTo set dst[i] to ExpPoly,
 // SigmoidPoly and TanhPoly of src[i] for i < len(src) (dst may be src);
-// the AVX2 kernel gives the scalar forms' bits.
+// the AVX2 and NEON kernels give the scalar forms' bits.
 func ExpPolyTo(dst, src []float32)     { actPoly(dst, src, 0, ExpPoly) }
 func SigmoidPolyTo(dst, src []float32) { actPoly(dst, src, 1, SigmoidPoly) }
 func TanhPolyTo(dst, src []float32)    { actPoly(dst, src, 2, TanhPoly) }
@@ -122,10 +125,16 @@ func actPoly(dst, src []float32, mode int, f func(float32) float32) {
 	}
 	_ = dst[n-1]
 	n8 := 0
-	if useAVX2 {
+	switch {
+	case useAVX2:
 		n8 = n &^ 7
 		if n8 > 0 {
 			actPolyAVX2(&dst[0], &src[0], n8, mode)
+		}
+	case useNEON:
+		n8 = n &^ 3
+		if n8 > 0 {
+			actPolyNEON(&dst[0], &src[0], n8, mode)
 		}
 	}
 	for i := n8; i < n; i++ {

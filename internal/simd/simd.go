@@ -1,8 +1,14 @@
 // Package simd holds the CPU vector kernels the hot loops use: Dot (Σ a·b)
 // and Axpy (y += α·x) on float32, the MatTB register tiles, and the
 // transcendentals of vmath.go (Exp, ExpSum, Sigmoid, SiLU, Erf, GELUErf,
-// GELUTanh). On amd64 with AVX2 and FMA they run Go assembly (8 lanes);
-// elsewhere, or when the CPU lacks them, pure Go. No cgo.
+// GELUTanh). On amd64 with AVX2 and FMA they run Go assembly (8 lanes); on
+// arm64 Dot, Axpy, MatTB, TBLanes and the polynomial activations run NEON
+// assembly (4 lanes; build tag purego turns it off); elsewhere, or when the
+// CPU lacks them, pure Go. No cgo.
+//
+// arm64's Go compiler fuses s += a*b into one FMA, so the generic loops
+// there already round like NEON's FMLA: the NEON MatTB, TBLanes and Axpy
+// give the generic arm64 bits exactly, and Dot does for len < 32.
 package simd
 
 // Dot returns Σ a[i]·b[i] over len(a) elements (b must be at least as long).
@@ -13,6 +19,9 @@ func Dot(a, b []float32) float32 {
 	_ = b[len(a)-1]
 	if useAVX2 {
 		return dotAVX2(&a[0], &b[0], len(a))
+	}
+	if useNEON {
+		return dotNEON(&a[0], &b[0], len(a))
 	}
 	return dotGo(a, b)
 }
@@ -27,11 +36,20 @@ func Axpy(alpha float32, x, y []float32) {
 		axpyAVX2(alpha, &x[0], &y[0], len(x))
 		return
 	}
+	if useNEON {
+		axpyNEON(alpha, &x[0], &y[0], len(x))
+		return
+	}
 	axpyGo(alpha, x, y)
 }
 
-// Accelerated reports whether the vector path is in use.
+// Accelerated reports whether the AVX2 path is in use (it also gates the
+// AVX2-only kernels elsewhere, such as the fused attention).
 func Accelerated() bool { return useAVX2 }
+
+// NEON reports whether the arm64 NEON kernels (Dot, Axpy, MatTB, TBLanes,
+// the polynomial activations) are in use.
+func NEON() bool { return useNEON }
 
 // F16C reports AVX2 plus the F16C half-precision conversions (VCVTPH2PS).
 func F16C() bool { return hasF16C }
@@ -66,8 +84,13 @@ func axpyGo(alpha float32, x, y []float32) {
 // in order (TBLanes does the same from a row-major w). The m % 4 edge rows
 // run as 3-, 2- or 1-row tiles of the same per-output order, the n % 3 edge
 // columns with the column repeated, so an output depends on its A and W
-// rows only, not on m, n or the tile.
+// rows only, not on m, n or the tile. On NEON (matTBNEON) the tiles are
+// 4 × 4 and every output is summed as dotGo sums it.
 func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n, k int) {
+	if useNEON {
+		matTBNEON(a, lda, w, ldw, out, ldo, m, n, k)
+		return
+	}
 	if !useAVX2 || k < 8 {
 		for i := range m {
 			for j := range n {

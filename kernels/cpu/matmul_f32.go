@@ -93,12 +93,13 @@ func matmulF32Fast(aS []float32, aOff int, aStr []int, bS []float32, bOff int, b
 			}
 		})
 		return true
-	case (bStr[1] == 1 || N == 1) && M >= transposeRows && simd.Accelerated():
+	case (bStr[1] == 1 || N == 1) && M >= transposeRows && (simd.Accelerated() || simd.NEON()):
 		// Row-major b with many A rows (attention's probabilities x values,
 		// Flax-layout weights): transpose b once into (N, K) rows and run
 		// the x · Wᵀ tiles, which load each vector once per 12
 		// multiply-adds where Axpy rows reload and store the output row
-		// for every k.
+		// for every k. (On NEON, MatTB and TBLanes both sum as dotGo, so
+		// this path gives the Axpy rows' bits there too.)
 		bt := getTransposed(N * K)
 		defer putTransposed(bt)
 		t := *bt

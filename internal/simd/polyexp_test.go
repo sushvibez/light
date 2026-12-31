@@ -26,7 +26,7 @@ func TestSwooshMatchesScalar(t *testing.T) {
 		y := append([]float32(nil), x...)
 		Swoosh(y, sc[0], sc[1])
 		for i, v := range x {
-			want := SoftplusPoly(v-sc[0]) - 0.08*v - sc[1]
+			want := SoftplusPoly(v-sc[0]) - float32(0.08*v) - sc[1] // rounded product, as Swoosh
 			ref := float32(math.Log1p(math.Exp(-math.Abs(float64(v-sc[0])))) + math.Max(float64(v-sc[0]), 0) - 0.08*float64(v) - float64(sc[1]))
 			if y[i] != want {
 				t.Fatalf("x %g (shift %g): kernel %g, scalar %g", v, sc[0], y[i], want)

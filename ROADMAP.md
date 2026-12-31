@@ -178,7 +178,7 @@ Code done and tiny-verified; a real run against the reference is left.
 
 1. WebGPU 16-bit maths (`shader-f16`): matmul and attention in real F16 where the device has the feature, F32 fallback, opt-in and labelled approximate.
 2. CUDA prefill for GGUF and INT4 on tensor cores (today one warp per output column in F32, or dequant + cuBLAS).
-3. CPU on arm64 (NEON): the SIMD paths fall back to plain Go there.
+3. CPU on arm64 (NEON), the rest: `Dot` / `Axpy` / `MatTB` / 16-bit widening / polynomial activations are in (bits checked only by the macOS CI job); still plain Go: the `simd.Exp` family, GGUF / INT4 / FV5 row decoders, the fused attention (needs the row helpers and `ExpSum`), the Mamba scan.
 4. A T4 (7.5) fallback for BF16 / F16 flash attention.
 
 **macOS / Metal:** a native Metal backend is in (`device.Metal(0)`, macOS arm64, no cgo, picked by `device.Auto` there); phase 1's parity tests pass in CI on GitHub's macOS arm64 runner. Phase 2 (layout / compare / conv1d / conv3d / delta-rule kernels, tiny LLM, diffusion, VAE, ASR and vocoder tests on Metal in ci.yml and full.yml) waits for its first CI run. Next: kernels for the ops the CI fallback tally still lists (BF16 / F16 activations, conv3d in 16-bit, fp8 dequant), then speed against WebGPU on Metal on a real Mac.
