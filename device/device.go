@@ -106,13 +106,19 @@ func MustCUDA(ordinal int) Device {
 func CUDAAvailable() bool { return cudaCompiledIn }
 
 // Auto returns the most capable available device: CUDA(0) if the cuda build
-// tag is present and the driver works, then WebGPU(0) if wgpu-native loads
-// and an adapter can be opened, otherwise CPU(). Use this in
-// example programs and quick scripts where you want GPU when it's available
-// without hard-failing on machines without one.
+// tag is present and the driver works, then (darwin/arm64 only) the native
+// Metal(0) if a device opens (LIGHT_METAL=off skips it), then WebGPU(0) if
+// wgpu-native loads and an adapter can be opened, otherwise CPU(). Use this
+// in example programs and quick scripts where you want GPU when it's
+// available without hard-failing on machines without one.
 func Auto() Device {
 	if cudaCompiledIn {
 		if d, err := CUDA(0); err == nil {
+			return d
+		}
+	}
+	if metalCompiledIn {
+		if d, err := Metal(0); err == nil {
 			return d
 		}
 	}

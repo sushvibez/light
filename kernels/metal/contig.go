@@ -14,6 +14,30 @@ func init() {
 	tensor.RegisterContig(device.KindMetal, copyStridedToContig)
 	tensor.RegisterCopy(device.KindMetal, copyDeviceToDevice)
 	tensor.RegisterCopyFromHost(device.KindMetal, copyFromHost)
+	tensor.RegisterPitchedCopy(device.KindMetal, pitchedCopy)
+}
+
+// pitchedCopy is tensor.Assign's Metal path (a KV-cache append into a
+// capacity buffer, a slice assignment): rows of width elements from the
+// contiguous src to dst's offset + r·pitch, in one dispatch of gather.metal's
+// slab kernel.
+func pitchedCopy(dst, src *tensor.Tensor, rows, width, pitch int) error {
+	suf, ok := widthSuffix(dst.DType().Size())
+	if !ok {
+		return fmt.Errorf("metal: pitched copy of %v (%d-byte elements) not supported", dst.DType(), dst.DType().Size())
+	}
+	n := rows * width
+	if n == 0 {
+		return nil
+	}
+	if err := checkU32("Assign", n, pitch); err != nil {
+		return err
+	}
+	d, err := dev()
+	if err != nil {
+		return err
+	}
+	return run1D(d, "gather", "slab_"+suf, []metaldev.Arg{arg(src), arg(dst), words(uint32(n), uint32(width), uint32(pitch), 0)}, n)
 }
 
 // copyStridedToContig implements tensor.Contiguous on Metal: gather src

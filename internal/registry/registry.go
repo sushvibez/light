@@ -117,3 +117,37 @@ func Registered() []Key {
 	}
 	return out
 }
+
+var (
+	fbMu     sync.Mutex
+	fbCounts = map[device.Kind]map[string]int{}
+)
+
+// NoteFallback counts one call of op (keyed by dt) that ran through kind's
+// fallback rather than a native kernel. Backends with a fallback call it;
+// FallbackCounts reads the tally (tests log it to show what is left).
+func NoteFallback(kind device.Kind, op string, dt dtype.DType) {
+	fbMu.Lock()
+	defer fbMu.Unlock()
+	m := fbCounts[kind]
+	if m == nil {
+		m = map[string]int{}
+		fbCounts[kind] = m
+	}
+	m[op+"/"+dt.String()]++
+}
+
+// FallbackCounts returns the calls per "op/dtype" that ran through kind's
+// fallback since the last reset, and clears the tally when reset is set.
+func FallbackCounts(kind device.Kind, reset bool) map[string]int {
+	fbMu.Lock()
+	defer fbMu.Unlock()
+	out := make(map[string]int, len(fbCounts[kind]))
+	for k, v := range fbCounts[kind] {
+		out[k] = v
+	}
+	if reset {
+		delete(fbCounts, kind)
+	}
+	return out
+}
