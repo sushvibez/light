@@ -21,6 +21,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -322,7 +323,9 @@ func WriteStream(w io.Writer, entries []Entry, metadata map[string]string) error
 		// Exactly the logical bytes: a prefix view (offset 0, contiguous)
 		// can sit on a larger backing allocation whose tail must not leak
 		// into the file and shift every later tensor off its offsets.
-		if _, err := w.Write(t.Storage().CPUBytes()[:sizes[i]]); err != nil {
+		_, err = w.Write(t.Storage().CPUBytes()[:sizes[i]])
+		runtime.KeepAlive(t) // the bytes may be a file mapping t's cleanup unmaps
+		if err != nil {
 			return err
 		}
 	}

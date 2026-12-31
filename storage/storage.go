@@ -43,6 +43,10 @@ type Storage struct {
 	refcount atomic.Int32
 	release  func()
 
+	// owned marks CPU bytes owned elsewhere (WrapCPUOwned): a cleanup on
+	// the Storage itself releases them.
+	owned bool
+
 	// version counts in-place writes through the tensor API (CopyFrom,
 	// Assign). It lives on the storage so every view of the buffer sees the
 	// same count; autograd snapshots it to detect saved inputs mutated
@@ -77,12 +81,37 @@ func WrapCPU(dt dtype.DType, nelems int, buf []byte) *Storage {
 }
 
 // WrapCPUOwned is WrapCPU for bytes owned elsewhere (a file mapping):
-// release runs once when the last tensor using the storage is collected.
+// release runs once after the Storage itself is collected, so the bytes
+// stay valid while anything (a tensor or a view of it) holds the Storage.
+//
+// The bytes are not Go memory: a slice of them does not keep the Storage
+// reachable. Code that reads CPUBytes or RawCPUBytes after its last use
+// of the tensor or Storage they came from must keep that owner alive
+// (runtime.KeepAlive) until the reads are done; see OwnsMapping.
 func WrapCPUOwned(dt dtype.DType, nelems int, buf []byte, release func()) *Storage {
 	s := WrapCPU(dt, nelems, buf)
-	s.release = release
+	ownBytes(s, release)
 	return s
 }
+
+// ownBytes runs release once s is unreachable. The cleanup sits on the
+// Storage, not on each tensor (Track), so every view shares one cleanup
+// and code holding only the *Storage keeps the bytes too. release must
+// not refer to s (it would keep s reachable forever); s.release stays nil,
+// so Track and Release leave such a storage alone.
+func ownBytes(s *Storage, release func()) {
+	if release == nil {
+		return
+	}
+	s.owned = true
+	runtime.AddCleanup(s, runRelease, release)
+}
+
+func runRelease(release func()) { release() }
+
+// OwnsMapping reports whether s's CPU bytes are owned elsewhere (a file
+// mapping, see WrapCPUOwned) and become invalid once s is collected.
+func (s *Storage) OwnsMapping() bool { return s.owned }
 
 // WrapCPUUnaligned is WrapCPUOwned for bytes that may not be aligned for
 // dt (a tensor at an odd offset of a mapped file, as mlx's safetensors
@@ -91,7 +120,9 @@ func WrapCPUOwned(dt dtype.DType, nelems int, buf []byte, release func()) *Stora
 // place meanwhile, so a loader taking slices of a large tensor (one expert
 // of a stacked MoE weight) copies only those.
 func WrapCPUUnaligned(dt dtype.DType, nelems int, buf []byte, release func()) *Storage {
-	return &Storage{device: device.CPU(), dtype: dt, nelems: nelems, bytes: len(buf), raw: buf, release: release}
+	s := &Storage{device: device.CPU(), dtype: dt, nelems: nelems, bytes: len(buf), raw: buf}
+	ownBytes(s, release)
+	return s
 }
 
 // Unaligned reports whether s is a WrapCPUUnaligned storage that has not
@@ -120,8 +151,11 @@ func (s *Storage) Len() int { return s.nelems }
 func (s *Storage) Bytes() int { return s.bytes }
 
 // CPUBytes returns the underlying byte slice. Panics if the storage is not
-// CPU-backed. Callers must not keep references to the returned slice past the
-// lifetime of the Storage unless they also hold a Track'd reference.
+// CPU-backed. The slice is valid only while s is reachable: for a file
+// mapping (WrapCPUOwned) it is not Go memory and does not keep s alive, so
+// a caller reading it after its last use of s (or of the tensor holding s)
+// must runtime.KeepAlive that owner after the reads. Registered kernels
+// need not: the registry keeps their Context alive for the call.
 func (s *Storage) CPUBytes() []byte {
 	if s.device.Kind() != device.KindCPU {
 		panic("storage.CPUBytes: not a CPU storage")
@@ -168,7 +202,8 @@ func (s *Storage) Release() {
 // A storage without a release callback (plain Go memory) is not tracked:
 // the cleanup's argument would keep its bytes alive until the cleanup ran,
 // one collection after obj died, so a model's freed activations and
-// weights would survive a runtime.GC.
+// weights would survive a runtime.GC. Nor is a WrapCPUOwned storage: its
+// own cleanup (ownBytes) releases it.
 func Track[T any](s *Storage, obj *T) {
 	if s.release == nil {
 		return

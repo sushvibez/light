@@ -85,10 +85,43 @@ func TestAcquireRelease(t *testing.T) {
 
 type trackDummy struct{ _ [16]byte }
 
-// ownedStorage is a storage with a release callback (as a file mapping
-// has): the kind Track attaches a cleanup to.
+// ownedStorage is a storage with a refcounted release callback (as a CUDA
+// allocation has): the kind Track attaches a cleanup to.
 func ownedStorage() *storage.Storage {
-	return storage.WrapCPUOwned(dtype.F32, 1, make([]byte, 4), func() {})
+	return storage.NewTrackedCPUForTest(dtype.F32, 1, func() {})
+}
+
+// A WrapCPUOwned storage (a file mapping) is released by a cleanup on the
+// Storage itself: never while the Storage is reachable, even with no
+// tensor on it, and once after it is collected. Track leaves it alone.
+func TestWrapCPUOwnedReleasesWithStorage(t *testing.T) {
+	released := make(chan struct{}, 2)
+	s := storage.WrapCPUOwned(dtype.F32, 1, make([]byte, 4), func() { released <- struct{}{} })
+	allocAndTrack(s)
+	if s.RefCount() != 0 {
+		t.Errorf("owned storage tracked: refcount = %d", s.RefCount())
+	}
+	for range 3 {
+		runtime.GC()
+	}
+	select {
+	case <-released:
+		t.Fatal("released while the Storage is reachable")
+	case <-time.After(50 * time.Millisecond):
+	}
+	runtime.KeepAlive(s)
+	s = nil
+	deadline := time.After(3 * time.Second)
+	for {
+		runtime.GC()
+		select {
+		case <-released:
+			return
+		case <-deadline:
+			t.Fatal("release did not run after the Storage was collected")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // Plain Go memory has nothing to release, so Track leaves it untracked

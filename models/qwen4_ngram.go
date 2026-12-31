@@ -219,6 +219,7 @@ func (g *qwen4Ngram) load(hf map[string]*tensor.Tensor, p string, parts int) err
 		} else {
 			g.scale = math.Float32frombits(uint32(binary.LittleEndian.Uint16(b)) << 16)
 		}
+		runtime.KeepAlive(t) // deleted from hf above; b may be its mapped bytes
 	}
 	return nil
 }

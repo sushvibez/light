@@ -20,6 +20,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -371,6 +372,7 @@ func Write(w io.Writer, t *tensor.Tensor) error {
 		return err
 	}
 	_, err = w.Write(t.Storage().CPUBytes()[:t.DType().ByteSize(t.NumElements())])
+	runtime.KeepAlive(t) // its bytes may be a file mapping
 	return err
 }
 

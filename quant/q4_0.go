@@ -10,6 +10,7 @@ package quant
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/tensor"
@@ -51,6 +52,7 @@ func DequantQ4_0(src *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	srcBuf := src.Storage().CPUBytes()
+	defer runtime.KeepAlive(src) // srcBuf may be a file mapping (storage.WrapCPUOwned)
 	outBuf := out.Storage().CPUBytes()
 	if err := dequantQ4_0CPU(srcBuf, outBuf, n); err != nil {
 		return nil, err

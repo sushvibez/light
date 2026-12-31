@@ -2,6 +2,7 @@ package tensor
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/sushvibez/light/device"
 )
@@ -43,7 +44,11 @@ func (t *Tensor) CopyFrom(src *Tensor) error {
 		if fn == nil {
 			return fmt.Errorf("tensor.CopyFrom: no host→%v copy hook registered (build with the matching tag and import ops)", t.Device().Kind())
 		}
-		return fn(dst, srcC)
+		// The hook reads srcC's host bytes, which may be a file mapping
+		// that srcC's cleanup unmaps: keep srcC alive until it returns.
+		err := fn(dst, srcC)
+		runtime.KeepAlive(srcC)
+		return err
 	}
 	switch kind := t.Device().Kind(); kind {
 	case device.KindCPU:
@@ -51,6 +56,7 @@ func (t *Tensor) CopyFrom(src *Tensor) error {
 		// over a larger allocation: copy only the logical bytes.
 		n := t.DType().ByteSize(t.NumElements())
 		copy(dst.storage.CPUBytes()[:n], srcC.storage.CPUBytes()[:n])
+		runtime.KeepAlive(srcC) // see above
 		return nil
 	default:
 		fn := copyFns[kind]

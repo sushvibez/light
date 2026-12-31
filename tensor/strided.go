@@ -2,6 +2,7 @@ package tensor
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/sushvibez/light/device"
 )
@@ -51,6 +52,7 @@ func (t *Tensor) Assign(src *Tensor) error {
 			d := (t.offset + r*pitch) * es
 			copy(dst[d:d+width*es], s[r*width*es:(r+1)*width*es])
 		}
+		runtime.KeepAlive(src) // s may be a file mapping src's cleanup unmaps
 		return nil
 	default:
 		fn := pitchedCopyFns[kind]

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/tensor"
@@ -143,5 +144,6 @@ func dequantBlocks(src *tensor.Tensor, want dtype.DType, blockBytes int, decode 
 	for b := range nb {
 		decode(srcBuf[b*blockBytes:(b+1)*blockBytes], dst[b*QKFV5:(b+1)*QKFV5])
 	}
+	runtime.KeepAlive(src) // srcBuf may be a file mapping (storage.WrapCPUOwned)
 	return out, nil
 }

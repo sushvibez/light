@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -496,6 +497,9 @@ func ink2NVFP4(hf map[string]*tensor.Tensor, name string, interleaved bool) (ops
 	} else {
 		cb, sb = append([]byte(nil), cb...), append([]byte(nil), sb...)
 	}
+	// The copies above read c's and s's bytes, which may be a file mapping.
+	runtime.KeepAlive(c)
+	runtime.KeepAlive(s)
 	g := make([]float32, E*R)
 	for e := range E {
 		for r := range R {
@@ -548,6 +552,9 @@ func ink2MXFP8(hf map[string]*tensor.Tensor, name string, interleaved bool, dev 
 		}
 		out[e] = ops.F8Weight{W: wt, Scale: st, BlockR: 1, BlockC: 32}
 	}
+	// vb / sb may be v's and s's mapped bytes, read through the loop.
+	runtime.KeepAlive(v)
+	runtime.KeepAlive(s)
 	return out, nil
 }
 

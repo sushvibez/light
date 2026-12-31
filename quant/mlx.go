@@ -346,5 +346,6 @@ func ExpertInt4(dst *Int4, e int, xs ...*MLXExperts) error {
 		}
 		row += x.N
 	}
+	runtime.KeepAlive(xs) // x.keep owns the (possibly mapped) bytes read above
 	return nil
 }

@@ -127,6 +127,10 @@ func shapeOrNil(t *tensor.Tensor) any {
 }
 
 // hostBytes are a host tensor's bytes (a copy when it is not contiguous).
+//
+// The bytes are read in place and may be a file mapping that t's storage
+// releases: callers keep t alive (runtime.KeepAlive, or nvfp4Part.src)
+// while they use them.
 func hostBytes(t *tensor.Tensor) []byte {
 	if !t.IsContiguous() {
 		c, err := t.Contiguous()

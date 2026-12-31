@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/tensor"
@@ -88,5 +89,8 @@ func MaskedSelect(input, mask *tensor.Tensor) (*tensor.Tensor, error) {
 			dstIdx++
 		}
 	}
+	// mBuf / srcBuf may be file mappings their tensors' storages release.
+	runtime.KeepAlive(input)
+	runtime.KeepAlive(mask)
 	return out, nil
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 
 	"github.com/sushvibez/light/device"
@@ -780,6 +781,7 @@ func concatRowsF8(a, b *tensor.Tensor) (*tensor.Tensor, error) {
 			return nil, err
 		}
 		buf = append(buf, c.Storage().CPUBytes()[c.Offset():c.Offset()+c.NumElements()]...)
+		runtime.KeepAlive(c) // its bytes may be a file mapping
 	}
 	return tensor.FromBytes(buf, dtype.F8E4M3, []int{a.Dim(0) + b.Dim(0), a.Dim(1)}, device.CPU())
 }

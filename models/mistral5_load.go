@@ -265,7 +265,8 @@ func m5LoadExpert(hf map[string]*tensor.Tensor, name string, dev device.Device) 
 	return &m5Expert{W1: w1, W2: w2}, nil
 }
 
-// u8Bytes is a U8 tensor's bytes on the host.
+// u8Bytes is a U8 tensor's bytes on the host, read in place for a host
+// tensor: keep t alive while they are used (they may be a file mapping).
 func u8Bytes(t *tensor.Tensor) ([]byte, error) {
 	c, err := t.To(device.CPU())
 	if err == nil {
@@ -310,6 +311,9 @@ func mxfp4ToBF16(w, scale *tensor.Tensor) (*tensor.Tensor, error) {
 			}
 		}
 	})
+	// pb / sb may be w's and scale's mapped bytes (u8Bytes reads in place).
+	runtime.KeepAlive(w)
+	runtime.KeepAlive(scale)
 	return tensor.FromBytes(out, dtype.BF16, []int{N, K}, device.CPU())
 }
 

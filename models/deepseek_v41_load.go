@@ -6,6 +6,7 @@ import (
 	"github.com/sushvibez/light/nn"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 
@@ -316,6 +317,7 @@ func dequantFP4Host(w, scale *tensor.Tensor) (*tensor.Tensor, error) {
 			out[i*K+j+1] = fp4E2M1[b>>4] * sv[i*nb+(j+1)/blk]
 		}
 	}
+	runtime.KeepAlive(wc) // pb may be a file mapping wc's storage releases
 	return tensor.New(out, []int{N, K}, device.CPU())
 }
 

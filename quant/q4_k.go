@@ -3,6 +3,7 @@ package quant
 import (
 	"encoding/binary"
 	"fmt"
+	"runtime"
 
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/tensor"
@@ -45,6 +46,7 @@ func DequantQ4_K(src *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	srcBuf := src.Storage().CPUBytes()
+	defer runtime.KeepAlive(src) // srcBuf may be a file mapping (storage.WrapCPUOwned)
 	outBuf := out.Storage().CPUBytes()
 	numBlocks := n / QK_K
 	if len(srcBuf) != numBlocks*Q4_KBlockBytes {

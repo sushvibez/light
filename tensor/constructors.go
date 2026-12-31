@@ -3,6 +3,7 @@ package tensor
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"unsafe"
 
 	"github.com/sushvibez/light/device"
@@ -176,5 +177,7 @@ func Meshgrid(x, y *Tensor) (*Tensor, *Tensor, error) {
 		}
 	}
 	_ = math.Pi
+	runtime.KeepAlive(xc) // xs / ys may be a file mapping (see ToSlice)
+	runtime.KeepAlive(yc)
 	return gridX, gridY, nil
 }

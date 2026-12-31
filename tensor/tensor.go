@@ -317,6 +317,7 @@ func ToHalfSlice(t *Tensor) ([]dtype.Half, error) {
 	src := unsafe.Slice((*dtype.Half)(unsafe.Pointer(unsafe.SliceData(buf))), n)
 	out := make([]dtype.Half, n)
 	copy(out, src)
+	runtime.KeepAlive(t) // see ToSlice
 	return out, nil
 }
 
@@ -339,6 +340,7 @@ func ToBF16Slice(t *Tensor) ([]dtype.BFloat16, error) {
 	src := unsafe.Slice((*dtype.BFloat16)(unsafe.Pointer(unsafe.SliceData(buf))), n)
 	out := make([]dtype.BFloat16, n)
 	copy(out, src)
+	runtime.KeepAlive(t) // see ToSlice
 	return out, nil
 }
 

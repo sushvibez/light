@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,6 +221,7 @@ func WriteEncoderGGUF(dir string, w io.Writer, q dtype.DType, progress func(done
 			data, dt = qt.Storage().CPUBytes(), q
 		} else {
 			data = append([]byte(nil), t.Storage().CPUBytes()...)
+			runtime.KeepAlive(t) // its bytes may be a file mapping
 		}
 		code, err := gguf.GGMLType(dt)
 		if err != nil {

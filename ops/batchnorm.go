@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
@@ -267,5 +268,6 @@ func copyTensor(t *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	copy(dst.Storage().CPUBytes(), src.Storage().CPUBytes())
+	runtime.KeepAlive(src) // its bytes may be a file mapping
 	return dst, nil
 }

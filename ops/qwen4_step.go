@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"runtime"
 	"unsafe"
 
 	"github.com/sushvibez/light/device"
@@ -257,6 +258,7 @@ func (g *NgramTable) gatherCPU(ids []int64, out *tensor.Tensor) error {
 			}
 		}
 	}
+	runtime.KeepAlive(g) // g.Shards may be file mappings
 	return nil
 }
 

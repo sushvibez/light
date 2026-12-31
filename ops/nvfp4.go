@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
@@ -101,10 +102,12 @@ func DequantNVFP4(w NVFP4Weight) (*tensor.Tensor, error) {
 			out[r*K+k+1] = float32(float64(E2M1[b>>4]) * s)
 		}
 	}
+	runtime.KeepAlive(w) // the bytes may be its tensors' file mappings
 	return tensor.New(out, []int{E, N, K}, device.CPU())
 }
 
-// nvfp4HostBytes are the stack's three buffers on the host.
+// nvfp4HostBytes are the stack's three buffers on the host, read in place
+// for host tensors: keep w alive while they are used.
 func nvfp4HostBytes(w NVFP4Weight) (codes, scales, global []byte, err error) {
 	get := func(t *tensor.Tensor) ([]byte, error) {
 		h, err := t.To(device.CPU())

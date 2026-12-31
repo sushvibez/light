@@ -3,6 +3,7 @@ package models
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
 	"sync"
 
@@ -199,6 +200,7 @@ func (m *Mistral5) EmbedIDs(ids []int64) (*tensor.Tensor, error) {
 			out[i*D+j] = math.Float32frombits(uint32(row[2*j])<<16 | uint32(row[2*j+1])<<24)
 		}
 	}
+	runtime.KeepAlive(e) // raw may be a file mapping e's storage releases
 	return tensor.New(out, []int{1, len(ids), D}, m.dev)
 }
 

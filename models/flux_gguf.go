@@ -3,6 +3,7 @@ package models
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/sushvibez/light/device"
@@ -108,6 +109,7 @@ func splitRows(t *tensor.Tensor, sizes []int) ([]*tensor.Tensor, error) {
 		out[i] = v
 		off += n
 	}
+	runtime.KeepAlive(t) // buf may be a file mapping t's storage releases
 	return out, nil
 }
 

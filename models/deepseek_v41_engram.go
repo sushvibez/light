@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/kernels/cpu"
@@ -162,6 +163,9 @@ func v41EngramRows(table, scale *tensor.Tensor, ids []int64) ([]float32, error) 
 			cpu.F8Row(tb[r*hd+g*blk:r*hd+(g+1)*blk], out[i*hd+g*blk:i*hd+(g+1)*blk], sc(r*nb+g))
 		}
 	}
+	// tb / sb may be file mappings their tensors' storages release.
+	runtime.KeepAlive(table)
+	runtime.KeepAlive(scale)
 	return out, nil
 }
 

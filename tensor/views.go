@@ -2,6 +2,7 @@ package tensor
 
 import (
 	"fmt"
+	"runtime"
 	"unsafe"
 
 	"github.com/sushvibez/light/device"
@@ -102,6 +103,7 @@ func (t *Tensor) Contiguous() (*Tensor, error) {
 		}
 		lo := t.DType().ByteSize(t.offset)
 		copy(newT.storage.CPUBytes(), t.storage.RawCPUBytes()[lo:lo+t.DType().ByteSize(n)])
+		runtime.KeepAlive(t) // the raw bytes are a file mapping t's cleanup unmaps
 		return newT, nil
 	}
 	if t.IsContiguous() && t.offset == 0 {
@@ -182,5 +184,6 @@ func copyStrided(dst, src *Tensor) error {
 			}
 		})
 	})
+	runtime.KeepAlive(src) // srcBuf may be a file mapping src's cleanup unmaps
 	return nil
 }

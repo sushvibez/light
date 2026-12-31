@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/tensor"
@@ -41,6 +42,7 @@ func DequantQ8_K(src *tensor.Tensor) (*tensor.Tensor, error) {
 		return nil, err
 	}
 	srcBuf := src.Storage().CPUBytes()
+	defer runtime.KeepAlive(src) // srcBuf may be a file mapping (storage.WrapCPUOwned)
 	outBuf := out.Storage().CPUBytes()
 	numBlocks := n / QK_K
 	if len(srcBuf) != numBlocks*Q8_KBlockBytes {
