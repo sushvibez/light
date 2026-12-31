@@ -12,6 +12,7 @@ const (
 	KindCPU    Kind = 0
 	KindCUDA   Kind = 1
 	KindWebGPU Kind = 2
+	KindMetal  Kind = 3
 )
 
 // String returns a short, human-readable name for the kind.
@@ -23,6 +24,8 @@ func (k Kind) String() string {
 		return "CUDA"
 	case KindWebGPU:
 		return "WebGPU"
+	case KindMetal:
+		return "Metal"
 	default:
 		return fmt.Sprintf("Kind(%d)", k)
 	}
@@ -36,6 +39,10 @@ var ErrCUDANotBuilt = errors.New("device: CUDA support not compiled in (build wi
 // the "nowebgpu" tag. (Otherwise WebGPU is always compiled in and loads
 // wgpu-native at run time, without cgo; WebGPU(0) reports a missing library.)
 var ErrWebGPUNotBuilt = errors.New("device: WebGPU support not compiled in (built with -tags nowebgpu)")
+
+// ErrMetalNotBuilt is returned by Metal() on builds without the native
+// Metal backend: anything but darwin/arm64, or -tags nometal.
+var ErrMetalNotBuilt = errors.New("device: Metal support not compiled in (darwin/arm64 only, not with -tags nometal)")
 
 // Device identifies a computation target. Implementations are comparable by
 // Kind + Ordinal.
@@ -69,6 +76,14 @@ func IsCPU(d Device) bool { return d != nil && d.Kind() == KindCPU }
 
 // IsWebGPU reports whether the given device is a WebGPU device.
 func IsWebGPU(d Device) bool { return d != nil && d.Kind() == KindWebGPU }
+
+// IsMetal reports whether the given device is a native Metal device.
+func IsMetal(d Device) bool { return d != nil && d.Kind() == KindMetal }
+
+// MetalAvailable reports whether the native Metal backend is compiled in
+// (darwin/arm64 without -tags nometal). It does not open a device; call
+// Metal(0) for that.
+func MetalAvailable() bool { return metalCompiledIn }
 
 // WebGPUAvailable reports whether WebGPU support is compiled in (every build
 // except -tags nowebgpu). It does not load wgpu-native or probe for an

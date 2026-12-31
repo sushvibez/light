@@ -20,6 +20,8 @@ func allocStorage(dt dtype.DType, nelems int, dev device.Device) (*storage.Stora
 		return allocCUDAStorage(dt, nelems, dev)
 	case device.KindWebGPU:
 		return allocWebGPUStorage(dt, nelems, dev)
+	case device.KindMetal:
+		return allocMetalStorage(dt, nelems, dev)
 	default:
 		return nil, fmt.Errorf("tensor.allocStorage: unsupported device %v", dev)
 	}
