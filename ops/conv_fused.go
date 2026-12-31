@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/registry"
 	"github.com/sushvibez/light/tensor"
 )
@@ -30,6 +31,44 @@ type ConvFusion struct {
 	// (N, Cout/Shuffle², Hout, Wout) on the conv's own output grid (SRVGG's
 	// upsampled input).
 	Residual *tensor.Tensor
+
+	// OutF32, with a BF16 / F16 input and weight: the output is F32, and so
+	// are the bias, Slope and Residual (a 16-bit convolution between F32
+	// activations, nn.Conv2d's mixed precision). The separate ops are the
+	// convolution without its bias, a Cast to F32, then the bias added in
+	// F32 and the rest. No effect on an F32 input.
+	OutF32 bool
+}
+
+// outDType is the output's dtype for an input of dtype dt.
+func (f ConvFusion) outDType(dt dtype.DType) dtype.DType {
+	if f.OutF32 && (dt == dtype.BF16 || dt == dtype.F16) {
+		return dtype.F32
+	}
+	return dt
+}
+
+// convBiasF32 is Conv2d / Conv3d (conv) of x and w without the bias, cast
+// to F32, plus bias (F32, or nil) broadcast over the channels: the separate
+// ops of ConvFusion.OutF32.
+func convBiasF32(conv func(b *tensor.Tensor) (*tensor.Tensor, error), bias *tensor.Tensor, rank int) (*tensor.Tensor, error) {
+	y, err := conv(nil)
+	if err != nil {
+		return nil, err
+	}
+	if y, err = Cast(y, dtype.F32); err != nil || bias == nil {
+		return y, err
+	}
+	sh := make([]int, rank)
+	for i := range sh {
+		sh[i] = 1
+	}
+	sh[1] = bias.Dim(0)
+	b, err := bias.Reshape(sh...)
+	if err != nil {
+		return nil, err
+	}
+	return Add(y, b)
 }
 
 // Conv2dFused is Conv2d (stride, padding, dilation 1, one group) with the
@@ -85,7 +124,12 @@ func Conv2dFused(input, weight, bias *tensor.Tensor, stride, padding [2]int, f C
 			return nil, err
 		}
 	}
-	y, err := Conv2d(x, weight, bias, stride, padding)
+	var y *tensor.Tensor
+	if f.outDType(x.DType()) != x.DType() {
+		y, err = convBiasF32(func(b *tensor.Tensor) (*tensor.Tensor, error) { return Conv2d(x, weight, b, stride, padding) }, bias, 4)
+	} else {
+		y, err = Conv2d(x, weight, bias, stride, padding)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -139,11 +183,12 @@ func conv2dFusedKernel(input, weight, bias *tensor.Tensor, stride, padding [2]in
 	if Hout <= 0 || Wout <= 0 {
 		return nil, false, nil
 	}
-	if bias != nil && (bias.Rank() != 1 || bias.Dim(0) != Cout || bias.DType() != input.DType()) {
+	odt := f.outDType(input.DType())
+	if bias != nil && (bias.Rank() != 1 || bias.Dim(0) != Cout || bias.DType() != odt) {
 		return nil, false, nil
 	}
 	if f.Slope != nil && (f.Slope.Rank() != 1 || (f.Slope.Dim(0) != 1 && f.Slope.Dim(0) != Cout) ||
-		f.Slope.DType() != input.DType() || !f.Slope.Device().SameAs(input.Device())) {
+		f.Slope.DType() != odt || !f.Slope.Device().SameAs(input.Device())) {
 		return nil, false, nil
 	}
 	contig := func(t *tensor.Tensor) (*tensor.Tensor, error) {
@@ -173,14 +218,14 @@ func conv2dFusedKernel(input, weight, bias *tensor.Tensor, stride, padding [2]in
 	var rC *tensor.Tensor
 	if res := f.Residual; res != nil {
 		if !slices.Equal(res.Shape().Dims(), []int{N, Cout / (r * r), Hout, Wout}) ||
-			res.DType() != input.DType() || !res.Device().SameAs(input.Device()) {
+			res.DType() != odt || !res.Device().SameAs(input.Device()) {
 			return nil, false, nil
 		}
 		if rC, err = contig(res); err != nil {
 			return nil, true, err
 		}
 	}
-	out, err := tensor.Empty(input.DType(), []int{N, Cout / (r * r), Hout * r, Wout * r}, input.Device())
+	out, err := tensor.Empty(odt, []int{N, Cout / (r * r), Hout * r, Wout * r}, input.Device())
 	if err != nil {
 		return nil, true, err
 	}

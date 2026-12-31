@@ -13,12 +13,14 @@ import (
 	"github.com/sushvibez/light/tensor"
 )
 
-// ConvImpl picks the F32 conv2d / conv3d path (LIGHT_CONV_IMPL): "" for
-// Light's own kernels where they take the shape (conv_igemm_f32_*,
-// conv_smallc_f32 in src/conv3d.cu) and cuDNN elsewhere, "cudnn" for
-// cuDNN always (its F32 kernels; the results differ from Light's in the
-// last bits, as the sums run in another order). LIGHT_CONV_TF32=1 (cuDNN
-// with TF32 tensor cores, approximate) also keeps cuDNN.
+// ConvImpl picks the conv2d / conv3d path (LIGHT_CONV_IMPL): "" for
+// Light's own kernels where they take the shape (F32: conv_igemm_f32_*,
+// conv_smallc_f32 in src/conv3d.cu; BF16 / F16 on compute capability 8.0
+// and newer: the tensor-core conv_igemm_{bf16,f16}_* and conv_smallc_*16
+// in src/conv16.cu) and cuDNN elsewhere, "cudnn" for cuDNN always (the
+// results differ from Light's in the last bits, as the sums run in another
+// order). LIGHT_CONV_TF32=1 (cuDNN with TF32 tensor cores, approximate)
+// keeps the F32 convolutions on cuDNN.
 var ConvImpl = os.Getenv("LIGHT_CONV_IMPL")
 
 // ConvTile forces the GEMM tile (LIGHT_CONV_TILE=128 or 64), for measurement.
@@ -26,11 +28,12 @@ var ConvTile = os.Getenv("LIGHT_CONV_TILE")
 
 var convTF32Env = os.Getenv("LIGHT_CONV_TF32") == "1"
 
-// lightConvArgs is one F32 convolution with its epilogue: 2-D ones have
+// lightConvArgs is one convolution with its epilogue: 2-D ones have
 // D = Do = kD = 1. bias, slope and res may be nil; r is the pixel shuffle
 // (2-D only), act conv_epilogue_f32's activation code.
 type lightConvArgs struct {
 	x, w, bias, slope, res, out *tensor.Tensor
+	dt                          dtype.DType // x's and w's: F32, BF16 or F16 (out, bias, slope, res: out's)
 	N, Cin, D, H, W             int
 	Cout, kD, kH, kW            int
 	Do, Ho, Wo                  int
@@ -42,10 +45,13 @@ type lightConvArgs struct {
 
 // lightConvTakes reports whether Light's kernels run this convolution.
 func lightConvTakes(a *lightConvArgs) bool {
-	if ConvImpl == "cudnn" || convTF32Env {
+	if ConvImpl == "cudnn" || convTF32Env && a.dt == dtype.F32 {
 		return false
 	}
 	if a.N > 65535 || a.Cin == 0 || a.N*a.Do*a.Ho*a.Wo == 0 {
+		return false
+	}
+	if a.dt != dtype.F32 && !conv16Device(a.out) {
 		return false
 	}
 	if smallcTakes(a) {
@@ -54,6 +60,26 @@ func lightConvTakes(a *lightConvArgs) bool {
 	// The GEMM tile wants enough output channels to fill a fair part of
 	// its 64 or 128 rows; with fewer, cuDNN.
 	return a.Cout >= 16
+}
+
+// conv16Device reports whether out's GPU runs Light's 16-bit convolutions
+// (src/conv16.cu): compute capability 8.0 or newer (the m16n8k16 mma).
+func conv16Device(out *tensor.Tensor) bool {
+	if cudart.SetDevice(out.Device().Ordinal()) != nil {
+		return false
+	}
+	cc, err := currentCC()
+	return err == nil && cc >= 80
+}
+
+// convSuffix names a's kernel variant: f32, bf16 or f16, and _o32 for a
+// 16-bit convolution with an F32 output.
+func convSuffix(a *lightConvArgs) string {
+	s := map[dtype.DType]string{dtype.F32: "f32", dtype.BF16: "bf16", dtype.F16: "f16"}[a.dt]
+	if a.dt != dtype.F32 && a.out.DType() == dtype.F32 {
+		s += "_o32"
+	}
+	return s
 }
 
 func smallcTakes(a *lightConvArgs) bool {
@@ -85,9 +111,9 @@ func lightConv(a *lightConvArgs) error {
 	act := a.act
 
 	if smallcTakes(a) {
-		name := "conv_smallc_f32"
+		name := "conv_smallc_" + convSuffix(a)
 		if a.kH == 3 && a.kW == 3 {
-			name = "conv_smallc3_f32"
+			name = "conv_smallc3_" + convSuffix(a)
 		}
 		fn, err := GetKernel(name)
 		if err != nil {
@@ -106,22 +132,34 @@ func lightConv(a *lightConvArgs) error {
 		return cudart.LaunchKernel(fn, gx, gy, gz, 256, 1, 1, 0, 0, args)
 	}
 
-	// The weight as (taps, Cin, Cout): the GEMM tile's rows are output
-	// channels, read contiguously.
+	// The weight as (taps, Cin, Cout) for F32, the GEMM tile's rows (output
+	// channels) read contiguously; as (taps, Cout, CinP) for 16-bit, the
+	// tensor-core A tile's K (input channels, padded to the K step of 32
+	// with zeros) read 16 bytes at a time.
 	taps := a.kD * a.kH * a.kW
-	wt, err := tensor.Empty(dtype.F32, []int{taps * a.Cin * a.Cout}, a.out.Device())
+	cinP := a.Cin
+	trName := "conv_wt_transpose_f32"
+	if a.dt != dtype.F32 {
+		cinP = (a.Cin + 31) / 32 * 32
+		trName = "conv_wt16_transpose"
+	}
+	wt, err := tensor.Empty(a.dt, []int{taps * cinP * a.Cout}, a.out.Device())
 	if err != nil {
 		return err
 	}
-	tr, err := GetKernel("conv_wt_transpose_f32")
+	tr, err := GetKernel(trName)
 	if err != nil {
 		return err
 	}
 	wP, wtP := ptr(a.w), ptr(wt)
-	co64, ci64, taps64 := int64(a.Cout), int64(a.Cin), int64(taps)
-	if err := Launch1D(tr, uint64(taps*a.Cin*a.Cout), []unsafe.Pointer{
+	co64, ci64, taps64, cinP64 := int64(a.Cout), int64(a.Cin), int64(taps), int64(cinP)
+	trArgs := []unsafe.Pointer{
 		unsafe.Pointer(&wP), unsafe.Pointer(&wtP), unsafe.Pointer(&co64), unsafe.Pointer(&ci64), unsafe.Pointer(&taps64),
-	}); err != nil {
+	}
+	if a.dt != dtype.F32 {
+		trArgs = append(trArgs, unsafe.Pointer(&cinP64))
+	}
+	if err := Launch1D(tr, uint64(taps*cinP*a.Cout), trArgs); err != nil {
 		return err
 	}
 
@@ -138,7 +176,7 @@ func lightConv(a *lightConvArgs) error {
 		bm = map[string]int{"64": 64, "96": 96, "128": 128}[ConvTile]
 	}
 	bn := map[int]int{64: 256, 96: 128, 128: 128}[bm]
-	name := fmt.Sprintf("conv_igemm_f32_%dx%d", bm, bn)
+	name := fmt.Sprintf("conv_igemm_%s_%dx%d", convSuffix(a), bm, bn)
 	fn, err := GetKernel(name)
 	if err != nil {
 		return err
@@ -155,6 +193,10 @@ func lightConv(a *lightConvArgs) error {
 		unsafe.Pointer(&pD), unsafe.Pointer(&pH), unsafe.Pointer(&pW),
 		unsafe.Pointer(&dD), unsafe.Pointer(&dH), unsafe.Pointer(&dW),
 		unsafe.Pointer(&r), unsafe.Pointer(&act), unsafe.Pointer(&alpha), unsafe.Pointer(&shared),
+	}
+	cinP32 := int32(cinP)
+	if a.dt != dtype.F32 {
+		args = append(args, unsafe.Pointer(&cinP32))
 	}
 	P := a.Do * a.Ho * a.Wo
 	gx, gy, gz := uint32((P+bn-1)/bn), uint32((a.Cout+bm-1)/bm), uint32(a.N)

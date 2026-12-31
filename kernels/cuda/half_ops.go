@@ -16,15 +16,23 @@ import (
 //go:embed ptx/half_ops.ptx
 var halfOpsPTX []byte
 
-// F16 kernels for a half-precision diffusion VAE / UNet: conv2d (cuDNN, as
-// BF16), GroupNorm, softmax, nearest upsampling, the zero pad (F16 and BF16)
+// F16 kernels for a half-precision diffusion VAE / UNet: conv2d (Light's
+// tensor-core kernels or cuDNN, as BF16), GroupNorm, softmax, nearest upsampling, the zero pad (F16 and BF16)
 // and the unary ops BF16 already has. Kernels: src/half_ops.cu.
 func init() {
 	modules = append(modules, &lazyModule{name: "half_ops", data: halfOpsPTX})
 	reg := func(op string, dt dtype.DType, k registry.Kernel) {
 		registry.Register(registry.Key{Op: op, Dev: device.KindCUDA, DType: dt}, k)
 	}
-	reg("conv2d", dtype.F16, func(ctx *registry.Context) error { return conv2dCudnnLauncher(ctx, cudart.DnnF16, dtype.F16) })
+	reg("conv2d", dtype.F16, func(ctx *registry.Context) error {
+		if a, ok := conv2dLightArgs(ctx, ""); ok {
+			if len(ctx.Inputs) > 2 {
+				a.bias = ctx.Inputs[2]
+			}
+			return lightConv(a)
+		}
+		return conv2dCudnnLauncher(ctx, cudart.DnnF16, dtype.F16)
+	})
 	reg("groupnorm", dtype.F16, groupnormF16CUDA)
 	reg("softmax", dtype.F16, softmaxF16CUDA)
 	// upsample_nearest_bf16 moves 16-bit values without arithmetic.

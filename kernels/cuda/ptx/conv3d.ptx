@@ -11,10 +11,44 @@
 .address_size 64
 
 	// .globl	conv3d_f32
-// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile has been demoted
-// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws has been demoted
-// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile has been demoted
-// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws has been demoted
+.func _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii
+(
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_0,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_1,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_2,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_3,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_4,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_5,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_6,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_7,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_8,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_9
+)
+;
+.func _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii
+(
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_0,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_1,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_2,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_3,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_4,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_5,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_6,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_7,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_8,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_9,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_10,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_11,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_12,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_13,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_14,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_15
+)
+;
+// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile has been demoted
+// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws has been demoted
+// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile has been demoted
+// _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws has been demoted
 // _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b015conv_igemm_bodyILi128ELi128ELi8EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiiiiiiiiifiE2As has been demoted
 // _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b015conv_igemm_bodyILi128ELi128ELi8EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiiiiiiiiifiE2Bs has been demoted
 // _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b015conv_igemm_bodyILi64ELi256ELi8EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiiiiiiiiifiE2As has been demoted
@@ -400,268 +434,6 @@ $L__BB0_47:
 	ret;
 
 }
-.func _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii(
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_0,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_1,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_2,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_3,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_4,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_5,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_6,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_7,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_8,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_9
-)
-{
-	.reg .pred 	%p<3>;
-	.reg .f32 	%f<6>;
-	.reg .b32 	%r<17>;
-	.reg .b64 	%rd<41>;
-
-
-	ld.param.u64 	%rd9, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_0];
-	ld.param.u64 	%rd10, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_1];
-	ld.param.f32 	%f5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_2];
-	ld.param.u64 	%rd11, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_3];
-	ld.param.u32 	%r2, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_4];
-	ld.param.u64 	%rd12, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_5];
-	ld.param.u32 	%r3, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_6];
-	ld.param.u32 	%r4, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_7];
-	ld.param.s32 	%rd1, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_8];
-	ld.param.u32 	%r5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii_param_9];
-	or.b64  	%rd13, %rd12, %rd1;
-	and.b64  	%rd14, %rd13, -4294967296;
-	setp.eq.s64 	%p1, %rd14, 0;
-	@%p1 bra 	$L__BB1_2;
-
-	div.s64 	%rd39, %rd12, %rd1;
-	mul.lo.s64 	%rd15, %rd39, %rd1;
-	sub.s64 	%rd40, %rd12, %rd15;
-	bra.uni 	$L__BB1_3;
-
-$L__BB1_2:
-	cvt.u32.u64 	%r6, %rd1;
-	cvt.u32.u64 	%r7, %rd12;
-	div.u32 	%r8, %r7, %r6;
-	mul.lo.s32 	%r9, %r8, %r6;
-	sub.s32 	%r10, %r7, %r9;
-	cvt.u64.u32 	%rd39, %r8;
-	cvt.u64.u32 	%rd40, %r10;
-
-$L__BB1_3:
-	mul.lo.s32 	%r1, %r5, %r5;
-	div.s32 	%r11, %r3, %r1;
-	cvt.s64.s32 	%rd16, %r11;
-	mul.lo.s64 	%rd17, %rd16, %rd11;
-	div.s32 	%r12, %r2, %r1;
-	cvt.s64.s32 	%rd18, %r12;
-	add.s64 	%rd19, %rd17, %rd18;
-	cvt.s64.s32 	%rd20, %r4;
-	mul.lo.s64 	%rd21, %rd19, %rd20;
-	add.s64 	%rd8, %rd39, %rd21;
-	setp.eq.s64 	%p2, %rd10, 0;
-	@%p2 bra 	$L__BB1_5;
-
-	cvta.to.global.u64 	%rd22, %rd10;
-	mul.lo.s64 	%rd23, %rd8, %rd1;
-	add.s64 	%rd24, %rd23, %rd40;
-	shl.b64 	%rd25, %rd24, 2;
-	add.s64 	%rd26, %rd22, %rd25;
-	ld.global.f32 	%f4, [%rd26];
-	add.rn.ftz.f32 	%f5, %f5, %f4;
-
-$L__BB1_5:
-	rem.s32 	%r13, %r2, %r1;
-	cvt.s64.s32 	%rd27, %r5;
-	cvta.to.global.u64 	%rd28, %rd9;
-	div.s32 	%r14, %r13, %r5;
-	mul.lo.s32 	%r15, %r14, %r5;
-	sub.s32 	%r16, %r13, %r15;
-	cvt.s64.s32 	%rd29, %r16;
-	cvt.s64.s32 	%rd30, %r14;
-	mul.lo.s64 	%rd31, %rd8, %rd27;
-	add.s64 	%rd32, %rd31, %rd30;
-	mul.lo.s64 	%rd33, %rd32, %rd1;
-	add.s64 	%rd34, %rd33, %rd40;
-	mul.lo.s64 	%rd35, %rd34, %rd27;
-	add.s64 	%rd36, %rd35, %rd29;
-	shl.b64 	%rd37, %rd36, 2;
-	add.s64 	%rd38, %rd28, %rd37;
-	st.global.f32 	[%rd38], %f5;
-	ret;
-
-}
-.func _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii(
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_0,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_1,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_2,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_3,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_4,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_5,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_6,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_7,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_8,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_9,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_10,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_11,
-	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_12,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_13,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_14,
-	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_15
-)
-{
-	.reg .pred 	%p<12>;
-	.reg .f32 	%f<21>;
-	.reg .b32 	%r<8>;
-	.reg .b64 	%rd<28>;
-
-
-	ld.param.u64 	%rd5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_0];
-	ld.param.u64 	%rd6, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_1];
-	ld.param.u64 	%rd7, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_2];
-	ld.param.u64 	%rd11, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_3];
-	ld.param.u32 	%r1, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_4];
-	ld.param.f32 	%f10, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_5];
-	ld.param.u32 	%r2, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_6];
-	ld.param.f32 	%f19, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_7];
-	ld.param.u64 	%rd8, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_8];
-	ld.param.u32 	%r3, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_9];
-	ld.param.u64 	%rd9, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_10];
-	ld.param.u32 	%r4, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_11];
-	ld.param.u64 	%rd10, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_12];
-	ld.param.u32 	%r5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_13];
-	ld.param.u32 	%r6, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_14];
-	ld.param.u32 	%r7, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii_param_15];
-	cvta.to.global.u64 	%rd27, %rd11;
-	setp.eq.s64 	%p1, %rd7, 0;
-	@%p1 bra 	$L__BB2_2;
-
-	cvta.to.global.u64 	%rd12, %rd7;
-	mul.wide.s32 	%rd13, %r3, 4;
-	add.s64 	%rd14, %rd12, %rd13;
-	ld.global.f32 	%f12, [%rd14];
-	add.rn.ftz.f32 	%f19, %f19, %f12;
-
-$L__BB2_2:
-	setp.gt.s32 	%p2, %r1, 2;
-	@%p2 bra 	$L__BB2_7;
-
-	setp.eq.s32 	%p5, %r1, 1;
-	@%p5 bra 	$L__BB2_14;
-
-	setp.eq.s32 	%p6, %r1, 2;
-	@%p6 bra 	$L__BB2_5;
-	bra.uni 	$L__BB2_15;
-
-$L__BB2_5:
-	setp.gt.ftz.f32 	%p9, %f19, 0f00000000;
-	@%p9 bra 	$L__BB2_15;
-
-	mul.rn.ftz.f32 	%f19, %f10, %f19;
-	bra.uni 	$L__BB2_15;
-
-$L__BB2_7:
-	setp.eq.s32 	%p3, %r1, 3;
-	@%p3 bra 	$L__BB2_10;
-
-	setp.ne.s32 	%p4, %r1, 4;
-	@%p4 bra 	$L__BB2_15;
-
-	mul.ftz.f32 	%f13, %f19, 0fBFB8AA3B;
-	ex2.approx.ftz.f32 	%f14, %f13;
-	add.ftz.f32 	%f15, %f14, 0f3F800000;
-	div.approx.ftz.f32 	%f19, %f19, %f15;
-	bra.uni 	$L__BB2_15;
-
-$L__BB2_14:
-	max.ftz.f32 	%f19, %f19, 0f00000000;
-	bra.uni 	$L__BB2_15;
-
-$L__BB2_10:
-	setp.ne.s32 	%p7, %r2, 0;
-	@%p7 bra 	$L__BB2_12;
-
-	mul.wide.s32 	%rd15, %r3, 4;
-	add.s64 	%rd27, %rd27, %rd15;
-
-$L__BB2_12:
-	setp.ge.ftz.f32 	%p8, %f19, 0f00000000;
-	@%p8 bra 	$L__BB2_15;
-
-	ld.global.f32 	%f16, [%rd27];
-	mul.rn.ftz.f32 	%f19, %f16, %f19;
-
-$L__BB2_15:
-	setp.eq.s32 	%p10, %r7, 1;
-	@%p10 bra 	$L__BB2_17;
-	bra.uni 	$L__BB2_16;
-
-$L__BB2_17:
-	cvt.s64.s32 	%rd16, %r4;
-	mul.lo.s64 	%rd17, %rd16, %rd8;
-	cvt.s64.s32 	%rd18, %r3;
-	add.s64 	%rd19, %rd17, %rd18;
-	mul.lo.s64 	%rd20, %rd19, %rd10;
-	add.s64 	%rd4, %rd20, %rd9;
-	setp.eq.s64 	%p11, %rd6, 0;
-	@%p11 bra 	$L__BB2_19;
-
-	cvta.to.global.u64 	%rd21, %rd6;
-	shl.b64 	%rd22, %rd4, 2;
-	add.s64 	%rd23, %rd21, %rd22;
-	ld.global.f32 	%f17, [%rd23];
-	add.rn.ftz.f32 	%f19, %f19, %f17;
-
-$L__BB2_19:
-	cvta.to.global.u64 	%rd24, %rd5;
-	shl.b64 	%rd25, %rd4, 2;
-	add.s64 	%rd26, %rd24, %rd25;
-	st.global.f32 	[%rd26], %f19;
-	bra.uni 	$L__BB2_20;
-
-$L__BB2_16:
-	{ // callseq 0, 0
-	.reg .b32 temp_param_reg;
-	.param .b64 param0;
-	st.param.b64 	[param0+0], %rd5;
-	.param .b64 param1;
-	st.param.b64 	[param1+0], %rd6;
-	.param .b32 param2;
-	st.param.f32 	[param2+0], %f19;
-	.param .b64 param3;
-	st.param.b64 	[param3+0], %rd8;
-	.param .b32 param4;
-	st.param.b32 	[param4+0], %r3;
-	.param .b64 param5;
-	st.param.b64 	[param5+0], %rd9;
-	.param .b32 param6;
-	st.param.b32 	[param6+0], %r4;
-	.param .b32 param7;
-	st.param.b32 	[param7+0], %r5;
-	.param .b32 param8;
-	st.param.b32 	[param8+0], %r6;
-	.param .b32 param9;
-	st.param.b32 	[param9+0], %r7;
-	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii, 
-	(
-	param0, 
-	param1, 
-	param2, 
-	param3, 
-	param4, 
-	param5, 
-	param6, 
-	param7, 
-	param8, 
-	param9
-	);
-	} // callseq 0
-
-$L__BB2_20:
-	ret;
-
-}
 	// .globl	conv_epilogue_f32
 .visible .entry conv_epilogue_f32(
 	.param .u64 conv_epilogue_f32_param_0,
@@ -708,20 +480,20 @@ $L__BB2_20:
 	mul.lo.s64 	%rd29, %rd28, %rd23;
 	mul.lo.s64 	%rd30, %rd29, %rd24;
 	setp.ge.s64 	%p1, %rd1, %rd30;
-	@%p1 bra 	$L__BB3_28;
+	@%p1 bra 	$L__BB1_28;
 
 	mul.lo.s64 	%rd2, %rd24, %rd23;
 	or.b64  	%rd31, %rd1, %rd2;
 	and.b64  	%rd32, %rd31, -4294967296;
 	setp.eq.s64 	%p2, %rd32, 0;
-	@%p2 bra 	$L__BB3_3;
+	@%p2 bra 	$L__BB1_3;
 
 	div.s64 	%rd61, %rd1, %rd2;
 	mul.lo.s64 	%rd33, %rd61, %rd2;
 	sub.s64 	%rd62, %rd1, %rd33;
-	bra.uni 	$L__BB3_4;
+	bra.uni 	$L__BB1_4;
 
-$L__BB3_3:
+$L__BB1_3:
 	cvt.u32.u64 	%r7, %rd2;
 	cvt.u32.u64 	%r8, %rd1;
 	div.u32 	%r9, %r8, %r7;
@@ -730,44 +502,44 @@ $L__BB3_3:
 	cvt.u64.u32 	%rd61, %r9;
 	cvt.u64.u32 	%rd62, %r11;
 
-$L__BB3_4:
+$L__BB1_4:
 	or.b64  	%rd34, %rd61, %rd22;
 	and.b64  	%rd35, %rd34, -4294967296;
 	setp.eq.s64 	%p3, %rd35, 0;
-	@%p3 bra 	$L__BB3_6;
+	@%p3 bra 	$L__BB1_6;
 
 	rem.s64 	%rd63, %rd61, %rd22;
-	bra.uni 	$L__BB3_7;
+	bra.uni 	$L__BB1_7;
 
-$L__BB3_6:
+$L__BB1_6:
 	cvt.u32.u64 	%r12, %rd22;
 	cvt.u32.u64 	%r13, %rd61;
 	rem.u32 	%r14, %r13, %r12;
 	cvt.u64.u32 	%rd63, %r14;
 
-$L__BB3_7:
+$L__BB1_7:
 	mul.lo.s64 	%rd12, %rd2, %rd22;
 	or.b64  	%rd36, %rd1, %rd12;
 	and.b64  	%rd37, %rd36, -4294967296;
 	setp.eq.s64 	%p4, %rd37, 0;
-	@%p4 bra 	$L__BB3_9;
+	@%p4 bra 	$L__BB1_9;
 
 	div.s64 	%rd64, %rd1, %rd12;
-	bra.uni 	$L__BB3_10;
+	bra.uni 	$L__BB1_10;
 
-$L__BB3_9:
+$L__BB1_9:
 	cvt.u32.u64 	%r15, %rd12;
 	cvt.u32.u64 	%r16, %rd1;
 	div.u32 	%r17, %r16, %r15;
 	cvt.u64.u32 	%rd64, %r17;
 
-$L__BB3_10:
+$L__BB1_10:
 	cvta.to.global.u64 	%rd38, %rd17;
 	shl.b64 	%rd39, %rd1, 2;
 	add.s64 	%rd40, %rd38, %rd39;
 	ld.global.f32 	%f19, [%rd40];
 	setp.eq.s64 	%p5, %rd18, 0;
-	@%p5 bra 	$L__BB3_12;
+	@%p5 bra 	$L__BB1_12;
 
 	shl.b64 	%rd41, %rd63, 32;
 	cvta.to.global.u64 	%rd42, %rd18;
@@ -776,44 +548,44 @@ $L__BB3_10:
 	ld.global.f32 	%f12, [%rd44];
 	add.rn.ftz.f32 	%f19, %f19, %f12;
 
-$L__BB3_12:
+$L__BB1_12:
 	setp.gt.s32 	%p6, %r2, 2;
-	@%p6 bra 	$L__BB3_17;
+	@%p6 bra 	$L__BB1_17;
 
 	setp.eq.s32 	%p9, %r2, 1;
-	@%p9 bra 	$L__BB3_22;
+	@%p9 bra 	$L__BB1_22;
 
 	setp.eq.s32 	%p10, %r2, 2;
-	@%p10 bra 	$L__BB3_15;
-	bra.uni 	$L__BB3_23;
+	@%p10 bra 	$L__BB1_15;
+	bra.uni 	$L__BB1_23;
 
-$L__BB3_15:
+$L__BB1_15:
 	setp.gt.ftz.f32 	%p13, %f19, 0f00000000;
-	@%p13 bra 	$L__BB3_23;
+	@%p13 bra 	$L__BB1_23;
 
 	mul.rn.ftz.f32 	%f19, %f11, %f19;
-	bra.uni 	$L__BB3_23;
+	bra.uni 	$L__BB1_23;
 
-$L__BB3_17:
+$L__BB1_17:
 	setp.eq.s32 	%p7, %r2, 3;
-	@%p7 bra 	$L__BB3_20;
+	@%p7 bra 	$L__BB1_20;
 
 	setp.ne.s32 	%p8, %r2, 4;
-	@%p8 bra 	$L__BB3_23;
+	@%p8 bra 	$L__BB1_23;
 
 	mul.ftz.f32 	%f13, %f19, 0fBFB8AA3B;
 	ex2.approx.ftz.f32 	%f14, %f13;
 	add.ftz.f32 	%f15, %f14, 0f3F800000;
 	div.approx.ftz.f32 	%f19, %f19, %f15;
-	bra.uni 	$L__BB3_23;
+	bra.uni 	$L__BB1_23;
 
-$L__BB3_22:
+$L__BB1_22:
 	max.ftz.f32 	%f19, %f19, 0f00000000;
-	bra.uni 	$L__BB3_23;
+	bra.uni 	$L__BB1_23;
 
-$L__BB3_20:
+$L__BB1_20:
 	setp.ge.ftz.f32 	%p11, %f19, 0f00000000;
-	@%p11 bra 	$L__BB3_23;
+	@%p11 bra 	$L__BB1_23;
 
 	cvta.to.global.u64 	%rd45, %rd19;
 	shl.b64 	%rd46, %rd63, 32;
@@ -824,12 +596,12 @@ $L__BB3_20:
 	ld.global.f32 	%f16, [%rd49];
 	mul.rn.ftz.f32 	%f19, %f16, %f19;
 
-$L__BB3_23:
+$L__BB1_23:
 	setp.eq.s32 	%p14, %r1, 1;
-	@%p14 bra 	$L__BB3_25;
-	bra.uni 	$L__BB3_24;
+	@%p14 bra 	$L__BB1_25;
+	bra.uni 	$L__BB1_24;
 
-$L__BB3_25:
+$L__BB1_25:
 	cvt.s64.s32 	%rd50, %rd22;
 	mul.lo.s64 	%rd51, %rd64, %rd50;
 	cvt.s64.s32 	%rd52, %rd63;
@@ -837,7 +609,7 @@ $L__BB3_25:
 	mul.lo.s64 	%rd54, %rd53, %rd2;
 	add.s64 	%rd16, %rd54, %rd62;
 	setp.eq.s64 	%p15, %rd20, 0;
-	@%p15 bra 	$L__BB3_27;
+	@%p15 bra 	$L__BB1_27;
 
 	cvta.to.global.u64 	%rd55, %rd20;
 	shl.b64 	%rd56, %rd16, 2;
@@ -845,19 +617,19 @@ $L__BB3_25:
 	ld.global.f32 	%f17, [%rd57];
 	add.rn.ftz.f32 	%f19, %f19, %f17;
 
-$L__BB3_27:
+$L__BB1_27:
 	cvta.to.global.u64 	%rd58, %rd21;
 	shl.b64 	%rd59, %rd16, 2;
 	add.s64 	%rd60, %rd58, %rd59;
 	st.global.f32 	[%rd60], %f19;
-	bra.uni 	$L__BB3_28;
+	bra.uni 	$L__BB1_28;
 
-$L__BB3_24:
+$L__BB1_24:
 	cvt.u32.u64 	%r18, %rd63;
 	cvt.u32.u64 	%r19, %rd23;
 	cvt.u32.u64 	%r20, %rd24;
 	cvt.u32.u64 	%r21, %rd22;
-	{ // callseq 1, 0
+	{ // callseq 0, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd21;
@@ -880,7 +652,7 @@ $L__BB3_24:
 	.param .b32 param9;
 	st.param.b32 	[param9+0], %r1;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledEPfPKffxixiiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii, 
 	(
 	param0, 
 	param1, 
@@ -893,9 +665,100 @@ $L__BB3_24:
 	param8, 
 	param9
 	);
-	} // callseq 1
+	} // callseq 0
 
-$L__BB3_28:
+$L__BB1_28:
+	ret;
+
+}
+.func _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii(
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_0,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_1,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_2,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_3,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_4,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_5,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_6,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_7,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_8,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_9
+)
+{
+	.reg .pred 	%p<3>;
+	.reg .f32 	%f<6>;
+	.reg .b32 	%r<17>;
+	.reg .b64 	%rd<41>;
+
+
+	ld.param.u64 	%rd9, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_0];
+	ld.param.u64 	%rd10, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_1];
+	ld.param.f32 	%f5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_2];
+	ld.param.u64 	%rd11, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_3];
+	ld.param.u32 	%r2, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_4];
+	ld.param.u64 	%rd12, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_5];
+	ld.param.u32 	%r3, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_6];
+	ld.param.u32 	%r4, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_7];
+	ld.param.s32 	%rd1, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_8];
+	ld.param.u32 	%r5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii_param_9];
+	or.b64  	%rd13, %rd12, %rd1;
+	and.b64  	%rd14, %rd13, -4294967296;
+	setp.eq.s64 	%p1, %rd14, 0;
+	@%p1 bra 	$L__BB2_2;
+
+	div.s64 	%rd39, %rd12, %rd1;
+	mul.lo.s64 	%rd15, %rd39, %rd1;
+	sub.s64 	%rd40, %rd12, %rd15;
+	bra.uni 	$L__BB2_3;
+
+$L__BB2_2:
+	cvt.u32.u64 	%r6, %rd1;
+	cvt.u32.u64 	%r7, %rd12;
+	div.u32 	%r8, %r7, %r6;
+	mul.lo.s32 	%r9, %r8, %r6;
+	sub.s32 	%r10, %r7, %r9;
+	cvt.u64.u32 	%rd39, %r8;
+	cvt.u64.u32 	%rd40, %r10;
+
+$L__BB2_3:
+	mul.lo.s32 	%r1, %r5, %r5;
+	div.s32 	%r11, %r3, %r1;
+	cvt.s64.s32 	%rd16, %r11;
+	mul.lo.s64 	%rd17, %rd16, %rd11;
+	div.s32 	%r12, %r2, %r1;
+	cvt.s64.s32 	%rd18, %r12;
+	add.s64 	%rd19, %rd17, %rd18;
+	cvt.s64.s32 	%rd20, %r4;
+	mul.lo.s64 	%rd21, %rd19, %rd20;
+	add.s64 	%rd8, %rd39, %rd21;
+	setp.eq.s64 	%p2, %rd10, 0;
+	@%p2 bra 	$L__BB2_5;
+
+	cvta.to.global.u64 	%rd22, %rd10;
+	mul.lo.s64 	%rd23, %rd8, %rd1;
+	add.s64 	%rd24, %rd23, %rd40;
+	shl.b64 	%rd25, %rd24, 2;
+	add.s64 	%rd26, %rd22, %rd25;
+	ld.global.f32 	%f4, [%rd26];
+	add.rn.ftz.f32 	%f5, %f5, %f4;
+
+$L__BB2_5:
+	rem.s32 	%r13, %r2, %r1;
+	cvt.s64.s32 	%rd27, %r5;
+	cvta.to.global.u64 	%rd28, %rd9;
+	div.s32 	%r14, %r13, %r5;
+	mul.lo.s32 	%r15, %r14, %r5;
+	sub.s32 	%r16, %r13, %r15;
+	cvt.s64.s32 	%rd29, %r16;
+	cvt.s64.s32 	%rd30, %r14;
+	mul.lo.s64 	%rd31, %rd8, %rd27;
+	add.s64 	%rd32, %rd31, %rd30;
+	mul.lo.s64 	%rd33, %rd32, %rd1;
+	add.s64 	%rd34, %rd33, %rd40;
+	mul.lo.s64 	%rd35, %rd34, %rd27;
+	add.s64 	%rd36, %rd35, %rd29;
+	shl.b64 	%rd37, %rd36, 2;
+	add.s64 	%rd38, %rd28, %rd37;
+	st.global.f32 	[%rd38], %f5;
 	ret;
 
 }
@@ -1002,19 +865,19 @@ $L__BB3_28:
 	mov.u32 	%r296, 0;
 	mov.u32 	%r297, %r296;
 	mov.u32 	%r298, %r296;
-	@%p3 bra 	$L__BB4_8;
+	@%p3 bra 	$L__BB3_8;
 
 	or.b64  	%rd108, %rd10, %rd3;
 	and.b64  	%rd109, %rd108, -4294967296;
 	setp.eq.s64 	%p4, %rd109, 0;
-	@%p4 bra 	$L__BB4_3;
+	@%p4 bra 	$L__BB3_3;
 
 	div.s64 	%rd376, %rd10, %rd3;
 	mul.lo.s64 	%rd110, %rd376, %rd3;
 	sub.s64 	%rd377, %rd10, %rd110;
-	bra.uni 	$L__BB4_4;
+	bra.uni 	$L__BB3_4;
 
-$L__BB4_3:
+$L__BB3_3:
 	cvt.u32.u64 	%r100, %rd3;
 	cvt.u32.u64 	%r101, %rd10;
 	div.u32 	%r102, %r101, %r100;
@@ -1023,18 +886,18 @@ $L__BB4_3:
 	cvt.u64.u32 	%rd376, %r102;
 	cvt.u64.u32 	%rd377, %r104;
 
-$L__BB4_4:
+$L__BB3_4:
 	or.b64  	%rd111, %rd376, %rd2;
 	and.b64  	%rd112, %rd111, -4294967296;
 	setp.eq.s64 	%p5, %rd112, 0;
-	@%p5 bra 	$L__BB4_6;
+	@%p5 bra 	$L__BB3_6;
 
 	div.s64 	%rd378, %rd376, %rd2;
 	mul.lo.s64 	%rd113, %rd378, %rd2;
 	sub.s64 	%rd379, %rd376, %rd113;
-	bra.uni 	$L__BB4_7;
+	bra.uni 	$L__BB3_7;
 
-$L__BB4_6:
+$L__BB3_6:
 	cvt.u32.u64 	%r105, %rd2;
 	cvt.u32.u64 	%r106, %rd376;
 	div.u32 	%r107, %r106, %r105;
@@ -1043,12 +906,12 @@ $L__BB4_6:
 	cvt.u64.u32 	%rd378, %r107;
 	cvt.u64.u32 	%rd379, %r109;
 
-$L__BB4_7:
+$L__BB3_7:
 	cvt.u32.u64 	%r297, %rd379;
 	cvt.u32.u64 	%r296, %rd378;
 	cvt.u32.u64 	%r298, %rd377;
 
-$L__BB4_8:
+$L__BB3_8:
 	mul.lo.s32 	%r110, %r296, %r77;
 	sub.s32 	%r11, %r110, %r80;
 	mul.lo.s32 	%r111, %r297, %r78;
@@ -1082,7 +945,7 @@ $L__BB4_8:
 	mov.f32 	%f1197, 0f00000000;
 	or.pred  	%p20, %p19, %p18;
 	mov.f32 	%f1196, %f1197;
-	@%p20 bra 	$L__BB4_10;
+	@%p20 bra 	$L__BB3_10;
 
 	cvt.s64.s32 	%rd115, %r4;
 	mul.lo.s64 	%rd116, %rd115, %rd24;
@@ -1094,7 +957,7 @@ $L__BB4_8:
 	ld.global.nc.f32 %f1196, [%rd114];
 	// end inline asm
 
-$L__BB4_10:
+$L__BB3_10:
 	add.s32 	%r119, %r1, 256;
 	shr.s32 	%r120, %r119, 31;
 	shr.u32 	%r121, %r120, 25;
@@ -1111,7 +974,7 @@ $L__BB4_10:
 	mul.lo.s64 	%rd123, %rd7, %rd122;
 	add.s64 	%rd25, %rd121, %rd123;
 	or.pred  	%p23, %p21, %p22;
-	@%p23 bra 	$L__BB4_12;
+	@%p23 bra 	$L__BB3_12;
 
 	cvt.s64.s32 	%rd125, %r15;
 	mul.lo.s64 	%rd126, %rd125, %rd24;
@@ -1123,7 +986,7 @@ $L__BB4_10:
 	ld.global.nc.f32 %f1197, [%rd124];
 	// end inline asm
 
-$L__BB4_12:
+$L__BB3_12:
 	add.s32 	%r124, %r1, 512;
 	shr.s32 	%r125, %r124, 31;
 	shr.u32 	%r126, %r125, 25;
@@ -1137,7 +1000,7 @@ $L__BB4_12:
 	mov.f32 	%f1199, 0f00000000;
 	or.pred  	%p26, %p24, %p25;
 	mov.f32 	%f1198, %f1199;
-	@%p26 bra 	$L__BB4_14;
+	@%p26 bra 	$L__BB3_14;
 
 	cvt.s64.s32 	%rd131, %r18;
 	mul.lo.s64 	%rd132, %rd131, %rd24;
@@ -1149,7 +1012,7 @@ $L__BB4_12:
 	ld.global.nc.f32 %f1198, [%rd130];
 	// end inline asm
 
-$L__BB4_14:
+$L__BB3_14:
 	add.s32 	%r129, %r1, 768;
 	shr.s32 	%r130, %r129, 31;
 	shr.u32 	%r131, %r130, 25;
@@ -1161,7 +1024,7 @@ $L__BB4_14:
 	setp.ge.s32 	%p27, %r21, %r67;
 	setp.ge.s32 	%p28, %r23, %r71;
 	or.pred  	%p29, %p27, %p28;
-	@%p29 bra 	$L__BB4_16;
+	@%p29 bra 	$L__BB3_16;
 
 	cvt.s64.s32 	%rd137, %r21;
 	mul.lo.s64 	%rd138, %rd137, %rd24;
@@ -1173,7 +1036,7 @@ $L__BB4_14:
 	ld.global.nc.f32 %f1199, [%rd136];
 	// end inline asm
 
-$L__BB4_16:
+$L__BB3_16:
 	add.s64 	%rd382, %rd25, %rd23;
 	cvt.s64.s32 	%rd142, %r67;
 	mul.lo.s64 	%rd143, %rd142, %rd1;
@@ -1183,7 +1046,7 @@ $L__BB4_16:
 	mov.f32 	%f1193, 0f00000000;
 	or.pred  	%p32, %p31, %p19;
 	mov.f32 	%f1192, %f1193;
-	@%p32 bra 	$L__BB4_18;
+	@%p32 bra 	$L__BB3_18;
 
 	cvt.s64.s32 	%rd146, %r4;
 	mul.lo.s64 	%rd147, %rd8, %rd146;
@@ -1194,11 +1057,11 @@ $L__BB4_16:
 	ld.global.nc.f32 %f1192, [%rd145];
 	// end inline asm
 
-$L__BB4_18:
+$L__BB3_18:
 	add.s32 	%r24, %r4, 2;
 	setp.ge.s32 	%p33, %r24, %r67;
 	or.pred  	%p35, %p31, %p33;
-	@%p35 bra 	$L__BB4_20;
+	@%p35 bra 	$L__BB3_20;
 
 	cvt.s64.s32 	%rd151, %r24;
 	mul.lo.s64 	%rd152, %rd8, %rd151;
@@ -1209,13 +1072,13 @@ $L__BB4_18:
 	ld.global.nc.f32 %f1193, [%rd150];
 	// end inline asm
 
-$L__BB4_20:
+$L__BB3_20:
 	add.s32 	%r25, %r4, 4;
 	setp.ge.s32 	%p36, %r25, %r67;
 	mov.f32 	%f1195, 0f00000000;
 	or.pred  	%p38, %p31, %p36;
 	mov.f32 	%f1194, %f1195;
-	@%p38 bra 	$L__BB4_22;
+	@%p38 bra 	$L__BB3_22;
 
 	cvt.s64.s32 	%rd156, %r25;
 	mul.lo.s64 	%rd157, %rd8, %rd156;
@@ -1226,11 +1089,11 @@ $L__BB4_20:
 	ld.global.nc.f32 %f1194, [%rd155];
 	// end inline asm
 
-$L__BB4_22:
+$L__BB3_22:
 	add.s32 	%r26, %r4, 6;
 	setp.ge.s32 	%p39, %r26, %r67;
 	or.pred  	%p41, %p31, %p39;
-	@%p41 bra 	$L__BB4_24;
+	@%p41 bra 	$L__BB3_24;
 
 	cvt.s64.s32 	%rd161, %r26;
 	mul.lo.s64 	%rd162, %rd8, %rd161;
@@ -1241,7 +1104,7 @@ $L__BB4_22:
 	ld.global.nc.f32 %f1195, [%rd160];
 	// end inline asm
 
-$L__BB4_24:
+$L__BB3_24:
 	mul.wide.s32 	%rd165, %r4, 512;
 	mov.u64 	%rd166, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b015conv_igemm_bodyILi128ELi128ELi8EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiiiiiiiiifiE2As;
 	add.s64 	%rd167, %rd166, %rd165;
@@ -1283,10 +1146,10 @@ $L__BB4_24:
 	mul.lo.s32 	%r139, %r138, %r73;
 	mul.lo.s32 	%r140, %r139, %r74;
 	setp.gt.s32 	%p42, %r140, 0;
-	@%p42 bra 	$L__BB4_26;
-	bra.uni 	$L__BB4_25;
+	@%p42 bra 	$L__BB3_26;
+	bra.uni 	$L__BB3_25;
 
-$L__BB4_26:
+$L__BB3_26:
 	selp.u16 	%rs12, 1, 0, %p1;
 	mov.u32 	%r299, 0;
 	mov.f32 	%f1200, 0f00000000;
@@ -1362,14 +1225,14 @@ $L__BB4_26:
 	mov.u32 	%r311, %r299;
 	mov.u32 	%r310, %r299;
 
-$L__BB4_27:
+$L__BB3_27:
 	add.s32 	%r150, %r299, 1;
 	setp.ge.s32 	%p43, %r150, %r140;
-	@%p43 bra 	$L__BB4_46;
+	@%p43 bra 	$L__BB3_46;
 
 	add.s32 	%r314, %r314, 1;
 	setp.ne.s32 	%p44, %r314, %r13;
-	@%p44 bra 	$L__BB4_30;
+	@%p44 bra 	$L__BB3_30;
 
 	cvt.u32.u64 	%r152, %rd23;
 	add.s32 	%r313, %r313, 1;
@@ -1407,7 +1270,7 @@ $L__BB4_27:
 	add.s64 	%rd192, %rd190, %rd191;
 	add.s64 	%rd382, %rd192, %rd189;
 
-$L__BB4_30:
+$L__BB3_30:
 	add.s32 	%r162, %r3, %r2;
 	setp.ge.s32 	%p61, %r162, %r71;
 	mul.wide.s32 	%rd34, %r313, %r67;
@@ -1417,7 +1280,7 @@ $L__BB4_30:
 	mov.f32 	%f1197, 0f00000000;
 	or.pred  	%p63, %p62, %p61;
 	mov.f32 	%f1196, %f1197;
-	@%p63 bra 	$L__BB4_32;
+	@%p63 bra 	$L__BB3_32;
 
 	cvt.s64.s32 	%rd194, %r46;
 	add.s64 	%rd195, %rd34, %rd194;
@@ -1430,11 +1293,11 @@ $L__BB4_30:
 	ld.global.nc.f32 %f1196, [%rd193];
 	// end inline asm
 
-$L__BB4_32:
+$L__BB3_32:
 	add.s32 	%r47, %r15, %r45;
 	setp.ge.s32 	%p64, %r47, %r67;
 	or.pred  	%p66, %p64, %p22;
-	@%p66 bra 	$L__BB4_34;
+	@%p66 bra 	$L__BB3_34;
 
 	cvt.s64.s32 	%rd202, %r47;
 	add.s64 	%rd203, %rd34, %rd202;
@@ -1447,13 +1310,13 @@ $L__BB4_32:
 	ld.global.nc.f32 %f1197, [%rd201];
 	// end inline asm
 
-$L__BB4_34:
+$L__BB3_34:
 	add.s32 	%r48, %r18, %r45;
 	setp.ge.s32 	%p67, %r48, %r67;
 	mov.f32 	%f1199, 0f00000000;
 	or.pred  	%p69, %p67, %p25;
 	mov.f32 	%f1198, %f1199;
-	@%p69 bra 	$L__BB4_36;
+	@%p69 bra 	$L__BB3_36;
 
 	cvt.s64.s32 	%rd210, %r48;
 	add.s64 	%rd211, %rd34, %rd210;
@@ -1466,11 +1329,11 @@ $L__BB4_34:
 	ld.global.nc.f32 %f1198, [%rd209];
 	// end inline asm
 
-$L__BB4_36:
+$L__BB3_36:
 	add.s32 	%r49, %r21, %r45;
 	setp.ge.s32 	%p70, %r49, %r67;
 	or.pred  	%p72, %p70, %p28;
-	@%p72 bra 	$L__BB4_38;
+	@%p72 bra 	$L__BB3_38;
 
 	cvt.s64.s32 	%rd218, %r49;
 	add.s64 	%rd219, %rd34, %rd218;
@@ -1483,13 +1346,13 @@ $L__BB4_36:
 	ld.global.nc.f32 %f1199, [%rd217];
 	// end inline asm
 
-$L__BB4_38:
+$L__BB3_38:
 	and.b16  	%rs6, %rs12, 255;
 	setp.eq.s16 	%p73, %rs6, 0;
 	mov.f32 	%f1193, 0f00000000;
 	or.pred  	%p75, %p73, %p62;
 	mov.f32 	%f1192, %f1193;
-	@%p75 bra 	$L__BB4_40;
+	@%p75 bra 	$L__BB3_40;
 
 	cvt.s64.s32 	%rd226, %r46;
 	mul.lo.s64 	%rd230, %rd8, %rd226;
@@ -1501,11 +1364,11 @@ $L__BB4_38:
 	ld.global.nc.f32 %f1192, [%rd225];
 	// end inline asm
 
-$L__BB4_40:
+$L__BB3_40:
 	add.s32 	%r50, %r46, 2;
 	setp.ge.s32 	%p76, %r50, %r67;
 	or.pred  	%p78, %p73, %p76;
-	@%p78 bra 	$L__BB4_42;
+	@%p78 bra 	$L__BB3_42;
 
 	cvt.s64.s32 	%rd239, %r50;
 	mul.lo.s64 	%rd243, %rd8, %rd239;
@@ -1517,13 +1380,13 @@ $L__BB4_40:
 	ld.global.nc.f32 %f1193, [%rd238];
 	// end inline asm
 
-$L__BB4_42:
+$L__BB3_42:
 	add.s32 	%r168, %r46, 4;
 	setp.ge.s32 	%p79, %r168, %r67;
 	mov.f32 	%f1195, 0f00000000;
 	or.pred  	%p81, %p73, %p79;
 	mov.f32 	%f1194, %f1195;
-	@%p81 bra 	$L__BB4_44;
+	@%p81 bra 	$L__BB3_44;
 
 	cvt.s64.s32 	%rd252, %r168;
 	mul.lo.s64 	%rd256, %rd8, %rd252;
@@ -1535,13 +1398,13 @@ $L__BB4_42:
 	ld.global.nc.f32 %f1194, [%rd251];
 	// end inline asm
 
-$L__BB4_44:
+$L__BB3_44:
 	shl.b32 	%r295, %r314, 3;
 	add.s32 	%r294, %r4, %r295;
 	add.s32 	%r51, %r294, 6;
 	setp.ge.s32 	%p82, %r51, %r67;
 	or.pred  	%p84, %p73, %p82;
-	@%p84 bra 	$L__BB4_46;
+	@%p84 bra 	$L__BB3_46;
 
 	cvt.s64.s32 	%rd265, %r51;
 	mul.lo.s64 	%rd269, %rd8, %rd265;
@@ -1553,7 +1416,7 @@ $L__BB4_44:
 	ld.global.nc.f32 %f1195, [%rd264];
 	// end inline asm
 
-$L__BB4_46:
+$L__BB3_46:
 	shl.b32 	%r175, %r28, 2;
 	shl.b32 	%r176, %r299, 12;
 	cvt.u64.u32 	%rd277, %r176;
@@ -2110,7 +1973,7 @@ $L__BB4_46:
 	fma.rn.ftz.f32 	%f1262, %f1084, %f1099, %f1071;
 	fma.rn.ftz.f32 	%f1263, %f1084, %f1100, %f1072;
 	mov.pred 	%p160, 0;
-	@%p43 bra 	$L__BB4_48;
+	@%p43 bra 	$L__BB3_48;
 
 	mul.wide.u32 	%rd287, %r299, 4096;
 	not.b64 	%rd288, %rd287;
@@ -2138,13 +2001,13 @@ $L__BB4_46:
 	st.shared.f32 	[%rd311+3072], %f1195;
 	mov.pred 	%p160, -1;
 
-$L__BB4_48:
+$L__BB3_48:
 	add.s32 	%r299, %r299, 1;
 	bar.sync 	0;
-	@%p160 bra 	$L__BB4_27;
-	bra.uni 	$L__BB4_49;
+	@%p160 bra 	$L__BB3_27;
+	bra.uni 	$L__BB3_49;
 
-$L__BB4_25:
+$L__BB3_25:
 	mov.f32 	%f1200, 0f00000000;
 	mov.f32 	%f1201, %f1200;
 	mov.f32 	%f1202, %f1200;
@@ -2210,19 +2073,19 @@ $L__BB4_25:
 	mov.f32 	%f1262, %f1200;
 	mov.f32 	%f1263, %f1200;
 
-$L__BB4_49:
+$L__BB3_49:
 	shl.b32 	%r58, %r27, 2;
 	shl.b32 	%r180, %r28, 2;
 	add.s32 	%r59, %r180, %r2;
 	setp.ge.s32 	%p88, %r59, %r71;
-	@%p88 bra 	$L__BB4_66;
+	@%p88 bra 	$L__BB3_66;
 
 	cvt.s64.s32 	%rd312, %r58;
 	add.s64 	%rd36, %rd5, %rd312;
 	setp.ge.s64 	%p89, %rd36, %rd4;
-	@%p89 bra 	$L__BB4_52;
+	@%p89 bra 	$L__BB3_52;
 
-	{ // callseq 2, 0
+	{ // callseq 1, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2257,7 +2120,7 @@ $L__BB4_49:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2276,16 +2139,16 @@ $L__BB4_49:
 	param14, 
 	param15
 	);
-	} // callseq 2
+	} // callseq 1
 
-$L__BB4_52:
+$L__BB3_52:
 	add.s32 	%r181, %r58, 1;
 	cvt.s64.s32 	%rd313, %r181;
 	add.s64 	%rd37, %rd5, %rd313;
 	setp.ge.s64 	%p90, %rd37, %rd4;
-	@%p90 bra 	$L__BB4_54;
+	@%p90 bra 	$L__BB3_54;
 
-	{ // callseq 3, 0
+	{ // callseq 2, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2320,7 +2183,7 @@ $L__BB4_52:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2339,16 +2202,16 @@ $L__BB4_52:
 	param14, 
 	param15
 	);
-	} // callseq 3
+	} // callseq 2
 
-$L__BB4_54:
+$L__BB3_54:
 	add.s32 	%r182, %r58, 2;
 	cvt.s64.s32 	%rd314, %r182;
 	add.s64 	%rd38, %rd5, %rd314;
 	setp.ge.s64 	%p91, %rd38, %rd4;
-	@%p91 bra 	$L__BB4_56;
+	@%p91 bra 	$L__BB3_56;
 
-	{ // callseq 4, 0
+	{ // callseq 3, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2383,7 +2246,7 @@ $L__BB4_54:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2402,16 +2265,16 @@ $L__BB4_54:
 	param14, 
 	param15
 	);
-	} // callseq 4
+	} // callseq 3
 
-$L__BB4_56:
+$L__BB3_56:
 	add.s32 	%r183, %r58, 3;
 	cvt.s64.s32 	%rd315, %r183;
 	add.s64 	%rd39, %rd5, %rd315;
 	setp.ge.s64 	%p92, %rd39, %rd4;
-	@%p92 bra 	$L__BB4_58;
+	@%p92 bra 	$L__BB3_58;
 
-	{ // callseq 5, 0
+	{ // callseq 4, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2446,7 +2309,7 @@ $L__BB4_56:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2465,16 +2328,16 @@ $L__BB4_56:
 	param14, 
 	param15
 	);
-	} // callseq 5
+	} // callseq 4
 
-$L__BB4_58:
+$L__BB3_58:
 	add.s32 	%r184, %r58, 64;
 	cvt.s64.s32 	%rd316, %r184;
 	add.s64 	%rd40, %rd5, %rd316;
 	setp.ge.s64 	%p93, %rd40, %rd4;
-	@%p93 bra 	$L__BB4_60;
+	@%p93 bra 	$L__BB3_60;
 
-	{ // callseq 6, 0
+	{ // callseq 5, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2509,7 +2372,7 @@ $L__BB4_58:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2528,16 +2391,16 @@ $L__BB4_58:
 	param14, 
 	param15
 	);
-	} // callseq 6
+	} // callseq 5
 
-$L__BB4_60:
+$L__BB3_60:
 	add.s32 	%r185, %r58, 65;
 	cvt.s64.s32 	%rd317, %r185;
 	add.s64 	%rd41, %rd5, %rd317;
 	setp.ge.s64 	%p94, %rd41, %rd4;
-	@%p94 bra 	$L__BB4_62;
+	@%p94 bra 	$L__BB3_62;
 
-	{ // callseq 7, 0
+	{ // callseq 6, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2572,7 +2435,7 @@ $L__BB4_60:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2591,16 +2454,16 @@ $L__BB4_60:
 	param14, 
 	param15
 	);
-	} // callseq 7
+	} // callseq 6
 
-$L__BB4_62:
+$L__BB3_62:
 	add.s32 	%r186, %r58, 66;
 	cvt.s64.s32 	%rd318, %r186;
 	add.s64 	%rd42, %rd5, %rd318;
 	setp.ge.s64 	%p95, %rd42, %rd4;
-	@%p95 bra 	$L__BB4_64;
+	@%p95 bra 	$L__BB3_64;
 
-	{ // callseq 8, 0
+	{ // callseq 7, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2635,7 +2498,7 @@ $L__BB4_62:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2654,16 +2517,16 @@ $L__BB4_62:
 	param14, 
 	param15
 	);
-	} // callseq 8
+	} // callseq 7
 
-$L__BB4_64:
+$L__BB3_64:
 	add.s32 	%r187, %r58, 67;
 	cvt.s64.s32 	%rd319, %r187;
 	add.s64 	%rd43, %rd5, %rd319;
 	setp.ge.s64 	%p96, %rd43, %rd4;
-	@%p96 bra 	$L__BB4_66;
+	@%p96 bra 	$L__BB3_66;
 
-	{ // callseq 9, 0
+	{ // callseq 8, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2698,7 +2561,7 @@ $L__BB4_64:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2717,19 +2580,19 @@ $L__BB4_64:
 	param14, 
 	param15
 	);
-	} // callseq 9
+	} // callseq 8
 
-$L__BB4_66:
+$L__BB3_66:
 	add.s32 	%r60, %r59, 1;
 	setp.ge.s32 	%p97, %r60, %r71;
-	@%p97 bra 	$L__BB4_83;
+	@%p97 bra 	$L__BB3_83;
 
 	cvt.s64.s32 	%rd320, %r58;
 	add.s64 	%rd44, %rd5, %rd320;
 	setp.ge.s64 	%p98, %rd44, %rd4;
-	@%p98 bra 	$L__BB4_69;
+	@%p98 bra 	$L__BB3_69;
 
-	{ // callseq 10, 0
+	{ // callseq 9, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2765,7 +2628,7 @@ $L__BB4_66:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2784,16 +2647,16 @@ $L__BB4_66:
 	param14, 
 	param15
 	);
-	} // callseq 10
+	} // callseq 9
 
-$L__BB4_69:
+$L__BB3_69:
 	add.s32 	%r188, %r58, 1;
 	cvt.s64.s32 	%rd321, %r188;
 	add.s64 	%rd45, %rd5, %rd321;
 	setp.ge.s64 	%p99, %rd45, %rd4;
-	@%p99 bra 	$L__BB4_71;
+	@%p99 bra 	$L__BB3_71;
 
-	{ // callseq 11, 0
+	{ // callseq 10, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2829,7 +2692,7 @@ $L__BB4_69:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2848,16 +2711,16 @@ $L__BB4_69:
 	param14, 
 	param15
 	);
-	} // callseq 11
+	} // callseq 10
 
-$L__BB4_71:
+$L__BB3_71:
 	add.s32 	%r189, %r58, 2;
 	cvt.s64.s32 	%rd322, %r189;
 	add.s64 	%rd46, %rd5, %rd322;
 	setp.ge.s64 	%p100, %rd46, %rd4;
-	@%p100 bra 	$L__BB4_73;
+	@%p100 bra 	$L__BB3_73;
 
-	{ // callseq 12, 0
+	{ // callseq 11, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2893,7 +2756,7 @@ $L__BB4_71:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2912,16 +2775,16 @@ $L__BB4_71:
 	param14, 
 	param15
 	);
-	} // callseq 12
+	} // callseq 11
 
-$L__BB4_73:
+$L__BB3_73:
 	add.s32 	%r190, %r58, 3;
 	cvt.s64.s32 	%rd323, %r190;
 	add.s64 	%rd47, %rd5, %rd323;
 	setp.ge.s64 	%p101, %rd47, %rd4;
-	@%p101 bra 	$L__BB4_75;
+	@%p101 bra 	$L__BB3_75;
 
-	{ // callseq 13, 0
+	{ // callseq 12, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -2957,7 +2820,7 @@ $L__BB4_73:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -2976,16 +2839,16 @@ $L__BB4_73:
 	param14, 
 	param15
 	);
-	} // callseq 13
+	} // callseq 12
 
-$L__BB4_75:
+$L__BB3_75:
 	add.s32 	%r191, %r58, 64;
 	cvt.s64.s32 	%rd324, %r191;
 	add.s64 	%rd48, %rd5, %rd324;
 	setp.ge.s64 	%p102, %rd48, %rd4;
-	@%p102 bra 	$L__BB4_77;
+	@%p102 bra 	$L__BB3_77;
 
-	{ // callseq 14, 0
+	{ // callseq 13, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3021,7 +2884,7 @@ $L__BB4_75:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3040,16 +2903,16 @@ $L__BB4_75:
 	param14, 
 	param15
 	);
-	} // callseq 14
+	} // callseq 13
 
-$L__BB4_77:
+$L__BB3_77:
 	add.s32 	%r192, %r58, 65;
 	cvt.s64.s32 	%rd325, %r192;
 	add.s64 	%rd49, %rd5, %rd325;
 	setp.ge.s64 	%p103, %rd49, %rd4;
-	@%p103 bra 	$L__BB4_79;
+	@%p103 bra 	$L__BB3_79;
 
-	{ // callseq 15, 0
+	{ // callseq 14, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3085,7 +2948,7 @@ $L__BB4_77:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3104,16 +2967,16 @@ $L__BB4_77:
 	param14, 
 	param15
 	);
-	} // callseq 15
+	} // callseq 14
 
-$L__BB4_79:
+$L__BB3_79:
 	add.s32 	%r193, %r58, 66;
 	cvt.s64.s32 	%rd326, %r193;
 	add.s64 	%rd50, %rd5, %rd326;
 	setp.ge.s64 	%p104, %rd50, %rd4;
-	@%p104 bra 	$L__BB4_81;
+	@%p104 bra 	$L__BB3_81;
 
-	{ // callseq 16, 0
+	{ // callseq 15, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3149,7 +3012,7 @@ $L__BB4_79:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3168,16 +3031,16 @@ $L__BB4_79:
 	param14, 
 	param15
 	);
-	} // callseq 16
+	} // callseq 15
 
-$L__BB4_81:
+$L__BB3_81:
 	add.s32 	%r194, %r58, 67;
 	cvt.s64.s32 	%rd327, %r194;
 	add.s64 	%rd51, %rd5, %rd327;
 	setp.ge.s64 	%p105, %rd51, %rd4;
-	@%p105 bra 	$L__BB4_83;
+	@%p105 bra 	$L__BB3_83;
 
-	{ // callseq 17, 0
+	{ // callseq 16, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3213,7 +3076,7 @@ $L__BB4_81:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3232,19 +3095,19 @@ $L__BB4_81:
 	param14, 
 	param15
 	);
-	} // callseq 17
+	} // callseq 16
 
-$L__BB4_83:
+$L__BB3_83:
 	add.s32 	%r61, %r59, 2;
 	setp.ge.s32 	%p106, %r61, %r71;
-	@%p106 bra 	$L__BB4_100;
+	@%p106 bra 	$L__BB3_100;
 
 	cvt.s64.s32 	%rd328, %r58;
 	add.s64 	%rd52, %rd5, %rd328;
 	setp.ge.s64 	%p107, %rd52, %rd4;
-	@%p107 bra 	$L__BB4_86;
+	@%p107 bra 	$L__BB3_86;
 
-	{ // callseq 18, 0
+	{ // callseq 17, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3280,7 +3143,7 @@ $L__BB4_83:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3299,16 +3162,16 @@ $L__BB4_83:
 	param14, 
 	param15
 	);
-	} // callseq 18
+	} // callseq 17
 
-$L__BB4_86:
+$L__BB3_86:
 	add.s32 	%r195, %r58, 1;
 	cvt.s64.s32 	%rd329, %r195;
 	add.s64 	%rd53, %rd5, %rd329;
 	setp.ge.s64 	%p108, %rd53, %rd4;
-	@%p108 bra 	$L__BB4_88;
+	@%p108 bra 	$L__BB3_88;
 
-	{ // callseq 19, 0
+	{ // callseq 18, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3344,7 +3207,7 @@ $L__BB4_86:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3363,16 +3226,16 @@ $L__BB4_86:
 	param14, 
 	param15
 	);
-	} // callseq 19
+	} // callseq 18
 
-$L__BB4_88:
+$L__BB3_88:
 	add.s32 	%r196, %r58, 2;
 	cvt.s64.s32 	%rd330, %r196;
 	add.s64 	%rd54, %rd5, %rd330;
 	setp.ge.s64 	%p109, %rd54, %rd4;
-	@%p109 bra 	$L__BB4_90;
+	@%p109 bra 	$L__BB3_90;
 
-	{ // callseq 20, 0
+	{ // callseq 19, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3408,7 +3271,7 @@ $L__BB4_88:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3427,16 +3290,16 @@ $L__BB4_88:
 	param14, 
 	param15
 	);
-	} // callseq 20
+	} // callseq 19
 
-$L__BB4_90:
+$L__BB3_90:
 	add.s32 	%r197, %r58, 3;
 	cvt.s64.s32 	%rd331, %r197;
 	add.s64 	%rd55, %rd5, %rd331;
 	setp.ge.s64 	%p110, %rd55, %rd4;
-	@%p110 bra 	$L__BB4_92;
+	@%p110 bra 	$L__BB3_92;
 
-	{ // callseq 21, 0
+	{ // callseq 20, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3472,7 +3335,7 @@ $L__BB4_90:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3491,16 +3354,16 @@ $L__BB4_90:
 	param14, 
 	param15
 	);
-	} // callseq 21
+	} // callseq 20
 
-$L__BB4_92:
+$L__BB3_92:
 	add.s32 	%r198, %r58, 64;
 	cvt.s64.s32 	%rd332, %r198;
 	add.s64 	%rd56, %rd5, %rd332;
 	setp.ge.s64 	%p111, %rd56, %rd4;
-	@%p111 bra 	$L__BB4_94;
+	@%p111 bra 	$L__BB3_94;
 
-	{ // callseq 22, 0
+	{ // callseq 21, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3536,7 +3399,7 @@ $L__BB4_92:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3555,16 +3418,16 @@ $L__BB4_92:
 	param14, 
 	param15
 	);
-	} // callseq 22
+	} // callseq 21
 
-$L__BB4_94:
+$L__BB3_94:
 	add.s32 	%r199, %r58, 65;
 	cvt.s64.s32 	%rd333, %r199;
 	add.s64 	%rd57, %rd5, %rd333;
 	setp.ge.s64 	%p112, %rd57, %rd4;
-	@%p112 bra 	$L__BB4_96;
+	@%p112 bra 	$L__BB3_96;
 
-	{ // callseq 23, 0
+	{ // callseq 22, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3600,7 +3463,7 @@ $L__BB4_94:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3619,16 +3482,16 @@ $L__BB4_94:
 	param14, 
 	param15
 	);
-	} // callseq 23
+	} // callseq 22
 
-$L__BB4_96:
+$L__BB3_96:
 	add.s32 	%r200, %r58, 66;
 	cvt.s64.s32 	%rd334, %r200;
 	add.s64 	%rd58, %rd5, %rd334;
 	setp.ge.s64 	%p113, %rd58, %rd4;
-	@%p113 bra 	$L__BB4_98;
+	@%p113 bra 	$L__BB3_98;
 
-	{ // callseq 24, 0
+	{ // callseq 23, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3664,7 +3527,7 @@ $L__BB4_96:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3683,16 +3546,16 @@ $L__BB4_96:
 	param14, 
 	param15
 	);
-	} // callseq 24
+	} // callseq 23
 
-$L__BB4_98:
+$L__BB3_98:
 	add.s32 	%r201, %r58, 67;
 	cvt.s64.s32 	%rd335, %r201;
 	add.s64 	%rd59, %rd5, %rd335;
 	setp.ge.s64 	%p114, %rd59, %rd4;
-	@%p114 bra 	$L__BB4_100;
+	@%p114 bra 	$L__BB3_100;
 
-	{ // callseq 25, 0
+	{ // callseq 24, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3728,7 +3591,7 @@ $L__BB4_98:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3747,19 +3610,19 @@ $L__BB4_98:
 	param14, 
 	param15
 	);
-	} // callseq 25
+	} // callseq 24
 
-$L__BB4_100:
+$L__BB3_100:
 	add.s32 	%r62, %r59, 3;
 	setp.ge.s32 	%p115, %r62, %r71;
-	@%p115 bra 	$L__BB4_117;
+	@%p115 bra 	$L__BB3_117;
 
 	cvt.s64.s32 	%rd336, %r58;
 	add.s64 	%rd60, %rd5, %rd336;
 	setp.ge.s64 	%p116, %rd60, %rd4;
-	@%p116 bra 	$L__BB4_103;
+	@%p116 bra 	$L__BB3_103;
 
-	{ // callseq 26, 0
+	{ // callseq 25, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3795,7 +3658,7 @@ $L__BB4_100:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3814,16 +3677,16 @@ $L__BB4_100:
 	param14, 
 	param15
 	);
-	} // callseq 26
+	} // callseq 25
 
-$L__BB4_103:
+$L__BB3_103:
 	add.s32 	%r202, %r58, 1;
 	cvt.s64.s32 	%rd337, %r202;
 	add.s64 	%rd61, %rd5, %rd337;
 	setp.ge.s64 	%p117, %rd61, %rd4;
-	@%p117 bra 	$L__BB4_105;
+	@%p117 bra 	$L__BB3_105;
 
-	{ // callseq 27, 0
+	{ // callseq 26, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3859,7 +3722,7 @@ $L__BB4_103:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3878,16 +3741,16 @@ $L__BB4_103:
 	param14, 
 	param15
 	);
-	} // callseq 27
+	} // callseq 26
 
-$L__BB4_105:
+$L__BB3_105:
 	add.s32 	%r203, %r58, 2;
 	cvt.s64.s32 	%rd338, %r203;
 	add.s64 	%rd62, %rd5, %rd338;
 	setp.ge.s64 	%p118, %rd62, %rd4;
-	@%p118 bra 	$L__BB4_107;
+	@%p118 bra 	$L__BB3_107;
 
-	{ // callseq 28, 0
+	{ // callseq 27, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3923,7 +3786,7 @@ $L__BB4_105:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -3942,16 +3805,16 @@ $L__BB4_105:
 	param14, 
 	param15
 	);
-	} // callseq 28
+	} // callseq 27
 
-$L__BB4_107:
+$L__BB3_107:
 	add.s32 	%r204, %r58, 3;
 	cvt.s64.s32 	%rd339, %r204;
 	add.s64 	%rd63, %rd5, %rd339;
 	setp.ge.s64 	%p119, %rd63, %rd4;
-	@%p119 bra 	$L__BB4_109;
+	@%p119 bra 	$L__BB3_109;
 
-	{ // callseq 29, 0
+	{ // callseq 28, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -3987,7 +3850,7 @@ $L__BB4_107:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4006,16 +3869,16 @@ $L__BB4_107:
 	param14, 
 	param15
 	);
-	} // callseq 29
+	} // callseq 28
 
-$L__BB4_109:
+$L__BB3_109:
 	add.s32 	%r205, %r58, 64;
 	cvt.s64.s32 	%rd340, %r205;
 	add.s64 	%rd64, %rd5, %rd340;
 	setp.ge.s64 	%p120, %rd64, %rd4;
-	@%p120 bra 	$L__BB4_111;
+	@%p120 bra 	$L__BB3_111;
 
-	{ // callseq 30, 0
+	{ // callseq 29, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4051,7 +3914,7 @@ $L__BB4_109:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4070,16 +3933,16 @@ $L__BB4_109:
 	param14, 
 	param15
 	);
-	} // callseq 30
+	} // callseq 29
 
-$L__BB4_111:
+$L__BB3_111:
 	add.s32 	%r206, %r58, 65;
 	cvt.s64.s32 	%rd341, %r206;
 	add.s64 	%rd65, %rd5, %rd341;
 	setp.ge.s64 	%p121, %rd65, %rd4;
-	@%p121 bra 	$L__BB4_113;
+	@%p121 bra 	$L__BB3_113;
 
-	{ // callseq 31, 0
+	{ // callseq 30, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4115,7 +3978,7 @@ $L__BB4_111:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4134,16 +3997,16 @@ $L__BB4_111:
 	param14, 
 	param15
 	);
-	} // callseq 31
+	} // callseq 30
 
-$L__BB4_113:
+$L__BB3_113:
 	add.s32 	%r207, %r58, 66;
 	cvt.s64.s32 	%rd342, %r207;
 	add.s64 	%rd66, %rd5, %rd342;
 	setp.ge.s64 	%p122, %rd66, %rd4;
-	@%p122 bra 	$L__BB4_115;
+	@%p122 bra 	$L__BB3_115;
 
-	{ // callseq 32, 0
+	{ // callseq 31, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4179,7 +4042,7 @@ $L__BB4_113:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4198,16 +4061,16 @@ $L__BB4_113:
 	param14, 
 	param15
 	);
-	} // callseq 32
+	} // callseq 31
 
-$L__BB4_115:
+$L__BB3_115:
 	add.s32 	%r208, %r58, 67;
 	cvt.s64.s32 	%rd343, %r208;
 	add.s64 	%rd67, %rd5, %rd343;
 	setp.ge.s64 	%p123, %rd67, %rd4;
-	@%p123 bra 	$L__BB4_117;
+	@%p123 bra 	$L__BB3_117;
 
-	{ // callseq 33, 0
+	{ // callseq 32, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4243,7 +4106,7 @@ $L__BB4_115:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4262,19 +4125,19 @@ $L__BB4_115:
 	param14, 
 	param15
 	);
-	} // callseq 33
+	} // callseq 32
 
-$L__BB4_117:
+$L__BB3_117:
 	add.s32 	%r63, %r59, 64;
 	setp.ge.s32 	%p124, %r63, %r71;
-	@%p124 bra 	$L__BB4_134;
+	@%p124 bra 	$L__BB3_134;
 
 	cvt.s64.s32 	%rd344, %r58;
 	add.s64 	%rd68, %rd5, %rd344;
 	setp.ge.s64 	%p125, %rd68, %rd4;
-	@%p125 bra 	$L__BB4_120;
+	@%p125 bra 	$L__BB3_120;
 
-	{ // callseq 34, 0
+	{ // callseq 33, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4310,7 +4173,7 @@ $L__BB4_117:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4329,16 +4192,16 @@ $L__BB4_117:
 	param14, 
 	param15
 	);
-	} // callseq 34
+	} // callseq 33
 
-$L__BB4_120:
+$L__BB3_120:
 	add.s32 	%r209, %r58, 1;
 	cvt.s64.s32 	%rd345, %r209;
 	add.s64 	%rd69, %rd5, %rd345;
 	setp.ge.s64 	%p126, %rd69, %rd4;
-	@%p126 bra 	$L__BB4_122;
+	@%p126 bra 	$L__BB3_122;
 
-	{ // callseq 35, 0
+	{ // callseq 34, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4374,7 +4237,7 @@ $L__BB4_120:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4393,16 +4256,16 @@ $L__BB4_120:
 	param14, 
 	param15
 	);
-	} // callseq 35
+	} // callseq 34
 
-$L__BB4_122:
+$L__BB3_122:
 	add.s32 	%r210, %r58, 2;
 	cvt.s64.s32 	%rd346, %r210;
 	add.s64 	%rd70, %rd5, %rd346;
 	setp.ge.s64 	%p127, %rd70, %rd4;
-	@%p127 bra 	$L__BB4_124;
+	@%p127 bra 	$L__BB3_124;
 
-	{ // callseq 36, 0
+	{ // callseq 35, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4438,7 +4301,7 @@ $L__BB4_122:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4457,16 +4320,16 @@ $L__BB4_122:
 	param14, 
 	param15
 	);
-	} // callseq 36
+	} // callseq 35
 
-$L__BB4_124:
+$L__BB3_124:
 	add.s32 	%r211, %r58, 3;
 	cvt.s64.s32 	%rd347, %r211;
 	add.s64 	%rd71, %rd5, %rd347;
 	setp.ge.s64 	%p128, %rd71, %rd4;
-	@%p128 bra 	$L__BB4_126;
+	@%p128 bra 	$L__BB3_126;
 
-	{ // callseq 37, 0
+	{ // callseq 36, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4502,7 +4365,7 @@ $L__BB4_124:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4521,16 +4384,16 @@ $L__BB4_124:
 	param14, 
 	param15
 	);
-	} // callseq 37
+	} // callseq 36
 
-$L__BB4_126:
+$L__BB3_126:
 	add.s32 	%r212, %r58, 64;
 	cvt.s64.s32 	%rd348, %r212;
 	add.s64 	%rd72, %rd5, %rd348;
 	setp.ge.s64 	%p129, %rd72, %rd4;
-	@%p129 bra 	$L__BB4_128;
+	@%p129 bra 	$L__BB3_128;
 
-	{ // callseq 38, 0
+	{ // callseq 37, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4566,7 +4429,7 @@ $L__BB4_126:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4585,16 +4448,16 @@ $L__BB4_126:
 	param14, 
 	param15
 	);
-	} // callseq 38
+	} // callseq 37
 
-$L__BB4_128:
+$L__BB3_128:
 	add.s32 	%r213, %r58, 65;
 	cvt.s64.s32 	%rd349, %r213;
 	add.s64 	%rd73, %rd5, %rd349;
 	setp.ge.s64 	%p130, %rd73, %rd4;
-	@%p130 bra 	$L__BB4_130;
+	@%p130 bra 	$L__BB3_130;
 
-	{ // callseq 39, 0
+	{ // callseq 38, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4630,7 +4493,7 @@ $L__BB4_128:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4649,16 +4512,16 @@ $L__BB4_128:
 	param14, 
 	param15
 	);
-	} // callseq 39
+	} // callseq 38
 
-$L__BB4_130:
+$L__BB3_130:
 	add.s32 	%r214, %r58, 66;
 	cvt.s64.s32 	%rd350, %r214;
 	add.s64 	%rd74, %rd5, %rd350;
 	setp.ge.s64 	%p131, %rd74, %rd4;
-	@%p131 bra 	$L__BB4_132;
+	@%p131 bra 	$L__BB3_132;
 
-	{ // callseq 40, 0
+	{ // callseq 39, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4694,7 +4557,7 @@ $L__BB4_130:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4713,16 +4576,16 @@ $L__BB4_130:
 	param14, 
 	param15
 	);
-	} // callseq 40
+	} // callseq 39
 
-$L__BB4_132:
+$L__BB3_132:
 	add.s32 	%r215, %r58, 67;
 	cvt.s64.s32 	%rd351, %r215;
 	add.s64 	%rd75, %rd5, %rd351;
 	setp.ge.s64 	%p132, %rd75, %rd4;
-	@%p132 bra 	$L__BB4_134;
+	@%p132 bra 	$L__BB3_134;
 
-	{ // callseq 41, 0
+	{ // callseq 40, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4758,7 +4621,7 @@ $L__BB4_132:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4777,19 +4640,19 @@ $L__BB4_132:
 	param14, 
 	param15
 	);
-	} // callseq 41
+	} // callseq 40
 
-$L__BB4_134:
+$L__BB3_134:
 	add.s32 	%r64, %r59, 65;
 	setp.ge.s32 	%p133, %r64, %r71;
-	@%p133 bra 	$L__BB4_151;
+	@%p133 bra 	$L__BB3_151;
 
 	cvt.s64.s32 	%rd352, %r58;
 	add.s64 	%rd76, %rd5, %rd352;
 	setp.ge.s64 	%p134, %rd76, %rd4;
-	@%p134 bra 	$L__BB4_137;
+	@%p134 bra 	$L__BB3_137;
 
-	{ // callseq 42, 0
+	{ // callseq 41, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4825,7 +4688,7 @@ $L__BB4_134:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4844,16 +4707,16 @@ $L__BB4_134:
 	param14, 
 	param15
 	);
-	} // callseq 42
+	} // callseq 41
 
-$L__BB4_137:
+$L__BB3_137:
 	add.s32 	%r216, %r58, 1;
 	cvt.s64.s32 	%rd353, %r216;
 	add.s64 	%rd77, %rd5, %rd353;
 	setp.ge.s64 	%p135, %rd77, %rd4;
-	@%p135 bra 	$L__BB4_139;
+	@%p135 bra 	$L__BB3_139;
 
-	{ // callseq 43, 0
+	{ // callseq 42, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4889,7 +4752,7 @@ $L__BB4_137:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4908,16 +4771,16 @@ $L__BB4_137:
 	param14, 
 	param15
 	);
-	} // callseq 43
+	} // callseq 42
 
-$L__BB4_139:
+$L__BB3_139:
 	add.s32 	%r217, %r58, 2;
 	cvt.s64.s32 	%rd354, %r217;
 	add.s64 	%rd78, %rd5, %rd354;
 	setp.ge.s64 	%p136, %rd78, %rd4;
-	@%p136 bra 	$L__BB4_141;
+	@%p136 bra 	$L__BB3_141;
 
-	{ // callseq 44, 0
+	{ // callseq 43, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -4953,7 +4816,7 @@ $L__BB4_139:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -4972,16 +4835,16 @@ $L__BB4_139:
 	param14, 
 	param15
 	);
-	} // callseq 44
+	} // callseq 43
 
-$L__BB4_141:
+$L__BB3_141:
 	add.s32 	%r218, %r58, 3;
 	cvt.s64.s32 	%rd355, %r218;
 	add.s64 	%rd79, %rd5, %rd355;
 	setp.ge.s64 	%p137, %rd79, %rd4;
-	@%p137 bra 	$L__BB4_143;
+	@%p137 bra 	$L__BB3_143;
 
-	{ // callseq 45, 0
+	{ // callseq 44, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5017,7 +4880,7 @@ $L__BB4_141:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5036,16 +4899,16 @@ $L__BB4_141:
 	param14, 
 	param15
 	);
-	} // callseq 45
+	} // callseq 44
 
-$L__BB4_143:
+$L__BB3_143:
 	add.s32 	%r219, %r58, 64;
 	cvt.s64.s32 	%rd356, %r219;
 	add.s64 	%rd80, %rd5, %rd356;
 	setp.ge.s64 	%p138, %rd80, %rd4;
-	@%p138 bra 	$L__BB4_145;
+	@%p138 bra 	$L__BB3_145;
 
-	{ // callseq 46, 0
+	{ // callseq 45, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5081,7 +4944,7 @@ $L__BB4_143:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5100,16 +4963,16 @@ $L__BB4_143:
 	param14, 
 	param15
 	);
-	} // callseq 46
+	} // callseq 45
 
-$L__BB4_145:
+$L__BB3_145:
 	add.s32 	%r220, %r58, 65;
 	cvt.s64.s32 	%rd357, %r220;
 	add.s64 	%rd81, %rd5, %rd357;
 	setp.ge.s64 	%p139, %rd81, %rd4;
-	@%p139 bra 	$L__BB4_147;
+	@%p139 bra 	$L__BB3_147;
 
-	{ // callseq 47, 0
+	{ // callseq 46, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5145,7 +5008,7 @@ $L__BB4_145:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5164,16 +5027,16 @@ $L__BB4_145:
 	param14, 
 	param15
 	);
-	} // callseq 47
+	} // callseq 46
 
-$L__BB4_147:
+$L__BB3_147:
 	add.s32 	%r221, %r58, 66;
 	cvt.s64.s32 	%rd358, %r221;
 	add.s64 	%rd82, %rd5, %rd358;
 	setp.ge.s64 	%p140, %rd82, %rd4;
-	@%p140 bra 	$L__BB4_149;
+	@%p140 bra 	$L__BB3_149;
 
-	{ // callseq 48, 0
+	{ // callseq 47, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5209,7 +5072,7 @@ $L__BB4_147:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5228,16 +5091,16 @@ $L__BB4_147:
 	param14, 
 	param15
 	);
-	} // callseq 48
+	} // callseq 47
 
-$L__BB4_149:
+$L__BB3_149:
 	add.s32 	%r222, %r58, 67;
 	cvt.s64.s32 	%rd359, %r222;
 	add.s64 	%rd83, %rd5, %rd359;
 	setp.ge.s64 	%p141, %rd83, %rd4;
-	@%p141 bra 	$L__BB4_151;
+	@%p141 bra 	$L__BB3_151;
 
-	{ // callseq 49, 0
+	{ // callseq 48, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5273,7 +5136,7 @@ $L__BB4_149:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5292,19 +5155,19 @@ $L__BB4_149:
 	param14, 
 	param15
 	);
-	} // callseq 49
+	} // callseq 48
 
-$L__BB4_151:
+$L__BB3_151:
 	add.s32 	%r65, %r59, 66;
 	setp.ge.s32 	%p142, %r65, %r71;
-	@%p142 bra 	$L__BB4_168;
+	@%p142 bra 	$L__BB3_168;
 
 	cvt.s64.s32 	%rd360, %r58;
 	add.s64 	%rd84, %rd5, %rd360;
 	setp.ge.s64 	%p143, %rd84, %rd4;
-	@%p143 bra 	$L__BB4_154;
+	@%p143 bra 	$L__BB3_154;
 
-	{ // callseq 50, 0
+	{ // callseq 49, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5340,7 +5203,7 @@ $L__BB4_151:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5359,16 +5222,16 @@ $L__BB4_151:
 	param14, 
 	param15
 	);
-	} // callseq 50
+	} // callseq 49
 
-$L__BB4_154:
+$L__BB3_154:
 	add.s32 	%r223, %r58, 1;
 	cvt.s64.s32 	%rd361, %r223;
 	add.s64 	%rd85, %rd5, %rd361;
 	setp.ge.s64 	%p144, %rd85, %rd4;
-	@%p144 bra 	$L__BB4_156;
+	@%p144 bra 	$L__BB3_156;
 
-	{ // callseq 51, 0
+	{ // callseq 50, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5404,7 +5267,7 @@ $L__BB4_154:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5423,16 +5286,16 @@ $L__BB4_154:
 	param14, 
 	param15
 	);
-	} // callseq 51
+	} // callseq 50
 
-$L__BB4_156:
+$L__BB3_156:
 	add.s32 	%r224, %r58, 2;
 	cvt.s64.s32 	%rd362, %r224;
 	add.s64 	%rd86, %rd5, %rd362;
 	setp.ge.s64 	%p145, %rd86, %rd4;
-	@%p145 bra 	$L__BB4_158;
+	@%p145 bra 	$L__BB3_158;
 
-	{ // callseq 52, 0
+	{ // callseq 51, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5468,7 +5331,7 @@ $L__BB4_156:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5487,16 +5350,16 @@ $L__BB4_156:
 	param14, 
 	param15
 	);
-	} // callseq 52
+	} // callseq 51
 
-$L__BB4_158:
+$L__BB3_158:
 	add.s32 	%r225, %r58, 3;
 	cvt.s64.s32 	%rd363, %r225;
 	add.s64 	%rd87, %rd5, %rd363;
 	setp.ge.s64 	%p146, %rd87, %rd4;
-	@%p146 bra 	$L__BB4_160;
+	@%p146 bra 	$L__BB3_160;
 
-	{ // callseq 53, 0
+	{ // callseq 52, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5532,7 +5395,7 @@ $L__BB4_158:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5551,16 +5414,16 @@ $L__BB4_158:
 	param14, 
 	param15
 	);
-	} // callseq 53
+	} // callseq 52
 
-$L__BB4_160:
+$L__BB3_160:
 	add.s32 	%r226, %r58, 64;
 	cvt.s64.s32 	%rd364, %r226;
 	add.s64 	%rd88, %rd5, %rd364;
 	setp.ge.s64 	%p147, %rd88, %rd4;
-	@%p147 bra 	$L__BB4_162;
+	@%p147 bra 	$L__BB3_162;
 
-	{ // callseq 54, 0
+	{ // callseq 53, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5596,7 +5459,7 @@ $L__BB4_160:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5615,16 +5478,16 @@ $L__BB4_160:
 	param14, 
 	param15
 	);
-	} // callseq 54
+	} // callseq 53
 
-$L__BB4_162:
+$L__BB3_162:
 	add.s32 	%r227, %r58, 65;
 	cvt.s64.s32 	%rd365, %r227;
 	add.s64 	%rd89, %rd5, %rd365;
 	setp.ge.s64 	%p148, %rd89, %rd4;
-	@%p148 bra 	$L__BB4_164;
+	@%p148 bra 	$L__BB3_164;
 
-	{ // callseq 55, 0
+	{ // callseq 54, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5660,7 +5523,7 @@ $L__BB4_162:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5679,16 +5542,16 @@ $L__BB4_162:
 	param14, 
 	param15
 	);
-	} // callseq 55
+	} // callseq 54
 
-$L__BB4_164:
+$L__BB3_164:
 	add.s32 	%r228, %r58, 66;
 	cvt.s64.s32 	%rd366, %r228;
 	add.s64 	%rd90, %rd5, %rd366;
 	setp.ge.s64 	%p149, %rd90, %rd4;
-	@%p149 bra 	$L__BB4_166;
+	@%p149 bra 	$L__BB3_166;
 
-	{ // callseq 56, 0
+	{ // callseq 55, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5724,7 +5587,7 @@ $L__BB4_164:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5743,16 +5606,16 @@ $L__BB4_164:
 	param14, 
 	param15
 	);
-	} // callseq 56
+	} // callseq 55
 
-$L__BB4_166:
+$L__BB3_166:
 	add.s32 	%r229, %r58, 67;
 	cvt.s64.s32 	%rd367, %r229;
 	add.s64 	%rd91, %rd5, %rd367;
 	setp.ge.s64 	%p150, %rd91, %rd4;
-	@%p150 bra 	$L__BB4_168;
+	@%p150 bra 	$L__BB3_168;
 
-	{ // callseq 57, 0
+	{ // callseq 56, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5788,7 +5651,7 @@ $L__BB4_166:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5807,19 +5670,19 @@ $L__BB4_166:
 	param14, 
 	param15
 	);
-	} // callseq 57
+	} // callseq 56
 
-$L__BB4_168:
+$L__BB3_168:
 	add.s32 	%r66, %r59, 67;
 	setp.ge.s32 	%p151, %r66, %r71;
-	@%p151 bra 	$L__BB4_185;
+	@%p151 bra 	$L__BB3_185;
 
 	cvt.s64.s32 	%rd368, %r58;
 	add.s64 	%rd92, %rd5, %rd368;
 	setp.ge.s64 	%p152, %rd92, %rd4;
-	@%p152 bra 	$L__BB4_171;
+	@%p152 bra 	$L__BB3_171;
 
-	{ // callseq 58, 0
+	{ // callseq 57, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5855,7 +5718,7 @@ $L__BB4_168:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5874,16 +5737,16 @@ $L__BB4_168:
 	param14, 
 	param15
 	);
-	} // callseq 58
+	} // callseq 57
 
-$L__BB4_171:
+$L__BB3_171:
 	add.s32 	%r230, %r58, 1;
 	cvt.s64.s32 	%rd369, %r230;
 	add.s64 	%rd93, %rd5, %rd369;
 	setp.ge.s64 	%p153, %rd93, %rd4;
-	@%p153 bra 	$L__BB4_173;
+	@%p153 bra 	$L__BB3_173;
 
-	{ // callseq 59, 0
+	{ // callseq 58, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5919,7 +5782,7 @@ $L__BB4_171:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -5938,16 +5801,16 @@ $L__BB4_171:
 	param14, 
 	param15
 	);
-	} // callseq 59
+	} // callseq 58
 
-$L__BB4_173:
+$L__BB3_173:
 	add.s32 	%r231, %r58, 2;
 	cvt.s64.s32 	%rd370, %r231;
 	add.s64 	%rd94, %rd5, %rd370;
 	setp.ge.s64 	%p154, %rd94, %rd4;
-	@%p154 bra 	$L__BB4_175;
+	@%p154 bra 	$L__BB3_175;
 
-	{ // callseq 60, 0
+	{ // callseq 59, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -5983,7 +5846,7 @@ $L__BB4_173:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -6002,16 +5865,16 @@ $L__BB4_173:
 	param14, 
 	param15
 	);
-	} // callseq 60
+	} // callseq 59
 
-$L__BB4_175:
+$L__BB3_175:
 	add.s32 	%r232, %r58, 3;
 	cvt.s64.s32 	%rd371, %r232;
 	add.s64 	%rd95, %rd5, %rd371;
 	setp.ge.s64 	%p155, %rd95, %rd4;
-	@%p155 bra 	$L__BB4_177;
+	@%p155 bra 	$L__BB3_177;
 
-	{ // callseq 61, 0
+	{ // callseq 60, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -6047,7 +5910,7 @@ $L__BB4_175:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -6066,16 +5929,16 @@ $L__BB4_175:
 	param14, 
 	param15
 	);
-	} // callseq 61
+	} // callseq 60
 
-$L__BB4_177:
+$L__BB3_177:
 	add.s32 	%r233, %r58, 64;
 	cvt.s64.s32 	%rd372, %r233;
 	add.s64 	%rd96, %rd5, %rd372;
 	setp.ge.s64 	%p156, %rd96, %rd4;
-	@%p156 bra 	$L__BB4_179;
+	@%p156 bra 	$L__BB3_179;
 
-	{ // callseq 62, 0
+	{ // callseq 61, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -6111,7 +5974,7 @@ $L__BB4_177:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -6130,16 +5993,16 @@ $L__BB4_177:
 	param14, 
 	param15
 	);
-	} // callseq 62
+	} // callseq 61
 
-$L__BB4_179:
+$L__BB3_179:
 	add.s32 	%r234, %r58, 65;
 	cvt.s64.s32 	%rd373, %r234;
 	add.s64 	%rd97, %rd5, %rd373;
 	setp.ge.s64 	%p157, %rd97, %rd4;
-	@%p157 bra 	$L__BB4_181;
+	@%p157 bra 	$L__BB3_181;
 
-	{ // callseq 63, 0
+	{ // callseq 62, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -6175,7 +6038,7 @@ $L__BB4_179:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -6194,16 +6057,16 @@ $L__BB4_179:
 	param14, 
 	param15
 	);
-	} // callseq 63
+	} // callseq 62
 
-$L__BB4_181:
+$L__BB3_181:
 	add.s32 	%r235, %r58, 66;
 	cvt.s64.s32 	%rd374, %r235;
 	add.s64 	%rd98, %rd5, %rd374;
 	setp.ge.s64 	%p158, %rd98, %rd4;
-	@%p158 bra 	$L__BB4_183;
+	@%p158 bra 	$L__BB3_183;
 
-	{ // callseq 64, 0
+	{ // callseq 63, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -6239,7 +6102,7 @@ $L__BB4_181:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -6258,16 +6121,16 @@ $L__BB4_181:
 	param14, 
 	param15
 	);
-	} // callseq 64
+	} // callseq 63
 
-$L__BB4_183:
+$L__BB3_183:
 	add.s32 	%r236, %r58, 67;
 	cvt.s64.s32 	%rd375, %r236;
 	add.s64 	%rd99, %rd5, %rd375;
 	setp.ge.s64 	%p159, %rd99, %rd4;
-	@%p159 bra 	$L__BB4_185;
+	@%p159 bra 	$L__BB3_185;
 
-	{ // callseq 65, 0
+	{ // callseq 64, 0
 	.reg .b32 temp_param_reg;
 	.param .b64 param0;
 	st.param.b64 	[param0+0], %rd105;
@@ -6303,7 +6166,7 @@ $L__BB4_183:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r86;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -6322,9 +6185,180 @@ $L__BB4_183:
 	param14, 
 	param15
 	);
+	} // callseq 64
+
+$L__BB3_185:
+	ret;
+
+}
+.func _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii(
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_0,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_1,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_2,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_3,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_4,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_5,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_6,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_7,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_8,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_9,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_10,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_11,
+	.param .b64 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_12,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_13,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_14,
+	.param .b32 _ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_15
+)
+{
+	.reg .pred 	%p<12>;
+	.reg .f32 	%f<21>;
+	.reg .b32 	%r<8>;
+	.reg .b64 	%rd<28>;
+
+
+	ld.param.u64 	%rd5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_0];
+	ld.param.u64 	%rd6, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_1];
+	ld.param.u64 	%rd7, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_2];
+	ld.param.u64 	%rd11, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_3];
+	ld.param.u32 	%r1, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_4];
+	ld.param.f32 	%f10, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_5];
+	ld.param.u32 	%r2, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_6];
+	ld.param.f32 	%f19, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_7];
+	ld.param.u64 	%rd8, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_8];
+	ld.param.u32 	%r3, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_9];
+	ld.param.u64 	%rd9, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_10];
+	ld.param.u32 	%r4, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_11];
+	ld.param.u64 	%rd10, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_12];
+	ld.param.u32 	%r5, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_13];
+	ld.param.u32 	%r6, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_14];
+	ld.param.u32 	%r7, [_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii_param_15];
+	cvta.to.global.u64 	%rd27, %rd11;
+	setp.eq.s64 	%p1, %rd7, 0;
+	@%p1 bra 	$L__BB4_2;
+
+	cvta.to.global.u64 	%rd12, %rd7;
+	mul.wide.s32 	%rd13, %r3, 4;
+	add.s64 	%rd14, %rd12, %rd13;
+	ld.global.f32 	%f12, [%rd14];
+	add.rn.ftz.f32 	%f19, %f19, %f12;
+
+$L__BB4_2:
+	setp.gt.s32 	%p2, %r1, 2;
+	@%p2 bra 	$L__BB4_7;
+
+	setp.eq.s32 	%p5, %r1, 1;
+	@%p5 bra 	$L__BB4_14;
+
+	setp.eq.s32 	%p6, %r1, 2;
+	@%p6 bra 	$L__BB4_5;
+	bra.uni 	$L__BB4_15;
+
+$L__BB4_5:
+	setp.gt.ftz.f32 	%p9, %f19, 0f00000000;
+	@%p9 bra 	$L__BB4_15;
+
+	mul.rn.ftz.f32 	%f19, %f10, %f19;
+	bra.uni 	$L__BB4_15;
+
+$L__BB4_7:
+	setp.eq.s32 	%p3, %r1, 3;
+	@%p3 bra 	$L__BB4_10;
+
+	setp.ne.s32 	%p4, %r1, 4;
+	@%p4 bra 	$L__BB4_15;
+
+	mul.ftz.f32 	%f13, %f19, 0fBFB8AA3B;
+	ex2.approx.ftz.f32 	%f14, %f13;
+	add.ftz.f32 	%f15, %f14, 0f3F800000;
+	div.approx.ftz.f32 	%f19, %f19, %f15;
+	bra.uni 	$L__BB4_15;
+
+$L__BB4_14:
+	max.ftz.f32 	%f19, %f19, 0f00000000;
+	bra.uni 	$L__BB4_15;
+
+$L__BB4_10:
+	setp.ne.s32 	%p7, %r2, 0;
+	@%p7 bra 	$L__BB4_12;
+
+	mul.wide.s32 	%rd15, %r3, 4;
+	add.s64 	%rd27, %rd27, %rd15;
+
+$L__BB4_12:
+	setp.ge.ftz.f32 	%p8, %f19, 0f00000000;
+	@%p8 bra 	$L__BB4_15;
+
+	ld.global.f32 	%f16, [%rd27];
+	mul.rn.ftz.f32 	%f19, %f16, %f19;
+
+$L__BB4_15:
+	setp.eq.s32 	%p10, %r7, 1;
+	@%p10 bra 	$L__BB4_17;
+	bra.uni 	$L__BB4_16;
+
+$L__BB4_17:
+	cvt.s64.s32 	%rd16, %r4;
+	mul.lo.s64 	%rd17, %rd16, %rd8;
+	cvt.s64.s32 	%rd18, %r3;
+	add.s64 	%rd19, %rd17, %rd18;
+	mul.lo.s64 	%rd20, %rd19, %rd10;
+	add.s64 	%rd4, %rd20, %rd9;
+	setp.eq.s64 	%p11, %rd6, 0;
+	@%p11 bra 	$L__BB4_19;
+
+	cvta.to.global.u64 	%rd21, %rd6;
+	shl.b64 	%rd22, %rd4, 2;
+	add.s64 	%rd23, %rd21, %rd22;
+	ld.global.f32 	%f17, [%rd23];
+	add.rn.ftz.f32 	%f19, %f19, %f17;
+
+$L__BB4_19:
+	cvta.to.global.u64 	%rd24, %rd5;
+	shl.b64 	%rd25, %rd4, 2;
+	add.s64 	%rd26, %rd24, %rd25;
+	st.global.f32 	[%rd26], %f19;
+	bra.uni 	$L__BB4_20;
+
+$L__BB4_16:
+	{ // callseq 65, 0
+	.reg .b32 temp_param_reg;
+	.param .b64 param0;
+	st.param.b64 	[param0+0], %rd5;
+	.param .b64 param1;
+	st.param.b64 	[param1+0], %rd6;
+	.param .b32 param2;
+	st.param.f32 	[param2+0], %f19;
+	.param .b64 param3;
+	st.param.b64 	[param3+0], %rd8;
+	.param .b32 param4;
+	st.param.b32 	[param4+0], %r3;
+	.param .b64 param5;
+	st.param.b64 	[param5+0], %rd9;
+	.param .b32 param6;
+	st.param.b32 	[param6+0], %r4;
+	.param .b32 param7;
+	st.param.b32 	[param7+0], %r5;
+	.param .b32 param8;
+	st.param.b32 	[param8+0], %r6;
+	.param .b32 param9;
+	st.param.b32 	[param9+0], %r7;
+	call.uni 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b019conv_store_shuffledIfEEvPT_PKS1_fxixiiii, 
+	(
+	param0, 
+	param1, 
+	param2, 
+	param3, 
+	param4, 
+	param5, 
+	param6, 
+	param7, 
+	param8, 
+	param9
+	);
 	} // callseq 65
 
-$L__BB4_185:
+$L__BB4_20:
 	ret;
 
 }
@@ -7733,7 +7767,7 @@ $L__BB5_57:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -7796,7 +7830,7 @@ $L__BB5_60:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -7859,7 +7893,7 @@ $L__BB5_62:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -7922,7 +7956,7 @@ $L__BB5_64:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -7985,7 +8019,7 @@ $L__BB5_66:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8048,7 +8082,7 @@ $L__BB5_68:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8111,7 +8145,7 @@ $L__BB5_70:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8174,7 +8208,7 @@ $L__BB5_72:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8241,7 +8275,7 @@ $L__BB5_74:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8305,7 +8339,7 @@ $L__BB5_77:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8369,7 +8403,7 @@ $L__BB5_79:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8433,7 +8467,7 @@ $L__BB5_81:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8497,7 +8531,7 @@ $L__BB5_83:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8561,7 +8595,7 @@ $L__BB5_85:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8625,7 +8659,7 @@ $L__BB5_87:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8689,7 +8723,7 @@ $L__BB5_89:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8756,7 +8790,7 @@ $L__BB5_91:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8820,7 +8854,7 @@ $L__BB5_94:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8884,7 +8918,7 @@ $L__BB5_96:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -8948,7 +8982,7 @@ $L__BB5_98:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9012,7 +9046,7 @@ $L__BB5_100:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9076,7 +9110,7 @@ $L__BB5_102:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9140,7 +9174,7 @@ $L__BB5_104:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9204,7 +9238,7 @@ $L__BB5_106:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9271,7 +9305,7 @@ $L__BB5_108:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9335,7 +9369,7 @@ $L__BB5_111:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9399,7 +9433,7 @@ $L__BB5_113:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9463,7 +9497,7 @@ $L__BB5_115:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9527,7 +9561,7 @@ $L__BB5_117:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9591,7 +9625,7 @@ $L__BB5_119:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9655,7 +9689,7 @@ $L__BB5_121:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9719,7 +9753,7 @@ $L__BB5_123:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9786,7 +9820,7 @@ $L__BB5_125:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9850,7 +9884,7 @@ $L__BB5_128:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9914,7 +9948,7 @@ $L__BB5_130:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -9978,7 +10012,7 @@ $L__BB5_132:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10042,7 +10076,7 @@ $L__BB5_134:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10106,7 +10140,7 @@ $L__BB5_136:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10170,7 +10204,7 @@ $L__BB5_138:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10234,7 +10268,7 @@ $L__BB5_140:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10301,7 +10335,7 @@ $L__BB5_142:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10365,7 +10399,7 @@ $L__BB5_145:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10429,7 +10463,7 @@ $L__BB5_147:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10493,7 +10527,7 @@ $L__BB5_149:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10557,7 +10591,7 @@ $L__BB5_151:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10621,7 +10655,7 @@ $L__BB5_153:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10685,7 +10719,7 @@ $L__BB5_155:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10749,7 +10783,7 @@ $L__BB5_157:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10816,7 +10850,7 @@ $L__BB5_159:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10880,7 +10914,7 @@ $L__BB5_162:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -10944,7 +10978,7 @@ $L__BB5_164:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11008,7 +11042,7 @@ $L__BB5_166:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11072,7 +11106,7 @@ $L__BB5_168:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11136,7 +11170,7 @@ $L__BB5_170:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11200,7 +11234,7 @@ $L__BB5_172:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11264,7 +11298,7 @@ $L__BB5_174:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11331,7 +11365,7 @@ $L__BB5_176:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11395,7 +11429,7 @@ $L__BB5_179:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11459,7 +11493,7 @@ $L__BB5_181:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11523,7 +11557,7 @@ $L__BB5_183:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11587,7 +11621,7 @@ $L__BB5_185:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11651,7 +11685,7 @@ $L__BB5_187:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11715,7 +11749,7 @@ $L__BB5_189:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -11779,7 +11813,7 @@ $L__BB5_191:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r89;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -12994,7 +13028,7 @@ $L__BB6_45:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13057,7 +13091,7 @@ $L__BB6_48:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13120,7 +13154,7 @@ $L__BB6_50:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13183,7 +13217,7 @@ $L__BB6_52:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13246,7 +13280,7 @@ $L__BB6_54:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13309,7 +13343,7 @@ $L__BB6_56:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13372,7 +13406,7 @@ $L__BB6_58:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13435,7 +13469,7 @@ $L__BB6_60:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13502,7 +13536,7 @@ $L__BB6_62:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13566,7 +13600,7 @@ $L__BB6_65:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13630,7 +13664,7 @@ $L__BB6_67:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13694,7 +13728,7 @@ $L__BB6_69:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13758,7 +13792,7 @@ $L__BB6_71:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13822,7 +13856,7 @@ $L__BB6_73:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13886,7 +13920,7 @@ $L__BB6_75:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -13950,7 +13984,7 @@ $L__BB6_77:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14017,7 +14051,7 @@ $L__BB6_79:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14081,7 +14115,7 @@ $L__BB6_82:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14145,7 +14179,7 @@ $L__BB6_84:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14209,7 +14243,7 @@ $L__BB6_86:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14273,7 +14307,7 @@ $L__BB6_88:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14337,7 +14371,7 @@ $L__BB6_90:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14401,7 +14435,7 @@ $L__BB6_92:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14465,7 +14499,7 @@ $L__BB6_94:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14532,7 +14566,7 @@ $L__BB6_96:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14596,7 +14630,7 @@ $L__BB6_99:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14660,7 +14694,7 @@ $L__BB6_101:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14724,7 +14758,7 @@ $L__BB6_103:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14788,7 +14822,7 @@ $L__BB6_105:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14852,7 +14886,7 @@ $L__BB6_107:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14916,7 +14950,7 @@ $L__BB6_109:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -14980,7 +15014,7 @@ $L__BB6_111:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15047,7 +15081,7 @@ $L__BB6_113:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15111,7 +15145,7 @@ $L__BB6_116:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15175,7 +15209,7 @@ $L__BB6_118:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15239,7 +15273,7 @@ $L__BB6_120:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15303,7 +15337,7 @@ $L__BB6_122:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15367,7 +15401,7 @@ $L__BB6_124:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15431,7 +15465,7 @@ $L__BB6_126:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15495,7 +15529,7 @@ $L__BB6_128:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15562,7 +15596,7 @@ $L__BB6_130:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15626,7 +15660,7 @@ $L__BB6_133:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15690,7 +15724,7 @@ $L__BB6_135:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15754,7 +15788,7 @@ $L__BB6_137:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15818,7 +15852,7 @@ $L__BB6_139:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15882,7 +15916,7 @@ $L__BB6_141:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -15946,7 +15980,7 @@ $L__BB6_143:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -16010,7 +16044,7 @@ $L__BB6_145:
 	.param .b32 param15;
 	st.param.b32 	[param15+0], %r82;
 	call.uni 
-	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1EPfPKfS2_S2_ififxixixiii, 
+	_ZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b09conv_out1IfEEvPT_PKS1_S4_S4_ififxixixiii, 
 	(
 	param0, 
 	param1, 
@@ -16166,9 +16200,9 @@ $L__BB7_11:
 	.reg .b32 	%r<462>;
 	.reg .b64 	%rd<2809>;
 	// demoted variable
-	.shared .align 4 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile[23104];
+	.shared .align 4 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile[23104];
 	// demoted variable
-	.shared .align 16 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws[3136];
+	.shared .align 16 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws[3136];
 
 	ld.param.u64 	%rd133, [conv_smallc_f32_param_0];
 	ld.param.u64 	%rd134, [conv_smallc_f32_param_1];
@@ -16322,7 +16356,7 @@ $L__BB8_7:
 
 $L__BB8_11:
 	mul.wide.s32 	%rd156, %r439, 152;
-	mov.u64 	%rd157, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd157, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd158, %rd157, %rd156;
 	mul.wide.u32 	%rd159, %r2, 4;
 	add.s64 	%rd13, %rd158, %rd159;
@@ -16383,7 +16417,7 @@ $L__BB8_18:
 	shl.b64 	%rd168, %rd2801, 3;
 	add.s64 	%rd169, %rd8, %rd168;
 	mul.lo.s64 	%rd170, %rd169, 152;
-	mov.u64 	%rd171, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd171, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd172, %rd171, %rd170;
 	mul.wide.u32 	%rd173, %r440, 4;
 	add.s64 	%rd2802, %rd172, %rd173;
@@ -16543,7 +16577,7 @@ $L__BB8_32:
 
 $L__BB8_36:
 	mul.wide.s32 	%rd200, %r443, 152;
-	mov.u64 	%rd201, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd201, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd202, %rd201, %rd200;
 	mul.wide.u32 	%rd203, %r2, 4;
 	add.s64 	%rd28, %rd202, %rd203;
@@ -16604,7 +16638,7 @@ $L__BB8_43:
 	shl.b64 	%rd212, %rd2803, 3;
 	add.s64 	%rd213, %rd8, %rd212;
 	mul.lo.s64 	%rd214, %rd213, 152;
-	mov.u64 	%rd215, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd215, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd216, %rd215, %rd214;
 	mul.wide.u32 	%rd217, %r444, 4;
 	add.s64 	%rd218, %rd216, %rd217;
@@ -16765,7 +16799,7 @@ $L__BB8_57:
 
 $L__BB8_61:
 	mul.wide.s32 	%rd245, %r447, 152;
-	mov.u64 	%rd246, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd246, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd247, %rd246, %rd245;
 	mul.wide.u32 	%rd248, %r2, 4;
 	add.s64 	%rd43, %rd247, %rd248;
@@ -16826,7 +16860,7 @@ $L__BB8_68:
 	shl.b64 	%rd257, %rd2805, 3;
 	add.s64 	%rd258, %rd8, %rd257;
 	mul.lo.s64 	%rd259, %rd258, 152;
-	mov.u64 	%rd260, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd260, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd261, %rd260, %rd259;
 	mul.wide.u32 	%rd262, %r448, 4;
 	add.s64 	%rd263, %rd261, %rd262;
@@ -16987,7 +17021,7 @@ $L__BB8_82:
 
 $L__BB8_86:
 	mul.wide.s32 	%rd290, %r451, 152;
-	mov.u64 	%rd291, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd291, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd292, %rd291, %rd290;
 	mul.wide.u32 	%rd293, %r2, 4;
 	add.s64 	%rd58, %rd292, %rd293;
@@ -17048,7 +17082,7 @@ $L__BB8_93:
 	shl.b64 	%rd302, %rd2807, 3;
 	add.s64 	%rd303, %rd8, %rd302;
 	mul.lo.s64 	%rd304, %rd303, 152;
-	mov.u64 	%rd305, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd305, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd306, %rd305, %rd304;
 	mul.wide.u32 	%rd307, %r452, 4;
 	add.s64 	%rd308, %rd306, %rd307;
@@ -17213,7 +17247,7 @@ $L__BB8_110:
 	and.b32  	%r256, %r255, 3;
 	setp.eq.s32 	%p203, %r256, 1;
 	mul.wide.s32 	%rd328, %r76, 784;
-	mov.u64 	%rd329, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd329, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s64 	%rd330, %rd329, %rd328;
 	mul.wide.s32 	%rd331, %r78, 16;
 	add.s64 	%rd332, %rd330, %rd331;
@@ -17260,7 +17294,7 @@ $L__BB8_112:
 
 $L__BB8_114:
 	mov.u32 	%r433, %tid.x;
-	mov.u64 	%rd2799, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd2799, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	not.b32 	%r432, %r433;
 	shl.b32 	%r431, %r146, 4;
 	add.s32 	%r430, %r431, %r432;
@@ -17315,7 +17349,7 @@ $L__BB8_116:
 	mov.f32 	%f1616, 0f00000000;
 
 $L__BB8_118:
-	mov.u64 	%rd2800, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd2800, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	mov.u32 	%r435, %tid.x;
 	mul.wide.s32 	%rd360, %r86, 784;
 	add.s64 	%rd362, %rd2800, %rd360;
@@ -17367,7 +17401,7 @@ $L__BB8_121:
 
 $L__BB8_123:
 	mul.wide.s32 	%rd376, %r95, 784;
-	mov.u64 	%rd377, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd377, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s64 	%rd378, %rd377, %rd376;
 	mul.wide.s32 	%rd379, %r94, 16;
 	add.s64 	%rd380, %rd378, %rd379;
@@ -17541,14 +17575,14 @@ $L__BB8_140:
 	cvt.s64.s32 	%rd2755, %r457;
 	add.s32 	%r322, %r461, %r423;
 	mul.lo.s64 	%rd431, %rd2755, 784;
-	mov.u64 	%rd432, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd432, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s64 	%rd433, %rd432, %rd431;
 	mul.wide.s32 	%rd434, %r322, 16;
 	add.s64 	%rd435, %rd433, %rd434;
 	ld.shared.v4.f32 	{%f878, %f879, %f880, %f881}, [%rd435];
 	add.s32 	%r323, %r461, %r2;
 	mul.lo.s64 	%rd436, %rd2755, 5776;
-	mov.u64 	%rd437, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd437, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd438, %rd437, %rd436;
 	mul.lo.s64 	%rd439, %rd2797, 152;
 	add.s64 	%rd440, %rd438, %rd439;
@@ -17653,14 +17687,14 @@ $L__BB8_141:
 	setp.eq.s32 	%p231, %r12, 1;
 	add.s32 	%r324, %r461, %r425;
 	mul.lo.s64 	%rd443, %rd2756, 784;
-	mov.u64 	%rd444, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd444, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s64 	%rd445, %rd444, %rd443;
 	mul.wide.s32 	%rd446, %r324, 16;
 	add.s64 	%rd73, %rd445, %rd446;
 	ld.shared.v4.f32 	{%f974, %f975, %f976, %f977}, [%rd73];
 	add.s32 	%r325, %r461, %r2;
 	mul.lo.s64 	%rd447, %rd2756, 5776;
-	mov.u64 	%rd448, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi0ELi0EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd448, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi0ELi0EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd449, %rd448, %rd447;
 	mul.lo.s64 	%rd450, %rd2798, 152;
 	add.s64 	%rd451, %rd449, %rd450;
@@ -23970,9 +24004,9 @@ $L__BB8_1086:
 	.reg .b32 	%r<310>;
 	.reg .b64 	%rd<2865>;
 	// demoted variable
-	.shared .align 4 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile[23104];
+	.shared .align 4 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile[23104];
 	// demoted variable
-	.shared .align 16 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws[3136];
+	.shared .align 16 .b8 _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws[3136];
 
 	ld.param.u64 	%rd52, [conv_smallc3_f32_param_0];
 	ld.param.u64 	%rd53, [conv_smallc3_f32_param_1];
@@ -24143,7 +24177,7 @@ $L__BB9_7:
 $L__BB9_9:
 	cvt.s64.s32 	%rd2854, %r303;
 	mul.lo.s64 	%rd73, %rd2854, 152;
-	mov.u64 	%rd74, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd74, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd75, %rd74, %rd73;
 	shl.b64 	%rd76, %rd5, 2;
 	add.s64 	%rd12, %rd75, %rd76;
@@ -24244,7 +24278,7 @@ $L__BB9_19:
 $L__BB9_21:
 	cvt.s64.s32 	%rd2856, %r304;
 	mul.lo.s64 	%rd98, %rd2856, 152;
-	mov.u64 	%rd99, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd99, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd100, %rd99, %rd98;
 	shl.b64 	%rd101, %rd5, 2;
 	add.s64 	%rd16, %rd100, %rd101;
@@ -24345,7 +24379,7 @@ $L__BB9_31:
 $L__BB9_33:
 	cvt.s64.s32 	%rd2858, %r305;
 	mul.lo.s64 	%rd123, %rd2858, 152;
-	mov.u64 	%rd124, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd124, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd125, %rd124, %rd123;
 	shl.b64 	%rd126, %rd5, 2;
 	add.s64 	%rd20, %rd125, %rd126;
@@ -24445,7 +24479,7 @@ $L__BB9_43:
 
 $L__BB9_45:
 	mul.wide.s32 	%rd148, %r306, 152;
-	mov.u64 	%rd149, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd149, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd150, %rd149, %rd148;
 	shl.b64 	%rd151, %rd5, 2;
 	add.s64 	%rd23, %rd150, %rd151;
@@ -24544,7 +24578,7 @@ $L__BB9_57:
 	and.b32  	%r175, %r174, 3;
 	setp.eq.s32 	%p107, %r175, 1;
 	mul.wide.s32 	%rd168, %r7, 784;
-	mov.u64 	%rd169, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd169, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s64 	%rd170, %rd169, %rd168;
 	mul.wide.s32 	%rd171, %r6, 16;
 	add.s64 	%rd172, %rd170, %rd171;
@@ -24579,7 +24613,7 @@ $L__BB9_57:
 $L__BB9_60:
 	mov.u32 	%r280, %tid.x;
 	mov.u32 	%r279, %tid.x;
-	mov.u64 	%rd2860, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd2860, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	max.s32 	%r278, %r279, -112;
 	add.s32 	%r277, %r278, 255;
 	sub.s32 	%r276, %r277, %r279;
@@ -24621,7 +24655,7 @@ $L__BB9_60:
 
 $L__BB9_63:
 	mov.u32 	%r281, %tid.x;
-	mov.u64 	%rd2861, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd2861, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	mul.wide.s32 	%rd202, %r11, 784;
 	add.s64 	%rd204, %rd2861, %rd202;
 	mul.wide.s32 	%rd205, %r13, 16;
@@ -24682,7 +24716,7 @@ $L__BB9_68:
 	shr.s32 	%r283, %r285, 3;
 	add.s32 	%r282, %r283, %r284;
 	mul.wide.s32 	%rd219, %r282, 784;
-	mov.u64 	%rd220, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd220, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s64 	%rd221, %rd220, %rd219;
 	mul.wide.s32 	%rd222, %r36, 16;
 	add.s64 	%rd223, %rd221, %rd222;
@@ -24731,7 +24765,7 @@ $L__BB9_69:
 	mov.f32 	%f1480, 0f00000000;
 
 $L__BB9_71:
-	mov.u64 	%rd2862, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd2862, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s32 	%r290, %r307, 256;
 	mul.hi.s32 	%r289, %r290, 954437177;
 	shr.u32 	%r288, %r289, 31;
@@ -24791,7 +24825,7 @@ $L__BB9_74:
 	shr.u32 	%r293, %r294, 31;
 	shr.s32 	%r292, %r294, 3;
 	add.s32 	%r291, %r292, %r293;
-	mov.u64 	%rd2863, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd2863, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	mul.wide.s32 	%rd253, %r291, 784;
 	add.s64 	%rd255, %rd2863, %rd253;
 	mul.wide.s32 	%rd256, %r45, 16;
@@ -24846,7 +24880,7 @@ $L__BB9_77:
 	shr.u32 	%r298, %r299, 31;
 	shr.s32 	%r297, %r299, 3;
 	add.s32 	%r296, %r297, %r298;
-	mov.u64 	%rd2864, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd2864, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	mul.wide.s32 	%rd270, %r296, 784;
 	add.s64 	%rd272, %rd2864, %rd270;
 	mul.wide.s32 	%rd273, %r49, 16;
@@ -24874,11 +24908,11 @@ $L__BB9_80:
 	and.b32  	%r266, %r267, 536870908;
 	cvt.u64.u32 	%rd2853, %r266;
 	mul.wide.s32 	%rd277, %r309, 784;
-	mov.u64 	%rd278, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE2ws;
+	mov.u64 	%rd278, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE2ws;
 	add.s64 	%rd279, %rd278, %rd277;
 	ld.shared.v4.f32 	{%f606, %f607, %f608, %f609}, [%rd279];
 	mul.wide.s32 	%rd280, %r309, 5776;
-	mov.u64 	%rd281, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyILi3ELi3EEEvPKfS2_S2_S2_S2_PfiiiiiiiiiiiiiiifiE4tile;
+	mov.u64 	%rd281, _ZZN39_INTERNAL_00000000_9_conv3d_cu_1d8df6b016conv_smallc_bodyIffLi3ELi3EEEvPKT_S3_PKT0_S6_S6_PS4_iiiiiiiiiiiiiiifiE4tile;
 	add.s64 	%rd282, %rd281, %rd280;
 	mul.lo.s64 	%rd283, %rd2853, 152;
 	add.s64 	%rd284, %rd282, %rd283;

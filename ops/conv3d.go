@@ -28,7 +28,8 @@ func Conv3d(input, weight, bias *tensor.Tensor, stride, padding [3]int) (*tensor
 // "silu") and residual (the output's shape): one kernel on CUDA (F32,
 // Light's convolution kernel; cuDNN's and one epilogue kernel when there is
 // no causal pad), else Pad, Conv3d, the activation and Add, with the same
-// result. Upsample, ReflectPad, PadEnd, Shuffle and PReLU are not taken.
+// result. Upsample, ReflectPad, PadEnd, Shuffle and PReLU are not taken;
+// OutF32 is (BF16 / F16: Light's tensor-core kernel on CUDA).
 func Conv3dFused(input, weight, bias *tensor.Tensor, stride, padding [3]int, f ConvFusion) (*tensor.Tensor, error) {
 	switch f.Act {
 	case "", "relu", "leaky", "silu":
@@ -54,7 +55,12 @@ func Conv3dFused(input, weight, bias *tensor.Tensor, stride, padding [3]int, f C
 		f.CausalPad = 0
 		return Conv3dFused(x, weight, bias, stride, padding, f)
 	}
-	if y, err = Conv3d(input, weight, bias, stride, padding); err != nil {
+	if f.outDType(input.DType()) != input.DType() {
+		y, err = convBiasF32(func(b *tensor.Tensor) (*tensor.Tensor, error) { return Conv3d(input, weight, b, stride, padding) }, bias, 5)
+	} else {
+		y, err = Conv3d(input, weight, bias, stride, padding)
+	}
+	if err != nil {
 		return nil, err
 	}
 	switch f.Act {
@@ -118,11 +124,12 @@ func conv3dOp(op string, input, weight, bias *tensor.Tensor, stride, padding [3]
 		return nil, err
 	}
 	inputs := []*tensor.Tensor{src, wC}
+	odt := f.outDType(input.DType())
 	if bias != nil {
 		if bias.Rank() != 1 || bias.Dim(0) != Cout {
 			return nil, fmt.Errorf("Conv3d: bias must be (Cout,)")
 		}
-		if !bias.Device().SameAs(input.Device()) || bias.DType() != input.DType() {
+		if !bias.Device().SameAs(input.Device()) || bias.DType() != odt {
 			return nil, fmt.Errorf("Conv3d: bias device/dtype mismatch")
 		}
 		bC, err := ensureContig(bias)
@@ -139,7 +146,7 @@ func conv3dOp(op string, input, weight, bias *tensor.Tensor, stride, padding [3]
 			bC = inputs[2]
 		}
 		if r := f.Residual; r != nil {
-			if !slices.Equal(r.Shape().Dims(), outDims) || r.DType() != input.DType() || !r.Device().SameAs(input.Device()) {
+			if !slices.Equal(r.Shape().Dims(), outDims) || r.DType() != odt || !r.Device().SameAs(input.Device()) {
 				return nil, fmt.Errorf("Conv3dFused: residual %v, want %v", r.Shape(), outDims)
 			}
 			if rC, err = ensureContig(r); err != nil {
@@ -157,7 +164,7 @@ func conv3dOp(op string, input, weight, bias *tensor.Tensor, stride, padding [3]
 	if input.Device().Kind() == device.KindCUDA {
 		alloc = tensor.Empty // cuDNN and Light's kernels write all of it
 	}
-	out, err := alloc(input.DType(), outDims, input.Device())
+	out, err := alloc(odt, outDims, input.Device())
 	if err != nil {
 		return nil, err
 	}

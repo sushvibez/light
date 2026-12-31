@@ -29,11 +29,19 @@ func init() {
 	}
 }
 
-// conv2dBF16Launcher dispatches BF16 conv2d through cuDNN. cuDNN picks an
+// conv2dBF16Launcher runs BF16 conv2d on Light's tensor-core kernels where
+// they take the shape (compute capability 8.0 and newer), else through
+// cuDNN. cuDNN picks an
 // implicit-GEMM or Winograd algorithm via heuristic and runs BF16 in / F32
 // accumulate / BF16 out on tensor cores. Bias is added by cuDNN's
 // `cudnnAddTensor` after conv.
 func conv2dBF16Launcher(ctx *registry.Context) error {
+	if a, ok := conv2dLightArgs(ctx, ""); ok {
+		if len(ctx.Inputs) > 2 {
+			a.bias = ctx.Inputs[2]
+		}
+		return lightConv(a)
+	}
 	if convBF16ViaF32(ctx.Output) {
 		return bf16ViaF32(ctx, conv2dF32Launcher)
 	}
@@ -235,11 +243,29 @@ func conv2dF32Launcher(ctx *registry.Context) error {
 	return conv2dCudnnLauncher(ctx, cudart.DnnF32, dtype.F32)
 }
 
-// conv2dLightArgs describes an F32 conv2d (ctx as conv2d's or
-// conv2d_fused's) for Light's kernels; ok false when they don't take it.
+// lightConvDType is the input / weight dtype of a convolution Light's
+// kernels run: F32 throughout, or BF16 / F16 input and weight with an
+// output of the same dtype or F32; ok false for anything else.
+func lightConvDType(in, w, out *tensor.Tensor) (dtype.DType, bool) {
+	dt := in.DType()
+	if w.DType() != dt {
+		return 0, false
+	}
+	switch dt {
+	case dtype.F32:
+		return dt, out.DType() == dt
+	case dtype.BF16, dtype.F16:
+		return dt, out.DType() == dt || out.DType() == dtype.F32
+	}
+	return 0, false
+}
+
+// conv2dLightArgs describes a conv2d (ctx as conv2d's or conv2d_fused's)
+// for Light's kernels; ok false when they don't take it.
 func conv2dLightArgs(ctx *registry.Context, act any) (*lightConvArgs, bool) {
 	in, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
-	if in.DType() != dtype.F32 || w.DType() != dtype.F32 || out.DType() != dtype.F32 {
+	dt, ok := lightConvDType(in, w, out)
+	if !ok {
 		return nil, false
 	}
 	code, err := epilogueAct(act)
@@ -257,7 +283,7 @@ func conv2dLightArgs(ctx *registry.Context, act any) (*lightConvArgs, bool) {
 		r = v
 	}
 	id, wd := in.Shape().Dims(), w.Shape().Dims()
-	a := &lightConvArgs{x: in, w: w, out: out,
+	a := &lightConvArgs{x: in, w: w, out: out, dt: dt,
 		N: id[0], Cin: id[1], D: 1, H: id[2], W: id[3],
 		Cout: wd[0], kD: 1, kH: wd[2], kW: wd[3],
 		Do: 1, Ho: out.Dim(2) / r, Wo: out.Dim(3) / r,

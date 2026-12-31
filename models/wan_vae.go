@@ -70,7 +70,7 @@ type WanVAE struct {
 }
 
 // SetConv16 runs every convolution at 16 bits (dt BF16 or F16: input and
-// weights rounded, F32 accumulation in cuDNN, output widened back to F32),
+// weights rounded, F32 accumulation; the bias, residual and output in F32),
 // leaving the rest of the network in F32. On CUDA a 480 x 832 decode's
 // convolutions are ~6x faster; the video moves by ~1e-2 (BF16) of its
 // [-1, 1] range. Any other dt switches back to F32 convolutions.
@@ -78,7 +78,7 @@ func (v *WanVAE) SetConv16(dt dtype.DType) {
 	use := dt == dtype.BF16 || dt == dtype.F16
 	for _, c := range v.convs {
 		if c.use16 && c.dt16 != dt {
-			c.w16, c.b16 = nil, nil
+			c.w16 = nil
 		}
 		c.use16, c.dt16 = use, dt
 	}
@@ -93,9 +93,9 @@ type wanConv struct {
 	padHW  [2]int
 	padT   int
 
-	use16    bool // WanVAE.SetConv16
-	dt16     dtype.DType
-	w16, b16 *tensor.Tensor // W and B at dt16, made on first use
+	use16 bool // WanVAE.SetConv16
+	dt16  dtype.DType
+	w16   *tensor.Tensor // W at dt16, made on first use
 }
 
 // wanStream is one encode or decode pass's state: each causal convolution's
@@ -199,23 +199,16 @@ func (c *wanConv) convAdd(x, res *tensor.Tensor) (*tensor.Tensor, error) {
 		}
 		return ops.Conv3d(x, c.W, c.B, c.stride, pad)
 	}
-	y, err := c.conv16(x, pad)
-	if err != nil || res == nil {
-		return y, err
-	}
-	return ops.Add(y, res)
+	return c.conv16(x, res, 0)
 }
 
-func (c *wanConv) conv16(x *tensor.Tensor, pad [3]int) (*tensor.Tensor, error) {
+// conv16 is the convolution at dt16 of x (F32 or dt16) behind causal zero
+// frames, plus res, in F32: one kernel on CUDA (8.0 and newer).
+func (c *wanConv) conv16(x, res *tensor.Tensor, causal int) (*tensor.Tensor, error) {
 	var err error
 	if c.w16 == nil {
 		if c.w16, err = ops.Cast(c.W, c.dt16); err != nil {
 			return nil, err
-		}
-		if c.B != nil {
-			if c.b16, err = ops.Cast(c.B, c.dt16); err != nil {
-				return nil, err
-			}
 		}
 	}
 	xh := x
@@ -224,11 +217,8 @@ func (c *wanConv) conv16(x *tensor.Tensor, pad [3]int) (*tensor.Tensor, error) {
 			return nil, err
 		}
 	}
-	y, err := ops.Conv3d(xh, c.w16, c.b16, c.stride, pad)
-	if err != nil {
-		return nil, err
-	}
-	return ops.Cast(y, dtype.F32)
+	return ops.Conv3dFused(xh, c.w16, c.B, c.stride, [3]int{0, c.padHW[0], c.padHW[1]},
+		ops.ConvFusion{CausalPad: causal, Residual: res, OutF32: true})
 }
 
 // forward is WanCausalConv3d.forward with the feature cache: the input is
@@ -264,30 +254,17 @@ func (c *wanConv) forwardAdd(x *tensor.Tensor, s *wanStream, res *tensor.Tensor)
 		}
 		pad -= prev.Dim(2)
 	}
-	if pad > 0 && in.DType() == dtype.F32 && !c.use16 {
-		// The zero frames in front inside the convolution (CUDA: read as
-		// zeros by the kernel; elsewhere Pad).
-		s.cache[c] = next
-		return ops.Conv3dFused(in, c.W, c.B, c.stride, [3]int{0, c.padHW[0], c.padHW[1]},
-			ops.ConvFusion{CausalPad: pad, Residual: res})
-	}
-	if pad > 0 && in.DType() == dtype.F32 {
-		if in, err = ops.Pad(in, 2, pad, 0); err != nil {
-			return nil, err
-		}
-	} else if pad > 0 { // 16-bit input (chanRMSAct): zero frames in front by concatenation
-		sh := in.Shape().Dims()
-		sh[2] = pad
-		z, err := tensor.Zeros(in.DType(), sh, in.Device())
-		if err != nil {
-			return nil, err
-		}
-		if in, err = ops.Concat([]*tensor.Tensor{z, in}, 2); err != nil {
-			return nil, err
-		}
-	}
 	s.cache[c] = next
-	return c.convAdd(in, res)
+	if pad == 0 {
+		return c.convAdd(in, res)
+	}
+	// The zero frames in front inside the convolution (CUDA: read as zeros
+	// by the kernel; elsewhere Pad).
+	if c.use16 {
+		return c.conv16(in, res, pad)
+	}
+	return ops.Conv3dFused(in, c.W, c.B, c.stride, [3]int{0, c.padHW[0], c.padHW[1]},
+		ops.ConvFusion{CausalPad: pad, Residual: res})
 }
 
 // chanRMS is WanRMS_norm over the channels (dim 1) of an (N, C, ...)

@@ -15,8 +15,8 @@ import (
 
 func init() {
 	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.F32}, conv3dF32Launcher)
-	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.BF16}, conv3dCudnnLauncher(cudart.DnnBF16, dtype.BF16))
-	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.F16}, conv3dCudnnLauncher(cudart.DnnF16, dtype.F16))
+	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.BF16}, conv3d16Launcher(cudart.DnnBF16, dtype.BF16))
+	registry.Register(registry.Key{Op: "conv3d", Dev: device.KindCUDA, DType: dtype.F16}, conv3d16Launcher(cudart.DnnF16, dtype.F16))
 	registry.Register(registry.Key{Op: "conv3d_fused", Dev: device.KindCUDA, DType: dtype.F32}, conv3dFusedF32Launcher)
 }
 
@@ -61,12 +61,25 @@ func conv3dF32Launcher(ctx *registry.Context) error {
 	return conv3dCudnnLauncher(cudart.DnnF32, dtype.F32)(ctx)
 }
 
-// conv3dLightArgs describes an F32 conv3d (Inputs x, w, bias, and for
+// conv3d16Launcher runs a BF16 / F16 conv3d on Light's tensor-core kernels
+// where they take the shape, else through cuDNN.
+func conv3d16Launcher(dt cudart.DnnDType, expect dtype.DType) registry.Kernel {
+	dnn := conv3dCudnnLauncher(dt, expect)
+	return func(ctx *registry.Context) error {
+		if a, ok := conv3dLightArgs(ctx); ok {
+			return lightConv(a)
+		}
+		return dnn(ctx)
+	}
+}
+
+// conv3dLightArgs describes a conv3d (Inputs x, w, bias, and for
 // conv3d_fused the residual; Attrs stride, padding, "act", "alpha") for
 // Light's kernels; ok false when they don't take it.
 func conv3dLightArgs(ctx *registry.Context) (*lightConvArgs, bool) {
 	in, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
-	if in.DType() != dtype.F32 || w.DType() != dtype.F32 || out.DType() != dtype.F32 {
+	dt, ok := lightConvDType(in, w, out)
+	if !ok {
 		return nil, false
 	}
 	code, err := epilogueAct(ctx.Attrs["act"])
@@ -74,7 +87,7 @@ func conv3dLightArgs(ctx *registry.Context) (*lightConvArgs, bool) {
 		return nil, false
 	}
 	id, wd, od := in.Shape().Dims(), w.Shape().Dims(), out.Shape().Dims()
-	a := &lightConvArgs{x: in, w: w, out: out,
+	a := &lightConvArgs{x: in, w: w, out: out, dt: dt,
 		N: id[0], Cin: id[1], D: id[2], H: id[3], W: id[4],
 		Cout: wd[0], kD: wd[2], kH: wd[3], kW: wd[4],
 		Do: od[2], Ho: od[3], Wo: od[4],
