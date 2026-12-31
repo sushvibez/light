@@ -25,6 +25,13 @@ var neutrinoPrompts = []struct {
 	{"Write a haiku about a lighthouse in winter.", true},
 }
 
+// neutrinoRawPrompts are the plain-text prompts for a base pack with no
+// chat template (Neutrino-0.6B, the draft), tokenized as they are.
+var neutrinoRawPrompts = []string{
+	"The three laws of thermodynamics state that",
+	"def fibonacci(n):\n",
+}
+
 // TestNeutrinoFV5RealGreedy checks the Neutrino-8B GGUF pack
 // (gguf/neutrino-8b-fv5.gguf) against the llama.cpp fork it was released
 // for (branch fermion-fv5, tools/fermion-greedy). LIGHT_NEUTRINO_GGUF names
@@ -40,14 +47,24 @@ var neutrinoPrompts = []struct {
 //     where its argmax differs, with the logit margin);
 //  3. a second run compares: same prompt ids, same greedy ids, no forced
 //     mismatch.
+//
+// LIGHT_NEUTRINO_RAW=1 is for a base pack with no chat template
+// (gguf/neutrino-0.6b-base-fv5.gguf of fermionresearch/Neutrino-0.6B, the
+// draft, with a tied FV5B head): the prompts are neutrinoRawPrompts as
+// plain text, and the fork's llama-tokenize runs on them as they are.
 func TestNeutrinoFV5RealGreedy(t *testing.T) {
 	path, dir := os.Getenv("LIGHT_NEUTRINO_GGUF"), os.Getenv("LIGHT_NEUTRINO_DIR")
 	if path == "" || dir == "" {
 		t.Skip("LIGHT_NEUTRINO_GGUF and LIGHT_NEUTRINO_DIR not set")
 	}
+	base := os.Getenv("LIGHT_NEUTRINO_RAW") == "1"
 	steps := 32
 	t0 := time.Now()
-	m, err := Load(Spec{ID: "neutrino-8b-fv5", GGUF: path, Device: "cpu"})
+	id := "neutrino-8b-fv5"
+	if base {
+		id = "neutrino-0.6b-base-fv5"
+	}
+	m, err := Load(Spec{ID: id, GGUF: path, Device: "cpu"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +73,28 @@ func TestNeutrinoFV5RealGreedy(t *testing.T) {
 	var promptLines, lightLines []string
 	var rendered []string
 	var gen [][]int64
-	for _, p := range neutrinoPrompts {
+	prompts := neutrinoPrompts
+	if base {
+		prompts = nil
+		for _, p := range neutrinoRawPrompts {
+			prompts = append(prompts, struct {
+				text    string
+				noThink bool
+			}{text: p})
+		}
+	}
+	for _, p := range prompts {
 		msgs := []Message{{Role: "user", Content: p.text}}
 		opts := GenOpts{NoThink: p.noThink}
-		ids, err := m.PromptIDs(msgs, opts)
-		if err != nil {
+		var ids []int32
+		if base {
+			ids = m.Tok.Encode(p.text)
+		} else if ids, err = m.PromptIDs(msgs, opts); err != nil {
 			t.Fatal(err)
 		}
-		if p.noThink {
+		if base {
+			rendered = append(rendered, p.text)
+		} else if p.noThink {
 			s, err := renderJinja(m.Template.Jinja, msgs, map[string]any{"enable_thinking": false})
 			if err != nil {
 				t.Fatal(err)
