@@ -47,6 +47,9 @@ type recOp struct {
 	// (tensor.Zeros, and tensor.Empty, which is Zeros on WebGPU). The plan
 	// drops it when the next command on that buffer overwrites all of it.
 	allocClear bool
+	// cut marks a submission boundary (Device.Submit while recording): the
+	// replay submits the commands before it as their own command buffer.
+	cut bool
 }
 
 type recording struct {
@@ -165,12 +168,14 @@ type PlanStats struct {
 	Buffers       int // buffers the plan holds (allocated while recording)
 	BufferBytes   uint64
 	ParamBytes    int // the plan's parameter buffer
+	Submits       int // command buffers per Run (Device.Submit while recording splits)
 }
 
 // Plan is a recorded command sequence (see BeginRecord).
 type Plan struct {
 	d      *Device
 	ops    []gpu.ComputeOp
+	cuts   []int // indices into ops where a new command buffer starts
 	groups []*gpu.BindGroup
 	params *gpu.Buffer
 	owned  []*Buffer
@@ -271,6 +276,10 @@ func (d *Device) build(r *recording) (*Plan, error) {
 	for i := range r.ops {
 		o := &r.ops[i]
 		switch {
+		case o.cut:
+			if n := len(p.ops); n > 0 && (len(p.cuts) == 0 || p.cuts[len(p.cuts)-1] != n) {
+				p.cuts = append(p.cuts, n)
+			}
 		case o.pe != nil:
 			entries := make([]gpu.BufferBinding, len(o.binds))
 			for k, b := range o.binds {
@@ -296,6 +305,10 @@ func (d *Device) build(r *recording) (*Plan, error) {
 			p.stats.Clears++
 		}
 	}
+	if n := len(p.cuts); n > 0 && p.cuts[n-1] == len(p.ops) {
+		p.cuts = p.cuts[:n-1] // nothing after the last cut
+	}
+	p.stats.Submits = len(p.cuts) + 1
 	p.stats.Buffers = len(r.owned)
 	for _, b := range r.owned {
 		p.stats.BufferBytes += b.class
@@ -306,8 +319,9 @@ func (d *Device) build(r *recording) (*Plan, error) {
 // Stats describes the plan.
 func (p *Plan) Stats() PlanStats { return p.stats }
 
-// Run submits the plan's commands as one command buffer (after any eager
-// work still open). It does not wait for the GPU and makes no Go
+// Run submits the plan's commands as one command buffer, or one per
+// segment between the boundaries Device.Submit marked while recording
+// (after any eager work still open). It does not wait for the GPU and makes no Go
 // allocations.
 func (p *Plan) Run() error {
 	d := p.d
@@ -323,11 +337,16 @@ func (p *Plan) Run() error {
 		return gpu.ErrDeviceLost
 	}
 	d.submitLocked()
-	d.Device.Replay(d.Queue, p.ops, &p.slot)
-	d.Submits++
+	start := 0
+	for _, c := range p.cuts {
+		d.Device.Replay(d.Queue, p.ops[start:c], &p.slot)
+		start = c
+	}
+	d.Device.Replay(d.Queue, p.ops[start:], &p.slot)
+	d.Submits += uint64(len(p.cuts) + 1)
 	d.Dispatches += uint64(p.stats.Dispatches)
 	d.Clears += uint64(p.stats.Clears)
-	d.pending++
+	d.pending += len(p.cuts) + 1
 	if d.pending >= maxPendingSubmits {
 		d.flushLocked()
 	}

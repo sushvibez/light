@@ -5,6 +5,7 @@ package gpu
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"syscall/js"
 )
@@ -28,10 +29,54 @@ const (
 
 var ErrDeviceLost = errors.New("gpu: device lost")
 var lost atomic.Bool
-var errorCount atomic.Uint64
 
-func DeviceLost() bool          { return lost.Load() }
-func ErrorCount() uint64        { return errorCount.Load() }
+// watched is the event state of the device Light uses (RequestDevice).
+var watched *devWatch
+
+// devWatch collects a device's uncaptured errors and its loss in plain JS
+// arrays. The listener and the lost callback are Array.prototype.push bound
+// to those arrays, not Go functions: an event that arrives after the Go
+// program has exited (a validation error of the last submission, the loss
+// when the page tears the device down) then lands in an array instead of
+// calling into the exited program, which threw "Go program has already
+// exited". Go reads the arrays when it asks (DeviceLost, ErrorCount, a
+// wait), and prints each uncaptured error then.
+type devWatch struct {
+	errs, lost js.Value
+	seen       int // errors already counted and printed
+}
+
+func watch(dev js.Value) *devWatch {
+	w := &devWatch{errs: js.Global().Get("Array").New(), lost: js.Global().Get("Array").New()}
+	dev.Call("addEventListener", "uncapturederror", w.errs.Get("push").Call("bind", w.errs))
+	dev.Get("lost").Call("then", w.lost.Get("push").Call("bind", w.lost))
+	return w
+}
+
+// errors counts the uncaptured errors so far, printing the new ones.
+func (w *devWatch) errors() int {
+	for n := w.errs.Length(); w.seen < n; w.seen++ {
+		fmt.Println("gpu: uncaptured:", w.errs.Index(w.seen).Get("error").Get("message").String())
+	}
+	return w.seen
+}
+
+// isLost reports whether the device's lost promise has settled (as of the
+// last turn of the event loop Go yielded to).
+func (w *devWatch) isLost() bool { return w.lost.Length() > 0 }
+
+func DeviceLost() bool {
+	if !lost.Load() && watched != nil && watched.isLost() {
+		lost.Store(true)
+	}
+	return lost.Load()
+}
+func ErrorCount() uint64 {
+	if watched == nil {
+		return 0
+	}
+	return uint64(watched.errors())
+}
 func DefaultLibNames() []string { return []string{"navigator.gpu"} }
 func Load(string) error         { return nil }
 
@@ -70,7 +115,8 @@ type Instance struct{ obj }
 type Adapter struct{ obj }
 type Device struct {
 	obj
-	lim Limits
+	lim            Limits
+	f16, subgroups bool
 }
 type Queue struct{ obj }
 type ShaderModule struct{ obj }
@@ -115,20 +161,36 @@ func (a *Adapter) RequestDevice() (*Device, error) {
 	for _, k := range []string{"maxBufferSize", "maxStorageBufferBindingSize", "maxStorageBuffersPerShaderStage", "maxComputeWorkgroupStorageSize", "maxComputeInvocationsPerWorkgroup", "maxComputeWorkgroupSizeX", "maxComputeWorkgroupSizeY"} {
 		want[k] = l.Get(k)
 	}
-	d, err := await(a.v.Call("requestDevice", map[string]any{"requiredLimits": want}))
+	// shader-f16 is requested whenever the adapter has it: it only allows
+	// shaders with "enable f16;", which Light's F32 kernels never use.
+	feats := a.v.Get("features")
+	f16 := feats.Call("has", "shader-f16").Bool() && !noF16()
+	desc := map[string]any{"requiredLimits": want}
+	if f16 {
+		desc["requiredFeatures"] = []any{"shader-f16"}
+	}
+	d, err := await(a.v.Call("requestDevice", desc))
 	if err != nil {
 		return nil, err
 	}
-	d.Call("addEventListener", "uncapturederror", js.FuncOf(func(_ js.Value, e []js.Value) any {
-		errorCount.Add(1)
-		fmt.Println("gpu: uncaptured:", e[0].Get("error").Get("message").String())
-		return nil
-	}))
-	d.Get("lost").Call("then", js.FuncOf(func(js.Value, []js.Value) any { lost.Store(true); return nil }))
-	return &Device{obj{d}, Limits{int64(l.Get("maxBufferSize").Float()), int64(l.Get("maxStorageBufferBindingSize").Float())}}, nil
+	watched = watch(d)
+	return &Device{obj{d}, Limits{int64(l.Get("maxBufferSize").Float()), int64(l.Get("maxStorageBufferBindingSize").Float())},
+		d.Get("features").Call("has", "shader-f16").Bool(), feats.Call("has", "subgroups").Bool()}, nil
 }
-func (d *Device) Limits() Limits { return d.lim }
-func (d *Device) Queue() *Queue  { return &Queue{obj{d.v.Get("queue")}} }
+
+// noF16 reports LIGHT_WEBGPU_NO_F16 (to test the fallback on a device that
+// has shader-f16).
+func noF16() bool { return os.Getenv("LIGHT_WEBGPU_NO_F16") != "" }
+
+// ShaderF16 reports whether the device was created with "shader-f16"
+// (WGSL "enable f16;").
+func (d *Device) ShaderF16() bool { return d.f16 }
+
+// SubgroupsAvailable reports whether the adapter offers "subgroups" (not
+// requested: no Light shader uses them).
+func (d *Device) SubgroupsAvailable() bool { return d.subgroups }
+func (d *Device) Limits() Limits           { return d.lim }
+func (d *Device) Queue() *Queue            { return &Queue{obj{d.v.Get("queue")}} }
 func (d *Device) CreateBuffer(u BufferUsage, size int) *Buffer {
 	return &Buffer{obj{d.v.Call("createBuffer", map[string]any{"size": (size + 3) &^ 3, "usage": int(u)})}, size}
 }
@@ -195,7 +257,24 @@ func (q *Queue) WriteBuffer(b *Buffer, off int, data []byte) {
 func (d *Device) Poll(wait bool) {
 	if wait {
 		await(d.v.Get("queue").Call("onSubmittedWorkDone"))
+		if lostNow(d.v) {
+			lost.Store(true)
+		}
+		ErrorCount() // print errors the work raised
 	}
+}
+
+// lostNow reports whether dev.lost has already resolved. The lost promise
+// settles on its own turn of the event loop, possibly after
+// onSubmittedWorkDone, so after a wait the flag set by its callback may
+// still be false: Promise.race over [lost, an already resolved promise]
+// takes lost's value when lost has settled (the first settled entry wins)
+// and undefined otherwise. A wait (Synchronize) is thus followed by an
+// up-to-date DeviceLost.
+func lostNow(dev js.Value) bool {
+	p := js.Global().Get("Promise")
+	v, err := await(p.Call("race", []any{dev.Get("lost"), p.Call("resolve", js.Undefined())}))
+	return err == nil && v.Truthy()
 }
 func (d *Device) ReadBufferAt(q *Queue, b *Buffer, off uint64, n int) ([]byte, error) {
 	sz := (n + 3) &^ 3

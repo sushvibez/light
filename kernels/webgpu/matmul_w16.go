@@ -19,7 +19,8 @@ func init() {
 
 // matmulW16: ops.MatMulW16 on WebGPU — x (M, K) F32 times a 16-bit weight
 // (N, K) transposed, F32 out. Decode (M ≤ 8) reads each weight word once
-// in gemv16; larger M runs the tiled matmul16.
+// in gemv16; larger M runs the register-tiled kernel (matmul_tiled.go), or
+// matmul16.wgsl with LIGHT_WEBGPU_MATMUL=old.
 func matmulW16(ctx *registry.Context) error {
 	x, w, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
 	M, K, N := x.Dim(0), x.Dim(1), w.Dim(0)
@@ -49,6 +50,12 @@ func matmulW16(ctx *registry.Context) error {
 	if M <= gemvMaxM {
 		gx, gy := d.Rows(uint64(N))
 		return d.Run("gemv16", shader("gemv16"), binds, gx, gy, 1)
+	}
+	if on, acc := approxF16Mode(); on && d.ShaderF16 && mode == 1 && K%4 == 0 && N%4 == 0 {
+		return runMatMulF16(d, x, w, out, acc) // opt-in approximate path (approx_f16.go)
+	}
+	if !matmulOld() {
+		return runTiledMatmul(d, mmTile(map[uint32]string{0: "bf16", 1: "f16"}[mode], K%4 == 0 && N%4 == 0), binds, M, N)
 	}
 	return d.Run("matmul16", shader("matmul16"), binds, uint32((M+matmulTile-1)/matmulTile), uint32((N+matmulTile-1)/matmulTile), 1)
 }

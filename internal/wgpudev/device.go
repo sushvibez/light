@@ -35,6 +35,12 @@ type Device struct {
 	// MaxWorkgroupsPerDim is the cap on workgroups per dispatch axis
 	// (WebGPU's default, 65535).
 	MaxWorkgroupsPerDim uint32
+	// ShaderF16 is set when the device was created with "shader-f16", so
+	// shaders may "enable f16;" (approximate 16-bit kernels only).
+	ShaderF16 bool
+	// SubgroupsAvailable reports the adapter's "subgroups" feature (not
+	// requested).
+	SubgroupsAvailable bool
 
 	mu        sync.Mutex // guards everything below plus submit ordering
 	shaders   map[string]*gpu.ShaderModule
@@ -210,6 +216,8 @@ func newDevice(instance *gpu.Instance, adapter *gpu.Adapter, device *gpu.Device,
 		MaxBufferSize:               uint64(lim.MaxBufferSize),
 		MaxStorageBufferBindingSize: uint64(lim.MaxStorageBindingSize),
 		MaxWorkgroupsPerDim:         65535,
+		ShaderF16:                   device.ShaderF16(),
+		SubgroupsAvailable:          device.SubgroupsAvailable(),
 		shaders:                     make(map[string]*gpu.ShaderModule),
 		pipelines:                   make(map[string]*pipelineEntry),
 	}
@@ -327,11 +335,17 @@ func (d *Device) Counters() (submits, dispatches, clears uint64) {
 	return d.Submits, d.Dispatches, d.Clears
 }
 
-// Submit sends the open batch to the GPU without waiting for it.
+// Submit sends the open batch to the GPU without waiting for it. While
+// recording it also marks a submission boundary in the plan, so a long
+// sequence of dispatches (split attention) replays as several command
+// buffers rather than one.
 func (d *Device) Submit() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.submitLocked()
+	if d.rec != nil {
+		d.rec.ops = append(d.rec.ops, recOp{cut: true})
+	}
 }
 
 // shaderLocked returns the cached module for name, compiling code on first use.

@@ -504,7 +504,11 @@ type deviceDescriptor struct {
 	uncapturedUD2        uintptr
 }
 
-const featureDualSourceBlending = 0x11 // WGPUFeatureName_DualSourceBlending
+const (
+	featureShaderF16          = 0x0B // WGPUFeatureName_ShaderF16
+	featureDualSourceBlending = 0x11 // WGPUFeatureName_DualSourceBlending
+	featureSubgroups          = 0x12 // WGPUFeatureName_Subgroups
+)
 
 // RequestDevice creates the logical device, requesting DualSourceBlending
 // (for subpixel text) where the adapter offers it — a software or mobile
@@ -517,6 +521,13 @@ func (a *Adapter) RequestDevice() (*Device, error) {
 	if dual {
 		feats = append(feats, featureDualSourceBlending)
 	}
+	// shader-f16 is requested whenever the adapter has it: it only allows
+	// shaders with "enable f16;", which Light's F32 kernels never use.
+	f16 := wgpuAdapterHasFeature(a.h, featureShaderF16) != 0 && os.Getenv("LIGHT_WEBGPU_NO_F16") == ""
+	if f16 {
+		feats = append(feats, featureShaderF16)
+	}
+	subgroups := wgpuAdapterHasFeature(a.h, featureSubgroups) != 0
 	limits, got := a.requestedLimits()
 	desc := deviceDescriptor{
 		requiredFeatureCount: uintptr(len(feats)),
@@ -537,12 +548,20 @@ func (a *Adapter) RequestDevice() (*Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Device{h: h, limits: got, dualSource: dual}, nil
+	return &Device{h: h, limits: got, dualSource: dual, f16: f16, subgroups: subgroups}, nil
 }
 
 // DualSourceBlending reports whether the device was created with the
 // dual-source blending feature (subpixel text needs it).
 func (d *Device) DualSourceBlending() bool { return d.dualSource }
+
+// ShaderF16 reports whether the device was created with "shader-f16"
+// (WGSL "enable f16;").
+func (d *Device) ShaderF16() bool { return d.f16 }
+
+// SubgroupsAvailable reports whether the adapter offers "subgroups" (not
+// requested: no Light shader uses them).
+func (d *Device) SubgroupsAvailable() bool { return d.subgroups }
 
 // Limits reports the buffer-size limits the device was created with.
 func (d *Device) Limits() Limits { return d.limits }
@@ -612,6 +631,8 @@ func ErrorCount() uint64 { return atomic.LoadUint64(&errorCount) }
 type Device struct {
 	limits     Limits
 	dualSource bool
+	f16        bool
+	subgroups  bool
 	h          uintptr
 	// staging counts bytes written through the queue since its last
 	// submit (shared by every Queue wrapper of this device).

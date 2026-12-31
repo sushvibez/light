@@ -67,9 +67,17 @@ func matmulF32(ctx *registry.Context) error {
 		return err
 	}
 	defer params.Release()
+	binds := []wgpudev.Binding{rd(raw(a)), rd(raw(b)), rw(raw(out)), uni(params)}
+	if !matmulOld() {
+		layout := "n"
+		if transB == 1 {
+			layout = "t"
+		}
+		return runTiledMatmul(d, mmTile(layout, k%4 == 0 && n%4 == 0), binds, m, n)
+	}
 	wx := uint32((m + matmulTile - 1) / matmulTile)
 	wy := uint32((n + matmulTile - 1) / matmulTile)
-	return d.Run("matmul", shader("matmul"), []wgpudev.Binding{rd(raw(a)), rd(raw(b)), rw(raw(out)), uni(params)}, wx, wy, 1)
+	return d.Run("matmul", shader("matmul"), binds, wx, wy, 1)
 }
 
 func matmulBatchedF32(ctx *registry.Context) error {
