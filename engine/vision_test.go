@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/sushvibez/light/audio"
 	"github.com/sushvibez/light/internal/testfix"
 	"image"
 	"os"
@@ -73,5 +75,21 @@ func TestMessageContentParts(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}`), &m); err == nil {
 		t.Fatal("remote image URL accepted")
+	}
+	// input_audio: a WAV at 8 kHz comes out at 16 kHz.
+	var wb bytes.Buffer
+	if err := audio.WriteWAV16(&wb, make([]float32, 800), 8000); err != nil {
+		t.Fatal(err)
+	}
+	wav := base64.StdEncoding.EncodeToString(wb.Bytes())
+	body = `{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"` + wav + `","format":"wav"}},{"type":"text","text":"Transcribe."}]}`
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Content != "Transcribe." || len(m.Audios) != 1 || len(m.Audios[0]) < 1500 || len(m.Audios[0]) > 1700 || m.Images != nil {
+		t.Fatalf("input_audio: %d clips, content %q", len(m.Audios), m.Content)
+	}
+	if err := json.Unmarshal([]byte(`{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"`+wav+`","format":"mp3"}}]}`), &m); err == nil {
+		t.Fatal("mp3 input_audio accepted")
 	}
 }

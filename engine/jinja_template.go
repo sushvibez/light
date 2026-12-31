@@ -188,7 +188,7 @@ func withJinja(fam Template, ct *chattemplate.Template) Template {
 func renderJinja(ct *chattemplate.Template, msgs []Message, vars map[string]any) (string, error) {
 	cm := make([]chattemplate.Message, len(msgs))
 	for i, m := range msgs {
-		cm[i] = chattemplate.Message{Role: m.Role, Content: m.Content, Images: len(m.Images), Videos: len(m.Videos)}
+		cm[i] = chattemplate.Message{Role: m.Role, Content: m.Content, Images: len(m.Images), Videos: len(m.Videos), Audios: len(m.Audios)}
 	}
 	return ct.Render(cm, chattemplate.Options{AddGenerationPrompt: true, Vars: vars})
 }

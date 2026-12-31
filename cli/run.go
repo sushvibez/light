@@ -66,15 +66,15 @@ func cmdRun(args []string) error {
 	verbose := fs.Bool("verbose", false, "print timing after each reply")
 	loops := fs.Int("loops", 0, "loop count of a looped model (Nemotron Dory2.0: 1-4, default the config's; also LIGHT_DORY_LOOPS)")
 	var imagePaths stringList
-	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2, Moondream 2)")
+	fs.Var(&imagePaths, "image", "attach an image (PNG, JPEG, GIF) to the prompt; repeatable (vision models: Qwen3.5, Qwen4, Qwen3-VL, Gemma 4, Ministral 3, Qwen2.5-Omni, Qwen3-Omni, LLaVA 1.5 / 1.6, Pixtral 12B, PaliGemma 1 / 2, Moondream 2)")
 	var videoPaths stringList
 	fs.Var(&videoPaths, "video", "attach a video (any format ffmpeg reads; ffmpeg and ffprobe on PATH) to the prompt; repeatable (Muse Glimmer 1.5 and Qwen3-Omni, which sample about 2 frames a second)")
 	videoSound := fs.Bool("video-sound", true, "Qwen3-Omni: also hear each -video's sound track, interleaved with its frames by time")
 	var audioPaths stringList
-	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question; Haru, the user's side of a call, answered frame by frame into -speak, the prompt being the character card)")
-	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen3-Omni, 24 kHz; Kimi-Audio)")
+	fs.Var(&audioPaths, "audio", "attach a WAV file to the prompt (audio models: Qwen2.5-Omni and Qwen3-Omni, repeatable; Kimi-Audio, one clip, the prompt then an instruction such as \"Please transcribe the audio.\", or none for a spoken question; Haru, the user's side of a call, answered frame by frame into -speak, the prompt being the character card)")
+	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen2.5-Omni and Qwen3-Omni, 24 kHz; Kimi-Audio)")
 	speakFirst := fs.Bool("speak-first", false, "Haru: the model opens the conversation")
-	speaker := fs.String("speaker", "", "voice for -speak (Qwen3-Omni: ethan, chelsie, aiden; default the first; Haru: a WAV of the voice, 3 s to 3 min of one speaker)")
+	speaker := fs.String("speaker", "", "voice for -speak (Qwen2.5-Omni: Chelsie, Ethan; Qwen3-Omni: ethan, chelsie, aiden; default the first; Haru: a WAV of the voice, 3 s to 3 min of one speaker)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
 		fs.PrintDefaults()
@@ -163,8 +163,19 @@ func cmdRun(args []string) error {
 				videoSound: *videoSound, speak: *speak,
 				speaker: *speaker, maxTokens: *maxTok, temp: *temp, topP: *topP, topK: *topK, seed: *seed})
 		}
-		if len(audioPaths) > 0 || *speak != "" {
-			return fmt.Errorf("-audio and -speak need an audio model (Qwen3-Omni, Kimi-Audio); %s is not one", name)
+		if mt, _ := models.HFModelType(name); mt == "qwen2_5_omni" {
+			// Qwen2.5-Omni: the chat engine hears -audio and sees -image;
+			// -speak runs the release's talker and token2wav as well.
+			if *speak != "" {
+				return runOmni25(omni25Request{repo: name, device: mf.device, dtype: mf.dtype, system: *system,
+					prompt: strings.Join(fs.Args()[1:], " "), images: imagePaths, audios: audioPaths, speak: *speak,
+					speaker: *speaker, maxTokens: *maxTok, temp: *temp, topP: *topP, topK: *topK, seed: *seed})
+			}
+			if len(videoPaths) > 0 {
+				return errors.New("Qwen2.5-Omni in light run takes -image and -audio; -video is not wired yet")
+			}
+		} else if len(audioPaths) > 0 || *speak != "" {
+			return fmt.Errorf("-audio and -speak need an audio model (Qwen2.5-Omni, Qwen3-Omni, Kimi-Audio); %s is not one", name)
 		}
 	}
 	entries, err := catalog()
@@ -191,7 +202,7 @@ func cmdRun(args []string) error {
 			}
 		}
 	}
-	oneShot := prompt != ""
+	oneShot := prompt != "" || len(audioPaths) > 0 // a clip alone is a spoken question
 
 	rt := engine.NewRuntime()
 	if err := rt.SetSpeculate(*spec); err != nil {
@@ -215,6 +226,13 @@ func cmdRun(args []string) error {
 				return err
 			}
 			user.Images = append(user.Images, img)
+		}
+		for _, p := range audioPaths {
+			clip, err := engine.LoadAudio(p)
+			if err != nil {
+				return err
+			}
+			user.Audios = append(user.Audios, clip)
 		}
 		for _, p := range videoPaths {
 			v, err := loadVideo(p)

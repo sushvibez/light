@@ -34,6 +34,9 @@ type Message struct {
 	// Videos, when > 0, adds that many {"type": "video"} parts after the
 	// images.
 	Videos int `json:"-"`
+	// Audios, when > 0, adds that many {"type": "audio"} parts after the
+	// videos (Qwen2.5-Omni).
+	Audios int `json:"-"`
 }
 
 // RaiseError is returned when the template calls raise_exception(msg)
@@ -255,7 +258,7 @@ func (t *Template) Render(msgs []Message, opt Options) (string, error) {
 	for _, m := range msgs {
 		d := jinja.NewDict()
 		d.Set("role", m.Role)
-		if m.Images > 0 || m.Videos > 0 || t.ListContent {
+		if m.Images > 0 || m.Videos > 0 || m.Audios > 0 || t.ListContent {
 			parts := jinja.NewList()
 			for range m.Images {
 				p := jinja.NewDict()
@@ -265,6 +268,11 @@ func (t *Template) Render(msgs []Message, opt Options) (string, error) {
 			for range m.Videos {
 				p := jinja.NewDict()
 				p.Set("type", "video")
+				parts.Items = append(parts.Items, p)
+			}
+			for range m.Audios {
+				p := jinja.NewDict()
+				p.Set("type", "audio")
 				parts.Items = append(parts.Items, p)
 			}
 			p := jinja.NewDict()

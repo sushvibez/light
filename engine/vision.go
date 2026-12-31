@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/sushvibez/light/audio"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/tensor"
@@ -22,7 +23,8 @@ import (
 // UnmarshalJSON accepts content as a string or as OpenAI content parts:
 // {"type": "text", "text": ...} and {"type": "image_url", "image_url":
 // {"url": "data:image/...;base64,..."}} (inline images only; the server
-// does not fetch URLs).
+// does not fetch URLs), and {"type": "input_audio", "input_audio":
+// {"data": <base64 WAV>, "format": "wav"}} (resampled to 16 kHz mono).
 func (m *Message) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Role    string          `json:"role"`
@@ -31,7 +33,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	m.Role, m.Content, m.Images = raw.Role, "", nil
+	m.Role, m.Content, m.Images, m.Audios = raw.Role, "", nil, nil
 	if len(raw.Content) == 0 || string(raw.Content) == "null" {
 		return nil
 	}
@@ -44,6 +46,10 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		ImageURL *struct {
 			URL string `json:"url"`
 		} `json:"image_url"`
+		InputAudio *struct {
+			Data   string `json:"data"`
+			Format string `json:"format"`
+		} `json:"input_audio"`
 	}
 	if err := json.Unmarshal(raw.Content, &parts); err != nil {
 		return fmt.Errorf("message content: %w", err)
@@ -62,8 +68,17 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 				return err
 			}
 			m.Images = append(m.Images, img)
+		case "input_audio":
+			if p.InputAudio == nil {
+				return errors.New("input_audio part without input_audio")
+			}
+			clip, err := decodeInputAudio(p.InputAudio.Data, p.InputAudio.Format)
+			if err != nil {
+				return err
+			}
+			m.Audios = append(m.Audios, clip)
 		default:
-			return fmt.Errorf("content part type %q not supported (text, image_url)", p.Type)
+			return fmt.Errorf("content part type %q not supported (text, image_url, input_audio)", p.Type)
 		}
 	}
 	m.Content = strings.Join(text, "\n")
@@ -98,6 +113,42 @@ func decodeDataURL(u string) (image.Image, error) {
 	return img, nil
 }
 
+// decodeInputAudio decodes an input_audio part: base64 WAV, to 16 kHz mono.
+func decodeInputAudio(data, format string) ([]float32, error) {
+	if format != "" && !strings.EqualFold(format, "wav") {
+		return nil, fmt.Errorf("input_audio: format %q not supported (wav)", format)
+	}
+	b, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return nil, fmt.Errorf("input_audio: %w", err)
+	}
+	samples, rate, err := audio.DecodeWAV(b)
+	if err != nil {
+		return nil, fmt.Errorf("input_audio: %w", err)
+	}
+	return resample16k(samples, rate)
+}
+
+// LoadAudio reads a WAV file for Message.Audios (16 kHz mono).
+func LoadAudio(path string) ([]float32, error) {
+	samples, rate, err := audio.ReadWAV(path)
+	if err != nil {
+		return nil, err
+	}
+	out, err := resample16k(samples, rate)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return out, nil
+}
+
+func resample16k(samples []float32, rate int) ([]float32, error) {
+	if rate == 16000 {
+		return samples, nil
+	}
+	return audio.Resample(samples, rate, 16000)
+}
+
 // LoadImage decodes a PNG, JPEG or GIF file for Message.Images.
 func LoadImage(path string) (image.Image, error) {
 	f, err := os.Open(path)
@@ -112,10 +163,10 @@ func LoadImage(path string) (image.Image, error) {
 	return img, nil
 }
 
-// hasImages reports whether any turn carries images or videos.
+// hasImages reports whether any turn carries images, videos or audio.
 func hasImages(msgs []Message) bool {
 	for _, m := range msgs {
-		if len(m.Images) > 0 || len(m.Videos) > 0 {
+		if len(m.Images) > 0 || len(m.Videos) > 0 || len(m.Audios) > 0 {
 			return true
 		}
 	}
@@ -133,6 +184,14 @@ func (m *Model) multimodal(msgs []Message, ids []int32, cache *models.KVCache) (
 	}
 	if g, ok := m.LM.(*models.Gemma3); ok && m.modelType == "muse_glimmer" {
 		return m.multimodalMuseGlimmer(g, msgs, ids, cache)
+	}
+	if l, ok := m.LM.(*models.Llama); ok && m.modelType == "qwen2_5_omni" {
+		return m.multimodalQwen25Omni(l, msgs, ids, cache)
+	}
+	for _, msg := range msgs {
+		if len(msg.Audios) > 0 {
+			return nil, nil, fmt.Errorf("engine: %s does not take audio (Qwen2.5-Omni does)", m.Spec.ID)
+		}
 	}
 	for _, msg := range msgs {
 		if len(msg.Videos) > 0 {
@@ -279,6 +338,57 @@ func (m *Model) multimodalQwen(tok int64, msgs []Message, ids []int32, cache *mo
 }
 
 func concatRows(parts []*tensor.Tensor) (*tensor.Tensor, error) { return ops.Concat(parts, 0) }
+
+// multimodalQwen25Omni is multimodal for Qwen2.5-Omni's thinker: the audio
+// encoder and vision tower load on first use around the chat decoder, each
+// <|AUDIO|> / <|IMAGE|> the template placed is expanded as the processor
+// does, and the prefill runs on the merged embeddings at TMRoPE positions;
+// decode steps continue every stream at cache length + delta.
+func (m *Model) multimodalQwen25Omni(lm *models.Llama, msgs []Message, ids []int32, cache *models.KVCache) (func([]int64) ([]float32, error), []int64, error) {
+	var clips [][]float32
+	var imgs []image.Image
+	for _, msg := range msgs {
+		if len(msg.Videos) > 0 {
+			return nil, nil, fmt.Errorf("engine: %s takes images and audio here; video is not wired yet", m.Spec.ID)
+		}
+		imgs = append(imgs, msg.Images...)
+		clips = append(clips, msg.Audios...)
+	}
+	if m.omni25 == nil || len(imgs) > 0 && m.omni25.Vision == nil {
+		// The vision tower only once a picture comes.
+		m.omni25 = nil
+		var o *models.Qwen25Omni
+		err := m.loadTower(func() (err error) {
+			o, err = models.LoadQwen25OmniEncoders(m.Spec.Repo, lm, m.Dev, len(imgs) == 0)
+			return
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("engine: audio / vision encoders: %w", err)
+		}
+		m.omni25 = o
+	}
+	in, err := m.omni25.ExpandPrompt(toI64(ids), clips, imgs)
+	if err != nil {
+		return nil, nil, err
+	}
+	var delta int64
+	first := true
+	forward := func(tokens []int64) ([]float32, error) {
+		var logits *tensor.Tensor
+		var err error
+		if first {
+			first = false
+			logits, delta, err = m.omni25.PrefillCache(in, cache)
+		} else {
+			logits, err = m.omni25.Step(tokens, delta, cache)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return m.lastLogits(logits, len(tokens))
+	}
+	return forward, in.IDs, nil
+}
 
 // multimodalPixtral is multimodal for Mistral 3 / Ministral 3 (a Llama
 // decoder with a Pixtral tower): each [IMG] the template placed becomes the

@@ -66,6 +66,7 @@ type Model struct {
 	pali         *models.PaliGemmaVision
 	muse         *models.MuseGlimmerVision
 	inkling      *models.Inkling2Vision
+	omni25       *models.Qwen25Omni // Qwen2.5-Omni's encoders around LM, loaded on the first image or clip
 	// modelType is config.json's model_type ("" for GGUF files): it picks
 	// the image path of the wrappers whose decoder is a plain Llama.
 	modelType string
