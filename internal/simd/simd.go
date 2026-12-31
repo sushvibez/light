@@ -125,10 +125,15 @@ func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n,
 // TBLanes computes out[j] = Σ_t a[t] · b[t·ldb + j] for j < n, t < k, from
 // a row-major b, with MatTB's summation (eight lane rows, HSUM's
 // reduction, the k % 8 tail in order) on AVX2 when k ≥ 8, so it gives
-// MatTB's bits on the transposed b. lanes is scratch of at least 8·n.
+// MatTB's bits on the transposed b (without AVX2, tbLanesGo follows the
+// generic Dot the same way). lanes is scratch of at least 8·n.
 // Terms with a[t] == 0 are skipped (the same sum for finite b).
 func TBLanes(a, b []float32, ldb int, out []float32, n, k int, lanes []float32) {
-	if !useAVX2 || k < 8 {
+	if !useAVX2 {
+		tbLanesGo(a, b, ldb, out, n, k, lanes)
+		return
+	}
+	if k < 8 {
 		clear(out[:n])
 		for t, av := range a[:k] {
 			if av != 0 {
