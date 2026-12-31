@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sushvibez/light/audio"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/tensor"
 )
 
@@ -27,7 +28,7 @@ type indicWhisperRef struct {
 // (scripts/verify/ref_indicwhisper.py: FP16 pytorch_model.bin, vocab.json
 // + merges.txt + added_tokens.json and no tokenizer.json, a
 // generation_config.json without lang_to_id) against transformers'
-// WhisperForConditionalGeneration on CPU and WebGPU: the language and task
+// WhisperForConditionalGeneration on CPU, WebGPU and Metal: the language and task
 // ids read from the added tokens, features, encoder output, first-step
 // logits, greedy ids for Hindi, Odia (no language token) and language
 // detection, and the tokenizer on a sentence.
@@ -75,8 +76,9 @@ func TestIndicWhisperLayoutMatchesReference(t *testing.T) {
 		t.Errorf("decode: %q, want %q", text, meta.Sentence)
 	}
 
-	for _, dev := range codecDevices() {
+	for _, dev := range devtest.AddMetal(codecDevices()) {
 		t.Run(dev.Kind().String(), func(t *testing.T) {
+			devtest.TraceFallbacks(t, dev)
 			m, err := LoadWhisperFromHF(dir, dev)
 			if err != nil {
 				t.Fatal(err)

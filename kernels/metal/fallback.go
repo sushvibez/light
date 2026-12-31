@@ -4,7 +4,10 @@ package metal
 
 import (
 	"fmt"
+	"os"
 	"runtime"
+	"strings"
+	"sync"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
@@ -21,15 +24,76 @@ import (
 // written straight into the Metal buffers, and GPU work queued afterwards
 // sees them (host writes before a command buffer is committed are
 // visible to it). The cost is a GPU sync per fallback op, not a copy.
+//
+// Every fallback call is counted (registry.FallbackCounts; the Metal model
+// tests log the tally). LIGHT_METAL_TRACE=1 also prints each op the first
+// time it falls back, with its input shapes, to stderr.
+
+// declined are optional fused kernels whose callers have a generic path
+// built from other ops when the kernel is missing (as on WebGPU): taking
+// the CPU kernel would sync the GPU for work Metal kernels already cover.
+var declined = map[string]bool{
+	"conv3d_fused":           true, // Pad, Conv3d, activation, Add
+	"conv2d_fused":           true, // Conv2d, activation, Add
+	"decode_attn":            true, // the unfused attention ops
+	"kv_append":              true, // Narrow + Assign
+	"rope_partial":           true, // Narrow, RoPE, Concat
+	"gated_rmsnorm_silu":     true, // RMSNorm, SiLU, Mul
+	"gated_delta_rule_fused": true, // the unfused GatedDeltaRule path
+}
 
 func init() {
 	registry.SetFallback(device.KindMetal, func(k registry.Key) (registry.Kernel, bool) {
+		if declined[k.Op] {
+			return nil, false
+		}
 		cpu, err := registry.Lookup(registry.Key{Op: k.Op, Dev: device.KindCPU, DType: k.DType})
 		if err != nil {
 			return nil, false
 		}
-		return func(ctx *registry.Context) error { return runOnCPU(cpu, ctx) }, true
+		return func(ctx *registry.Context) error {
+			noteFallback(k.Op, k.DType, ctx)
+			return runOnCPU(cpu, ctx)
+		}, true
 	})
+}
+
+var (
+	traceOn   = os.Getenv("LIGHT_METAL_TRACE") == "1"
+	traceMu   sync.Mutex
+	traceSeen = map[string]bool{}
+)
+
+// noteFallback counts a CPU-fallback call and traces its first occurrence.
+func noteFallback(op string, dt dtype.DType, ctx *registry.Context) {
+	registry.NoteFallback(device.KindMetal, op, dt)
+	if !traceOn {
+		return
+	}
+	name := op + "/" + dt.String()
+	traceMu.Lock()
+	seen := traceSeen[name]
+	traceSeen[name] = true
+	traceMu.Unlock()
+	if seen {
+		return
+	}
+	var b strings.Builder
+	for i, t := range ctx.Inputs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		if t == nil {
+			b.WriteString("nil")
+			continue
+		}
+		fmt.Fprintf(&b, "%v%v", t.DType(), t.Shape().Dims())
+	}
+	out := "nil"
+	if ctx.Output != nil {
+		out = fmt.Sprintf("%v%v", ctx.Output.DType(), ctx.Output.Shape().Dims())
+	}
+	fmt.Fprintf(os.Stderr, "metal: CPU fallback %s (inputs %s; output %s)\n", name, b.String(), out)
 }
 
 // onCPU runs op's CPU kernel for ctx (a launcher's way out for arguments
@@ -50,6 +114,7 @@ func onCPUAs(op string, dt dtype.DType, ctx *registry.Context) error {
 	if err != nil {
 		return fmt.Errorf("metal %s: no Metal kernel for these arguments and no CPU kernel: %w", op, err)
 	}
+	noteFallback(op, dt, ctx)
 	return runOnCPU(k, ctx)
 }
 

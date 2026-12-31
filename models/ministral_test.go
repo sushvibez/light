@@ -8,6 +8,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/nn"
 )
 
@@ -58,23 +59,41 @@ func TestMinistralTinyMatchesTransformers(t *testing.T) {
 	if !slices.Equal(greedy, greedyRef) {
 		t.Errorf("greedy %v, want %v", greedy, greedyRef)
 	}
-	var gpu device.Device
+	var gpus []device.Device
 	if device.CUDAAvailable() {
-		if gpu, err = device.CUDA(0); err != nil {
+		g, err := device.CUDA(0)
+		if err != nil {
 			t.Fatal(err)
 		}
+		gpus = append(gpus, g)
 	} else if g, err := device.WebGPU(0); err == nil {
-		gpu = g
+		gpus = append(gpus, g)
 	}
-	if gpu == nil {
-		return
-	}
-	mg, err := LoadCausalLMFromHF("testdata/ministral/tiny", gpu, dtype.F32)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d := maxAbsDiff(full, lastLogits(t, mg, ids, NewKVCache(mg.NumLayers()), gpu)); d > 1e-4 {
-		t.Errorf("%v vs CPU logits differ by %.2e", gpu, d)
+	for _, gpu := range devtest.AddMetal(gpus) {
+		t.Run(gpu.String(), func(t *testing.T) {
+			devtest.TraceFallbacks(t, gpu)
+			mg, err := LoadCausalLMFromHF("testdata/ministral/tiny", gpu, dtype.F32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache := NewKVCache(mg.NumLayers())
+			step := lastLogits(t, mg, ids, cache, gpu)
+			d := maxAbsDiff(full, step)
+			t.Logf("%v vs CPU prompt logits: max diff %.2e", gpu, d)
+			if d > 1e-4 {
+				t.Errorf("%v vs CPU logits differ by %.2e", gpu, d)
+			}
+			// Two decode steps through the KV cache: the greedy tokens.
+			var dec []int64
+			for len(dec) < 2 {
+				next := int64(top5(step)[0])
+				dec = append(dec, next)
+				step = lastLogits(t, mg, []int64{next}, cache, gpu)
+			}
+			if !slices.Equal(dec, greedyRef[:2]) {
+				t.Errorf("%v greedy %v, want %v", gpu, dec, greedyRef[:2])
+			}
+		})
 	}
 }
 

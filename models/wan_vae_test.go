@@ -8,6 +8,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
@@ -49,6 +50,7 @@ func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)
 	}
+	devs = devtest.AddMetal(devs)
 	for _, name := range []string{"wan21", "wan22"} {
 		ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan-vae-tiny/") + name + ".ref.safetensors"}, device.CPU())
 		if err != nil {
@@ -56,6 +58,7 @@ func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 		}
 		for _, dev := range devs {
 			t.Run(name+"/"+dev.String(), func(t *testing.T) {
+				devtest.TraceFallbacks(t, dev)
 				v, err := LoadWanVAE(testfix.Path("testdata/wan-vae-tiny/")+name, dev)
 				if err != nil {
 					t.Fatal(err)

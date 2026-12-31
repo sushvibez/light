@@ -9,6 +9,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/devtest"
 )
 
 // tinyLMRef is a ref.json written by a scripts/verify/ref_*.py tiny-model
@@ -70,7 +71,7 @@ func checkTinyLMRef(t *testing.T, dir string, dev device.Device, tol float64) (*
 // checkTinyLMAllDevices runs checkTinyLMRef on the CPU (tol 1e-5), checks
 // that a chunked prefill (5 tokens, then one at a time) gives the same
 // last logits, then repeats the reference check on CUDA when present, else
-// on WebGPU when present (tol 2e-5).
+// on WebGPU when present (tol 2e-5), and on Metal when present (same tol).
 func checkTinyLMAllDevices(t *testing.T, dir string) *Llama {
 	t.Helper()
 	cpu := device.CPU()
@@ -93,8 +94,14 @@ func checkTinyLMAllDevices(t *testing.T, dir string) *Llama {
 		checkTinyLMRef(t, dir, g, 2e-5)
 	} else if g, err := device.WebGPU(0); err == nil {
 		checkTinyLMRef(t, dir, g, 2e-5)
-	} else {
-		t.Logf("no CUDA or WebGPU device: CPU only")
+	} else if devtest.Metal() == nil {
+		t.Logf("no CUDA, WebGPU or Metal device: CPU only")
+	}
+	if g := devtest.Metal(); g != nil {
+		t.Run(g.String(), func(t *testing.T) {
+			devtest.TraceFallbacks(t, g)
+			checkTinyLMRef(t, dir, g, 2e-5)
+		})
 	}
 	return m
 }

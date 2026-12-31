@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/safetensors"
 )
 
@@ -54,11 +55,13 @@ func checkVocos(t *testing.T, m *Vocos, dir string, tol float64) {
 // TestVocosMatchesReference runs Vocos (ConvNeXt backbone, ISTFT head)
 // with tiny random weights against its own modules
 // (scripts/verify/ref_vocos.py), with torch.istft's "center" padding and
-// Vocos's "same" overlap-add, and the log mel features. CPU and WebGPU.
+// Vocos's "same" overlap-add, and the log mel features. CPU, WebGPU and
+// Metal.
 func TestVocosMatchesReference(t *testing.T) {
-	for _, dev := range codecDevices() {
+	for _, dev := range devtest.AddMetal(codecDevices()) {
 		for _, name := range []string{"center", "same"} {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
+				devtest.TraceFallbacks(t, dev)
 				dir := testfix.Path(filepath.Join("testdata", "vocos-tiny", name))
 				m, err := LoadVocos(dir, dev)
 				if err != nil {

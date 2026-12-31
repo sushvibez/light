@@ -13,6 +13,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tensor"
 )
@@ -20,7 +21,7 @@ import (
 // The whole FluxPipeline on hf-internal-testing/tiny-flux-pipe (VAE swapped
 // for a 32-group one; scripts/verify/ref_flux_pipe.py) against diffusers:
 // CLIP / T5 token ids, T5 states, CLIP pooled, the sigma schedule and the
-// final image after 2 Euler steps, on the CPU and WebGPU.
+// final image after 2 Euler steps, on the CPU, WebGPU and Metal.
 func TestFluxPipelineTinyMatchesDiffusers(t *testing.T) {
 	testfix.Need(t)
 	raw, err := os.ReadFile("testdata/flux-tiny-pipe.json")
@@ -78,12 +79,14 @@ func TestFluxPipelineTinyMatchesDiffusers(t *testing.T) {
 	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)
 	}
+	devs = devtest.AddMetal(devs)
 	// Resident, and sequential with streamed transformer blocks (the
 	// 12B path): same numbers either way.
 	loads := map[string]FluxLoadOptions{"resident": {}, "streamed": {Sequential: true, StreamBlocks: true}}
 	for _, dev := range devs {
 		for name, lo := range loads {
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
+				devtest.TraceFallbacks(t, dev)
 				p, err := LoadFluxOpts(testfix.Path("testdata/flux-tiny-pipe"), dev, lo)
 				if err != nil {
 					t.Fatal(err)

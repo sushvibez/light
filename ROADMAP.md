@@ -182,7 +182,7 @@ Code done and tiny-verified; a real run against the reference is left.
 4. CPU on arm64 (NEON): the SIMD paths fall back to plain Go there.
 5. A T4 (7.5) fallback for BF16 / F16 flash attention.
 
-**macOS / Metal:** phase 1 of a native Metal backend is in (`device.Metal(0)`, macOS arm64, no cgo; F32 core kernels, 16-bit weight matmul, CPU fallback for the rest), parity tests pass in CI (GitHub's macOS arm64 runner exposes an Apple Paravirtual device). Next: a tiny LLM and diffusion pipeline on `device.Metal(0)` in CI, `device.Auto` picking Metal, then speed against WebGPU on Metal on a real Mac.
+**macOS / Metal:** a native Metal backend is in (`device.Metal(0)`, macOS arm64, no cgo, picked by `device.Auto` there); phase 1's parity tests pass in CI on GitHub's macOS arm64 runner. Phase 2 (layout / compare / conv1d / conv3d / delta-rule kernels, tiny LLM, diffusion, VAE, ASR and vocoder tests on Metal in ci.yml and full.yml) waits for its first CI run. Next: kernels for the ops the CI fallback tally still lists (BF16 / F16 activations, conv3d in 16-bit, fp8 dequant), then speed against WebGPU on Metal on a real Mac.
 
 - **WebGPU:** BF16 / F16 arithmetic; memory on the Intel iGPU (klein 4B runs out); Q8_0 GEMV speed; remaining per-token cost.
 - **CUDA Q3_K dequant:** the high-bit fix was patched into `ptx/dequant.ptx` by hand (one `shr`); rebuild it with `scripts/build_ptx.sh` and run `TestDequantQ3_KCUDAParity`.

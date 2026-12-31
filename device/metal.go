@@ -24,8 +24,8 @@ func (d metalDevice) SameAs(other Device) bool {
 }
 
 // Metal returns the native Metal device (MTLCreateSystemDefaultDevice),
-// opening it on the first call. Only ordinal 0 is supported. Phase 1: the
-// backend has not been run on a Mac yet, so Auto does not pick it.
+// opening it on the first call. Only ordinal 0 is supported. Auto picks it
+// on darwin/arm64 ahead of WebGPU; LIGHT_METAL=off turns it off.
 func Metal(ordinal int) (Device, error) {
 	if ordinal != 0 {
 		return nil, fmt.Errorf("device: Metal ordinal %d out of range (have 1 device)", ordinal)
