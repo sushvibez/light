@@ -83,6 +83,23 @@ func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n,
 			}
 		}
 	}
+	// 2 or 3 rows left: each W row read once for them (Dot's bits)
+	if r := m - i; useAVX2 && k%8 == 0 && k > 0 && r >= 2 {
+		var t [3]float32
+		_ = a[(m-1)*lda+k-1]
+		for j := range n {
+			_ = w[j*ldw+k-1]
+			if r == 3 {
+				dot3x1AVX2(&a[i*lda], lda, &w[j*ldw], k, &t[0])
+			} else {
+				dot2x1AVX2(&a[i*lda], lda, &w[j*ldw], k, &t[0])
+			}
+			for q := range r {
+				out[(i+q)*ldo+j] = t[q]
+			}
+		}
+		return
+	}
 	for ; i < m; i++ {
 		for j := range n {
 			out[i*ldo+j] = Dot(a[i*lda:i*lda+k], w[j*ldw:])

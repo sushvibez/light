@@ -203,3 +203,139 @@ tiledone:
 	HSUM(Y11, X11, 44)
 	VZEROUPPER
 	RET
+
+// Horizontal sum of four accumulators as dotAVX2 reduces them, stored at
+// off(BX).
+#define RED4(a0, a1, a2, a3, xa0, xa1, off) \
+	VADDPS a1, a0, a0; \
+	VADDPS a3, a2, a2; \
+	VADDPS a2, a0, a0; \
+	VEXTRACTF128 $1, a0, xa1; \
+	VADDPS xa1, xa0, xa0; \
+	VHADDPS xa0, xa0, xa0; \
+	VHADDPS xa0, xa0, xa0; \
+	VMOVSS xa0, off(BX)
+
+// func dot3x1AVX2(a *float32, lda int, w *float32, k int, out *float32)
+// out[i] = Σ_t a[i·lda + t] · w[t] for i < 3, each sum in dotAVX2's order
+// (its bits); k a multiple of 8. The W row is read once for the 3 rows.
+TEXT ·dot3x1AVX2(SB), NOSPLIT, $0-40
+	MOVQ a+0(FP), SI
+	MOVQ lda+8(FP), AX
+	SHLQ $2, AX
+	MOVQ w+16(FP), DI
+	MOVQ k+24(FP), CX
+	MOVQ out+32(FP), BX
+	LEAQ (SI)(AX*1), R8
+	LEAQ (R8)(AX*1), R9
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+	VXORPS Y6, Y6, Y6
+	VXORPS Y7, Y7, Y7
+	VXORPS Y8, Y8, Y8
+	VXORPS Y9, Y9, Y9
+	VXORPS Y10, Y10, Y10
+	VXORPS Y11, Y11, Y11
+d3x32:
+	CMPQ CX, $32
+	JL   d3x8
+	VMOVUPS (DI), Y12
+	VMOVUPS 32(DI), Y13
+	VMOVUPS 64(DI), Y14
+	VMOVUPS 96(DI), Y15
+	VFMADD231PS (SI), Y12, Y0
+	VFMADD231PS 32(SI), Y13, Y1
+	VFMADD231PS 64(SI), Y14, Y2
+	VFMADD231PS 96(SI), Y15, Y3
+	VFMADD231PS (R8), Y12, Y4
+	VFMADD231PS 32(R8), Y13, Y5
+	VFMADD231PS 64(R8), Y14, Y6
+	VFMADD231PS 96(R8), Y15, Y7
+	VFMADD231PS (R9), Y12, Y8
+	VFMADD231PS 32(R9), Y13, Y9
+	VFMADD231PS 64(R9), Y14, Y10
+	VFMADD231PS 96(R9), Y15, Y11
+	ADDQ $128, SI
+	ADDQ $128, R8
+	ADDQ $128, R9
+	ADDQ $128, DI
+	SUBQ $32, CX
+	JMP  d3x32
+d3x8:
+	CMPQ CX, $8
+	JL   d3red
+	VMOVUPS (DI), Y12
+	VFMADD231PS (SI), Y12, Y0
+	VFMADD231PS (R8), Y12, Y4
+	VFMADD231PS (R9), Y12, Y8
+	ADDQ $32, SI
+	ADDQ $32, R8
+	ADDQ $32, R9
+	ADDQ $32, DI
+	SUBQ $8, CX
+	JMP  d3x8
+d3red:
+	RED4(Y0, Y1, Y2, Y3, X0, X1, 0)
+	RED4(Y4, Y5, Y6, Y7, X4, X5, 4)
+	RED4(Y8, Y9, Y10, Y11, X8, X9, 8)
+	VZEROUPPER
+	RET
+
+// func dot2x1AVX2(a *float32, lda int, w *float32, k int, out *float32)
+// dot3x1AVX2 for 2 rows.
+TEXT ·dot2x1AVX2(SB), NOSPLIT, $0-40
+	MOVQ a+0(FP), SI
+	MOVQ lda+8(FP), AX
+	SHLQ $2, AX
+	MOVQ w+16(FP), DI
+	MOVQ k+24(FP), CX
+	MOVQ out+32(FP), BX
+	LEAQ (SI)(AX*1), R8
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+	VXORPS Y6, Y6, Y6
+	VXORPS Y7, Y7, Y7
+d2x32:
+	CMPQ CX, $32
+	JL   d2x8
+	VMOVUPS (DI), Y12
+	VMOVUPS 32(DI), Y13
+	VMOVUPS 64(DI), Y14
+	VMOVUPS 96(DI), Y15
+	VFMADD231PS (SI), Y12, Y0
+	VFMADD231PS 32(SI), Y13, Y1
+	VFMADD231PS 64(SI), Y14, Y2
+	VFMADD231PS 96(SI), Y15, Y3
+	VFMADD231PS (R8), Y12, Y4
+	VFMADD231PS 32(R8), Y13, Y5
+	VFMADD231PS 64(R8), Y14, Y6
+	VFMADD231PS 96(R8), Y15, Y7
+	ADDQ $128, SI
+	ADDQ $128, R8
+	ADDQ $128, DI
+	SUBQ $32, CX
+	JMP  d2x32
+d2x8:
+	CMPQ CX, $8
+	JL   d2red
+	VMOVUPS (DI), Y12
+	VFMADD231PS (SI), Y12, Y0
+	VFMADD231PS (R8), Y12, Y4
+	ADDQ $32, SI
+	ADDQ $32, R8
+	ADDQ $32, DI
+	SUBQ $8, CX
+	JMP  d2x8
+d2red:
+	RED4(Y0, Y1, Y2, Y3, X0, X1, 0)
+	RED4(Y4, Y5, Y6, Y7, X4, X5, 4)
+	VZEROUPPER
+	RET

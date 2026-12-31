@@ -2,6 +2,9 @@ package models
 
 import (
 	"math"
+	"runtime"
+	"sync"
+	"sync/atomic"
 
 	"github.com/sushvibez/light/internal/parallel"
 	"github.com/sushvibez/light/internal/simd"
@@ -214,6 +217,48 @@ func (l *taLinear) apply(x []float32, m int) []float32 {
 	return out
 }
 
+// taTasks runs fn(0) .. fn(n-1) on up to GOMAXPROCS goroutines, each
+// taking the next task index as it finishes one (uneven tasks and busy
+// cores even out; the caller works too).
+func taTasks(n int, fn func(i int)) {
+	w := min(runtime.GOMAXPROCS(0), n)
+	if w <= 1 {
+		for i := 0; i < n; i++ {
+			fn(i)
+		}
+		return
+	}
+	var next atomic.Int64
+	run := func() {
+		for {
+			i := int(next.Add(1) - 1)
+			if i >= n {
+				return
+			}
+			fn(i)
+		}
+	}
+	var wg sync.WaitGroup
+	wg.Add(w - 1)
+	for range w - 1 {
+		go func() {
+			defer wg.Done()
+			run()
+		}()
+	}
+	run()
+	wg.Wait()
+}
+
+// Products of few rows (the decoder and joiner steps) are split over
+// threads only from taParWork multiply-adds on (the release's MIN_WORK),
+// in tasks of at least taTaskWork: below that starting the goroutines
+// costs more than the work.
+const (
+	taParWork  = 1 << 19
+	taTaskWork = 1 << 17
+)
+
 func (l *taLinear) applyInto(x []float32, m int, out []float32) {
 	n, k := l.N, l.K
 	if m == 0 {
@@ -226,25 +271,27 @@ func (l *taLinear) applyInto(x []float32, m int, out []float32) {
 		// once per 64 rows, not once per tile row)
 		const rb, cb, wb = 64, 192, 48
 		nr, nc := (m+rb-1)/rb, (n+cb-1)/cb
-		parallel.For(nr*nc, 1, func(lo, hi int) {
-			for u := lo; u < hi; u++ {
-				r0, c0 := (u/nc)*rb, (u%nc)*cb
-				r1, c1 := min(r0+rb, m), min(c0+cb, n)
-				for j0 := c0; j0 < c1; j0 += wb {
-					j1 := min(j0+wb, c1)
-					simd.MatTB(x[r0*k:], k, l.W[j0*k:], k, out[r0*n+j0:], n, r1-r0, j1-j0, k)
-				}
-				if l.B != nil {
-					for i := r0; i < r1; i++ {
-						taAdd(out[i*n+c0:i*n+c1], l.B[c0:c1])
-					}
+		taTasks(nr*nc, func(u int) {
+			r0, c0 := (u/nc)*rb, (u%nc)*cb
+			r1, c1 := min(r0+rb, m), min(c0+cb, n)
+			for j0 := c0; j0 < c1; j0 += wb {
+				j1 := min(j0+wb, c1)
+				simd.MatTB(x[r0*k:], k, l.W[j0*k:], k, out[r0*n+j0:], n, r1-r0, j1-j0, k)
+			}
+			if l.B != nil {
+				for i := r0; i < r1; i++ {
+					taAdd(out[i*n+c0:i*n+c1], l.B[c0:c1])
 				}
 			}
 		})
 		return
-	} else if work >= 1<<16 {
-		parallel.For(n, max(16, (1<<15)/(m*k+1)), func(lo, hi int) {
-			simd.MatTB(x, k, l.W[lo*k:], k, out[lo:], n, m, hi-lo, k)
+	} else if work >= taParWork {
+		// column groups of 3 (MatTB's tile width), so every output is
+		// computed the same way whatever the split; each task at least
+		// taTaskWork multiply-adds
+		parallel.For((n+2)/3, max(1, taTaskWork/(3*m*k)), func(lo, hi int) {
+			c0, c1 := lo*3, min(hi*3, n)
+			simd.MatTB(x, k, l.W[c0*k:], k, out[c0:], n, m, c1-c0, k)
 		})
 	} else {
 		simd.MatTB(x, k, l.W, k, out, n, m, n, k)
@@ -285,10 +332,15 @@ func taAdd(x, y []float32) {
 // taBypass: x = orig + (x - orig) * scale, per channel.
 func taBypass(orig, x, scale []float32) {
 	d := len(scale)
-	for i := range x {
-		o := orig[i]
-		x[i] = o + (x[i]-o)*scale[i%d]
-	}
+	parallel.For(len(x)/d, max(1, 8192/d), func(lo, hi int) {
+		for r := lo * d; r < hi*d; r += d {
+			xr, or := x[r:r+d], orig[r:r+d]
+			for i, s := range scale {
+				o := or[i]
+				xr[i] = o + (xr[i]-o)*s
+			}
+		}
+	})
 }
 
 func taSoftmaxVec(b []float32) []float32 {
@@ -320,11 +372,17 @@ func taSoftmaxInPlace(x []float32) {
 	}
 }
 
-// taLogSumExp is log(sum(e^v)) of v with maximum m.
+// taLogSumExp is log(sum(e^v)) of v with maximum m, as the release's
+// log_sum_exp: its polynomial exp, a float32 sum in order, then ln.
 func taLogSumExp(v []float32, m float32) float32 {
-	var s float64
-	for _, x := range v {
-		s += math.Exp(float64(x - m))
+	e := make([]float32, len(v))
+	for i, x := range v {
+		e[i] = x - m
 	}
-	return m + float32(math.Log(s))
+	simd.ExpPolyTo(e, e)
+	var s float32
+	for _, x := range e {
+		s += x
+	}
+	return m + float32(math.Log(float64(s)))
 }

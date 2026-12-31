@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
+
+	"github.com/sushvibez/light/internal/simd"
 )
 
 // TinyASR is a Telegram TinyASR recognizer (TelegramMessenger/TinyASR):
@@ -70,10 +73,20 @@ func (l *taLSTM) step(x, h, c []float32) {
 // h and c (c updated in place).
 func (l *taLSTM) gates(g, r, h, c []float32) {
 	n := l.hidden
+	a := make([]float32, 5*n) // i, f, g, o, then tanh(c)
+	for j := range a[:4*n] {
+		a[j] = g[j] + r[j]
+	}
+	simd.SigmoidPolyTo(a[:2*n], a[:2*n])
+	simd.TanhPolyTo(a[2*n:3*n], a[2*n:3*n])
+	simd.SigmoidPolyTo(a[3*n:4*n], a[3*n:4*n])
 	for j := 0; j < n; j++ {
-		gi, gf, gg, go_ := taSigmoid(g[j]+r[j]), taSigmoid(g[n+j]+r[n+j]), taTanh(g[2*n+j]+r[2*n+j]), taSigmoid(g[3*n+j]+r[3*n+j])
-		c[j] = gf*c[j] + gi*gg
-		h[j] = go_ * taTanh(c[j])
+		c[j] = a[n+j]*c[j] + a[j]*a[2*n+j]
+	}
+	tc := a[4*n:]
+	simd.TanhPolyTo(tc, c)
+	for j := 0; j < n; j++ {
+		h[j] = a[3*n+j] * tc[j]
 	}
 }
 
@@ -571,8 +584,9 @@ func (m *TinyASR) jointRow(ep []float32, i int, d *taDecoding, h []float32) {
 	jd := m.jEnc.N
 	e := ep[i*jd : (i+1)*jd]
 	for j := range h {
-		h[j] = taTanh(e[j] + d.out[j])
+		h[j] = e[j] + d.out[j]
 	}
+	simd.TanhPolyTo(h, h)
 }
 
 func taArgmax(v []float32, from int) int {
@@ -683,7 +697,34 @@ func taPushHyp(list []*taHyp, hy *taHyp) []*taHyp {
 	return append(list, hy)
 }
 
-func (m *TinyASR) settle(hs []*taHyp) {
+// taIhCache holds the LSTM input products (W_ih x + b) by token for one
+// beam-search pass, the newest taIhMax (the release's IhCache): the input
+// part depends on the token alone.
+type taIhCache struct {
+	ids  []int32
+	rows [][]float32
+}
+
+const taIhMax = 64
+
+func (c *taIhCache) get(id int32) []float32 {
+	for i, v := range c.ids {
+		if v == id {
+			return c.rows[i]
+		}
+	}
+	return nil
+}
+
+func (c *taIhCache) put(id int32, row []float32) {
+	if len(c.ids) == taIhMax {
+		c.ids, c.rows = c.ids[1:], c.rows[1:]
+	}
+	c.ids = append(c.ids, id)
+	c.rows = append(c.rows, row)
+}
+
+func (m *TinyASR) settle(hs []*taHyp, ihc *taIhCache) {
 	var ds []*taDecoding
 	var ids []int32
 	var at []*taHyp
@@ -694,20 +735,18 @@ func (m *TinyASR) settle(hs []*taHyp) {
 			at = append(at, h)
 		}
 	}
-	for i, d := range m.advanceMany(ds, ids) {
+	for i, d := range m.advanceMany(ds, ids, ihc) {
 		at[i].dec = d
 		at[i].pending = false
 	}
 }
 
 // advanceMany is advance for several states at once: the LSTM, its
-// projection and the joiner's decoder projection run as one product each.
-func (m *TinyASR) advanceMany(ds []*taDecoding, ids []int32) []*taDecoding {
+// projection and the joiner's decoder projection run as one product each;
+// the LSTM input products come from ihc (computed once per token).
+func (m *TinyASR) advanceMany(ds []*taDecoding, ids []int32, ihc *taIhCache) []*taDecoding {
 	n := len(ds)
-	if n <= 1 {
-		if n == 1 {
-			return []*taDecoding{m.advance(ds[0], ids[0])}
-		}
+	if n == 0 {
 		return nil
 	}
 	out := make([]*taDecoding, n)
@@ -721,13 +760,36 @@ func (m *TinyASR) advanceMany(ds []*taDecoding, ids []int32) []*taDecoding {
 	}
 	if l := m.lstm; l != nil {
 		hn := l.hidden
-		x := make([]float32, n*dd)
 		hs := make([]float32, n*hn)
 		for b, d := range ds {
-			copy(x[b*dd:], m.embRow(ids[b]))
 			copy(hs[b*hn:], d.h)
 		}
-		g := l.ih.apply(x, n)
+		// input products of the tokens not cached yet, as one product
+		var nw []int32
+		for _, id := range ids {
+			if ihc.get(id) == nil && !slices.Contains(nw, id) {
+				nw = append(nw, id)
+			}
+		}
+		var gi []float32
+		if len(nw) > 0 {
+			x := make([]float32, len(nw)*dd)
+			for j, id := range nw {
+				copy(x[j*dd:], m.embRow(id))
+			}
+			gi = l.ih.apply(x, len(nw))
+		}
+		g := make([]float32, n*4*hn)
+		for b, id := range ids {
+			if j := slices.Index(nw, id); j >= 0 {
+				copy(g[b*4*hn:], gi[j*4*hn:(j+1)*4*hn])
+			} else {
+				copy(g[b*4*hn:], ihc.get(id))
+			}
+		}
+		for j, id := range nw {
+			ihc.put(id, gi[j*4*hn:(j+1)*4*hn:(j+1)*4*hn])
+		}
 		r := l.hh.apply(hs, n)
 		for b, d := range ds {
 			h, c := make([]float32, hn), append([]float32(nil), d.c...)
@@ -812,6 +874,7 @@ func (m *TinyASR) beamRNNT(enc []float32, t, lang, beam int) []TinyASRToken {
 	ep := m.jEnc.apply(enc, t)
 	out, ids := &m.jOut[lang], m.jIDs[lang]
 	hyps := []*taHyp{{dec: m.newDecoding(lang)}}
+	ihc := &taIhCache{}
 	for i := 0; i < t; i++ {
 		nh := len(hyps)
 		lg := out.apply(m.jointRows(ep, i, hyps), nh)
@@ -839,7 +902,7 @@ func (m *TinyASR) beamRNNT(enc []float32, t, lang, beam int) []TinyASRToken {
 			}
 			next = taPushHyp(next, hy)
 		}
-		m.settle(next)
+		m.settle(next, ihc)
 		hyps = next
 	}
 	return taBest(hyps)
@@ -871,6 +934,7 @@ func (m *TinyASR) beamTDT(enc []float32, t, lang, beam int) []TinyASRToken {
 	buckets := make([][]*taHyp, t)
 	var done []*taHyp
 	buckets[0] = []*taHyp{{dec: m.newDecoding(lang)}}
+	ihc := &taIhCache{}
 	for i := 0; i < t; i++ {
 		cur := buckets[i]
 		buckets[i] = nil
@@ -889,7 +953,7 @@ func (m *TinyASR) beamTDT(enc []float32, t, lang, beam int) []TinyASRToken {
 				cur[j], cur[best] = cur[best], cur[j]
 			}
 			cur = cur[:keep]
-			m.settle(cur)
+			m.settle(cur, ihc)
 			var stay []*taHyp
 			nh := len(cur)
 			hrows := m.jointRows(ep, i, cur)

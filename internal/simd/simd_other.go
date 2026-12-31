@@ -12,6 +12,9 @@ func dot4x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32) {
 	panic("unreachable")
 }
 
+func dot3x1AVX2(a *float32, lda int, w *float32, k int, out *float32) { panic("unreachable") }
+func dot2x1AVX2(a *float32, lda int, w *float32, k int, out *float32) { panic("unreachable") }
+
 func expAVX2(dst, src *float32, n int)                         { panic("unreachable") }
 func expSumAVX2(dst, src *float32, n int, sub float32) float32 { panic("unreachable") }
 func sigmoidAVX2(dst, src *float32, n int)                     { panic("unreachable") }

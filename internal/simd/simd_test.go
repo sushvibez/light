@@ -81,6 +81,31 @@ func TestMatTB(t *testing.T) {
 	}
 }
 
+// Rows past the 4-row tiles (2 or 3 left) give Dot's bits.
+func TestMatTBRowsMatchDot(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	for _, sh := range [][3]int{{2, 5, 8}, {3, 4, 40}, {6, 7, 512}, {7, 3, 520}, {3, 1, 96}, {2, 2, 32}} {
+		m, n, k := sh[0], sh[1], sh[2]
+		lda, ldw, ldo := k+8, k+3, n+2
+		a, w := make([]float32, m*lda), make([]float32, n*ldw)
+		for i := range a {
+			a[i] = float32(rng.NormFloat64())
+		}
+		for i := range w {
+			w[i] = float32(rng.NormFloat64())
+		}
+		out := make([]float32, m*ldo)
+		MatTB(a, lda, w, ldw, out, ldo, m, n, k)
+		for i := m &^ 3; i < m; i++ {
+			for j := range n {
+				if want := Dot(a[i*lda:i*lda+k], w[j*ldw:]); out[i*ldo+j] != want {
+					t.Fatalf("%v [%d,%d] = %g, Dot %g", sh, i, j, out[i*ldo+j], want)
+				}
+			}
+		}
+	}
+}
+
 func BenchmarkMatTB(b *testing.B) {
 	const m, n, k = 64, 96, 896
 	a, w, out := make([]float32, m*k), make([]float32, n*k), make([]float32, m*n)
