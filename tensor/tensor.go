@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"runtime"
 	"unsafe"
 
 	"github.com/sushvibez/light/device"
@@ -281,6 +282,9 @@ func ToSlice[T dtype.Numeric](t *Tensor) ([]T, error) {
 	src := unsafe.Slice((*T)(unsafe.Pointer(unsafe.SliceData(buf))), n)
 	out := make([]T, n)
 	copy(out, src)
+	// buf may be a view of a memory-mapped file, which does not keep t
+	// alive; without this t's cleanup could unmap it during the copy.
+	runtime.KeepAlive(t)
 	return out, nil
 }
 
