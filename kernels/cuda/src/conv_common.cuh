@@ -1,5 +1,6 @@
-// The epilogue, stores and small-Cout kernel body shared by Light's F32
-// convolutions (conv3d.cu) and its 16-bit ones (conv16.cu). T is the input
+// The epilogue and stores shared by Light's F32 convolutions (conv3d.cu)
+// and its 16-bit ones (conv16.cu), and the small-Cout kernel body (F32
+// only so far: cuDNN's 16-bit RGB heads are faster). T is the input
 // and weight type, O the output's (and the bias', slopes' and residual's);
 // all arithmetic is F32 and a 16-bit output is rounded once, at the store.
 // A file including this defines conv_f (T or O to float) and conv_put

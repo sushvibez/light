@@ -90,6 +90,10 @@ func offRounded(t *testing.T, got, want *tensor.Tensor, dt dtype.DType) int {
 	return n
 }
 
+// light16 reports whether Light's 16-bit kernels take cout output
+// channels (fewer go to cuDNN, the fused ops to the separate ones).
+func light16(cout int) bool { return cout >= 16 }
+
 // TestCUDAConvLight16 checks Light's BF16 / F16 tensor-core convolutions:
 // against the F32 convolution of the same rounded operands (every value
 // within one unit in the last place of the F32 result rounded once; with
@@ -145,7 +149,7 @@ func TestCUDAConvLight16(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v %v cuDNN: %v", dt, c, err)
 			}
-			if n := offRounded(t, light, want, dt); n != 0 {
+			if n := offRounded(t, light, want, dt); light16(c.cout) && n != 0 {
 				t.Errorf("%v %v: %d of %d values off the F32 result rounded once", dt, c, n, light.NumElements())
 			}
 			dL := maxAbsDiff(t, exact, cast16(t, light, dtype.F32)) / scale
@@ -156,7 +160,7 @@ func TestCUDAConvLight16(t *testing.T) {
 				t.Errorf("%v %v: rel max diff %.3g to F32, %.3g to cuDNN > %g", dt, c, dL, dLC, bar)
 			}
 			// The F32 output: the same sums, not rounded (the bias F32).
-			if c.dil == [2]int{1, 1} {
+			if c.dil == [2]int{1, 1} && light16(c.cout) {
 				got, err := ops.Conv2dFused(x16, w16, b, c.stride, c.pad, ops.ConvFusion{OutF32: true})
 				if err != nil {
 					t.Fatal(err)
@@ -240,13 +244,17 @@ func TestCUDAConvLight16(t *testing.T) {
 					t.Fatal(err)
 				}
 				scale := conv3dMaxAbs(t, want)
-				if out32 {
+				switch {
+				case !light16(c.cout): // the separate ops on cuDNN, checked below
+				case out32:
 					if d := maxAbsDiff(t, want, fused) / scale; d > conv32Bar {
 						t.Errorf("%v %v %+v F32 out: rel max diff %.3g to the F32 fused op", dt, c, f, d)
 					}
-				} else if n := offRounded(t, fused, want, dt); n != 0 {
-					t.Errorf("%v %v act %q shuffle %d residual %v: %d of %d values off the F32 result rounded once",
-						dt, c, f.Act, f.Shuffle, f.Residual != nil, n, fused.NumElements())
+				default:
+					if n := offRounded(t, fused, want, dt); n != 0 {
+						t.Errorf("%v %v act %q shuffle %d residual %v: %d of %d values off the F32 result rounded once",
+							dt, c, f.Act, f.Shuffle, f.Residual != nil, n, fused.NumElements())
+					}
 				}
 				// The separate ops, on Light's 16-bit conv and on cuDNN's.
 				for _, impl := range []string{"", "cudnn"} {
@@ -380,7 +388,9 @@ func TestCUDAConvLight16(t *testing.T) {
 							t.Fatal(err)
 						}
 						scale := conv3dMaxAbs(t, want)
-						if out32 {
+						if !light16(c.cout) {
+							// The separate ops on cuDNN, checked below.
+						} else if out32 {
 							if d := maxAbsDiff(t, want, fused) / scale; d > conv32Bar {
 								t.Errorf("%v %v %+v F32 out: rel max diff %.3g to the F32 fused op", dt, c, f, d)
 							}

@@ -12,9 +12,10 @@
 // and residual F32 too). A block computes a BM (Cout) x BN (pixels) tile
 // with 8 warps (2 x 4, each BM/2 x BN/4), over K steps of 32 input channels
 // at one filter tap: the tap's offset and bounds are worked out once per tap
-// for the one pixel column each thread loads. Tiles are double buffered in
-// shared memory and fed to mma.sync m16n8k16 by ldmatrix (.trans for the
-// pixel-major B tile). Products accumulate in F32; the epilogue (bias,
+// for the one pixel column each thread loads, 4 channels at a time packed
+// into one 8-byte shared store. Both tiles are K-contiguous, double
+// buffered in shared memory and fed to mma.sync m16n8k16 by ldmatrix.
+// Products accumulate in F32; the epilogue (bias,
 // activation, pixel shuffle, residual) runs in F32 on the accumulator and
 // the output is rounded once.
 
@@ -48,16 +49,10 @@ template <> struct conv16_mma<__half> {
 };
 
 // Four 8x8 b16 matrices from shared memory: lane l supplies the address of
-// row l % 8 of matrix l / 8; r[i] gets matrix i's fragment (t: transposed).
+// row l % 8 of matrix l / 8; r[i] gets matrix i's fragment.
 static __device__ __forceinline__ void conv16_ldm4(unsigned *r, const void *p) {
   const unsigned a = (unsigned)__cvta_generic_to_shared(p);
   asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
-               : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3])
-               : "r"(a));
-}
-static __device__ __forceinline__ void conv16_ldm4t(unsigned *r, const void *p) {
-  const unsigned a = (unsigned)__cvta_generic_to_shared(p);
-  asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];\n"
                : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3])
                : "r"(a));
 }
@@ -68,13 +63,16 @@ static __device__ __forceinline__ void conv16_body(
     const O *__restrict__ res, O *__restrict__ out, int Cin, int D, int H, int W, int Cout, int kD, int kH, int kW,
     int Do, int Ho, int Wo, int sD, int sH, int sW, int pD, int pH, int pW, int dD, int dH, int dW, int r, int act,
     float alpha, int slopeShared, int CinP) {
-  constexpr int BK = 32, AP = BK + 8, BP = BN + 8; // padded rows: ldmatrix without bank conflicts
+  constexpr int BK = 32, KP = BK + 8; // padded rows: ldmatrix without bank conflicts
   constexpr int WM = BM / 2, WN = BN / 4, MT = WM / 16, NT = WN / 8;
   static_assert(WM % 16 == 0 && WN % 16 == 0, "warp tile of whole m16 / n16 steps");
   constexpr int A_CH = BM * BK / 8, A_PER = (A_CH + 255) / 256; // 16-byte chunks of the A tile
-  constexpr int B_PER = BK * BN / 256, BKSTEP = 256 / BN;
-  __shared__ __align__(16) unsigned short As[2][BM][AP];
-  __shared__ __align__(16) unsigned short Bs[2][BK][BP];
+  // B: each thread loads B_PER quads of 4 channels of one pixel, quads
+  // bkk0, bkk0 + QSTEP, ... of the step's 8.
+  constexpr int QSTEP = 256 / BN, B_PER = (BK / 4) / QSTEP;
+  static_assert(256 % BN == 0 && B_PER * QSTEP * 4 == BK, "BN divides the 256 threads");
+  __shared__ __align__(16) unsigned short As[2][BM][KP];
+  __shared__ __align__(16) unsigned short Bs[2][BN][KP];
 
   const int t = threadIdx.x, lane = t % 32, warp = t / 32, wm = warp / 4, wn = warp % 4;
   const long long n = blockIdx.z;
@@ -104,7 +102,7 @@ static __device__ __forceinline__ void conv16_body(
   bool tapOK = false;
   long long tapOff = 0;
   uint4 ra[A_PER];
-  unsigned short rb[B_PER];
+  uint2 rb[B_PER];
 
   auto setTap = [&]() {
     const int zd = id0 + kd * dD, zh = ih0 + kh * dH, zw = iw0 + kw * dW;
@@ -122,8 +120,12 @@ static __device__ __forceinline__ void conv16_body(
     }
 #pragma unroll
     for (int j = 0; j < B_PER; j++) {
-      const int ci = ci0 + bkk0 + BKSTEP * j;
-      rb[j] = (tapOK && ci < Cin) ? __ldg(&xn[(long long)ci * DHW + tapOff]) : (unsigned short)0;
+      const int c4 = ci0 + (bkk0 + QSTEP * j) * 4;
+      unsigned v[4];
+#pragma unroll
+      for (int q = 0; q < 4; q++)
+        v[q] = (tapOK && c4 + q < Cin) ? __ldg(&xn[(long long)(c4 + q) * DHW + tapOff]) : 0u;
+      rb[j] = make_uint2(v[0] | v[1] << 16, v[2] | v[3] << 16);
     }
   };
   auto storeTile = [&](int buf) {
@@ -133,7 +135,7 @@ static __device__ __forceinline__ void conv16_body(
       if (e < A_CH) *reinterpret_cast<uint4 *>(&As[buf][e / (BK / 8)][(e % (BK / 8)) * 8]) = ra[j];
     }
 #pragma unroll
-    for (int j = 0; j < B_PER; j++) Bs[buf][bkk0 + BKSTEP * j][bcol] = rb[j];
+    for (int j = 0; j < B_PER; j++) *reinterpret_cast<uint2 *>(&Bs[buf][bcol][(bkk0 + QSTEP * j) * 4]) = rb[j];
   };
   auto advance = [&]() {
     if (++cb == nCB) {
@@ -179,7 +181,7 @@ static __device__ __forceinline__ void conv16_body(
 #pragma unroll
       for (int nt = 0; nt < NT; nt += 2) {
         unsigned q[4];
-        conv16_ldm4t(q, &Bs[buf][ks + lane % 8 + ((lane >> 3) & 1) * 8][wn * WN + nt * 8 + (lane >> 4) * 8]);
+        conv16_ldm4(q, &Bs[buf][wn * WN + nt * 8 + lane % 8 + (lane >> 4) * 8][ks + ((lane >> 3) & 1) * 8]);
         b[nt][0] = q[0], b[nt][1] = q[1], b[nt + 1][0] = q[2], b[nt + 1][1] = q[3];
       }
 #pragma unroll
@@ -221,7 +223,7 @@ static __device__ __forceinline__ void conv16_body(
 #define CONV16_TILES(SFX, T, O)                                                                                    \
   CONV16(conv_igemm_##SFX##_128x128, T, O, 128, 128)                                                               \
   CONV16(conv_igemm_##SFX##_96x128, T, O, 96, 128)                                                                 \
-  CONV16(conv_igemm_##SFX##_64x256, T, O, 64, 256)
+  CONV16(conv_igemm_##SFX##_64x128, T, O, 64, 128)
 CONV16_TILES(bf16, __nv_bfloat16, __nv_bfloat16)
 CONV16_TILES(f16, __half, __half)
 CONV16_TILES(bf16_o32, __nv_bfloat16, float)
@@ -236,22 +238,3 @@ extern "C" __global__ void conv_wt16_transpose(const unsigned short *w, unsigned
   const long long ci = i % CinP, co = (i / CinP) % Cout, tap = i / (CinP * Cout);
   wt[i] = ci < Cin ? w[(co * Cin + ci) * taps + tap] : (unsigned short)0;
 }
-
-// conv_smallc_{bf16,f16}[_o32]: conv_smallc_body (conv_common.cuh) on
-// 16-bit input and weights, F32 arithmetic.
-#define CONV16_SMALLC(NAME, T, O, KH, KW)                                                                          \
-  extern "C" __global__ void __launch_bounds__(256)                                                                \
-      NAME(const T *x, const T *w, const O *bias, const O *slope, const O *res, O *out, int Cin, int D, int H,     \
-           int W, int Cout, int kD, int kH, int kW, int Do, int Ho, int Wo, int pD, int pH, int pW, int act,       \
-           float alpha, int slopeShared) {                                                                         \
-    conv_smallc_body<T, O, KH, KW>(x, w, bias, slope, res, out, Cin, D, H, W, Cout, kD, kH, kW, Do, Ho, Wo, pD, pH, \
-                                   pW, act, alpha, slopeShared);                                                  \
-  }
-CONV16_SMALLC(conv_smallc_bf16, __nv_bfloat16, __nv_bfloat16, 0, 0)
-CONV16_SMALLC(conv_smallc3_bf16, __nv_bfloat16, __nv_bfloat16, 3, 3)
-CONV16_SMALLC(conv_smallc_f16, __half, __half, 0, 0)
-CONV16_SMALLC(conv_smallc3_f16, __half, __half, 3, 3)
-CONV16_SMALLC(conv_smallc_bf16_o32, __nv_bfloat16, float, 0, 0)
-CONV16_SMALLC(conv_smallc3_bf16_o32, __nv_bfloat16, float, 3, 3)
-CONV16_SMALLC(conv_smallc_f16_o32, __half, float, 0, 0)
-CONV16_SMALLC(conv_smallc3_f16_o32, __half, float, 3, 3)

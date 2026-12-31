@@ -75,9 +75,11 @@ func convBiasF32(conv func(b *tensor.Tensor) (*tensor.Tensor, error), bias *tens
 // fusion's input and output steps: one kernel on WebGPU when the tiled conv
 // takes the shape (not SiLU) and on CUDA (F32: Light's convolution kernel
 // with the output steps in its epilogue, or cuDNN's and one epilogue
-// kernel; the input upsample and pad as separate ops), else the separate
-// ops (UpsampleNearest, ReflectionPad2d, Conv2d, the activation,
-// PixelShuffle, Add), with the same result.
+// kernel; BF16 / F16 on 8.0 and newer: Light's tensor-core kernel; the
+// input upsample and pad as separate ops), else the separate ops
+// (UpsampleNearest, ReflectionPad2d, Conv2d, the activation, PixelShuffle,
+// Add), with the same result (in 16 bits up to rounding: the fused kernel
+// rounds once).
 func Conv2dFused(input, weight, bias *tensor.Tensor, stride, padding [2]int, f ConvFusion) (*tensor.Tensor, error) {
 	switch f.Act {
 	case "", "relu", "leaky", "silu":

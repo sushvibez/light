@@ -14,10 +14,10 @@ import (
 var conv16PTX []byte
 
 // Light's 16-bit convolutions (src/conv16.cu): BF16 / F16 implicit GEMM on
-// tensor cores and the small-Cout kernel, each with the F32 kernels' fused
-// epilogue, on compute capability 8.0 and newer (conv16Device). conv2d /
-// conv3d in BF16 and F16 take them where they take the shape (cuDNN
-// elsewhere, and on Turing); conv2d_fused / conv3d_fused in BF16 and F16
+// tensor cores with the F32 kernels' fused epilogue, on compute capability
+// 8.0 and newer (conv16Device). conv2d / conv3d in BF16 and F16 take them
+// where they take the shape, 16 or more output channels (cuDNN elsewhere,
+// and on Turing); conv2d_fused / conv3d_fused in BF16 and F16
 // run only on them (ErrUnsupported otherwise: ops.Conv2dFused and
 // ops.Conv3dFused then take the separate ops). Their output may be F32
 // (ConvFusion.OutF32), the bias, slopes and residual F32 with it.

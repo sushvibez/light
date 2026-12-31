@@ -16,8 +16,8 @@ import (
 // ConvImpl picks the conv2d / conv3d path (LIGHT_CONV_IMPL): "" for
 // Light's own kernels where they take the shape (F32: conv_igemm_f32_*,
 // conv_smallc_f32 in src/conv3d.cu; BF16 / F16 on compute capability 8.0
-// and newer: the tensor-core conv_igemm_{bf16,f16}_* and conv_smallc_*16
-// in src/conv16.cu) and cuDNN elsewhere, "cudnn" for cuDNN always (the
+// and newer: the tensor-core conv_igemm_{bf16,f16}_* in src/conv16.cu,
+// 16 or more output channels) and cuDNN elsewhere, "cudnn" for cuDNN always (the
 // results differ from Light's in the last bits, as the sums run in another
 // order). LIGHT_CONV_TF32=1 (cuDNN with TF32 tensor cores, approximate)
 // keeps the F32 convolutions on cuDNN.
@@ -54,7 +54,10 @@ func lightConvTakes(a *lightConvArgs) bool {
 	if a.dt != dtype.F32 && !conv16Device(a.out) {
 		return false
 	}
-	if smallcTakes(a) {
+	// 1 to 4 output channels: the F32 small-Cout kernel; in 16-bit cuDNN,
+	// faster there (its 16-bit RGB heads ran 1.2 to 1.6x the F32 kernel's
+	// speed on the VAE / upscaler shapes).
+	if smallcTakes(a) && a.dt == dtype.F32 {
 		return a.N*a.Do <= 65535
 	}
 	// The GEMM tile wants enough output channels to fill a fair part of
@@ -110,10 +113,10 @@ func lightConv(a *lightConvArgs) error {
 	pD, pH, pW := i32(a.p[0]), i32(a.p[1]), i32(a.p[2])
 	act := a.act
 
-	if smallcTakes(a) {
-		name := "conv_smallc_" + convSuffix(a)
+	if smallcTakes(a) && a.dt == dtype.F32 {
+		name := "conv_smallc_f32"
 		if a.kH == 3 && a.kW == 3 {
-			name = "conv_smallc3_" + convSuffix(a)
+			name = "conv_smallc3_f32"
 		}
 		fn, err := GetKernel(name)
 		if err != nil {
@@ -163,8 +166,8 @@ func lightConv(a *lightConvArgs) error {
 		return err
 	}
 
-	// The tile with the fewest padded rows: 64 x 256 (up to 64 channels),
-	// 96 x 128 or 128 x 128; ties to the taller tile.
+	// The tile with the fewest padded rows: 64 x 256 (16-bit: 64 x 128)
+	// up to 64 channels, 96 x 128 or 128 x 128; ties to the taller tile.
 	bm := 128
 	for _, t := range []int{96, 64} {
 		if (a.Cout+t-1)/t*t < (a.Cout+bm-1)/bm*bm {
@@ -176,6 +179,9 @@ func lightConv(a *lightConvArgs) error {
 		bm = map[string]int{"64": 64, "96": 96, "128": 128}[ConvTile]
 	}
 	bn := map[int]int{64: 256, 96: 128, 128: 128}[bm]
+	if a.dt != dtype.F32 {
+		bn = 128
+	}
 	name := fmt.Sprintf("conv_igemm_%s_%dx%d", convSuffix(a), bm, bn)
 	fn, err := GetKernel(name)
 	if err != nil {

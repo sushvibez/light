@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/registry"
 	"github.com/sushvibez/light/tensor"
 )
@@ -27,9 +28,10 @@ func Conv3d(input, weight, bias *tensor.Tensor, stride, padding [3]int) (*tensor
 // frames in front, followed by its activation ("", "relu", "leaky" or
 // "silu") and residual (the output's shape): one kernel on CUDA (F32,
 // Light's convolution kernel; cuDNN's and one epilogue kernel when there is
-// no causal pad), else Pad, Conv3d, the activation and Add, with the same
-// result. Upsample, ReflectPad, PadEnd, Shuffle and PReLU are not taken;
-// OutF32 is (BF16 / F16: Light's tensor-core kernel on CUDA).
+// no causal pad; BF16 / F16 on 8.0 and newer, Light's tensor-core kernel),
+// else Pad, Conv3d, the activation and Add, with the same result up to
+// 16-bit rounding (the fused kernel rounds once). Upsample, ReflectPad,
+// PadEnd, Shuffle and PReLU are not taken; OutF32 is.
 func Conv3dFused(input, weight, bias *tensor.Tensor, stride, padding [3]int, f ConvFusion) (*tensor.Tensor, error) {
 	switch f.Act {
 	case "", "relu", "leaky", "silu":
@@ -47,8 +49,20 @@ func Conv3dFused(input, weight, bias *tensor.Tensor, stride, padding [3]int, f C
 		return y, err
 	}
 	if f.CausalPad > 0 {
-		// The pad as an op, before the kernel is tried again without it.
-		x, err := Pad(input, 2, f.CausalPad, 0)
+		// The pad as an op, before the kernel is tried again without it
+		// (16-bit: zero frames by concatenation; not every device pads
+		// 16-bit tensors).
+		var x *tensor.Tensor
+		if input.DType() == dtype.F32 {
+			x, err = Pad(input, 2, f.CausalPad, 0)
+		} else {
+			sh := input.Shape().Dims()
+			sh[2] = f.CausalPad
+			var z *tensor.Tensor
+			if z, err = tensor.Zeros(input.DType(), sh, input.Device()); err == nil {
+				x, err = Concat([]*tensor.Tensor{z, input}, 2)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
