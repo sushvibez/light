@@ -124,7 +124,7 @@ func (s Segment) RMS() int {
 	var sum float64
 	for _, v := range s.Samples {
 		f := float64(v)
-		sum += f * f
+		sum += float64(f * f) // float64(): no FMA on arm64, as audioop sums
 	}
 	return rmsOf(sum, len(s.Samples))
 }
@@ -291,7 +291,7 @@ func ratecv(x []int32, width, ch, inRate, outRate int) []int32 {
 		}
 		for d >= 0 {
 			for c := range ch {
-				o := int64((float64(prev[c])*float64(d) + float64(cur[c])*float64(outRate-d)) / float64(outRate))
+				o := int64((float64(float64(prev[c])*float64(d)) + float64(float64(cur[c])*float64(outRate-d))) / float64(outRate))
 				out = append(out, int32(int32(o)>>shift))
 			}
 			d -= inRate
@@ -443,7 +443,9 @@ func sfShort(s float64) int32 {
 // Python's 10 ** x and math.log go to the C library, whose results are
 // (all but always) the correctly rounded ones; Go's math.Pow and math.Log
 // can be an ulp off, which moves a gain by a sample step. These work in
-// double-double precision and round once.
+// double-double precision and round once. Products are wrapped in
+// float64() so arm64 does not fuse them into FMAs (the Go spec allows it),
+// which would change the error terms and so the last bit.
 
 type dd struct{ hi, lo float64 }
 
@@ -460,8 +462,8 @@ func ddAdd(a, b dd) dd {
 }
 
 func ddMul(a, b dd) dd {
-	p := a.hi * b.hi
-	e := math.FMA(a.hi, b.hi, -p) + (a.hi*b.lo + a.lo*b.hi)
+	p := float64(a.hi * b.hi)
+	e := math.FMA(a.hi, b.hi, -p) + (float64(a.hi*b.lo) + float64(a.lo*b.hi))
 	return twoSum(p, e)
 }
 
@@ -494,7 +496,7 @@ func expDD(x dd) dd {
 // the exact remainder.
 func ddDiv(t dd, d float64) dd {
 	q := t.hi / d
-	p := q * d
+	p := float64(q * d)
 	e := math.FMA(q, d, -p)
 	return twoSum(q, ((t.hi-p)-e+t.lo)/d)
 }

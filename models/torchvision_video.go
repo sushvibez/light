@@ -243,14 +243,15 @@ func (t TVVideoTransform) String() string {
 
 // tvResizeBilinearNoAA is F.resize(antialias=False) on a uint8 image
 // tensor: torch's bilinear upsample (align_corners=False) in F32, rounded
-// half to even back to uint8.
+// half to even back to uint8. Products are rounded before each add, as
+// torch does, so arm64 does not fuse them into FMAs.
 func tvResizeBilinearNoAA(src []uint8, w, h, ow, oh int) []uint8 {
 	idx := func(in, out int) ([]int, []int, []float32, []float32) {
 		scale := float32(in) / float32(out)
 		i0, i1 := make([]int, out), make([]int, out)
 		l0, l1 := make([]float32, out), make([]float32, out)
 		for d := range out {
-			s := scale*(float32(d)+0.5) - 0.5
+			s := float32(scale*(float32(d)+0.5)) - 0.5
 			if s < 0 {
 				s = 0
 			}
@@ -356,7 +357,7 @@ func (l *tvLoader) conv3(name, bn string, s int, eps float64) *tvConv3 {
 			for j := range per {
 				w[i*per+j] *= sc
 			}
-			b[i] = (b[i]-mean[i])*sc + beta[i]
+			b[i] = float32((b[i]-mean[i])*sc) + beta[i]
 		}
 	}
 	if l.err != nil {

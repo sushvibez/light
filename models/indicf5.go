@@ -1059,7 +1059,8 @@ func DefaultIndicF5Options() IndicF5Options {
 }
 
 // IndicF5Times is the ODE's time grid: linspace(0, 1, steps+1), then sway
-// sampling t + coef·(cos(π/2·t) − 1 + t), in float32 as torch.
+// sampling t + coef·(cos(π/2·t) − 1 + t), in float32 as torch. The
+// float32() around products stop arm64 fusing them into FMAs.
 func IndicF5Times(steps int, sway float64) []float32 {
 	t := make([]float32, steps+1)
 	step := f32(1 / float64(steps))
@@ -1068,14 +1069,14 @@ func IndicF5Times(steps int, sway float64) []float32 {
 		if i < (steps+1)/2 {
 			t[i] = f32(float64(i)) * step
 		} else {
-			t[i] = 1 - f32(float64(steps-i))*step
+			t[i] = 1 - float32(f32(float64(steps-i))*step)
 		}
 	}
 	if !math.IsNaN(sway) {
 		c, hp := f32(sway), f32(math.Pi/2)
 		for i, x := range t {
 			cs := f32(math.Cos(float64(hp * x)))
-			t[i] = x + c*(cs-1+x)
+			t[i] = x + float32(c*(cs-1+x))
 		}
 	}
 	return t
@@ -1397,7 +1398,8 @@ func F5PreprocessRef(a audio.Segment) (audio.Segment, error) {
 // next wave cross-faded over min(0.15 s, both lengths) with numpy's
 // linspace ramps. Ramped samples are float64 there (and the whole wave
 // once any is), so the result is float64 with double reporting whether
-// numpy's would be.
+// numpy's would be. Products are rounded (float64()) before the adds, as
+// numpy does, so arm64 does not fuse them.
 func F5CrossFade(waves [][]float32, rate int) (out []float64, double bool) {
 	for _, v := range waves[0] {
 		out = append(out, float64(v))
@@ -1417,11 +1419,11 @@ func F5CrossFade(waves [][]float32, rate int) (out []float64, double bool) {
 			step = 1 / float64(cf-1)
 		}
 		for j := range cf {
-			fo, fi := float64(j)*-step+1, float64(j)*step // np.linspace: i·step + start
+			fo, fi := float64(float64(j)*-step)+1, float64(j)*step // np.linspace: i·step + start
 			if cf > 1 && j == cf-1 {
 				fo, fi = 0, 1
 			}
-			out[base+j] = out[base+j]*fo + float64(w[j])*fi
+			out[base+j] = float64(out[base+j]*fo) + float64(float64(w[j])*fi)
 		}
 		for _, v := range w[cf:] {
 			out = append(out, float64(v))

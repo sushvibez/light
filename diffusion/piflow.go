@@ -36,7 +36,7 @@ func NewPiFlowWith(steps int, shift float32, nGrid int, eps, finalScale float32,
 	p := &PiFlow{Shift: shift, NGrid: nGrid, Eps: eps, Substeps: substeps}
 	seg := 1 / (float32(steps) - (1 - finalScale))
 	for i := range steps {
-		r := 1 - float32(i)*seg
+		r := 1 - float32(float32(i)*seg)
 		s := p.shift(r)
 		p.Raw = append(p.Raw, r)
 		p.Sigmas = append(p.Sigmas, s)
@@ -46,9 +46,12 @@ func NewPiFlowWith(steps int, shift float32, nGrid int, eps, finalScale float32,
 	return p, nil
 }
 
-func (p *PiFlow) shift(t float32) float32 { return p.Shift * t / (1 + (p.Shift-1)*t) }
+// The float32() around products in this file keep arm64 from fusing them
+// into FMAs, so every platform rounds as PyTorch does.
 
-func (p *PiFlow) unwarp(s float32) float32 { return s / (p.Shift + (1-p.Shift)*s) }
+func (p *PiFlow) shift(t float32) float32 { return p.Shift * t / (1 + float32((p.Shift-1)*t)) }
+
+func (p *PiFlow) unwarp(s float32) float32 { return s / (p.Shift + float32((1-p.Shift)*s)) }
 
 // Step advances x (tokens × chans, F32, in place) by step i given the
 // model output u (tokens × NGrid × chans: per token, NGrid groups).
@@ -78,7 +81,7 @@ func (p *PiFlow) Step(u, x []float32, chans, i int) error {
 		for k := range G {
 			for c := range chans {
 				j := (t*G+k)*chans + c
-				x0[j] = x[t*chans+c] - sigSrc*u[j]
+				x0[j] = x[t*chans+c] - float32(sigSrc*u[j])
 			}
 		}
 	}
@@ -91,7 +94,7 @@ func (p *PiFlow) Step(u, x []float32, chans, i int) error {
 	for range ns {
 		rt := p.unwarp(sigma)
 		tt := (rt - rtDst) / segSize
-		tt = min(max(tt, 0), 1) * float32(G-1)
+		tt = float32(min(max(tt, 0), 1) * float32(G-1))
 		k0 := 0
 		if G >= 2 {
 			k0 = min(max(int(math.Floor(float64(tt))), 0), G-2)
@@ -108,11 +111,11 @@ func (p *PiFlow) Step(u, x []float32, chans, i int) error {
 				if G < 2 {
 					xv = x0[b+c]
 				} else {
-					xv = w0*x0[b+k0*chans+c] + w1*x0[b+(k0+1)*chans+c]
+					xv = float32(w0*x0[b+k0*chans+c]) + float32(w1*x0[b+(k0+1)*chans+c])
 				}
 				xi := t*chans + c
 				vel := (x[xi] - xv) / denom
-				x[xi] += vel * ds
+				x[xi] += float32(vel * ds)
 			}
 		}
 		raw, sigma = rawM, sigM

@@ -296,7 +296,8 @@ func (p *MOSSImage) conditioning(prompts []string, pt *phaseTimer) ([]mossMemo, 
 }
 
 // mossLinspace is torch.linspace(start, end, n) in float32: the first half
-// from start, the rest back from end.
+// from start, the rest back from end. The float32() around products here
+// and in mossGrid stop arm64 fusing them into FMAs (torch rounds each op).
 func mossLinspace(start, end float32, n int) []float32 {
 	out := make([]float32, n)
 	if n == 1 {
@@ -306,9 +307,9 @@ func mossLinspace(start, end float32, n int) []float32 {
 	step := (end - start) / float32(n-1)
 	for i := range n {
 		if i < n/2 {
-			out[i] = start + step*float32(i)
+			out[i] = start + float32(step*float32(i))
 		} else {
-			out[i] = end - step*float32(n-i-1)
+			out[i] = end - float32(step*float32(n-i-1))
 		}
 	}
 	return out
@@ -321,7 +322,7 @@ func mossGrid(count int, shift float64, total int) []float32 {
 	v := mossLinspace(1, lower, count)
 	s := float32(shift)
 	for i, x := range v {
-		v[i] = s * x / (1 + (s-1)*x)
+		v[i] = s * x / (1 + float32((s-1)*x))
 	}
 	return v
 }

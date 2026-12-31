@@ -151,7 +151,7 @@ func (h *h3AnyFlowHead) set(t, r float32) error {
 		}
 		blk := h.b[k*n : (k+1)*n]
 		for i, v := range blk {
-			beff[i] += w * v
+			beff[i] += float32(w * v)
 		}
 	}
 	bt, err := tensor.New(beff, []int{h.out, h.rank}, device.CPU())
@@ -209,9 +209,10 @@ func (m *MiniMaxH3Transformer) SetAnyFlowStep(tv, rv, ta, ra float32) error {
 // the K triangular bases (centres linspace(0, 1, K) in raw time, raw =
 // (1 − t) / (1 + (shift − 1)·t)) averaged over [1 − raw(t), 1 − raw(r)]
 // under the shift's measure, in closed form; the bases at the start when the
-// interval is empty.
+// interval is empty. The float32()/float64() around products keep arm64
+// from fusing them into FMAs, so every platform rounds as torch does.
 func h3AnyFlowCoeffs(K int, shift float64, t, r float32) ([]float32, error) {
-	raw := func(mt float32) float64 { x := float64(mt); return (1 - x) / (1 + (shift-1)*x) }
+	raw := func(mt float32) float64 { x := float64(mt); return (1 - x) / (1 + float64((shift-1)*x)) }
 	start, end := 1-raw(t), 1-raw(r)
 	const eps = 1e-5
 	if !(start >= -eps && start <= 1+eps && end >= -eps && end <= 1+eps && start <= end+eps) {
@@ -230,15 +231,15 @@ func h3AnyFlowCoeffs(K int, shift float64, t, r float32) ([]float32, error) {
 		// from both ends).
 		s, step := float32(start), float32(1)/float32(K-1)
 		for j := range out {
-			c := float32(j) * step
+			c := float32(float32(j) * step)
 			if j >= K/2 {
-				c = 1 - float32(K-1-j)*step
+				c = 1 - float32(float32(K-1-j)*step)
 			}
 			d := s - c
 			if d < 0 {
 				d = -d
 			}
-			out[j] = max(0, 1-d*float32(K-1))
+			out[j] = max(0, 1-float32(d*float32(K-1)))
 		}
 		return out, nil
 	}
@@ -246,19 +247,19 @@ func h3AnyFlowCoeffs(K int, shift float64, t, r float32) ([]float32, error) {
 	k := shift - 1
 	seg := func(left, right, slope, v0 float64) float64 {
 		length := math.Max(right-left, 0)
-		zl := 1 + k*(1-left)
-		zr := zl - k*length
+		zl := 1 + float64(k*(1-left))
+		zr := zl - float64(k*length)
 		mass := shift * length / (zl * zr)
 		beta := k * length / zl
 		var frac float64
 		if math.Abs(beta) < 1e-3 {
 			frac = 0.5 + beta/6 + beta*beta/12 + beta*beta*beta/20
 		} else {
-			frac = (beta + (1-beta)*math.Log1p(-beta)) / (beta * beta)
+			frac = (beta + float64((1-beta)*math.Log1p(-beta))) / (beta * beta)
 		}
-		return mass * (v0 + slope*length*frac)
+		return mass * (v0 + float64(slope*length*frac))
 	}
-	delta := shift * (end - start) / ((1 + k*(1-start)) * (1 + k*(1-end)))
+	delta := shift * (end - start) / ((1 + float64(k*(1-start))) * (1 + float64(k*(1-end))))
 	for j := range out {
 		c := centre(j)
 		l, rr := math.Max(start, c-spacing), math.Min(end, c)
