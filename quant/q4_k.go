@@ -62,16 +62,16 @@ func DequantQ4_K(src *tensor.Tensor) (*tensor.Tensor, error) {
 			sc0, m0 := getScaleMinK4(2*p, scales)
 			sc1, m1 := getScaleMinK4(2*p+1, scales)
 			d1 := d * float32(sc0)
-			mo1 := dmin * float32(m0)
+			mo1 := float32(dmin * float32(m0)) // float32(): no FMA into the subtraction on arm64
 			d2 := d * float32(sc1)
-			mo2 := dmin * float32(m1)
+			mo2 := float32(dmin * float32(m1))
 			qsOff := p * 32
 			for l := range 32 {
 				byteVal := qs[qsOff+l]
 				lo := int(byteVal & 0x0F)
 				hi := int(byteVal >> 4)
-				putF32(outBuf[base+(p*64+l)*4:], d1*float32(lo)-mo1)
-				putF32(outBuf[base+(p*64+32+l)*4:], d2*float32(hi)-mo2)
+				putF32(outBuf[base+(p*64+l)*4:], float32(d1*float32(lo))-mo1)
+				putF32(outBuf[base+(p*64+32+l)*4:], float32(d2*float32(hi))-mo2)
 			}
 		}
 	}

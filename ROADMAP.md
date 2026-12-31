@@ -180,16 +180,16 @@ Code done and tiny-verified; a real run against the reference is left.
 2. CUDA 16-bit convolutions on Light's own kernels with fused epilogues (BF16 / F16 still go through cuDNN with separate epilogue ops).
 3. CUDA prefill for GGUF and INT4 on tensor cores (today one warp per output column in F32, or dequant + cuBLAS).
 4. CPU on arm64 (NEON): the SIMD paths fall back to plain Go there.
-5. CPU fused Q5_0 / Q5_K row decoders (they fall back to dequant).
-6. A T4 (7.5) fallback for BF16 / F16 flash attention.
+5. A T4 (7.5) fallback for BF16 / F16 flash attention.
 
 **macOS / Metal:** no native Metal backend. WebGPU goes through wgpu-native, which has a Metal backend and a darwin loader (`libwgpu_native.dylib`), but Light has never run on a Mac. First step: macOS arm64 in CI (build, CPU tiny tests; WebGPU on Metal if the runner exposes a GPU). A native Metal backend only if WebGPU-on-Metal falls short.
 
 - **WebGPU:** BF16 / F16 arithmetic; memory on the Intel iGPU (klein 4B runs out); Q8_0 GEMV speed; remaining per-token cost.
+- **CUDA Q3_K dequant:** the high-bit fix was patched into `ptx/dequant.ptx` by hand (one `shr`); rebuild it with `scripts/build_ptx.sh` and run `TestDequantQ3_KCUDAParity`.
 - **CUDA:** on a T4 (7.5; tiny tests pass, see STATUS): a fallback for the BF16 / F16 flash attention (it needs 8.0; Wan, SD mixed precision and MiniMax-H3 in BF16 stop there), a smaller-tile F32 flash kernel for head dim 128, a real-weight run and its speed; native FP8 / NVFP4 compute for MiniMax-H3 ran on real weights, 12 % and 20 % less time a step than BF16 (`docs/desktop-checks.md`, 8): more prompts and seeds, small text above all, before `-nvfp4` is advised; whether FP8 weights use `-native-fp` by default; Wan's and the image models' real runs; why a MiniMax-H3 step takes 128 s on an A100 80 GB (profile with `LIGHT_PROFILE_GPU=1`, not run yet); a fused 16-bit GEMM for `matmul_w16`; faster GGUF decode; tensor-core MoE GEMM; paged and varlen attention; F64 einsum on the device.
 - **Host compute left in forwards (CUDA and WebGPU):** Kimi delta rule (`ops.KimiDeltaRule`), deformable conv's column gather (BiRefNet), detection post-processing (RPN / RetinaNet / FCOS scores, box decode, NMS), SegFormer's argmax after upsampling, EnCodec's LSTM recurrence and quantizer, Vocos' inverse STFT (IndicF5, indic-speak), SNAC's quantizer and code lookup, Florence-2's decoder token embedding, MPT's ALiBi bias rebuilt per token.
 - **Mixed-precision conversion (`light convert`, any model):** choose which layers stay 16-bit from measured sensitivity, not weight error (H3: Light's NVFP4 weights are nearer than NVIDIA's, 8.6 % vs 12.7 %, but its output is further, 18.3 % vs 11.9 %, because NVIDIA keeps blocks 1 and 31-37 in BF16). Plan: (1) reuse a release's own list when it has one (ModelOpt's `quantization_config.ignore`); (2) otherwise calibrate: run the 16-bit model once on a few inputs (prompts, timesteps) capturing each block's input, quantize one block at a time and measure its output error (block-local, streams on a small card), then rank by error per byte saved and keep the worst in 16-bit within a size budget (`-keep auto`, `-keep-budget 40GB`, or an explicit list), written to the manifest; (3) confirm with `TestMiniMaxH3CheckpointsAgree`-style end-to-end checks; (4) later, pick block scales by output error on the captured activations (AWQ / GPTQ-style) instead of weight MSE. First targets: MiniMax-H3, Wan, Qwen4 NVFP4.
-- **CPU:** small-op prefill cost; row decoders for the remaining GGUF formats; Qwen3.5's delta rule.
+- **CPU:** small-op prefill cost; AVX2 row decoders for Q4_1 / Q5_1 / Q8_1 / Q8_K (Go today) and in the MoE GEMM (`moe_gemm_q` decodes with the Go ones); Qwen3.5's delta rule.
 - **Other:** IQ / TQ GGUF types, `Unique`, a benchmark harness against Candle / vLLM / llama.cpp, the CUDA column of the kernel matrix (needs a CUDA build), an ONNX importer.
 
 ## 5. Training (on hold)

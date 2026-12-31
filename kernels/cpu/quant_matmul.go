@@ -3,6 +3,7 @@ package cpu
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/sushvibez/light/device"
@@ -52,19 +53,110 @@ var ggufDecoders = map[dtype.DType]blockDecoder{
 			dst[j+16] = d * float32(hi-16)
 		}
 	}},
+	dtype.Q4_1: {32, 20, func(b []byte, dst []float32) {
+		d, m := f16(b), f16(b[2:4])
+		for j := range 16 {
+			q := b[4+j]
+			dst[j] = float32(d*float32(q&15)) + m
+			dst[j+16] = float32(d*float32(q>>4)) + m
+		}
+	}},
+	dtype.Q5_1: {32, 24, func(b []byte, dst []float32) {
+		d, m := f16(b), f16(b[2:4])
+		qh := binary.LittleEndian.Uint32(b[4:8])
+		for j := range 16 {
+			q := b[8+j]
+			lo := int(q&15) | int((qh>>j)&1)<<4
+			hi := int(q>>4) | int((qh>>(j+16))&1)<<4
+			dst[j] = float32(d*float32(lo)) + m
+			dst[j+16] = float32(d*float32(hi)) + m
+		}
+	}},
+	dtype.Q8_1: {32, 36, func(b []byte, dst []float32) {
+		d := f16(b) // b[2:4] is the block sum, unused here
+		for i := range 32 {
+			dst[i] = d * float32(int8(b[4+i]))
+		}
+	}},
+	dtype.Q2_K: {256, 84, func(b []byte, dst []float32) {
+		scales, qs := b[0:16], b[16:80]
+		d, dmin := f16(b[80:82]), f16(b[82:84])
+		for half := range 2 {
+			for j := range 4 {
+				shift := 2 * j
+				sc0, sc1 := scales[half*8+2*j], scales[half*8+2*j+1]
+				dl0, ml0 := d*float32(sc0&15), float32(dmin*float32(sc0>>4))
+				dl1, ml1 := d*float32(sc1&15), float32(dmin*float32(sc1>>4))
+				y := dst[half*128+j*32:]
+				for l := range 16 {
+					y[l] = float32(dl0*float32((qs[half*32+l]>>shift)&3)) - ml0
+					y[16+l] = float32(dl1*float32((qs[half*32+16+l]>>shift)&3)) - ml1
+				}
+			}
+		}
+	}},
+	dtype.Q3_K: {256, 110, func(b []byte, dst []float32) {
+		hm, qs := b[0:32], b[32:96]
+		d := f16(b[108:110])
+		var sc [16]int8
+		unpackQ3K(b[96:108], &sc)
+		for half := range 2 {
+			for j := range 4 {
+				shift, bit := 2*j, byte(1)<<(4*half+j)
+				dl0, dl1 := d*float32(sc[half*8+2*j]), d*float32(sc[half*8+2*j+1])
+				y := dst[half*128+j*32:]
+				for l := range 16 {
+					q0 := int((qs[half*32+l]>>shift)&3) - 4
+					if hm[l]&bit != 0 {
+						q0 += 4
+					}
+					q1 := int((qs[half*32+16+l]>>shift)&3) - 4
+					if hm[16+l]&bit != 0 {
+						q1 += 4
+					}
+					y[l] = dl0 * float32(q0)
+					y[16+l] = dl1 * float32(q1)
+				}
+			}
+		}
+	}},
 	dtype.Q4_K: {256, 144, func(b []byte, dst []float32) {
 		d, dmin := f16(b[0:2]), f16(b[2:4])
 		scales, qs := b[4:16], b[16:144]
 		for p := range 4 {
 			sc0, m0 := scaleMinK4(2*p, scales)
 			sc1, m1 := scaleMinK4(2*p+1, scales)
-			d1, mo1 := d*float32(sc0), dmin*float32(m0)
-			d2, mo2 := d*float32(sc1), dmin*float32(m1)
+			d1, mo1 := d*float32(sc0), float32(dmin*float32(m0))
+			d2, mo2 := d*float32(sc1), float32(dmin*float32(m1))
 			for l := range 32 {
 				q := qs[p*32+l]
-				dst[p*64+l] = d1*float32(q&15) - mo1
-				dst[p*64+32+l] = d2*float32(q>>4) - mo2
+				// float32(): no FMA on arm64, as quant.Dequantize rounds.
+				dst[p*64+l] = float32(d1*float32(q&15)) - mo1
+				dst[p*64+32+l] = float32(d2*float32(q>>4)) - mo2
 			}
+		}
+	}},
+	dtype.Q5_K: {256, 176, func(b []byte, dst []float32) {
+		d, dmin := f16(b[0:2]), f16(b[2:4])
+		scales, qh, qs := b[4:16], b[16:48], b[48:176]
+		for p := range 4 {
+			sc0, m0 := scaleMinK4(2*p, scales)
+			sc1, m1 := scaleMinK4(2*p+1, scales)
+			d1, mo1 := d*float32(sc0), float32(dmin*float32(m0))
+			d2, mo2 := d*float32(sc1), float32(dmin*float32(m1))
+			for l := range 32 {
+				q, h := qs[p*32+l], qh[l]>>(2*p)
+				lo := q&15 | (h&1)<<4
+				hi := q>>4 | (h&2)<<3
+				dst[p*64+l] = float32(d1*float32(lo)) - mo1
+				dst[p*64+32+l] = float32(d2*float32(hi)) - mo2
+			}
+		}
+	}},
+	dtype.Q8_K: {256, 292, func(b []byte, dst []float32) {
+		d := math.Float32frombits(binary.LittleEndian.Uint32(b)) // F32 scale; bsums unused
+		for i := range 256 {
+			dst[i] = d * float32(int8(b[4+i]))
 		}
 	}},
 	dtype.Q6_K: {256, 210, func(b []byte, dst []float32) {
@@ -98,6 +190,22 @@ func scaleMinK4(j int, q []byte) (uint8, uint8) {
 		return q[j] & 63, q[j+4] & 63
 	}
 	return (q[j+4] & 0x0F) | ((q[j-4] >> 6) << 4), (q[j+4] >> 4) | ((q[j] >> 6) << 4)
+}
+
+// unpackQ3K unpacks Q3_K's 16 signed 6-bit scales (light/quant's
+// unpackQ3KScales, the ggml shuffle), minus 32.
+func unpackQ3K(p []byte, out *[16]int8) {
+	const m1, m2 = uint32(0x03030303), uint32(0x0f0f0f0f)
+	a0, a1, t := binary.LittleEndian.Uint32(p[0:]), binary.LittleEndian.Uint32(p[4:]), binary.LittleEndian.Uint32(p[8:])
+	aux := [4]uint32{
+		a0&m2 | (t&m1)<<4,
+		a1&m2 | ((t>>2)&m1)<<4,
+		(a0>>4)&m2 | ((t>>4)&m1)<<4,
+		(a1>>4)&m2 | ((t>>6)&m1)<<4,
+	}
+	for i := range 16 {
+		out[i] = int8(byte(aux[i/4]>>(8*(i%4)))) - 32
+	}
 }
 
 func init() {
@@ -184,7 +292,7 @@ func matmulQCPU(ctx *registry.Context) error {
 }
 
 // ggufAVX2 lists the formats decodeRowAVX2 handles.
-var ggufAVX2 = map[dtype.DType]bool{dtype.Q8_0: true, dtype.Q4_0: true, dtype.Q5_0: true, dtype.Q4_K: true, dtype.Q6_K: true, dtype.FV5: true}
+var ggufAVX2 = map[dtype.DType]bool{dtype.Q8_0: true, dtype.Q4_0: true, dtype.Q5_0: true, dtype.Q2_K: true, dtype.Q3_K: true, dtype.Q4_K: true, dtype.Q5_K: true, dtype.Q6_K: true, dtype.FV5: true}
 
 // int4MatMulCPU is ops.MatMulInt4's kernel on the CPU for any M: x (M, K)
 // F32 times quant.Int4 (codes U32 (N, K/8), scales / zeros F32 (N, K/G))
@@ -246,6 +354,42 @@ func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 				sc[j], mn[j] = d*float32(s), dmin*float32(m)
 			}
 			q4KBlockAVX2(&blk[16], &sc[0], &mn[0], &dst[b*256])
+		}
+		return true
+	case dtype.Q2_K:
+		var dl, ml [16]float32
+		for b := 0; b < K/256; b++ {
+			blk := raw[b*84:]
+			d, dmin := f16(blk[80:82]), f16(blk[82:84])
+			for s := range 16 {
+				dl[s], ml[s] = d*float32(blk[s]&15), dmin*float32(blk[s]>>4)
+			}
+			q2KBlockAVX2(&blk[16], &dl[0], &ml[0], &dst[b*256])
+		}
+		return true
+	case dtype.Q3_K:
+		var dl [16]float32
+		var sc [16]int8
+		for b := 0; b < K/256; b++ {
+			blk := raw[b*110:]
+			d := f16(blk[108:110])
+			unpackQ3K(blk[96:108], &sc)
+			for s := range 16 {
+				dl[s] = d * float32(sc[s])
+			}
+			q3KBlockAVX2(&blk[32], &blk[0], &dl[0], &dst[b*256])
+		}
+		return true
+	case dtype.Q5_K:
+		var sc, mn [8]float32
+		for b := 0; b < K/256; b++ {
+			blk := raw[b*176:]
+			d, dmin := f16(blk[0:2]), f16(blk[2:4])
+			for j := range 8 {
+				s, m := scaleMinK4(j, blk[4:16])
+				sc[j], mn[j] = d*float32(s), dmin*float32(m)
+			}
+			q5KBlockAVX2(&blk[16], &blk[48], &sc[0], &mn[0], &dst[b*256])
 		}
 		return true
 	case dtype.Q6_K:

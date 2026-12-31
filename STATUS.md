@@ -417,7 +417,7 @@ behind each row are in its commits.
 - [x] **NVFP4 experts** (Model Optimizer checkpoints, `ops.MoENVFP4`): E2M1 codes, FP8 scales per 16 values and a per-tensor scale stay 4-bit on the device (or pinned host RAM when the card is full); CUDA decode GEMV, a fused decode pair (gate / up with SwiGLU, down with the routing-weighted sum) and BF16 tensor-core tiles for prefill (parity tests pass on an RTX 5060 Ti), CPU and WebGPU reference kernels; `light bench -preset basalt` runs Basalt's community preset
 - [x] **INT8 W8A8 GEMM** (`ops.MatMulW8A8`): activations quantised per row to int8 on the device, int8 × int8 → int32 through `cublasGemmEx(CUBLAS_COMPUTE_32I)` (tensor-core IMMA), row × column scale epilogue; Go reference on other devices (bit-exact int32 path); 88–93 TOPS at M ≥ 512 vs 41–44 TFLOPS for BF16 cuBLAS on the RTX 5060 Ti
 - [x] **GGUF quantized inference**: `ops.MatMulQ` (fused dequant-matmul CUDA kernels for Q4_0 / Q5_0 / Q8_0 / Q4_K / Q5_K / Q6_K; dequant+matmul fallback for the rest), `nn.Linear` accepts quantized weights, `models.LoadLlamaGGUF` (Q/K un-permute for llama arch, `rope_freqs` factors). Qwen2-0.5B Q8_0 / Q4_K_M and Llama-3.2-1B Q4_K_M match transformers greedy; logits within quant noise
-- [x] **Quantized CPU kernels**: GGUF `matmul_q` for Q4_0 / Q5_0 / Q8_0 / Q4_K / Q6_K and GPTQ / AWQ `int4_gemv` keep weights quantized; AVX2 row decoders (`kernels/cpu/qdecode_amd64.s`, bit-identical to the Go decoders, 5–9× faster per row) feed 48-row tiles into `simd.MatTB`; GGUF tied heads stay quantized (`MatMulQFusedOn`)
+- [x] **Quantized CPU kernels**: GGUF `matmul_q` and `moe_gemm_q` for every GGUF type (Q2_K..Q8_K, Q4_1 / Q5_1 / Q8_1; rows decode to `quant.Dequantize`'s floats bit for bit, which match gguf-py's; Q5_K 4096 x 4096 at 1 thread: 2.8 ms vs 34 ms for dequant + GEMM at M = 1, 23 vs 56-70 ms at M = 64) and GPTQ / AWQ `int4_gemv` keep weights quantized; AVX2 row decoders for Q2_K..Q6_K, Q4_0 / Q5_0 / Q8_0 (`kernels/cpu/qdecode_amd64.s`, bit-identical to the Go decoders, 5–9× faster per row) feed 48-row tiles into `simd.MatTB`; GGUF tied heads stay quantized (`MatMulQFusedOn`)
 - [x] Quantized embedding lookup: `IndexSelect` on every GGUF block format and the narrow fixed-width dtypes (byte-row gather, CPU + CUDA + WebGPU); `nn.Embedding` with a quantized table dequantizes only the gathered rows; `LoadLlamaGGUF` keeps `token_embd` quantized (tied head via `ops.MatMulQFused`)
 - [x] Tokenizer from GGUF metadata (`tokenizer.LoadGGUF`)
 - [x] **MLX affine quantization + LoRA** (`quant.FromMLX` keeps 4-bit codes packed as `quant.Int4`, other widths expanded, an untied embedding kept packed (rows expanded on lookup); stacked `switch_mlp` experts packed or streamed; `nn.LoRA` side path from edge0 / PEFT / mlx-lm adapters, `LIGHT_LORA`)
@@ -587,7 +587,7 @@ and logical ops also take integer and U8 tensors.
 | `matmul_f8` | F16 BF16 F32 | F16 BF16 F32 | F32 |
 | `matmul_int8` | F32 | F32 | F32 |
 | `matmul_mixed` | F16 BF16 F32 | F16 BF16 F32 | F32 |
-| `matmul_q` | Q4_0 Q4_K Q5_0 Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
+| `matmul_q` | Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K FV5 FV5B | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
 | `matmul_w16` | F16 BF16 | F16 BF16 | F16 BF16 |
 | `matmul_w8` | F8E4M3 | — | F8E4M3 |
 | `max` | F32 F64 I32 I64 | F32 F64 | F32 |
@@ -598,7 +598,7 @@ and logical ops also take integer and U8 tensors.
 | `minimum` | F16 BF16 F32 F64 U8 I8 I32 I64 | BF16 F32 F64 I32 I64 | F32 |
 | `mish` | F16 BF16 F32 F64 | F16 BF16 F32 F64 | F32 |
 | `moe_gemm` | F16 BF16 F32 | F16 BF16 F32 | F32 |
-| `moe_gemm_q` | Q4_0 Q4_K Q5_0 Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
+| `moe_gemm_q` | Q2_K Q3_K Q4_0 Q4_1 Q4_K Q5_0 Q5_1 Q5_K Q6_K Q8_0 Q8_1 Q8_K FV5 FV5B | Q4_0 Q4_K Q5_0 Q5_K Q6_K Q8_0 | Q4_0 Q4_K Q5_0 Q6_K Q8_0 |
 | `mul` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |
 | `ne` | F16 BF16 F32 F64 U8 U16 U32 I8 I16 I32 I64 U64 | BF16 F32 F64 U8 I32 I64 | F32 U8 U32 I32 I64 |
 | `neg` | F16 BF16 F32 F64 U8 I8 I32 I64 | F16 BF16 F32 F64 | F32 |

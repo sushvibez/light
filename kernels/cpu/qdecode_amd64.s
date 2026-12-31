@@ -203,6 +203,199 @@ q4kloop:
 	VZEROUPPER
 	RET
 
+// Q5_K chunk: nibbles of 8 bytes at qo(SI) with fifth bits (qh[l] >> sl) & 1
+// and (qh[l] >> sh) & 1 from 8 bytes at ho(BX); lo = q·Y13 − Y12 at dlo,
+// hi = q·Y11 − Y10 at dhi.
+#define Q5KCHUNK(qo, ho, sl, sh, dlo, dhi) \
+	VPMOVZXBD qo(SI), Y1; \
+	VPMOVZXBD ho(BX), Y4; \
+	VPAND     Y15, Y1, Y2; \
+	VPSRLD    $4, Y1, Y3; \
+	VPSRLD    $sl, Y4, Y5; \
+	VPSRLD    $sh, Y4, Y6; \
+	VPAND     Y14, Y5, Y5; \
+	VPAND     Y14, Y6, Y6; \
+	VPSLLD    $4, Y5, Y5; \
+	VPSLLD    $4, Y6, Y6; \
+	VPOR      Y5, Y2, Y2; \
+	VPOR      Y6, Y3, Y3; \
+	VCVTDQ2PS Y2, Y2; \
+	VCVTDQ2PS Y3, Y3; \
+	VMULPS    Y2, Y13, Y2; \
+	VMULPS    Y3, Y11, Y3; \
+	VSUBPS    Y12, Y2, Y2; \
+	VSUBPS    Y10, Y3, Y3; \
+	VMOVUPS   Y2, dlo(DI); \
+	VMOVUPS   Y3, dhi(DI)
+
+// func q5KBlockAVX2(qh *byte, qs *byte, sc *float32, mn *float32, dst *float32)
+// One 256-element super-block: qh[32] fifth bits (bit 2p / 2p+1 of qh[l]
+// for elements 64p+l / 64p+32+l), qs[128] nibbles; sc[j] = d·scale_j and
+// mn[j] = dmin·min_j (unpacked in Go).
+TEXT ·q5KBlockAVX2(SB), NOSPLIT, $0-40
+	MOVQ qh+0(FP), BX
+	MOVQ qs+8(FP), SI
+	MOVQ sc+16(FP), DX
+	MOVQ mn+24(FP), R8
+	MOVQ dst+32(FP), DI
+	BCAST(15, Y15)
+	BCAST(1, Y14)
+	VBROADCASTSS 0(DX), Y13
+	VBROADCASTSS 0(R8), Y12
+	VBROADCASTSS 4(DX), Y11
+	VBROADCASTSS 4(R8), Y10
+	Q5KCHUNK(0, 0, 0, 1, 0, 128)
+	Q5KCHUNK(8, 8, 0, 1, 32, 160)
+	Q5KCHUNK(16, 16, 0, 1, 64, 192)
+	Q5KCHUNK(24, 24, 0, 1, 96, 224)
+	VBROADCASTSS 8(DX), Y13
+	VBROADCASTSS 8(R8), Y12
+	VBROADCASTSS 12(DX), Y11
+	VBROADCASTSS 12(R8), Y10
+	Q5KCHUNK(32, 0, 2, 3, 256, 384)
+	Q5KCHUNK(40, 8, 2, 3, 288, 416)
+	Q5KCHUNK(48, 16, 2, 3, 320, 448)
+	Q5KCHUNK(56, 24, 2, 3, 352, 480)
+	VBROADCASTSS 16(DX), Y13
+	VBROADCASTSS 16(R8), Y12
+	VBROADCASTSS 20(DX), Y11
+	VBROADCASTSS 20(R8), Y10
+	Q5KCHUNK(64, 0, 4, 5, 512, 640)
+	Q5KCHUNK(72, 8, 4, 5, 544, 672)
+	Q5KCHUNK(80, 16, 4, 5, 576, 704)
+	Q5KCHUNK(88, 24, 4, 5, 608, 736)
+	VBROADCASTSS 24(DX), Y13
+	VBROADCASTSS 24(R8), Y12
+	VBROADCASTSS 28(DX), Y11
+	VBROADCASTSS 28(R8), Y10
+	Q5KCHUNK(96, 0, 6, 7, 768, 896)
+	Q5KCHUNK(104, 8, 6, 7, 800, 928)
+	Q5KCHUNK(112, 16, 6, 7, 832, 960)
+	Q5KCHUNK(120, 24, 6, 7, 864, 992)
+	VZEROUPPER
+	RET
+
+// Q2_K chunk: 8 two-bit codes (qs[qo..] >> sh) & 3, times dl[s] at so(DX)
+// minus ml[s] at so(R8), stored at do(DI).
+#define Q2KCHUNK(qo, sh, so, do) \
+	VPMOVZXBD    qo(SI), Y1; \
+	VPSRLD       $sh, Y1, Y1; \
+	VPAND        Y14, Y1, Y1; \
+	VCVTDQ2PS    Y1, Y1; \
+	VBROADCASTSS so(DX), Y2; \
+	VBROADCASTSS so(R8), Y3; \
+	VMULPS       Y1, Y2, Y1; \
+	VSUBPS       Y3, Y1, Y1; \
+	VMOVUPS      Y1, do(DI)
+
+// func q2KBlockAVX2(qs *byte, dl *float32, ml *float32, dst *float32)
+// One 256-element super-block: qs[64]; sub-block s (16 elements) takes
+// bits 2j of qs[32h + 16t + l] (s = 8h + 2j + t); dl[s] = d·(scale & 15),
+// ml[s] = dmin·(scale >> 4) (unpacked in Go).
+TEXT ·q2KBlockAVX2(SB), NOSPLIT, $0-32
+	MOVQ qs+0(FP), SI
+	MOVQ dl+8(FP), DX
+	MOVQ ml+16(FP), R8
+	MOVQ dst+24(FP), DI
+	BCAST(3, Y14)
+	Q2KCHUNK(0, 0, 0, 0)
+	Q2KCHUNK(8, 0, 0, 32)
+	Q2KCHUNK(16, 0, 4, 64)
+	Q2KCHUNK(24, 0, 4, 96)
+	Q2KCHUNK(0, 2, 8, 128)
+	Q2KCHUNK(8, 2, 8, 160)
+	Q2KCHUNK(16, 2, 12, 192)
+	Q2KCHUNK(24, 2, 12, 224)
+	Q2KCHUNK(0, 4, 16, 256)
+	Q2KCHUNK(8, 4, 16, 288)
+	Q2KCHUNK(16, 4, 20, 320)
+	Q2KCHUNK(24, 4, 20, 352)
+	Q2KCHUNK(0, 6, 24, 384)
+	Q2KCHUNK(8, 6, 24, 416)
+	Q2KCHUNK(16, 6, 28, 448)
+	Q2KCHUNK(24, 6, 28, 480)
+	Q2KCHUNK(32, 0, 32, 512)
+	Q2KCHUNK(40, 0, 32, 544)
+	Q2KCHUNK(48, 0, 36, 576)
+	Q2KCHUNK(56, 0, 36, 608)
+	Q2KCHUNK(32, 2, 40, 640)
+	Q2KCHUNK(40, 2, 40, 672)
+	Q2KCHUNK(48, 2, 44, 704)
+	Q2KCHUNK(56, 2, 44, 736)
+	Q2KCHUNK(32, 4, 48, 768)
+	Q2KCHUNK(40, 4, 48, 800)
+	Q2KCHUNK(48, 4, 52, 832)
+	Q2KCHUNK(56, 4, 52, 864)
+	Q2KCHUNK(32, 6, 56, 896)
+	Q2KCHUNK(40, 6, 56, 928)
+	Q2KCHUNK(48, 6, 60, 960)
+	Q2KCHUNK(56, 6, 60, 992)
+	VZEROUPPER
+	RET
+
+// Q3_K chunk: 8 codes ((qs[qo..] >> sh) & 3 | ((hm[ho..] >> hs) & 1) << 2)
+// − 4, times dl[s] at so(DX), stored at do(DI).
+#define Q3KCHUNK(qo, sh, ho, hs, so, do) \
+	VPMOVZXBD    qo(SI), Y1; \
+	VPMOVZXBD    ho(BX), Y2; \
+	VPSRLD       $sh, Y1, Y1; \
+	VPSRLD       $hs, Y2, Y2; \
+	VPAND        Y14, Y1, Y1; \
+	VPAND        Y13, Y2, Y2; \
+	VPSLLD       $2, Y2, Y2; \
+	VPOR         Y2, Y1, Y1; \
+	VPSUBD       Y12, Y1, Y1; \
+	VCVTDQ2PS    Y1, Y1; \
+	VBROADCASTSS so(DX), Y3; \
+	VMULPS       Y1, Y3, Y1; \
+	VMOVUPS      Y1, do(DI)
+
+// func q3KBlockAVX2(qs *byte, hm *byte, dl *float32, dst *float32)
+// One 256-element super-block: qs[64] low bits as Q2_K, hm[32] high bits
+// (bit i/32 of hm[i%32] for element i); dl[s] = d·(scale_s − 32).
+TEXT ·q3KBlockAVX2(SB), NOSPLIT, $0-32
+	MOVQ qs+0(FP), SI
+	MOVQ hm+8(FP), BX
+	MOVQ dl+16(FP), DX
+	MOVQ dst+24(FP), DI
+	BCAST(3, Y14)
+	BCAST(1, Y13)
+	BCAST(4, Y12)
+	Q3KCHUNK(0, 0, 0, 0, 0, 0)
+	Q3KCHUNK(8, 0, 8, 0, 0, 32)
+	Q3KCHUNK(16, 0, 16, 0, 4, 64)
+	Q3KCHUNK(24, 0, 24, 0, 4, 96)
+	Q3KCHUNK(0, 2, 0, 1, 8, 128)
+	Q3KCHUNK(8, 2, 8, 1, 8, 160)
+	Q3KCHUNK(16, 2, 16, 1, 12, 192)
+	Q3KCHUNK(24, 2, 24, 1, 12, 224)
+	Q3KCHUNK(0, 4, 0, 2, 16, 256)
+	Q3KCHUNK(8, 4, 8, 2, 16, 288)
+	Q3KCHUNK(16, 4, 16, 2, 20, 320)
+	Q3KCHUNK(24, 4, 24, 2, 20, 352)
+	Q3KCHUNK(0, 6, 0, 3, 24, 384)
+	Q3KCHUNK(8, 6, 8, 3, 24, 416)
+	Q3KCHUNK(16, 6, 16, 3, 28, 448)
+	Q3KCHUNK(24, 6, 24, 3, 28, 480)
+	Q3KCHUNK(32, 0, 0, 4, 32, 512)
+	Q3KCHUNK(40, 0, 8, 4, 32, 544)
+	Q3KCHUNK(48, 0, 16, 4, 36, 576)
+	Q3KCHUNK(56, 0, 24, 4, 36, 608)
+	Q3KCHUNK(32, 2, 0, 5, 40, 640)
+	Q3KCHUNK(40, 2, 8, 5, 40, 672)
+	Q3KCHUNK(48, 2, 16, 5, 44, 704)
+	Q3KCHUNK(56, 2, 24, 5, 44, 736)
+	Q3KCHUNK(32, 4, 0, 6, 48, 768)
+	Q3KCHUNK(40, 4, 8, 6, 48, 800)
+	Q3KCHUNK(48, 4, 16, 6, 52, 832)
+	Q3KCHUNK(56, 4, 24, 6, 52, 864)
+	Q3KCHUNK(32, 6, 0, 7, 56, 896)
+	Q3KCHUNK(40, 6, 8, 7, 56, 928)
+	Q3KCHUNK(48, 6, 16, 7, 60, 960)
+	Q3KCHUNK(56, 6, 24, 7, 60, 992)
+	VZEROUPPER
+	RET
+
 // Q6_K quarter: q = (nib) | (((H >> hs) & 3) << 4) − 32, times the scale at
 // soff(R8), stored at doff(DI). nib is in Y2 on entry.
 #define Q6Q(hs, soff, doff) \

@@ -17,6 +17,15 @@ func q5_0RowAVX2(raw *byte, d *float32, dst *float32, nb int)
 func q4KBlockAVX2(qs *byte, sc *float32, mn *float32, dst *float32)
 
 //go:noescape
+func q2KBlockAVX2(qs *byte, dl *float32, ml *float32, dst *float32)
+
+//go:noescape
+func q3KBlockAVX2(qs *byte, hm *byte, dl *float32, dst *float32)
+
+//go:noescape
+func q5KBlockAVX2(qh *byte, qs *byte, sc *float32, mn *float32, dst *float32)
+
+//go:noescape
 func q6KBlockAVX2(ql *byte, qh *byte, sc *float32, dst *float32)
 
 //go:noescape
