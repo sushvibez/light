@@ -24,13 +24,21 @@ func accelerators() (names []string, devs []device.Device) {
 	return
 }
 
-func syncDevice(d device.Device) {
+// syncDevice waits for the device and fails tb if it reports an error (a
+// lost WebGPU device, whose Synchronize returns nothing).
+func syncDevice(tb testing.TB, d device.Device) {
+	tb.Helper()
 	switch d.Kind() {
 	case device.KindCUDA:
-		_ = cudart.DeviceSynchronize()
+		if err := cudart.DeviceSynchronize(); err != nil {
+			tb.Fatal(err)
+		}
 	case device.KindWebGPU:
 		if w, err := wgpudev.Get(); err == nil {
 			w.Synchronize()
+			if err := w.Err(); err != nil {
+				tb.Fatal(err)
+			}
 		}
 	}
 }
@@ -182,14 +190,14 @@ func BenchmarkAdamWStepDevice(b *testing.B) {
 					if err := opt.Step(); err != nil { // allocate the moments
 						b.Fatal(err)
 					}
-					syncDevice(d)
+					syncDevice(b, d)
 					b.ReportAllocs()
 					b.ResetTimer()
 					for range b.N {
 						if err := opt.Step(); err != nil {
 							b.Fatal(err)
 						}
-						syncDevice(d)
+						syncDevice(b, d)
 					}
 					b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "steps/s")
 				})

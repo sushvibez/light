@@ -176,14 +176,13 @@ Code done and tiny-verified; a real run against the reference is left.
 
 **Kernel queue, in order:**
 
-1. WebGPU 16-bit maths (`shader-f16`): matmul and attention in real F16 where the device has the feature, F32 fallback, opt-in and labelled approximate.
 2. CUDA prefill for GGUF and INT4 on tensor cores (today one warp per output column in F32, or dequant + cuBLAS).
 3. CPU on arm64 (NEON): the SIMD paths fall back to plain Go there.
 4. A T4 (7.5) fallback for BF16 / F16 flash attention.
 
 **macOS / Metal:** a native Metal backend is in (`device.Metal(0)`, macOS arm64, no cgo, picked by `device.Auto` there); phase 1's parity tests pass in CI on GitHub's macOS arm64 runner. Phase 2 (layout / compare / conv1d / conv3d / delta-rule kernels, tiny LLM, diffusion, VAE, ASR and vocoder tests on Metal in ci.yml and full.yml) waits for its first CI run. Next: kernels for the ops the CI fallback tally still lists (BF16 / F16 activations, conv3d in 16-bit, fp8 dequant), then speed against WebGPU on Metal on a real Mac.
 
-- **WebGPU:** BF16 / F16 arithmetic; memory on the Intel iGPU (klein 4B runs out); Q8_0 GEMV speed; remaining per-token cost.
+- **WebGPU:** 16-bit attention as fast as F32 at best on the Intel iGPU (the 16-bit matmul is 1.3 to 1.6x faster in Chrome): subgroups for its softmax, untried; models opting in to `LIGHT_WEBGPU_F16` and measuring their output; BF16 arithmetic; memory on the Intel iGPU (klein 4B runs out); Q8_0 GEMV speed; remaining per-token cost.
 - **CUDA Q3_K dequant:** the high-bit fix was patched into `ptx/dequant.ptx` by hand (one `shr`); rebuild it with `scripts/build_ptx.sh` and run `TestDequantQ3_KCUDAParity`.
 - **CUDA:** on a T4 (7.5; tiny tests pass, see STATUS): a fallback for the BF16 / F16 flash attention (it needs 8.0; Wan, SD mixed precision and MiniMax-H3 in BF16 stop there), a smaller-tile F32 flash kernel for head dim 128, a real-weight run and its speed; native FP8 / NVFP4 compute for MiniMax-H3 ran on real weights, 12 % and 20 % less time a step than BF16 (`docs/desktop-checks.md`, 8): more prompts and seeds, small text above all, before `-nvfp4` is advised; whether FP8 weights use `-native-fp` by default; Wan's and the image models' real runs; why a MiniMax-H3 step takes 128 s on an A100 80 GB (profile with `LIGHT_PROFILE_GPU=1`, not run yet); a fused 16-bit GEMM for `matmul_w16`; Light's 16-bit convolutions on deep layers (cuDNN 5 to 9 % faster at 384 / 512 channels on small grids: a cp.async pipeline or split K) and a 16-bit small-Cout kernel faster than cuDNN's (the RGB heads stay on cuDNN, their epilogues as separate ops); faster GGUF decode; tensor-core MoE GEMM; paged and varlen attention; F64 einsum on the device.
 - **Host compute left in forwards (CUDA and WebGPU):** Kimi delta rule (`ops.KimiDeltaRule`), deformable conv's column gather (BiRefNet), detection post-processing (RPN / RetinaNet / FCOS scores, box decode, NMS), SegFormer's argmax after upsampling, EnCodec's LSTM recurrence and quantizer, Vocos' inverse STFT (IndicF5, indic-speak), SNAC's quantizer and code lookup, Florence-2's decoder token embedding, MPT's ALiBi bias rebuilt per token.

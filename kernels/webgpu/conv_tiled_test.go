@@ -333,7 +333,7 @@ func TestConvBench(t *testing.T) {
 		if err := plan.Run(); err != nil {
 			t.Fatal(err)
 		}
-		d.Synchronize()
+		syncOK(t, d, c.name+" warm-up")
 		// Best of three batches: an iGPU's clocks wander.
 		const iters = 5
 		ms := math.Inf(1)
@@ -344,7 +344,7 @@ func TestConvBench(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			d.Synchronize()
+			syncOK(t, d, c.name)
 			ms = min(ms, float64(time.Since(t0).Microseconds())/1000/iters)
 		}
 		plan.Release()

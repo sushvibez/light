@@ -19,7 +19,7 @@ const NEG: f32 = -3.0e38;
 @group(0) @binding(1) var<storage, read>       k: array<f32>;
 @group(0) @binding(2) var<storage, read>       v: array<f32>;
 @group(0) @binding(3) var<storage, read_write> out: array<f32>;
-@group(0) @binding(4) var<uniform>             params: array<vec4<u32>, 3>;
+@group(0) @binding(4) var<uniform>             params: array<vec4<u32>, 4>;
 
 var<workgroup> qs: array<f32, 512>;
 var<workgroup> sc: array<f32, 64>;
@@ -43,7 +43,7 @@ fn main(
     let scale = bitcast<f32>(params[2].z);
     let rows = params[2].w;
 
-    let row = wid.x + wid.y * 65535u;
+    let row = params[3].x + wid.x + wid.y * 65535u;
     if (row >= rows) { return; } // uniform per workgroup
     let bh = row / S;
     let i = row % S;

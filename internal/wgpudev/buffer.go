@@ -4,7 +4,11 @@ package wgpudev
 
 import (
 	"fmt"
+	"os"
+	"runtime"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/sushvibez/light/internal/gpu"
 )
@@ -40,6 +44,7 @@ func (d *Device) Alloc(n uint64, zero bool) (*Buffer, error) {
 	if err := d.CheckSize(size); err != nil {
 		return nil, err
 	}
+	d.pool.collectIfNeeded(size)
 	b, err := d.pool.get(size, zero)
 	if err != nil {
 		return nil, err
@@ -88,6 +93,8 @@ type pool struct {
 	buckets    map[uint64][]*Buffer
 	pooledByte uint64
 	liveByte   uint64 // bytes of device buffers created and not yet released
+	peakByte   uint64 // the most liveByte has been since the last ResetPeak
+	gcNext     uint64 // in-use bytes past which an allocation first collects garbage
 	// retired are evicted buffers awaiting Release at the next submit.
 	// Kernels bind the raw buffer of a temporary tensor, and Go may collect
 	// the tensor (its GC cleanup frees the storage into this pool) before
@@ -100,13 +107,79 @@ type pool struct {
 
 const (
 	maxPooledPerBucket = 16
-	maxPooledBytes     = 1 << 30 // 1 GiB of idle buffers at most
 	smallClassCap      = 1 << 20
 	largeClassStep     = 1 << 20
 )
 
+// maxPooledBytes bounds the idle buffers kept for reuse (1 GiB;
+// $LIGHT_WGPU_POOL_MB overrides, for devices short of memory).
+var maxPooledBytes = func() uint64 {
+	if n, err := strconv.Atoi(os.Getenv("LIGHT_WGPU_POOL_MB")); err == nil && n >= 0 {
+		return uint64(n) << 20
+	}
+	return 1 << 30
+}()
+
 func newPool(d *Device) *pool {
-	return &pool{dev: d, buckets: make(map[uint64][]*Buffer)}
+	return &pool{dev: d, buckets: make(map[uint64][]*Buffer), gcNext: gcHeadroom}
+}
+
+// gcHeadroom is how far the device memory in use by storage buffers may
+// grow past what was in use after the last collection before an
+// allocation runs the Go garbage collector (512 MiB, or half of what is in
+// use if more; $LIGHT_WGPU_GC_MB sets the 512, 0 turns it off).
+//
+// Tensors free their buffers from GC cleanups, but the Go heap barely
+// grows while the GPU memory does (a tensor is a few hundred bytes of Go
+// memory over a buffer of any size), so without this a model that makes
+// many large temporaries (a VAE at 512x512: 128 MiB each) can run the
+// GPU out of memory before Go ever collects: the D3D12 device was lost
+// ("Not enough memory left") encoding one 512x512 picture.
+var gcHeadroom = func() uint64 {
+	if n, err := strconv.Atoi(os.Getenv("LIGHT_WGPU_GC_MB")); err == nil && n >= 0 {
+		return uint64(n) << 20
+	}
+	return 512 << 20
+}()
+
+// inUse is the bytes of live buffers not idle in the pool. Caller holds mu.
+func (p *pool) inUse() uint64 { return p.liveByte - p.pooledByte }
+
+// collectIfNeeded runs the garbage collector, and lets the cleanups it
+// queues return their buffers, when allocating size more bytes would take
+// the memory in use past gcNext; gcNext then moves to what remains in use
+// plus the headroom.
+func (p *pool) collectIfNeeded(size uint64) {
+	if gcHeadroom == 0 {
+		return
+	}
+	p.mu.Lock()
+	need := p.inUse()+size > p.gcNext
+	p.mu.Unlock()
+	if !need {
+		return
+	}
+	runtime.GC()
+	// Cleanups run on their own goroutine after the collection: yield
+	// until they stop returning buffers.
+	p.mu.Lock()
+	last := p.inUse()
+	p.mu.Unlock()
+	for still := 0; still < 3; {
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
+		p.mu.Lock()
+		now := p.inUse()
+		p.mu.Unlock()
+		if now < last {
+			last, still = now, 0
+		} else {
+			still++
+		}
+	}
+	p.mu.Lock()
+	p.gcNext = p.inUse() + max(gcHeadroom, p.inUse()/2)
+	p.mu.Unlock()
 }
 
 func sizeClass(n uint64) uint64 {
@@ -153,6 +226,7 @@ func (p *pool) get(size uint64, zero bool) (*Buffer, error) {
 	}
 	p.mu.Lock()
 	p.liveByte += cls
+	p.peakByte = max(p.peakByte, p.liveByte)
 	p.mu.Unlock()
 	return &Buffer{Buf: raw, Size: size, class: cls, dev: p.dev}, nil
 }
@@ -223,4 +297,21 @@ func (d *Device) AllocatedBytes() uint64 {
 	d.pool.mu.Lock()
 	defer d.pool.mu.Unlock()
 	return d.pool.liveByte
+}
+
+// PeakAllocatedBytes reports the most device memory storage buffers held
+// (in use or pooled) since the last ResetPeakAllocated. Buffers outside
+// the pool (the parameter ring, plan parameter blocks, staging) are not
+// counted.
+func (d *Device) PeakAllocatedBytes() uint64 {
+	d.pool.mu.Lock()
+	defer d.pool.mu.Unlock()
+	return d.pool.peakByte
+}
+
+// ResetPeakAllocated restarts PeakAllocatedBytes from the current amount.
+func (d *Device) ResetPeakAllocated() {
+	d.pool.mu.Lock()
+	defer d.pool.mu.Unlock()
+	d.pool.peakByte = d.pool.liveByte
 }
