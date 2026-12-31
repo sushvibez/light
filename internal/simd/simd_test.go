@@ -85,7 +85,7 @@ func TestMatTB(t *testing.T) {
 // the whole block, one row, one column, or a row-major w through TBLanes.
 func TestMatTBPositionFree(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
-	for _, sh := range [][3]int{{7, 5, 29}, {9, 8, 64}, {6, 4, 8}, {5, 7, 101}, {3, 2, 5}} {
+	for _, sh := range [][3]int{{7, 5, 29}, {9, 8, 64}, {6, 4, 8}, {5, 7, 101}, {3, 2, 5}, {3, 7, 64}, {2, 5, 40}, {7, 4, 19}} {
 		m, n, k := sh[0], sh[1], sh[2]
 		a, w := make([]float32, m*k), make([]float32, n*k)
 		for i := range a {

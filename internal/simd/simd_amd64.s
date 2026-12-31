@@ -221,8 +221,99 @@ tiledone:
 	VZEROUPPER
 	RET
 
+// func dot3x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
+// Three rows of dot4x3AVX2 (out[3·i + j], i < 3), with the same lane order
+// and reduction: MatTB's 3-row edge, each W vector loaded once for them.
+TEXT ·dot3x3AVX2(SB), NOSPLIT, $0-48
+	MOVQ a+0(FP), SI
+	MOVQ lda+8(FP), AX
+	SHLQ $2, AX
+	MOVQ w+16(FP), DI
+	MOVQ ldw+24(FP), DX
+	SHLQ $2, DX
+	MOVQ k+32(FP), CX
+	SHLQ $2, CX
+	MOVQ out+40(FP), BX
+	LEAQ (SI)(AX*1), R8
+	LEAQ (R8)(AX*1), R9
+	LEAQ (DI)(DX*1), R11
+	LEAQ (R11)(DX*1), R12
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+	VXORPS Y6, Y6, Y6
+	VXORPS Y7, Y7, Y7
+	VXORPS Y8, Y8, Y8
+	XORQ R13, R13
+	CMPQ R13, CX
+	JGE  row3done
+row3:
+	W3I(0)
+	ROW3I(SI, 0, Y0, Y1, Y2)
+	ROW3I(R8, 0, Y3, Y4, Y5)
+	ROW3I(R9, 0, Y6, Y7, Y8)
+	ADDQ $32, R13
+	CMPQ R13, CX
+	JLT  row3
+row3done:
+	HSUM(Y0, X0, 0)
+	HSUM(Y1, X1, 4)
+	HSUM(Y2, X2, 8)
+	HSUM(Y3, X3, 12)
+	HSUM(Y4, X4, 16)
+	HSUM(Y5, X5, 20)
+	HSUM(Y6, X6, 24)
+	HSUM(Y7, X7, 28)
+	HSUM(Y8, X8, 32)
+	VZEROUPPER
+	RET
+
+// func dot2x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
+// Two rows of dot4x3AVX2 (out[3·i + j], i < 2): MatTB's 2-row edge.
+TEXT ·dot2x3AVX2(SB), NOSPLIT, $0-48
+	MOVQ a+0(FP), SI
+	MOVQ lda+8(FP), AX
+	SHLQ $2, AX
+	MOVQ w+16(FP), DI
+	MOVQ ldw+24(FP), DX
+	SHLQ $2, DX
+	MOVQ k+32(FP), CX
+	SHLQ $2, CX
+	MOVQ out+40(FP), BX
+	LEAQ (SI)(AX*1), R8
+	LEAQ (DI)(DX*1), R11
+	LEAQ (R11)(DX*1), R12
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+	XORQ R13, R13
+	CMPQ R13, CX
+	JGE  row2done
+row2:
+	W3I(0)
+	ROW3I(SI, 0, Y0, Y1, Y2)
+	ROW3I(R8, 0, Y3, Y4, Y5)
+	ADDQ $32, R13
+	CMPQ R13, CX
+	JLT  row2
+row2done:
+	HSUM(Y0, X0, 0)
+	HSUM(Y1, X1, 4)
+	HSUM(Y2, X2, 8)
+	HSUM(Y3, X3, 12)
+	HSUM(Y4, X4, 16)
+	HSUM(Y5, X5, 20)
+	VZEROUPPER
+	RET
+
 // func dot1x3AVX2(a *float32, w *float32, ldw int, k int, out *float32)
-// out[j] = Σ_t a[t] · w[j·ldw + t] for j < 3, t < k (a multiple of 8): one
+// out[j] =Σ_t a[t] · w[j·ldw + t] for j < 3, t < k (a multiple of 8): one
 // row of dot4x3AVX2, with the same lane order and reduction, so an output
 // does not depend on the rows computed with it.
 TEXT ·dot1x3AVX2(SB), NOSPLIT, $0-40

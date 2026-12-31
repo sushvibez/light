@@ -12,6 +12,12 @@ func axpyAVX2(alpha float32, x, y *float32, n int)
 func dot4x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
 
 //go:noescape
+func dot3x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
+
+//go:noescape
+func dot2x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
+
+//go:noescape
 func dot1x3AVX2(a *float32, w *float32, ldw int, k int, out *float32)
 
 func cpuid(leaf, sub uint32) (eax, ebx, ecx, edx uint32)

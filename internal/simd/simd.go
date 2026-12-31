@@ -64,8 +64,9 @@ func axpyGo(alpha float32, x, y []float32) {
 // it falls: eight lanes over the first k &^ 7 terms (lane l takes the
 // terms t ≡ l mod 8, in order), reduced as HSUM does, then the k % 8 tail
 // in order (TBLanes does the same from a row-major w). The m % 4 edge rows
-// run one row at a time, the n % 3 edge columns with the column repeated,
-// so an output depends on its A and W rows only, not on m, n or the tile.
+// run as 3-, 2- or 1-row tiles of the same per-output order, the n % 3 edge
+// columns with the column repeated, so an output depends on its A and W
+// rows only, not on m, n or the tile.
 func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n, k int) {
 	if !useAVX2 || k < 8 {
 		for i := range m {
@@ -77,49 +78,47 @@ func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n,
 	}
 	var t [12]float32
 	k8 := k &^ 7
-	tail := func(s float32, i, j int) float32 {
-		for q, av := range a[i*lda+k8 : i*lda+k] {
-			s += av * w[j*ldw+k8+q]
-		}
-		return s
-	}
-	i := 0
-	for ; i+4 <= m; i += 4 {
-		_ = a[(i+3)*lda+k-1]
-		j := 0
-		for ; j+3 <= n; j += 3 {
-			_ = w[(j+2)*ldw+k-1]
-			dot4x3AVX2(&a[i*lda], lda, &w[j*ldw], ldw, k8, &t[0])
-			for r := range 4 {
-				o := out[(i+r)*ldo+j:]
-				for c := range 3 {
-					o[c] = tail(t[3*r+c], i+r, j+c)
+	for i := 0; i < m; {
+		r := min(m-i, 4) // the 2 or 3 edge rows share each W vector load too
+		_ = a[(i+r-1)*lda+k-1]
+		for j := 0; j < n; {
+			c, ldwj := 3, ldw
+			if n-j < 3 {
+				c, ldwj = 1, 0
+			}
+			_ = w[(j+c-1)*ldw+k-1]
+			switch r {
+			case 4:
+				dot4x3AVX2(&a[i*lda], lda, &w[j*ldw], ldwj, k8, &t[0])
+			case 3:
+				dot3x3AVX2(&a[i*lda], lda, &w[j*ldw], ldwj, k8, &t[0])
+			case 2:
+				dot2x3AVX2(&a[i*lda], lda, &w[j*ldw], ldwj, k8, &t[0])
+			default:
+				dot1x3AVX2(&a[i*lda], &w[j*ldw], ldwj, k8, &t[0])
+			}
+			for q := range r {
+				o := out[(i+q)*ldo+j : (i+q)*ldo+j+c]
+				if c == 3 {
+					o[0], o[1], o[2] = t[3*q], t[3*q+1], t[3*q+2]
+				} else {
+					o[0] = t[3*q]
+				}
+				if k8 == k {
+					continue
+				}
+				ar := a[(i+q)*lda+k8 : (i+q)*lda+k]
+				for cc := range o {
+					s, wr := o[cc], w[(j+cc)*ldw+k8:(j+cc)*ldw+k]
+					for p, av := range ar {
+						s += av * wr[p]
+					}
+					o[cc] = s
 				}
 			}
+			j += c
 		}
-		for ; j < n; j++ {
-			_ = w[j*ldw+k-1]
-			dot4x3AVX2(&a[i*lda], lda, &w[j*ldw], 0, k8, &t[0])
-			for r := range 4 {
-				out[(i+r)*ldo+j] = tail(t[3*r], i+r, j)
-			}
-		}
-	}
-	for ; i < m; i++ {
-		_ = a[i*lda+k-1]
-		j := 0
-		for ; j+3 <= n; j += 3 {
-			_ = w[(j+2)*ldw+k-1]
-			dot1x3AVX2(&a[i*lda], &w[j*ldw], ldw, k8, &t[0])
-			for c := range 3 {
-				out[i*ldo+j+c] = tail(t[c], i, j+c)
-			}
-		}
-		for ; j < n; j++ {
-			_ = w[j*ldw+k-1]
-			dot1x3AVX2(&a[i*lda], &w[j*ldw], 0, k8, &t[0])
-			out[i*ldo+j] = tail(t[0], i, j)
-		}
+		i += r
 	}
 }
 
