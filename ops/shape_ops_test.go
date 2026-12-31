@@ -294,3 +294,41 @@ func TestFlipBF16(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// Flip over every subset of the axes of a rank-4 tensor against the index
+// formula.
+func TestFlipAxesSubsets(t *testing.T) {
+	dims := []int{3, 1, 4, 5}
+	n := 3 * 4 * 5
+	v := make([]float32, n)
+	for i := range v {
+		v[i] = float32(i)
+	}
+	x, err := tensor.New(v, dims, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mask := range 16 {
+		var axes []int
+		for k := range 4 {
+			if mask&(1<<k) != 0 {
+				axes = append(axes, k)
+			}
+		}
+		y, err := ops.Flip(x, axes...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tensor.MustSlice[float32](y)
+		for i := range n {
+			idx := []int{i / 20, 0, (i / 5) % 4, i % 5}
+			for _, k := range axes {
+				idx[k] = dims[k] - 1 - idx[k]
+			}
+			src := idx[0]*20 + idx[2]*5 + idx[3]
+			if got[i] != v[src] {
+				t.Fatalf("axes %v: element %d = %g, want %g", axes, i, got[i], v[src])
+			}
+		}
+	}
+}

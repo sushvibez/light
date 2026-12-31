@@ -26,3 +26,8 @@ func siluAVX2(dst, src *float32, n int)                        { panic("unreacha
 func erfAVX2(dst, src *float32, n int)                         { panic("unreachable") }
 func geluErfAVX2(dst, src *float32, n int)                     { panic("unreachable") }
 func geluTanhAVX2(dst, src *float32, n int)                    { panic("unreachable") }
+
+func mulScalarAVX2(x *float32, n int, s float32) { panic("unreachable") }
+func divScalarAVX2(x *float32, n int, s float32) { panic("unreachable") }
+func addToAVX2(x, y *float32, n int)             { panic("unreachable") }
+func maxAVX2(x *float32, n int) float32          { panic("unreachable") }

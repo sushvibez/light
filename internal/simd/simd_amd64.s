@@ -133,6 +133,23 @@ TEXT ·xgetbv(SB), NOSPLIT, $0-8
 	VHADDPS xacc, xacc, xacc; \
 	VMOVSS xacc, off(BX)
 
+// Horizontal sums of four accumulators into the four float32 at off(BX),
+// each in HSUM's order (high half onto low, then two pairwise adds);
+// clobbers Y12..Y15.
+#define HSUM4(ya, xa, yb, xb, yc, xc, yd, xd, off) \
+	VEXTRACTF128 $1, ya, X12; \
+	VADDPS X12, xa, xa; \
+	VEXTRACTF128 $1, yb, X13; \
+	VADDPS X13, xb, xb; \
+	VEXTRACTF128 $1, yc, X14; \
+	VADDPS X14, xc, xc; \
+	VEXTRACTF128 $1, yd, X15; \
+	VADDPS X15, xd, xd; \
+	VHADDPS xb, xa, xa; \
+	VHADDPS xd, xc, xc; \
+	VHADDPS xc, xa, xa; \
+	VMOVUPS xa, off(BX)
+
 // One A row (base reg) at byte offset off + R13 against Y12..Y14.
 #define ROW3I(areg, off, c0, c1, c2) \
 	VMOVUPS off(areg)(R13*1), Y15; \
@@ -206,18 +223,9 @@ tile1:
 	ROW3I(R9, 0, Y6, Y7, Y8)
 	ROW3I(R10, 0, Y9, Y10, Y11)
 tiledone:
-	HSUM(Y0, X0, 0)
-	HSUM(Y1, X1, 4)
-	HSUM(Y2, X2, 8)
-	HSUM(Y3, X3, 12)
-	HSUM(Y4, X4, 16)
-	HSUM(Y5, X5, 20)
-	HSUM(Y6, X6, 24)
-	HSUM(Y7, X7, 28)
-	HSUM(Y8, X8, 32)
-	HSUM(Y9, X9, 36)
-	HSUM(Y10, X10, 40)
-	HSUM(Y11, X11, 44)
+	HSUM4(Y0, X0, Y1, X1, Y2, X2, Y3, X3, 0)
+	HSUM4(Y4, X4, Y5, X5, Y6, X6, Y7, X7, 16)
+	HSUM4(Y8, X8, Y9, X9, Y10, X10, Y11, X11, 32)
 	VZEROUPPER
 	RET
 
@@ -259,14 +267,8 @@ row3:
 	CMPQ R13, CX
 	JLT  row3
 row3done:
-	HSUM(Y0, X0, 0)
-	HSUM(Y1, X1, 4)
-	HSUM(Y2, X2, 8)
-	HSUM(Y3, X3, 12)
-	HSUM(Y4, X4, 16)
-	HSUM(Y5, X5, 20)
-	HSUM(Y6, X6, 24)
-	HSUM(Y7, X7, 28)
+	HSUM4(Y0, X0, Y1, X1, Y2, X2, Y3, X3, 0)
+	HSUM4(Y4, X4, Y5, X5, Y6, X6, Y7, X7, 16)
 	HSUM(Y8, X8, 32)
 	VZEROUPPER
 	RET
@@ -303,10 +305,7 @@ row2:
 	CMPQ R13, CX
 	JLT  row2
 row2done:
-	HSUM(Y0, X0, 0)
-	HSUM(Y1, X1, 4)
-	HSUM(Y2, X2, 8)
-	HSUM(Y3, X3, 12)
+	HSUM4(Y0, X0, Y1, X1, Y2, X2, Y3, X3, 0)
 	HSUM(Y4, X4, 16)
 	HSUM(Y5, X5, 20)
 	VZEROUPPER

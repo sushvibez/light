@@ -28,6 +28,10 @@ func mambaScan(ctx *registry.Context) error {
 	xs, dts, bc, ps := asSlice[float32](x), asSlice[float32](ctx.Inputs[1]), asSlice[float32](ctx.Inputs[2]), asSlice[float32](proj)
 	coef := asSlice[float32](ctx.Inputs[4])
 	st, fin, out := asSlice[float32](ctx.Inputs[5]), asSlice[float32](ctx.Inputs[6]), asSlice[float32](ctx.Output)
+	if mambaVec && E%4 == 0 {
+		mambaScan4(xs, dts, bc, ps, coef, st, fin, out, B, T, E, R, N)
+		return nil
+	}
 	parallel.For(B*E, 1+parallel.Grain/(T*N+1), func(lo, hi int) {
 		h := make([]float64, N)
 		for be := lo; be < hi; be++ {
@@ -69,7 +73,6 @@ func decayExp(x float64) float64 {
 	if x > 0 || x < -700 || x != x {
 		return math.Exp(x)
 	}
-	const log2e8, ln2hi8, ln2lo8 = 8 * 1.4426950408889634, 6.93147180369123816490e-01 / 8, 1.90821492927058770002e-10 / 8
 	k := int64(x*log2e8 - 0.5) // round to nearest (x <= 0)
 	fk := float64(k)
 	r := (x - fk*ln2hi8) - fk*ln2lo8
@@ -77,6 +80,9 @@ func decayExp(x float64) float64 {
 	p := (1 + r) + r2*((0.5+r*(1.0/6))+r2*(1.0/24+r*(1.0/120)))
 	return p * exp2Eighths[k&7] * math.Float64frombits(uint64((k>>3)+1023)<<52)
 }
+
+// decayExp's reduction constants (shared with the vector step).
+const log2e8, ln2hi8, ln2lo8 = 8 * 1.4426950408889634, 6.93147180369123816490e-01 / 8, 1.90821492927058770002e-10 / 8
 
 // exp2Eighths[j] = 2^(j/8).
 var exp2Eighths = [8]float64{1, 1.0905077326652577, 1.189207115002721, 1.2968395546510096, 1.4142135623730951, 1.5422108254079407, 1.681792830507429, 1.8340080864093424}

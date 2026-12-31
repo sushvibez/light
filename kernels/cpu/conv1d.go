@@ -1,6 +1,8 @@
 package cpu
 
 import (
+	"fmt"
+
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/parallel"
@@ -37,6 +39,9 @@ func conv1dF32(ctx *registry.Context) error {
 	// colT[o, ci·k + j] = x[ci, o·stride − pad + j] (0 outside): row o is
 	// the receptive field of output o, so out = W · colTᵀ is the
 	// "x · Wᵀ" layout matmulF32Fast runs with A = W.
+	if N > 1 && Lout < conv1dBatchLen {
+		return conv1dBatched(inS, wS, biasS, outS, N, Cin, L, Cout, kL, Lout, stride, pad)
+	}
 	colT := make([]float32, Lout*K)
 	for n := range N {
 		x := inS[n*Cin*L : (n+1)*Cin*L]
@@ -162,6 +167,70 @@ func upsampleNearestKernel[T dtype.Numeric](ctx *registry.Context) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// conv1dBatchLen is the output length below which conv1dF32 unfolds several
+// batch items into one matrix product: one short item alone gives the
+// parallel matmul too few columns (DeFormer's gated convolutions run over
+// some 50 frames on hundreds of frequency rows).
+const conv1dBatchLen = 512
+
+// conv1dBatched is conv1dF32's matmul path over groups of batch items: the
+// unfolded inputs of a group side by side (one (Lout, K) block per item),
+// W times all of them at once, then each item's (Cout, Lout) block copied
+// out with the bias added. Every output is the same MatTB dot product of
+// its W row and receptive field as item by item, so the bits are the same.
+func conv1dBatched(inS, wS, biasS, outS []float32, N, Cin, L, Cout, kL, Lout, stride, pad int) error {
+	K := Cin * kL
+	group := max(1, min(N, (8<<20)/(Lout*max(K, Cout))))
+	colT := make([]float32, group*Lout*K)
+	tmp := make([]float32, Cout*group*Lout)
+	for n0 := 0; n0 < N; n0 += group {
+		g := min(group, N-n0)
+		cols := g * Lout
+		parallel.For(cols, max(1, 4096/K), func(lo, hi int) {
+			for c := lo; c < hi; c++ {
+				n, o := n0+c/Lout, c%Lout
+				x := inS[n*Cin*L : (n+1)*Cin*L]
+				row := colT[c*K : (c+1)*K]
+				base := o*stride - pad
+				for ci := range Cin {
+					xr := x[ci*L : (ci+1)*L]
+					r := row[ci*kL : (ci+1)*kL]
+					if base >= 0 && base+kL <= L {
+						copy(r, xr[base:base+kL])
+						continue
+					}
+					for j := range kL {
+						if p := base + j; p >= 0 && p < L {
+							r[j] = xr[p]
+						} else {
+							r[j] = 0
+						}
+					}
+				}
+			}
+		})
+		if !matmulF32Fast(wS, 0, []int{K, 1}, colT, 0, []int{1, K}, tmp, Cout, K, cols) {
+			return fmt.Errorf("conv1d: unexpected matmul layout")
+		}
+		parallel.For(g*Cout, max(1, parallel.Grain/(Lout+1)), func(lo, hi int) {
+			for q := lo; q < hi; q++ {
+				i, co := q/Cout, q%Cout
+				src := tmp[co*cols+i*Lout : co*cols+(i+1)*Lout]
+				dst := outS[((n0+i)*Cout+co)*Lout : ((n0+i)*Cout+co+1)*Lout]
+				if biasS == nil {
+					copy(dst, src)
+					continue
+				}
+				b := biasS[co]
+				for o, v := range src {
+					dst[o] = v + b
+				}
+			}
+		})
 	}
 	return nil
 }
