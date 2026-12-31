@@ -1,4 +1,4 @@
-# CPU-only CI. GitHub's runners have no NVIDIA GPU, so the CUDA path is
+# CPU-only CI (linux, windows, macos arm64). GitHub's runners have no NVIDIA GPU, so the CUDA path is
 # compiled out; CUDA parity and LIGHT_HEAVY_TESTS runs live in
 # scripts/colab/light_heavy_tests.ipynb. This runs without the large fixtures
 # (the testdata/full submodule), so their tests skip; full.yml runs them
@@ -53,3 +53,17 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
       - run: go test -timeout 30m ./...
+
+  macos:
+    name: macos arm64 (cgo, -tags nocuda)
+    # Apple Silicon. No CUDA on macOS; WebGPU tests skip unless a
+    # libwgpu_native.dylib is found.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go build -tags nocuda ./...
+      - run: go vet -tags nocuda ./...
+      - run: go test -timeout 30m -tags nocuda ./...
