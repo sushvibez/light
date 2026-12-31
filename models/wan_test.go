@@ -9,6 +9,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/tensor"
 )
@@ -39,7 +40,9 @@ func TestWanTransformerTinyMatchesDiffusers(t *testing.T) {
 	if g, err := device.CUDA(0); err == nil {
 		devs = append(devs, g)
 	}
+	devs = devtest.AddMetal(devs)
 	run := func(t *testing.T, dev device.Device, storage16 bool) float64 {
+		devtest.TraceFallbacks(t, dev)
 		var m *WanTransformer
 		load := func() (err error) {
 			m, err = LoadWanTransformer("testdata/wan-tiny/transformer", dev)
@@ -86,6 +89,14 @@ func TestWanTransformerTinyMatchesDiffusers(t *testing.T) {
 			t.Errorf("velocity differs by %.3g", md)
 		}
 	})
+	if g := devtest.Metal(); g != nil {
+		// The 16-bit weight path (matmul_w16) on Metal, same loose bar.
+		t.Run("metal-bf16-weights", func(t *testing.T) {
+			if md := run(t, g, true); md > 0.1 {
+				t.Errorf("velocity differs by %.3g", md)
+			}
+		})
+	}
 }
 
 // The tiny DiT with a timestep per latent frame (scripts/verify/

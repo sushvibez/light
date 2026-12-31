@@ -67,4 +67,10 @@ jobs:
           go-version-file: go.mod
       - run: go build -tags nocuda ./...
       - run: go vet -tags nocuda ./...
+      - name: Metal tiny-model tests (verbose: device, max diffs, CPU-fallback ops)
+        env:
+          LIGHT_METAL_TRACE: "1"
+        run: |
+          go test -timeout 20m -tags nocuda -count=1 -v -run '^TestDeviceInfo$' ./kernels/metal
+          go test -timeout 20m -tags nocuda -count=1 -v -run '^(TestMinistralTinyMatchesTransformers|TestWanTransformerTinyMatchesDiffusers|TestIndicWhisperLayoutMatchesReference|TestVocosMatchesReference)$' ./models
       - run: go test -timeout 30m -tags nocuda ./...

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/ops"
 )
 
@@ -87,19 +88,43 @@ func TestQwen35TinyMatchesTransformers(t *testing.T) {
 		t.Errorf("chunked vs single-shot differ by %.2e", d)
 	}
 
-	if !device.CUDAAvailable() {
-		return
+	var gpus []device.Device
+	if device.CUDAAvailable() {
+		gpu, err := device.CUDA(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gpus = append(gpus, gpu)
 	}
-	gpu, err := device.CUDA(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mg, err := LoadQwen35FromHF(qwen35TinyDir, gpu, dtype.F32)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d := maxAbsDiff(full, lastLogits(t, mg, ids, NewKVCache(mg.NumLayers()), gpu)); d > 1e-3 {
-		t.Errorf("CUDA vs CPU logits differ by %.2e", d)
+	for _, gpu := range devtest.AddMetal(gpus) {
+		t.Run(gpu.String(), func(t *testing.T) {
+			devtest.TraceFallbacks(t, gpu)
+			mg, err := LoadQwen35FromHF(qwen35TinyDir, gpu, dtype.F32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache := NewKVCache(mg.NumLayers())
+			step := lastLogits(t, mg, ids, cache, gpu)
+			d := maxAbsDiff(full, step)
+			t.Logf("%v vs CPU prompt logits: max diff %.2e", gpu, d)
+			if d > 1e-3 {
+				t.Errorf("%v vs CPU logits differ by %.2e", gpu, d)
+			}
+			if !device.IsMetal(gpu) {
+				return
+			}
+			// Metal: the greedy decode through the carried conv / delta-rule
+			// / K-V state too.
+			var greedy []int64
+			for len(greedy) < len(qwen35TinyGreedy) {
+				next := int64(top5(step)[0])
+				greedy = append(greedy, next)
+				step = lastLogits(t, mg, []int64{next}, cache, gpu)
+			}
+			if !slices.Equal(greedy, qwen35TinyGreedy) {
+				t.Errorf("%v greedy %v, want %v", gpu, greedy, qwen35TinyGreedy)
+			}
+		})
 	}
 }
 
