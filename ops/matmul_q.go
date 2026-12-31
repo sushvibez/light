@@ -3,8 +3,9 @@ package ops
 import (
 	"errors"
 	"fmt"
-	"github.com/sushvibez/light/device"
+	"os"
 
+	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/registry"
 	"github.com/sushvibez/light/quant"
@@ -21,6 +22,9 @@ import (
 //	     CUDA kernels, and every GGUF type plus FV5 / FV5B fused CPU ones
 //	     (rows decoded to quant.Dequantize's floats); the rest fall back
 //	     to quant.Dequantize + MatMul, which costs a full F32 copy of w.
+//	     With QuantPrefillF16 (opt-in, approximate) those six run on
+//	     tensor cores at F16 from MatMulQTCMinRows rows on compute
+//	     capability 8.0+ GPUs.
 //	returns F32 (M, N)
 //
 // K must be a multiple of the format's block size (32 or 256), which GGUF
@@ -49,6 +53,12 @@ func MatMulQ(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 	xC, err := ensureContig(x)
 	if err != nil {
 		return nil, err
+	}
+	if device.IsCUDA(x.Device()) && M >= MatMulQTCMinRows && QuantPrefillF16 {
+		// F16 tensor cores (see QuantPrefillF16).
+		if y, ok, err := matMulQTC(xC, w, dtype.F16); ok || err != nil {
+			return y, err
+		}
 	}
 	if device.IsCUDA(x.Device()) && M >= MatMulQDequantMinRows {
 		// Prefill: the fused CUDA kernels decode each weight block once per
@@ -83,6 +93,60 @@ func MatMulQ(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 // quantized kernels (see MatMulQ).
 var MatMulQDequantMinRows = 8
 
+// MatMulQTCMinRows is the row count from which CUDA GPUs of compute
+// capability 8.0 and newer run the quantized matmuls on Light's
+// tensor-core kernels (kernels/cuda/src/matmul_q_tc.cu): MatMulQMixed and
+// MatMulInt4 on BF16 activations past its 8-row GEMV at BF16, MatMulQ and
+// F32 MatMulInt4 at F16 with QuantPrefillF16. The weight decodes tile by
+// tile into shared memory as 16-bit values, so it is never expanded in
+// device memory, and the products accumulate in F32. One row keeps the
+// decode GEMV kernels. On an RTX 5060 Ti a Q4_K 11008 x 4096 weight takes
+// 0.33 ms from 2 to 64 rows (the fused F32 kernels 1.1 to 2 ms, the
+// dequantize + cuBLAS F32 route 1.5 to 1.9 ms) and 3.0 ms at 1024 rows
+// (7.9 ms dequantize + cuBLAS F32, 3.8 ms dequantize + cuBLAS BF16).
+var MatMulQTCMinRows = 2
+
+// MatMulQTCMaxRowsBF16 caps the rows MatMulQMixed sends to the BF16
+// tensor-core kernel: past about 1024 rows the expanded BF16 weight's
+// cuBLAS GEMM, faster per row, repays the expansion.
+var MatMulQTCMaxRowsBF16 = 1024
+
+// QuantPrefillF16 lets MatMulQ and MatMulInt4 with F32 activations take
+// the tensor-core kernels (see MatMulQTCMinRows), computing in F16: each x
+// row is scaled by a power of two so its largest value stays below 2^14
+// (no overflow, exact to undo), x and the dequantized weight round to F16
+// (11 significant bits), and the products accumulate in F32. Approximate
+// against the F32 GEMM it replaces, within the 16-bit matmuls' bars: on
+// random weights and N(0, 1) activations with outlier rows, 2.3e-4
+// relative RMS and 3.9e-4 max difference over the output's max
+// (TestCUDAMatMulQTensorCores; BF16's bars are 5e-3 and 2e-2). Opt-in
+// (LIGHT_QUANT_TC=1): the F32 routes agree with the dequantized F32 matmul
+// to 2e-4 and tests hold them to that (TestCUDAMatMulQParity,
+// TestFluxGGUFMatchesDequantized), which F16 inputs miss.
+var QuantPrefillF16 = os.Getenv("LIGHT_QUANT_TC") == "1"
+
+// matMulQTC runs x · dequant(w)ᵀ on the tensor-core kernel computing at
+// half (F16 or BF16); ok is false where there is none for w's format or
+// this GPU.
+func matMulQTC(x, w *tensor.Tensor, half dtype.DType) (*tensor.Tensor, bool, error) {
+	k, err := registry.Lookup(registry.Key{Op: "matmul_q_tc", Dev: x.Device().Kind(), DType: w.DType()})
+	if err != nil {
+		return nil, false, nil
+	}
+	out, err := tensor.Empty(dtype.F32, []int{x.Dim(0), w.Dim(0)}, x.Device())
+	if err != nil {
+		return nil, false, err
+	}
+	err = k(&registry.Context{Inputs: []*tensor.Tensor{x, w}, Output: out, Attrs: map[string]any{"half": half}})
+	if errors.Is(err, registry.ErrUnsupported) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
 func matMulQFallback(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 	wf, err := quant.Dequantize(w)
 	if err != nil {
@@ -113,6 +177,13 @@ func MatMulQMixed(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 	xC, err := ensureContig(x)
 	if err != nil {
 		return nil, err
+	}
+	if x.Dim(0) >= MatMulQTCMinRows && x.Dim(0) <= MatMulQTCMaxRowsBF16 {
+		// The same rounding (w and x to BF16, F32 accumulation) on the
+		// tensor-core kernel, without the expanded weight.
+		if y, ok, err := matMulQTC(xC, w, dtype.BF16); ok || err != nil {
+			return y, err
+		}
 	}
 	wf, err := quant.Dequantize(w)
 	if err != nil {
