@@ -135,7 +135,7 @@ func Conv2dDilated(input, weight, bias *tensor.Tensor, stride, padding, dilation
 	conv := func(x, w, b *tensor.Tensor) (*tensor.Tensor, error) {
 		return conv2dDil(x, w, b, stride, padding, dilation)
 	}
-	if k := input.Device().Kind(); dilation != [2]int{1, 1} && k != device.KindCPU && k != device.KindWebGPU && k != device.KindCUDA {
+	if k := input.Device().Kind(); dilation != [2]int{1, 1} && k != device.KindCPU && k != device.KindWebGPU && k != device.KindCUDA && k != device.KindMetal {
 		conv = func(x, w, b *tensor.Tensor) (*tensor.Tensor, error) {
 			host := func(t *tensor.Tensor) (*tensor.Tensor, error) {
 				if t == nil {

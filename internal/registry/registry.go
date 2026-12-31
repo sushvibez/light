@@ -61,15 +61,37 @@ func Register(k Key, fn Kernel) {
 	}
 }
 
-// Lookup finds a kernel. Returns ErrKernelNotFound if no match.
+// Lookup finds a kernel. Returns ErrKernelNotFound if no match and the
+// device kind has no fallback (SetFallback) that takes the key.
 func Lookup(k Key) (Kernel, error) {
 	mu.RLock()
-	defer mu.RUnlock()
 	fn, ok := kernels[k]
-	if !ok {
-		return nil, fmt.Errorf("registry: %w: %s", ErrKernelNotFound, k)
+	fb := fallbacks[k.Dev]
+	mu.RUnlock()
+	if ok {
+		return fn, nil
 	}
-	return fn, nil
+	if fb != nil {
+		if fn, ok := fb(k); ok {
+			return fn, nil
+		}
+	}
+	return nil, fmt.Errorf("registry: %w: %s", ErrKernelNotFound, k)
+}
+
+// Fallback supplies a kernel for a key its device kind has none for,
+// typically the CPU kernel run in place on a device whose memory the host
+// can address (Metal's shared buffers). ok is false when it has none.
+type Fallback func(k Key) (fn Kernel, ok bool)
+
+var fallbacks = map[device.Kind]Fallback{}
+
+// SetFallback installs the fallback for a device kind. Only the native
+// Metal backend uses one; CUDA and WebGPU report missing kernels.
+func SetFallback(kind device.Kind, fb Fallback) {
+	mu.Lock()
+	defer mu.Unlock()
+	fallbacks[kind] = fb
 }
 
 // ErrKernelNotFound is returned by Lookup when no kernel is registered.
