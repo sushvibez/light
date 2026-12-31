@@ -27,7 +27,7 @@ func isTemporalUpscaler(model string) bool {
 	return ok
 }
 
-func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench int, benchSize string) error {
+func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench int, benchSize string, warmup int) error {
 	if bench == 0 && fs.NArg() != 2 {
 		fs.Usage()
 		return fmt.Errorf("want a folder of frames and an output folder (or -bench N)")
@@ -80,7 +80,9 @@ func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench 
 		return err
 	}
 	t1 := time.Now()
-	for _, name := range frames {
+	order, warm := models.TemporalReflectPad(warmup, len(frames))
+	for k, i := range order {
+		name := frames[i]
 		img, err := engine.LoadImage(filepath.Join(fs.Arg(0), name))
 		if err != nil {
 			return err
@@ -89,12 +91,15 @@ func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench 
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+		if k < warm {
+			continue
+		}
 		dst := filepath.Join(fs.Arg(1), strings.TrimSuffix(name, filepath.Ext(name))+".png")
 		if err := writePNG(dst, out); err != nil {
 			return err
 		}
 	}
-	fmt.Fprintf(os.Stderr, "%d frames in %.2f s\n", len(frames), time.Since(t1).Seconds())
+	fmt.Fprintf(os.Stderr, "%d frames (+%d warm-up) in %.2f s\n", len(frames), warm, time.Since(t1).Seconds())
 	fmt.Println(fs.Arg(1))
 	return nil
 }
