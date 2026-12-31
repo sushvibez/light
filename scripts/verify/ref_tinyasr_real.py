@@ -244,6 +244,17 @@ def f32_tzf(folder, out):
     t = load_file(wp)
     toks = json.load(open(os.path.join(folder, "tokens.json"), encoding="utf-8"))
     rc, text = cfg["runtime_config"], cfg.get("text_config", {})
+    # A pack whose languages all write one piece block (pl-cs-sk) keeps only
+    # the shared and first-block rows in its checkpoint; its runtime pack
+    # fills the other blocks ("<unused>" pieces) with zero rows and a -10000
+    # bias, and the library wants every block there.
+    full = rc["shared"] + rc["n_langs"] * rc["lang_size"]
+    rows = t["joiner.output_linear.weight"].shape[0]
+    if rows == rc["shared"] + rc["lang_size"] < full and len(toks) >= full:
+        pad = full - rows
+        for k in ("decoder.embedding.weight", "joiner.output_linear.weight"):
+            t[k] = np.concatenate([t[k], np.zeros((pad,) + t[k].shape[1:], np.float32)])
+        t["joiner.output_linear.bias"] = np.concatenate([t["joiner.output_linear.bias"], np.full(pad, -10000, np.float32)])
     with open(out, "wb") as f:
         f.write(cfg["format"].encode())
         f.write(struct.pack("<I", len(rc)))

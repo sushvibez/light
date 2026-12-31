@@ -53,7 +53,7 @@ func BenchmarkDot4096(b *testing.B) {
 // shapes around the tile and k % 8 boundaries, with padded strides.
 func TestMatTB(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
-	for _, sh := range [][3]int{{1, 1, 8}, {4, 3, 8}, {5, 4, 16}, {9, 7, 64}, {8, 6, 13}, {13, 11, 896}, {3, 2, 40}} {
+	for _, sh := range [][3]int{{1, 1, 8}, {4, 3, 8}, {5, 4, 16}, {9, 7, 64}, {8, 6, 13}, {13, 11, 896}, {3, 2, 40}, {8, 6, 23}, {12, 9, 729}, {4, 3, 24}} {
 		m, n, k := sh[0], sh[1], sh[2]
 		lda, ldw, ldo := k+5, k+3, n+2
 		a, w := make([]float32, m*lda), make([]float32, n*ldw)
@@ -75,6 +75,51 @@ func TestMatTB(t *testing.T) {
 				}
 				if d := math.Abs(float64(out[i*ldo+j]) - want); d > 1e-5*(1+mag) {
 					t.Fatalf("%v [%d,%d] = %g, want %g", sh, i, j, out[i*ldo+j], want)
+				}
+			}
+		}
+	}
+}
+
+// An output of MatTB depends on its A and W rows only: the same bits for
+// the whole block, one row, one column, or a row-major w through TBLanes.
+func TestMatTBPositionFree(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for _, sh := range [][3]int{{7, 5, 29}, {9, 8, 64}, {6, 4, 8}, {5, 7, 101}, {3, 2, 5}} {
+		m, n, k := sh[0], sh[1], sh[2]
+		a, w := make([]float32, m*k), make([]float32, n*k)
+		for i := range a {
+			a[i] = float32(rng.NormFloat64())
+		}
+		for i := range w {
+			w[i] = float32(rng.NormFloat64())
+			if i%11 == 0 {
+				w[i] = 0
+			}
+		}
+		a[1] = 0
+		wr := make([]float32, k*n) // w as row-major (k, n)
+		for j := range n {
+			for q := range k {
+				wr[q*n+j] = w[j*k+q]
+			}
+		}
+		whole := make([]float32, m*n)
+		MatTB(a, k, w, k, whole, n, m, n, k)
+		one, lanes := make([]float32, n), make([]float32, 8*n)
+		for i := range m {
+			MatTB(a[i*k:], k, w, k, one, n, 1, n, k)
+			for j := range n {
+				var c [1]float32
+				MatTB(a[i*k:], k, w[j*k:], k, c[:], 1, 1, 1, k)
+				if one[j] != whole[i*n+j] || c[0] != whole[i*n+j] {
+					t.Fatalf("%v [%d,%d]: whole %g, row %g, single %g", sh, i, j, whole[i*n+j], one[j], c[0])
+				}
+			}
+			TBLanes(a[i*k:(i+1)*k], wr, n, one, n, k, lanes)
+			for j := range n {
+				if one[j] != whole[i*n+j] {
+					t.Fatalf("%v [%d,%d]: TBLanes %g, MatTB %g", sh, i, j, one[j], whole[i*n+j])
 				}
 			}
 		}

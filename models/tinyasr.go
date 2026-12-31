@@ -187,6 +187,19 @@ func newTinyASR(f *tinyASRFile) (*TinyASR, error) {
 		return nil, err
 	}
 	vocab := jo.N
+	// The float32 checkpoint folder of a pack whose languages all write one
+	// piece block (pl-cs-sk: the pl pieces, the language told apart by
+	// lang_dec) holds only the shared and first-block rows; the runtime pack
+	// fills the other languages' blocks with "<unused>" pieces: zero
+	// weights and embeddings, bias -10000. Fill them the same way.
+	if full := shared + n*size; vocab == shared+size && dd[0] == vocab && full > vocab && len(f.Pieces) >= full {
+		jo.W = append(jo.W, make([]float32, (full-vocab)*jdim)...)
+		for range full - vocab {
+			jo.B = append(jo.B, -10000)
+		}
+		m.decEmb = append(m.decEmb, make([]float32, (full-vocab)*m.decDim)...)
+		jo.N, dd[0], vocab = full, full, full
+	}
 	if shared+size == 0 || shared+n*size > vocab || vocab > dd[0] {
 		return nil, fmt.Errorf("tinyasr: vocabulary %d does not fit shared %d + %d x %d (embeddings %d)", vocab, shared, n, size, dd[0])
 	}
