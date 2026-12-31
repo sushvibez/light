@@ -66,7 +66,8 @@ The dated record of changes and their evidence is the git log.
 - Go 1.26+
 - For CUDA: an NVIDIA driver and the CUDA toolkit (cuBLAS, cuDNN) at
   `/usr/local/cuda` or `CUDA_PATH`. Kernels are shipped as PTX
-  (`kernels/cuda/ptx/`, compiled for `compute_80`) and JIT-compiled by the
+  (`kernels/cuda/ptx/`, compiled for `compute_80`, plus a `compute_75` set
+  for Turing GPUs such as the T4, untested there) and JIT-compiled by the
   driver on first use, so `nvcc` is only needed to rebuild them
   (`scripts/build_ptx.sh`). Everything builds without CUDA with `-tags nocuda`,
   and with cgo disabled (`CGO_ENABLED=0`) the CPU-only build is picked automatically.

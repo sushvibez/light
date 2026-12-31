@@ -64,7 +64,7 @@ func tecoTinyWeights(t *testing.T, model string) map[string]*tensor.Tensor {
 // BD and 2x BI, 8 features, 2 blocks) against its own class on a 3-frame
 // sequence (scripts/verify/ref_temporal_upscale.py): FNet's motion, every
 // output frame of the recurrence, the uint8 frames of infer_sequence, and
-// ops.WarpBilinear against backward_warp. CPU and WebGPU.
+// ops.WarpBilinear against backward_warp. CPU, CUDA and WebGPU.
 func TestTemporalUpscalerMatchesReference(t *testing.T) {
 	ref, _, err := safetensors.LoadFiles([]string{"testdata/temporal-sr-tiny/ref.safetensors"}, device.CPU())
 	if err != nil {
@@ -72,7 +72,11 @@ func TestTemporalUpscalerMatchesReference(t *testing.T) {
 	}
 	lr := ref["lr"]
 	T, H, W := lr.Dim(0), lr.Dim(2), lr.Dim(3)
-	for _, dev := range realtimeDevices() {
+	devs := realtimeDevices()
+	if g, err := device.CUDA(0); err == nil {
+		devs = append(devs, g)
+	}
+	for _, dev := range devs {
 		t.Run(dev.String(), func(t *testing.T) {
 			to := func(x *tensor.Tensor) *tensor.Tensor {
 				y, err := x.To(dev)

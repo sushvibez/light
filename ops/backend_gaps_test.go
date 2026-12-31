@@ -157,6 +157,46 @@ func TestBackendGapsVision(t *testing.T) {
 	}
 }
 
+// ops.WarpBilinear (the temporal upscaler's reprojection) on each
+// accelerator against the CPU: odd sizes, motion of several pixels that
+// runs off every edge, and zero motion. CUDA rounds each product and sum as
+// the CPU kernel does, so it must match exactly; WebGPU within 1e-6.
+func TestBackendGapsWarpBilinear(t *testing.T) {
+	devs := gapDevices()
+	if len(devs) == 0 {
+		t.Skip("no CUDA or WebGPU device")
+	}
+	cpu := device.CPU()
+	rng := rand.New(rand.NewPCG(12, 5))
+	for _, dev := range devs {
+		t.Run(dev.String(), func(t *testing.T) {
+			tol := 0.0
+			if dev.Kind() == device.KindWebGPU {
+				tol = 1e-6
+			}
+			for _, dims := range [][]int{{2, 3, 9, 13}, {1, 5, 17, 6}, {3, 1, 1, 7}} {
+				x := randTensor(t, rng, dims, 1, cpu, dtype.F32)
+				fd := []int{dims[0], 2, dims[2], dims[3]}
+				for _, motion := range []float32{6, 0.7, 0} {
+					flow := randTensor(t, rng, fd, motion, cpu, dtype.F32)
+					want, err := ops.WarpBilinear(x, flow)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := ops.WarpBilinear(gapTo(t, x, dev), gapTo(t, flow, dev))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !got.Device().SameAs(dev) {
+						t.Errorf("warp_bilinear %v: result on %v", dims, got.Device())
+					}
+					gapClose(t, fmt.Sprintf("warp_bilinear %v motion %g", dims, motion), f32(t, got), f32(t, want), tol)
+				}
+			}
+		})
+	}
+}
+
 // The F16 ops of a half-precision Stable Diffusion VAE on CUDA (conv2d,
 // GroupNorm, softmax, nearest upsampling, the zero pad, clamp) against the
 // CPU in F32 on the same F16-rounded inputs, and unary ops on strided

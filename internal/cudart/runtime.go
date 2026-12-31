@@ -61,6 +61,15 @@ func SetDevice(ordinal int) error {
 	return nil
 }
 
+// CurrentDevice is the calling thread's current CUDA device ordinal.
+func CurrentDevice() (int, error) {
+	var ordinal C.int
+	if rc := C.cudaGetDevice(&ordinal); rc != C.cudaSuccess {
+		return 0, runtimeError(rc, "cudaGetDevice")
+	}
+	return int(ordinal), nil
+}
+
 // Malloc allocates `bytes` of device memory and returns the opaque pointer.
 func Malloc(bytes uintptr) (uintptr, error) {
 	tally(&counters.Mallocs)

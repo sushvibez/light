@@ -4,6 +4,14 @@
     python scripts/nvrtc_ptx.py --all             # what the committed PTX is
     python scripts/nvrtc_ptx.py name [name ...]   # e.g. gated_delta
 
+--all also writes kernels/cuda/ptx/sm75.zip: every module compiled for
+compute_75 (Turing: T4, RTX 20xx), which the loader uses on GPUs older
+than compute capability 8.0, whose driver cannot JIT the compute_80 PTX.
+Modules whose PTX needs sm_80 instructions (cp.async, the m16n8k16
+tensor-core mma, native BF16 arithmetic) are left out and listed in its
+sm80_only.txt; their kernels report that they need an Ampere or newer GPU.
+The compute_80 PTX, which every newer GPU loads, is unchanged by this.
+
 This is how the committed PTX is built, on Linux or Windows: NVRTC compiles
 CUDA C++ to PTX in-process and needs neither a host compiler nor a GPU.
 The committed PTX is built with NVRTC 13.0, whose PTX ISA 9.0 loads on any
@@ -18,7 +26,7 @@ small stubs (the runtime API is host-side; device code needs only INFINITY,
 NAN and the integer limits). cuda_fp16.h and cuda_bf16.h come from the
 nvidia-cuda-runtime and nvidia-cuda-cccl wheels (same version as NVRTC).
 """
-import ctypes, glob, os, re, sys
+import ctypes, glob, io, os, re, sys, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "kernels", "cuda", "src")
@@ -68,7 +76,7 @@ def check(rc, what, prog=None):
 nvrtc.nvrtcGetErrorString.restype = ctypes.c_char_p
 
 
-def compile_one(path):
+def compile_ptx(path, arch):
     name = os.path.splitext(os.path.basename(path))[0]
     src = open(path, "rb").read()
     # `long` is 64-bit on Linux (what the Go launchers are written against)
@@ -90,7 +98,7 @@ def compile_one(path):
     hs = (ctypes.c_char_p * len(headers))(*headers)
     hn = (ctypes.c_char_p * len(header_names))(*header_names)
     check(nvrtc.nvrtcCreateProgram(ctypes.byref(prog), src, path.encode(), len(headers), hs, hn), f"{name}: create")
-    opts = [f"--gpu-architecture={ARCH}", "--std=c++17", "--use_fast_math", f"-I{SRC}", f"-I{include_dir}"]
+    opts = [f"--gpu-architecture={arch}", "--std=c++17", "--use_fast_math", f"-I{SRC}", f"-I{include_dir}"]
     if os.path.isdir(os.path.join(include_dir, "cccl")):  # nv/target etc. (nvidia-cuda-cccl wheel)
         opts.append(f"-I{os.path.join(include_dir, 'cccl')}")
     copts = (ctypes.c_char_p * len(opts))(*[o.encode() for o in opts])
@@ -101,10 +109,43 @@ def compile_one(path):
     buf = ctypes.create_string_buffer(n.value)
     check(nvrtc.nvrtcGetPTX(prog, buf), f"{name}: ptx")
     nvrtc.nvrtcDestroyProgram(ctypes.byref(prog))
+    return buf.value
+
+
+def compile_one(path):
+    name = os.path.splitext(os.path.basename(path))[0]
+    ptx = compile_ptx(path, ARCH)
     out = os.path.join(OUT, name + ".ptx")
     with open(out, "wb") as f:
-        f.write(buf.value)
-    print(f"nvrtc -> {os.path.relpath(out, ROOT)} ({len(buf.value)} bytes)")
+        f.write(ptx)
+    print(f"nvrtc -> {os.path.relpath(out, ROOT)} ({len(ptx)} bytes)")
+
+
+# Instructions of compute_80 and newer that NVRTC passes through from inline
+# assembly at compute_75 (where ptxas, at load time, would reject them).
+SM80_ONLY = re.compile(rb"^\s*(cp\.async|mma\.sync\.aligned\.m16n8k16|[a-z.]*\.bf16(x2)?\b|cvt[a-z0-9.]*\.e[45]m[23])", re.M)
+
+
+def write_sm75(paths):
+    """kernels/cuda/ptx/sm75.zip, deterministic (fixed times, sorted)."""
+    buf, skipped = io.BytesIO(), []
+    with zipfile.ZipFile(buf, "w") as z:
+        for p in paths:
+            name = os.path.splitext(os.path.basename(p))[0]
+            ptx = compile_ptx(p, "compute_75")
+            m = SM80_ONLY.search(ptx)
+            if m:
+                skipped.append(f"{name} {m.group(1).decode()}")
+                continue
+            info = zipfile.ZipInfo(name + ".ptx", date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, ptx, compresslevel=9)
+        info = zipfile.ZipInfo("sm80_only.txt", date_time=(1980, 1, 1, 0, 0, 0))
+        z.writestr(info, "".join(s + "\n" for s in skipped))
+    out = os.path.join(OUT, "sm75.zip")
+    with open(out, "wb") as f:
+        f.write(buf.getvalue())
+    print(f"nvrtc -> {os.path.relpath(out, ROOT)} ({len(buf.getvalue())} bytes; sm_80 only: {', '.join(skipped) or 'none'})")
 
 
 names = sys.argv[1:]
@@ -116,3 +157,5 @@ else:
     paths = [os.path.join(SRC, n if n.endswith(".cu") else n + ".cu") for n in names]
 for p in paths:
     compile_one(p)
+if names == ["--all"] and ARCH == "compute_80":
+    write_sm75(paths)

@@ -3,8 +3,13 @@
 package cuda
 
 import (
+	"archive/zip"
+	"bytes"
 	_ "embed"
 	"fmt"
+	"io"
+	"strconv"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -110,17 +115,137 @@ func (lm *lazyModule) load() (*cudart.Module, error) {
 	if lm.mod != nil {
 		return lm.mod, nil
 	}
-	mod, err := cudart.ModuleLoadData(lm.data)
+	data, err := modulePTX(lm.name, lm.data)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := cudart.ModuleLoadData(data)
 	if err != nil {
 		if bindErr := cudart.BindPrimaryContext(); bindErr != nil {
 			return nil, fmt.Errorf("module %s: %w (rebind: %v)", lm.name, err, bindErr)
 		}
-		if mod, err = cudart.ModuleLoadData(lm.data); err != nil {
+		if mod, err = cudart.ModuleLoadData(data); err != nil {
 			return nil, fmt.Errorf("module %s: %w", lm.name, err)
 		}
 	}
 	lm.mod = mod
 	return mod, nil
+}
+
+// sm75Zip holds every module compiled for compute_75 (Turing: T4, RTX 20xx)
+// but those listed in its sm80_only.txt, whose kernels use sm_80
+// instructions (scripts/nvrtc_ptx.py --all writes it). The driver cannot JIT
+// the compute_80 PTX for an older GPU, so modulePTX swaps these in there;
+// compute capability 8.0 and newer load the compute_80 PTX as before.
+//
+//go:embed ptx/sm75.zip
+var sm75Zip []byte
+
+var (
+	sm75Once  sync.Once
+	sm75PTX   map[string][]byte // module name -> compute_75 PTX
+	sm75Only8 map[string]string // module name -> the sm_80 instruction it needs
+	sm75Err   error
+	ccByDev   sync.Map // device ordinal -> int (major*10 + minor)
+)
+
+func loadSM75() {
+	z, err := zip.NewReader(bytes.NewReader(sm75Zip), int64(len(sm75Zip)))
+	if err != nil {
+		sm75Err = fmt.Errorf("cuda: compute_75 kernels: %w", err)
+		return
+	}
+	sm75PTX, sm75Only8 = map[string][]byte{}, map[string]string{}
+	for _, f := range z.File {
+		r, err := f.Open()
+		if err != nil {
+			sm75Err = fmt.Errorf("cuda: compute_75 kernels: %w", err)
+			return
+		}
+		b, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			sm75Err = fmt.Errorf("cuda: compute_75 kernels: %w", err)
+			return
+		}
+		if f.Name == "sm80_only.txt" {
+			for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+				if name, why, ok := strings.Cut(line, " "); ok {
+					sm75Only8[name] = why
+				}
+			}
+			continue
+		}
+		sm75PTX[strings.TrimSuffix(f.Name, ".ptx")] = b
+	}
+}
+
+// currentCC is the current device's compute capability as major*10+minor.
+func currentCC() (int, error) {
+	ord, err := cudart.CurrentDevice()
+	if err != nil {
+		return 0, err
+	}
+	if v, ok := ccByDev.Load(ord); ok {
+		return v.(int), nil
+	}
+	p, err := cudart.GetDeviceProperties(ord)
+	if err != nil {
+		return 0, err
+	}
+	cc := p.ComputeMajor*10 + p.ComputeMinor
+	ccByDev.Store(ord, cc)
+	return cc, nil
+}
+
+// modulePTX is the PTX to load for module name on the current device: the
+// embedded compute_80 data on compute capability 8.0 and newer, the
+// compute_75 build from sm75Zip on 7.x, an error naming the minimum GPU
+// below 7.5 or for a module that needs sm_80. If the capability cannot be
+// read, the compute_80 data is tried (and the driver reports any problem).
+func modulePTX(name string, data []byte) ([]byte, error) {
+	cc, err := currentCC()
+	if err != nil {
+		return data, nil
+	}
+	return ptxForCC(name, data, cc)
+}
+
+// ptxForCC is modulePTX for compute capability cc (major*10 + minor). PTX
+// rebuilt locally for the GPU (LIGHT_PTX_ARCH=compute_75 scripts/build_ptx.sh)
+// is loaded as it is.
+func ptxForCC(name string, data []byte, cc int) ([]byte, error) {
+	if cc >= 80 || ptxTargetCC(data) <= cc {
+		return data, nil
+	}
+	if cc < 75 {
+		return nil, fmt.Errorf("cuda: module %s: Light's CUDA kernels need a GPU of compute capability 7.5 (Turing: T4, RTX 20xx) or newer; this one is %d.%d", name, cc/10, cc%10)
+	}
+	sm75Once.Do(loadSM75)
+	if sm75Err != nil {
+		return nil, sm75Err
+	}
+	if b, ok := sm75PTX[name]; ok {
+		return b, nil
+	}
+	if why, ok := sm75Only8[name]; ok {
+		return nil, fmt.Errorf("cuda: module %s needs a GPU of compute capability 8.0 (Ampere: A100, RTX 30xx) or newer (it uses %s); this one is %d.%d", name, why, cc/10, cc%10)
+	}
+	return nil, fmt.Errorf("cuda: module %s has no compute_75 build (run scripts/nvrtc_ptx.py --all); this GPU is %d.%d", name, cc/10, cc%10)
+}
+
+// ptxTargetCC is the compute capability a PTX module's .target names
+// (sm_80 -> 80), or 1<<30 when it names none.
+func ptxTargetCC(data []byte) int {
+	m := ptxTarget.Find(data)
+	if m == nil {
+		return 1 << 30
+	}
+	cc, err := strconv.Atoi(string(m[len(".target sm_"):]))
+	if err != nil {
+		return 1 << 30
+	}
+	return cc
 }
 
 var modules = []*lazyModule{

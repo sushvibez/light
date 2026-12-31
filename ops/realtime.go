@@ -159,7 +159,7 @@ func PReLU(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 //	x:    (N, C, H, W)
 //	flow: (N, 2, H, W), same dtype and device; channel 0 is x, 1 is y
 //
-// One gather kernel on the CPU and WebGPU.
+// One gather kernel on the CPU, CUDA and WebGPU.
 func WarpBilinear(x, flow *tensor.Tensor) (*tensor.Tensor, error) {
 	if x.Rank() != 4 || flow.Rank() != 4 {
 		return nil, fmt.Errorf("WarpBilinear: want (N, C, H, W) and (N, 2, H, W), got %v and %v", x.Shape(), flow.Shape())

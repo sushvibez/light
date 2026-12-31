@@ -1,5 +1,5 @@
-// Vision and video ops that had no CUDA kernel: PReLU and ReflectionPad2d
-// (real-time nets), torchvision's roi_align (Faster / Mask R-CNN heads) and
+// Vision and video ops that had no CUDA kernel: PReLU, ReflectionPad2d and
+// WarpBilinear (real-time nets), torchvision's roi_align (Faster / Mask R-CNN heads) and
 // NATTEN-style 3-D neighbourhood attention (the LTX-2 diffusion decoder).
 // F32; CUDA counterparts of kernels/cpu/realtime.go, roi_align.go and
 // neighborhood_attn.go, which give the math and shapes.
@@ -33,6 +33,38 @@ extern "C" __global__ void reflection_pad2d_f32(const float *in, float *out, uns
   if (i >= planes * (unsigned long long)(Ho * Wo)) return;
   const long long x = (long long)(i % Wo), y = (long long)((i / Wo) % Ho), p = (long long)(i / (Wo * Ho));
   out[i] = in[(p * H + reflect_index(y - top, H)) * W + reflect_index(x - left, W)];
+}
+
+// warp_bilinear_f32: ops.WarpBilinear, one thread per output pixel (n, y, x)
+// looping over the C channels. Samples (x + u, y + v) clamped to the image;
+// the neighbours past the last row or column are weighted out. The products
+// and sums are rounded one at a time (no FMA contraction) in the CPU kernel's
+// order, so the result is the CPU's bit for bit.
+extern "C" __global__ void warp_bilinear_f32(const float *in, const float *flow, float *out, long long N,
+                                            long long C, long long H, long long W) {
+  const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  const long long hw = H * W;
+  if (i >= N * hw) return;
+  const long long n = i / hw, p = i % hw, y = p / W, x = p % W;
+  const float u = flow[(n * 2) * hw + p], v = flow[(n * 2 + 1) * hw + p];
+  const float ix = fminf(fmaxf(__fadd_rn((float)x, u), 0.f), (float)(W - 1));
+  const float iy = fminf(fmaxf(__fadd_rn((float)y, v), 0.f), (float)(H - 1));
+  const long long x0 = (long long)ix, y0 = (long long)iy;
+  const float tx = __fsub_rn(ix, (float)x0), ty = __fsub_rn(iy, (float)y0);
+  const bool hx = x0 + 1 < W, hy = y0 + 1 < H;
+  const float sx = __fsub_rn(1.f, tx), sy = __fsub_rn(1.f, ty);
+  const float w00 = __fmul_rn(sx, sy), w01 = __fmul_rn(tx, sy), w10 = __fmul_rn(sx, ty), w11 = __fmul_rn(tx, ty);
+  const long long o00 = y0 * W + x0;
+  for (long long c = 0; c < C; c++) {
+    const float *q = in + (n * C + c) * hw;
+    float acc = __fmul_rn(q[o00], w00);
+    if (hx) acc = __fadd_rn(acc, __fmul_rn(q[o00 + 1], w01));
+    if (hy) {
+      acc = __fadd_rn(acc, __fmul_rn(q[o00 + W], w10));
+      if (hx) acc = __fadd_rn(acc, __fmul_rn(q[o00 + W + 1], w11));
+    }
+    out[(n * C + c) * hw + p] = acc;
+  }
 }
 
 // One bilinear sample of plane `in` (H, W), torchvision's pre_calc: zero

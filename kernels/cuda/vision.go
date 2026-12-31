@@ -23,6 +23,7 @@ func init() {
 	}
 	reg("prelu", preluCUDA)
 	reg("reflection_pad2d", reflectionPad2dCUDA)
+	reg("warp_bilinear", warpBilinearCUDA)
 	reg("roi_align", roiAlignCUDA)
 	reg("neighborhood_attn3d", neighborhoodAttn3DCUDA)
 }
@@ -85,6 +86,26 @@ func reflectionPad2dCUDA(ctx *registry.Context) error {
 	ptrs := []uintptr{in.Storage().CUDAPtr(), out.Storage().CUDAPtr()}
 	return Launch1D(fn, n, ptrArgs(ptrs, unsafe.Pointer(&planes), unsafe.Pointer(&H), unsafe.Pointer(&W),
 		unsafe.Pointer(&Ho), unsafe.Pointer(&Wo), unsafe.Pointer(&left), unsafe.Pointer(&top)))
+}
+
+// warpBilinearCUDA: ops.WarpBilinear on contiguous (N, C, H, W) and
+// (N, 2, H, W), one thread per output pixel.
+func warpBilinearCUDA(ctx *registry.Context) error {
+	in, flow, out := ctx.Inputs[0], ctx.Inputs[1], ctx.Output
+	N, C, H, W := int64(in.Dim(0)), int64(in.Dim(1)), int64(in.Dim(2)), int64(in.Dim(3))
+	n := uint64(N * H * W)
+	if n == 0 || C == 0 {
+		return nil
+	}
+	if err := cudart.SetDevice(out.Device().Ordinal()); err != nil {
+		return err
+	}
+	fn, err := GetKernel("warp_bilinear_f32")
+	if err != nil {
+		return err
+	}
+	ptrs := []uintptr{in.Storage().CUDAPtr(), flow.Storage().CUDAPtr(), out.Storage().CUDAPtr()}
+	return Launch1D(fn, n, ptrArgs(ptrs, unsafe.Pointer(&N), unsafe.Pointer(&C), unsafe.Pointer(&H), unsafe.Pointer(&W)))
 }
 
 // roiAlignCUDA: ops.RoIAlign, one thread per output element.

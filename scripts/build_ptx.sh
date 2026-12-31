@@ -14,6 +14,10 @@
 # is installed, so a newer toolkit raises the ISA and with it the minimum
 # driver; use it for local rebuilds (e.g. the Colab notebook does when the
 # driver is older than the committed PTX needs).
+#
+# kernels/cuda/ptx/sm75.zip (the compute_75 build that GPUs of compute
+# capability 7.x load instead) is written only by nvrtc_ptx.py --all; on such a
+# GPU, PTX rebuilt here with LIGHT_PTX_ARCH=compute_75 is loaded as it is.
 
 set -euo pipefail
 
