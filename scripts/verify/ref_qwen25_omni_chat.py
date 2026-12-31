@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Greedy replies of transformers' Qwen2.5-Omni thinker for `light run`
--image / -audio checks (cli: TestQwen25OmniRunMatchesTransformers).
+-image / -audio checks (engine: TestQwen25OmniChatMatchesTransformers).
 
     python -I scripts/verify/ref_qwen25_omni_chat.py <out_dir> <repo> <image.png> <clip.wav>
 
