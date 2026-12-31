@@ -13,22 +13,31 @@ import (
 // randomRow is K elements of random GGUF blocks of dt with finite f16
 // scale fields.
 func randomRow(rng *rand.Rand, dt dtype.DType, K int) []byte {
+	return randomRowScales(rng, dt, K, func() float32 { return 0.1*rng.Float32() - 0.05 })
+}
+
+// ggufScaleFields are the byte offsets of a block's F16 scale fields.
+var ggufScaleFields = map[dtype.DType][]int{
+	dtype.Q8_0: {0}, dtype.Q4_0: {0}, dtype.Q5_0: {0}, dtype.Q4_1: {0, 2}, dtype.Q5_1: {0, 2},
+	dtype.Q8_1: {0, 2}, dtype.Q2_K: {80, 82}, dtype.Q3_K: {108}, dtype.Q4_K: {0, 2},
+	dtype.Q5_K: {0, 2}, dtype.Q6_K: {208}, dtype.FV5: {0}, dtype.FV5B: {0},
+}
+
+// randomRowScales is randomRow with the scale fields drawn from scale
+// (Q8_K's F32 scale too).
+func randomRowScales(rng *rand.Rand, dt dtype.DType, K int, scale func() float32) []byte {
 	dec := ggufDecoders[dt]
 	raw := make([]byte, K/dec.elems*dec.bytes)
 	for i := range raw {
 		raw[i] = byte(rng.Uint32())
 	}
-	f := func(off int, v float32) { binary.LittleEndian.PutUint16(raw[off:], uint16(dtype.HalfFromF32(v))) }
 	for b := 0; b < len(raw)/dec.bytes; b++ {
 		o := b * dec.bytes
-		switch dt {
-		case dtype.Q4_K:
-			f(o, 0.01*rng.Float32())
-			f(o+2, 0.01*rng.Float32())
-		case dtype.Q6_K:
-			f(o+208, 0.01*rng.Float32()-0.005)
-		default:
-			f(o, 0.1*rng.Float32()-0.05)
+		if dt == dtype.Q8_K {
+			binary.LittleEndian.PutUint32(raw[o:], math.Float32bits(scale()))
+		}
+		for _, f := range ggufScaleFields[dt] {
+			binary.LittleEndian.PutUint16(raw[o+f:], uint16(dtype.HalfFromF32(scale())))
 		}
 	}
 	return raw

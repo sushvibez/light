@@ -10,8 +10,8 @@ import (
 
 // Q3_K super-block layout (110 bytes, 256 elements):
 //
-//	uint8   hmask[32]  — high (3rd) bit per element. Bit `half` of hmask[k]
-//	                      encodes the 3rd bit for its element.
+//	uint8   hmask[32]  — high (3rd) bit per element: element i is bit i/32
+//	                      of hmask[i%32] (ggml quantize_row_q3_K).
 //	uint8   qs[64]     — low 2 bits per element (4 elements packed per byte
 //	                      via shifts 0,2,4,6).
 //	uint8   scales[12] — 16 signed 6-bit scales, packed with the ggml Q3_K shuffle.
@@ -31,7 +31,7 @@ import (
 //	scale_idx = half * 8 + j * 2 + sub_index
 //	qs_byte   = qs[half * 32 + sub_index * 16 + l]
 //	hm_byte   = hmask[sub_index * 16 + l]
-//	hmask_bit = half     (0 for first 128 elems, 1 for second 128)
+//	hmask_bit = idx / 32 (= half*4 + j; ggml shifts its mask once per j)
 const Q3_KBlockBytes = 110
 
 // DequantQ3_K reads a Q3_K tensor and returns F32.
@@ -76,9 +76,9 @@ func DequantQ3_K(src *tensor.Tensor) (*tensor.Tensor, error) {
 			qsBase := half * 32
 			scBase := half * 8
 			yBase := half * 128
-			hmBit := uint8(1) << half
 			for j := range 4 {
 				shift := uint(2 * j)
+				hmBit := uint8(1) << (4*half + j)
 				sc0 := float32(unpacked[scBase+j*2])
 				sc1 := float32(unpacked[scBase+j*2+1])
 				for l := range 16 {

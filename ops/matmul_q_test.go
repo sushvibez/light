@@ -56,7 +56,7 @@ func randomQuantBlocks(rng *rand.Rand, dt dtype.DType, N, K int) *tensor.Tensor 
 }
 
 var matmulQTypes = []dtype.DType{dtype.Q4_0, dtype.Q5_0, dtype.Q8_0, dtype.Q4_K, dtype.Q5_K, dtype.Q6_K,
-	dtype.Q4_1, dtype.Q5_1, dtype.Q2_K, dtype.Q3_K}
+	dtype.Q4_1, dtype.Q5_1, dtype.Q2_K, dtype.Q3_K, dtype.Q8_1, dtype.Q8_K}
 
 func maxRelErr(a, b []float32) float64 {
 	var num, den float64
@@ -70,8 +70,10 @@ func maxRelErr(a, b []float32) float64 {
 	return num / den
 }
 
-// On CPU MatMulQ is dequant + matmul by construction; this pins the
-// reference used by the CUDA test and the block-size validation.
+// On CPU MatMulQ decodes rows into the same floats as quant.Dequantize
+// (kernels/cpu pins that bit for bit) and only sums them in another order;
+// this pins the reference used by the CUDA test and the block-size
+// validation.
 func TestMatMulQCPUMatchesDequant(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 9))
 	const M, N, K = 5, 7, 512
@@ -141,6 +143,40 @@ func TestCUDAMatMulQParity(t *testing.T) {
 					t.Errorf("%v M=%d K=%d: CUDA vs CPU max rel err %g", dt, M, K, e)
 				}
 			}
+		}
+	}
+}
+
+// Fused CPU MatMulQ against the dequant + F32 matmul it replaces, on a
+// 4096 × 4096 weight (a 7-8B model's attention projection).
+func BenchmarkMatMulQCPU(b *testing.B) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	const N, K = 4096, 4096
+	for _, dt := range []dtype.DType{dtype.Q5_K, dtype.Q4_K, dtype.Q3_K, dtype.Q2_K, dtype.Q5_1, dtype.Q4_1} {
+		w := randomQuantBlocks(rng, dt, N, K)
+		for _, M := range []int{1, 64} {
+			xd := make([]float32, M*K)
+			for i := range xd {
+				xd[i] = rng.Float32()*2 - 1
+			}
+			x, _ := tensor.New(xd, []int{M, K}, device.CPU())
+			name := dt.String() + "/M=" + string(rune('0'+M/10)) + string(rune('0'+M%10))
+			b.Run(name+"/fused", func(b *testing.B) {
+				for b.Loop() {
+					if _, err := ops.MatMulQ(x, w); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run(name+"/dequant", func(b *testing.B) {
+				for b.Loop() {
+					wf, _ := quant.Dequantize(w)
+					wT, _ := wf.Transpose(0, 1)
+					if _, err := ops.MatMul(x, wT); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
 		}
 	}
 }

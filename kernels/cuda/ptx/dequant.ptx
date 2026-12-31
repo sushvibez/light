@@ -669,7 +669,7 @@ $L__BB7_8:
 	add.s64 	%rd29, %rd2, %rd28;
 	add.s64 	%rd30, %rd9, %rd29;
 	ld.global.u8 	%r34, [%rd30];
-	shr.u32 	%r35, %r1, 7;
+	shr.u32 	%r35, %r12, 5;
 	mov.u32 	%r36, 1;
 	shl.b32 	%r37, %r36, %r35;
 	and.b32  	%r38, %r37, %r34;

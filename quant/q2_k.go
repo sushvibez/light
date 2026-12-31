@@ -73,14 +73,14 @@ func DequantQ2_K(src *tensor.Tensor) (*tensor.Tensor, error) {
 				sc0 := scales[scBase+j*2]
 				sc1 := scales[scBase+j*2+1]
 				dl0 := d * float32(sc0&0x0F)
-				ml0 := dmin * float32(sc0>>4)
+				ml0 := float32(dmin * float32(sc0>>4)) // float32(): no FMA into the subtraction on arm64
 				dl1 := d * float32(sc1&0x0F)
-				ml1 := dmin * float32(sc1>>4)
+				ml1 := float32(dmin * float32(sc1>>4))
 				for l := range 16 {
 					q0 := int(qs[qsBase+l]>>shift) & 3
 					q1 := int(qs[qsBase+16+l]>>shift) & 3
-					putF32(outBuf[outBase+(yBase+j*32+l)*4:], dl0*float32(q0)-ml0)
-					putF32(outBuf[outBase+(yBase+j*32+16+l)*4:], dl1*float32(q1)-ml1)
+					putF32(outBuf[outBase+(yBase+j*32+l)*4:], float32(dl0*float32(q0))-ml0)
+					putF32(outBuf[outBase+(yBase+j*32+16+l)*4:], float32(dl1*float32(q1))-ml1)
 				}
 			}
 		}
