@@ -150,8 +150,8 @@ func stripAccents(text string) string {
 // ---- generic normalizer chain (used by Unigram) ----
 
 // normalizerJSON is the subset of HF normalizer configs we can apply.
-// Unsupported types (Precompiled, NFKC, NFC, NFD, NFKD, …) are skipped;
-// they require Unicode normalization tables we do not ship.
+// NFC and NFD come from nfc.go; unsupported types (Precompiled, NFKC,
+// NFKD, …) are skipped: they need the compatibility tables, not shipped.
 type normalizerJSON struct {
 	Type        string           `json:"type"`
 	Normalizers []normalizerJSON `json:"normalizers"`
@@ -213,6 +213,10 @@ func (n *textNormalizer) addStep(cfg *normalizerJSON) error {
 		}
 	case "Lowercase":
 		n.steps = append(n.steps, strings.ToLower)
+	case "NFC":
+		n.steps = append(n.steps, nfcString)
+	case "NFD":
+		n.steps = append(n.steps, nfdString)
 	case "Prepend":
 		p := cfg.Prepend
 		n.steps = append(n.steps, func(s string) string {
