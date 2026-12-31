@@ -236,12 +236,7 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 			}
 			break
 		}
-		f, err := os.Open(tokPath)
-		if err != nil {
-			return nil, err
-		}
-		tok, err = tokenizer.LoadBPE(f)
-		f.Close()
+		tok, err = tokenizer.LoadBPEFile(tokPath) // with its tokenizer_config.json (Llama legacy false)
 		if err != nil {
 			return nil, fmt.Errorf("engine: tokenizer: %w", err)
 		}

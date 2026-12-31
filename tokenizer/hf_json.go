@@ -201,13 +201,17 @@ func buildBPE(cfg *hfTokenizerJSON) (*BPE, error) {
 		if ms := cfg.metaspaceBPE(); ms != nil {
 			// Metaspace: spaces become the replacement, which is prepended
 			// unless the text already starts with it (prepend_scheme
-			// "always" / "first"; specials split the text, so "first"
-			// differs only after a special token).
+			// "always"; "first" prepends only at the start of the input).
 			rep := "▁"
 			if ms.Replacement != "" {
 				rep = ms.Replacement
 			}
 			prepend := ms.PrependScheme != "never" && (ms.AddPrefixSpace == nil || *ms.AddPrefixSpace || ms.PrependScheme != "")
+			if ms.PrependScheme == "first" {
+				// Only at the start of the input (Encode), not after a
+				// special token.
+				prepend, bpe.spmPrependFirst = false, rep
+			}
 			norm.steps = append(norm.steps, func(s string) string {
 				s = strings.ReplaceAll(s, " ", rep)
 				if prepend && s != "" && !strings.HasPrefix(s, rep) {

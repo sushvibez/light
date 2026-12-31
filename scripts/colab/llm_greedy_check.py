@@ -72,7 +72,11 @@ with torch.no_grad():
             if tok.eos_token_id is not None and int(nxt) == tok.eos_token_id:
                 break
     else:
-        gen = model.generate(ids, max_new_tokens=N, do_sample=False, num_beams=1,
+        # Plain greedy: the checkpoint's generation_config may add a
+        # repetition penalty (Qwen2.5-Instruct: 1.05) that generate() applies
+        # even without sampling.
+        gen = model.generate(ids, max_new_tokens=N, do_sample=False, num_beams=1, repetition_penalty=1.0,
+                             no_repeat_ngram_size=0, temperature=None, top_p=None, top_k=None,
                              pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
 new = gen[0, ids.shape[1]:].tolist()
 text = tok.decode(new, skip_special_tokens=True)

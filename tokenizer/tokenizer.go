@@ -65,6 +65,7 @@ func Load(path string) (Tokenizer, error) {
 		if data, err = withConfigAddedTokens(data, conf); err != nil {
 			return nil, fmt.Errorf("tokenizer: %q: %w", path, err)
 		}
+		data = withLlamaLegacyFalse(data, conf)
 	}
 	return Parse(data)
 }
