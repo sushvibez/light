@@ -67,3 +67,10 @@ jobs:
       - run: go build -tags nocuda ./...
       - run: go vet -tags nocuda ./...
       - run: go test -timeout 30m -tags nocuda ./...
+        env:
+          LIGHT_METAL: "off"
+      # Metal (phase 1) has never run on a Mac: its tests run here on their
+      # own and may fail without failing the job.
+      - name: metal (may fail)
+        continue-on-error: true
+        run: go test -timeout 10m -tags nocuda -v ./kernels/metal
