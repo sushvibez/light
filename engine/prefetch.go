@@ -13,7 +13,8 @@ import (
 // prefetchSpec downloads, under ctx, the Hub files a chat load of spec
 // reads: config.json, the tokenizer files, generation_config.json and
 // (unless a GGUF provides the weights) the safetensors weights, single
-// file or index + shards. The per-model loaders fetch through the
+// file or index + shards (less the shards of parts a text-only load does
+// not read: models.TextOnlySkippedTensors). The per-model loaders fetch through the
 // context-free hub wrappers; after this they find everything in the cache,
 // so the long, network-bound part of a load is the cancelable one.
 //
@@ -52,7 +53,11 @@ func prefetchSpec(ctx context.Context, spec Spec) error {
 		if err := models.CheckHFConfig(spec.Repo); err != nil {
 			return fmt.Errorf("engine: load %s: %w", spec.ID, err)
 		}
-		_, _ = hub.DownloadModelSafetensorsContext(ctx, spec.Repo, "main")
+		var skip []string // parts a text-only load leaves out (Apertus 1.5's vision and audio tokenizers)
+		if mt, err := models.HFModelType(spec.Repo); err == nil {
+			skip = models.TextOnlySkippedTensors(mt)
+		}
+		_, _ = hub.DownloadModelSafetensorsSkipping(ctx, spec.Repo, "main", skip)
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("engine: load %s: fetching weights: %w", spec.ID, err)
 		}
