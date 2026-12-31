@@ -59,33 +59,100 @@ func axpyGo(alpha float32, x, y []float32) {
 
 // MatTB computes out[i·ldo + j] = Σ_t a[i·lda + t] · w[j·ldw + t] for
 // i < m, j < n, t < k: a block of x · Wᵀ (rows of A against rows of W).
-// On AVX2 it runs 4 × 3 register tiles, loading each A and W vector once
-// per 12 multiply-adds; edges and k % 8 tails use Dot.
+// On AVX2 (k ≥ 8) it runs 4 × 3 register tiles, loading each A and W vector
+// once per 12 multiply-adds. Every output is summed the same way wherever
+// it falls: eight lanes over the first k &^ 7 terms (lane l takes the
+// terms t ≡ l mod 8, in order), reduced as HSUM does, then the k % 8 tail
+// in order (TBLanes does the same from a row-major w). The m % 4 edge rows
+// run one row at a time, the n % 3 edge columns with the column repeated,
+// so an output depends on its A and W rows only, not on m, n or the tile.
 func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n, k int) {
+	if !useAVX2 || k < 8 {
+		for i := range m {
+			for j := range n {
+				out[i*ldo+j] = Dot(a[i*lda:i*lda+k], w[j*ldw:])
+			}
+		}
+		return
+	}
+	var t [12]float32
+	k8 := k &^ 7
+	tail := func(s float32, i, j int) float32 {
+		for q, av := range a[i*lda+k8 : i*lda+k] {
+			s += av * w[j*ldw+k8+q]
+		}
+		return s
+	}
 	i := 0
-	if useAVX2 && k%8 == 0 && k > 0 {
-		var t [12]float32
-		for ; i+4 <= m; i += 4 {
-			j := 0
-			for ; j+3 <= n; j += 3 {
-				_ = a[(i+3)*lda+k-1]
-				_ = w[(j+2)*ldw+k-1]
-				dot4x3AVX2(&a[i*lda], lda, &w[j*ldw], ldw, k, &t[0])
-				for r := range 4 {
-					o := out[(i+r)*ldo+j:]
-					o[0], o[1], o[2] = t[3*r], t[3*r+1], t[3*r+2]
+	for ; i+4 <= m; i += 4 {
+		_ = a[(i+3)*lda+k-1]
+		j := 0
+		for ; j+3 <= n; j += 3 {
+			_ = w[(j+2)*ldw+k-1]
+			dot4x3AVX2(&a[i*lda], lda, &w[j*ldw], ldw, k8, &t[0])
+			for r := range 4 {
+				o := out[(i+r)*ldo+j:]
+				for c := range 3 {
+					o[c] = tail(t[3*r+c], i+r, j+c)
 				}
 			}
-			for ; j < n; j++ {
-				for r := range 4 {
-					out[(i+r)*ldo+j] = Dot(a[(i+r)*lda:(i+r)*lda+k], w[j*ldw:])
-				}
+		}
+		for ; j < n; j++ {
+			_ = w[j*ldw+k-1]
+			dot4x3AVX2(&a[i*lda], lda, &w[j*ldw], 0, k8, &t[0])
+			for r := range 4 {
+				out[(i+r)*ldo+j] = tail(t[3*r], i+r, j)
 			}
 		}
 	}
 	for ; i < m; i++ {
-		for j := range n {
-			out[i*ldo+j] = Dot(a[i*lda:i*lda+k], w[j*ldw:])
+		_ = a[i*lda+k-1]
+		j := 0
+		for ; j+3 <= n; j += 3 {
+			_ = w[(j+2)*ldw+k-1]
+			dot1x3AVX2(&a[i*lda], &w[j*ldw], ldw, k8, &t[0])
+			for c := range 3 {
+				out[i*ldo+j+c] = tail(t[c], i, j+c)
+			}
 		}
+		for ; j < n; j++ {
+			_ = w[j*ldw+k-1]
+			dot1x3AVX2(&a[i*lda], &w[j*ldw], 0, k8, &t[0])
+			out[i*ldo+j] = tail(t[0], i, j)
+		}
+	}
+}
+
+// TBLanes computes out[j] = Σ_t a[t] · b[t·ldb + j] for j < n, t < k, from
+// a row-major b, with MatTB's summation (eight lane rows, HSUM's
+// reduction, the k % 8 tail in order) on AVX2 when k ≥ 8, so it gives
+// MatTB's bits on the transposed b. lanes is scratch of at least 8·n.
+// Terms with a[t] == 0 are skipped (the same sum for finite b).
+func TBLanes(a, b []float32, ldb int, out []float32, n, k int, lanes []float32) {
+	if !useAVX2 || k < 8 {
+		clear(out[:n])
+		for t, av := range a[:k] {
+			if av != 0 {
+				Axpy(av, b[t*ldb:t*ldb+n], out)
+			}
+		}
+		return
+	}
+	_ = b[(k-1)*ldb+n-1]
+	k8 := k &^ 7
+	l := lanes[:8*n]
+	clear(l)
+	for t, av := range a[:k8] {
+		if av != 0 {
+			axpyAVX2(av, &b[t*ldb], &l[(t&7)*n], n)
+		}
+	}
+	for j := range n {
+		s0, s1, s2, s3 := l[j]+l[4*n+j], l[n+j]+l[5*n+j], l[2*n+j]+l[6*n+j], l[3*n+j]+l[7*n+j]
+		s := (s0 + s1) + (s2 + s3)
+		for q, av := range a[k8:k] {
+			s += av * b[(k8+q)*ldb+j]
+		}
+		out[j] = s
 	}
 }

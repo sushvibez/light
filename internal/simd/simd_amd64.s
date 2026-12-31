@@ -133,16 +133,24 @@ TEXT ·xgetbv(SB), NOSPLIT, $0-8
 	VHADDPS xacc, xacc, xacc; \
 	VMOVSS xacc, off(BX)
 
-// One A row (pointer reg) against the three W vectors in Y12..Y14.
-#define ROW3(areg, c0, c1, c2) \
-	VMOVUPS (areg), Y15; \
+// One A row (base reg) at byte offset off + R13 against Y12..Y14.
+#define ROW3I(areg, off, c0, c1, c2) \
+	VMOVUPS off(areg)(R13*1), Y15; \
 	VFMADD231PS Y12, Y15, c0; \
 	VFMADD231PS Y13, Y15, c1; \
 	VFMADD231PS Y14, Y15, c2
 
+// The three W vectors at byte offset off + R13.
+#define W3I(off) \
+	VMOVUPS off(DI)(R13*1), Y12; \
+	VMOVUPS off(R11)(R13*1), Y13; \
+	VMOVUPS off(R12)(R13*1), Y14
+
 // func dot4x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
 // out[3·i + j] = Σ_t a[i·lda + t] · w[j·ldw + t] for i < 4, j < 3, t < k;
-// k a multiple of 8, strides in elements.
+// k a multiple of 8, strides in elements. One byte offset (R13) indexes all
+// seven rows and the loop runs two vectors per row per pass, so the loop
+// overhead stays below the 12 multiply-adds per vector.
 TEXT ·dot4x3AVX2(SB), NOSPLIT, $0-48
 	MOVQ a+0(FP), SI
 	MOVQ lda+8(FP), AX
@@ -151,6 +159,7 @@ TEXT ·dot4x3AVX2(SB), NOSPLIT, $0-48
 	MOVQ ldw+24(FP), DX
 	SHLQ $2, DX
 	MOVQ k+32(FP), CX
+	SHLQ $2, CX
 	MOVQ out+40(FP), BX
 	LEAQ (SI)(AX*1), R8
 	LEAQ (R8)(AX*1), R9
@@ -169,25 +178,33 @@ TEXT ·dot4x3AVX2(SB), NOSPLIT, $0-48
 	VXORPS Y9, Y9, Y9
 	VXORPS Y10, Y10, Y10
 	VXORPS Y11, Y11, Y11
-tile:
-	TESTQ CX, CX
-	JZ    tiledone
-	VMOVUPS (DI), Y12
-	VMOVUPS (R11), Y13
-	VMOVUPS (R12), Y14
-	ROW3(SI, Y0, Y1, Y2)
-	ROW3(R8, Y3, Y4, Y5)
-	ROW3(R9, Y6, Y7, Y8)
-	ROW3(R10, Y9, Y10, Y11)
-	ADDQ $32, SI
-	ADDQ $32, R8
-	ADDQ $32, R9
-	ADDQ $32, R10
-	ADDQ $32, DI
-	ADDQ $32, R11
-	ADDQ $32, R12
-	SUBQ $8, CX
-	JMP  tile
+	XORQ R13, R13
+	MOVQ CX, R14
+	ANDQ $-64, R14
+	CMPQ R13, R14
+	JGE  tile1
+tile2:
+	W3I(0)
+	ROW3I(SI, 0, Y0, Y1, Y2)
+	ROW3I(R8, 0, Y3, Y4, Y5)
+	ROW3I(R9, 0, Y6, Y7, Y8)
+	ROW3I(R10, 0, Y9, Y10, Y11)
+	W3I(32)
+	ROW3I(SI, 32, Y0, Y1, Y2)
+	ROW3I(R8, 32, Y3, Y4, Y5)
+	ROW3I(R9, 32, Y6, Y7, Y8)
+	ROW3I(R10, 32, Y9, Y10, Y11)
+	ADDQ $64, R13
+	CMPQ R13, R14
+	JLT  tile2
+tile1:
+	CMPQ R13, CX
+	JGE  tiledone
+	W3I(0)
+	ROW3I(SI, 0, Y0, Y1, Y2)
+	ROW3I(R8, 0, Y3, Y4, Y5)
+	ROW3I(R9, 0, Y6, Y7, Y8)
+	ROW3I(R10, 0, Y9, Y10, Y11)
 tiledone:
 	HSUM(Y0, X0, 0)
 	HSUM(Y1, X1, 4)
@@ -201,5 +218,38 @@ tiledone:
 	HSUM(Y9, X9, 36)
 	HSUM(Y10, X10, 40)
 	HSUM(Y11, X11, 44)
+	VZEROUPPER
+	RET
+
+// func dot1x3AVX2(a *float32, w *float32, ldw int, k int, out *float32)
+// out[j] = Σ_t a[t] · w[j·ldw + t] for j < 3, t < k (a multiple of 8): one
+// row of dot4x3AVX2, with the same lane order and reduction, so an output
+// does not depend on the rows computed with it.
+TEXT ·dot1x3AVX2(SB), NOSPLIT, $0-40
+	MOVQ a+0(FP), SI
+	MOVQ w+8(FP), DI
+	MOVQ ldw+16(FP), DX
+	SHLQ $2, DX
+	MOVQ k+24(FP), CX
+	SHLQ $2, CX
+	MOVQ out+32(FP), BX
+	LEAQ (DI)(DX*1), R11
+	LEAQ (R11)(DX*1), R12
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	XORQ R13, R13
+	CMPQ R13, CX
+	JGE  row1done
+row1:
+	W3I(0)
+	ROW3I(SI, 0, Y0, Y1, Y2)
+	ADDQ $32, R13
+	CMPQ R13, CX
+	JLT  row1
+row1done:
+	HSUM(Y0, X0, 0)
+	HSUM(Y1, X1, 4)
+	HSUM(Y2, X2, 8)
 	VZEROUPPER
 	RET
