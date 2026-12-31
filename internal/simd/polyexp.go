@@ -101,3 +101,34 @@ func MulAdd(dst, a, b []float32) {
 		dst[i] += a[i] * b[i]
 	}
 }
+
+// SigmoidPoly is 1 / (1 + ExpPoly(-x)).
+func SigmoidPoly(x float32) float32 { return 1 / (1 + ExpPoly(-x)) }
+
+// TanhPoly is 1 - 2 / (ExpPoly(2x) + 1).
+func TanhPoly(x float32) float32 { return 1 - 2/(ExpPoly(2*x)+1) }
+
+// ExpPolyTo, SigmoidPolyTo and TanhPolyTo set dst[i] to ExpPoly,
+// SigmoidPoly and TanhPoly of src[i] for i < len(src) (dst may be src);
+// the AVX2 kernel gives the scalar forms' bits.
+func ExpPolyTo(dst, src []float32)     { actPoly(dst, src, 0, ExpPoly) }
+func SigmoidPolyTo(dst, src []float32) { actPoly(dst, src, 1, SigmoidPoly) }
+func TanhPolyTo(dst, src []float32)    { actPoly(dst, src, 2, TanhPoly) }
+
+func actPoly(dst, src []float32, mode int, f func(float32) float32) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	_ = dst[n-1]
+	n8 := 0
+	if useAVX2 {
+		n8 = n &^ 7
+		if n8 > 0 {
+			actPolyAVX2(&dst[0], &src[0], n8, mode)
+		}
+	}
+	for i := n8; i < n; i++ {
+		dst[i] = f(src[i])
+	}
+}

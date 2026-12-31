@@ -57,3 +57,56 @@ func TestMulAddMatchesLoop(t *testing.T) {
 		}
 	}
 }
+
+func TestActPolyMatchesScalar(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	x := make([]float32, 1031)
+	for i := range x {
+		switch i % 3 {
+		case 0:
+			x[i] = float32(r.NormFloat64() * 3)
+		case 1:
+			x[i] = float32(r.Float64()*240 - 120)
+		default:
+			x[i] = float32(r.NormFloat64() * 1e-3)
+		}
+	}
+	x[0], x[1] = 0, float32(math.Copysign(0, -1))
+	for _, c := range []struct {
+		name string
+		vec  func(dst, src []float32)
+		sc   func(float32) float32
+		ref  func(float64) float64
+	}{
+		{"exp", ExpPolyTo, ExpPoly, math.Exp},
+		{"sigmoid", SigmoidPolyTo, SigmoidPoly, func(v float64) float64 { return 1 / (1 + math.Exp(-v)) }},
+		{"tanh", TanhPolyTo, TanhPoly, math.Tanh},
+	} {
+		y := make([]float32, len(x))
+		c.vec(y, x)
+		for i, v := range x {
+			if want := c.sc(v); y[i] != want && !(math.IsNaN(float64(want)) && math.IsNaN(float64(y[i]))) {
+				t.Fatalf("%s(%g): kernel %g, scalar %g", c.name, v, y[i], want)
+			}
+			if c.name != "exp" || math.Abs(float64(v)) < 80 {
+				ref := c.ref(float64(v))
+				// relative for exp; absolute for the sigmoid and tanh (1 - 2/(e+1)
+				// cancels near 0: the release's formula)
+				tol := 2e-4 * math.Abs(ref)
+				if c.name != "exp" {
+					tol = 2e-4
+				}
+				if d := math.Abs(float64(y[i]) - ref); d > tol {
+					t.Fatalf("%s(%g): %g, exact %g", c.name, v, y[i], ref)
+				}
+			}
+		}
+		z := append([]float32(nil), x...)
+		c.vec(z, z) // in place
+		for i := range z {
+			if z[i] != y[i] {
+				t.Fatalf("%s in place differs at %d", c.name, i)
+			}
+		}
+	}
+}

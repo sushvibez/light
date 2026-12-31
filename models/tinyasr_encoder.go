@@ -139,31 +139,29 @@ func (a *taAttnWeights) apply(x []float32, t int, keys *[]float32, left int, mas
 	out := make([]float32, h*t*ts)
 	nb := (t + taRowBlock - 1) / taRowBlock
 	hp := h * pd
-	parallel.For(h*nb, 1, func(lo, hi int) {
-		for u := lo; u < hi; u++ {
-			hh, i0 := u/nb, (u%nb)*taRowBlock
-			i1 := min(i0+taRowBlock, t)
-			o := out[hh*t*ts:]
-			simd.MatTB(y[i0*w+hh*qd:], w, k[hh*qd:], qdim, o[i0*ts:], ts, i1-i0, tk, qd)
-			for i := i0; i < i1; i++ {
-				row := o[i*ts : i*ts+tk]
-				pq := y[i*w+2*qdim+hh*pd : i*w+2*qdim+(hh+1)*pd]
-				pp := p[(t-1-i)*hp+hh*pd:]
-				for j := range row {
-					s := row[j]
-					pj := pp[j*hp : j*hp+pd]
-					for c, q := range pq {
-						s += q * pj[c]
-					}
-					row[j] = s
+	taTasks(h*nb, func(u int) {
+		hh, i0 := u/nb, (u%nb)*taRowBlock
+		i1 := min(i0+taRowBlock, t)
+		o := out[hh*t*ts:]
+		simd.MatTB(y[i0*w+hh*qd:], w, k[hh*qd:], qdim, o[i0*ts:], ts, i1-i0, tk, qd)
+		for i := i0; i < i1; i++ {
+			row := o[i*ts : i*ts+tk]
+			pq := y[i*w+2*qdim+hh*pd : i*w+2*qdim+(hh+1)*pd]
+			pp := p[(t-1-i)*hp+hh*pd:]
+			for j := range row {
+				s := row[j]
+				pj := pp[j*hp : j*hp+pd]
+				for c, q := range pq {
+					s += q * pj[c]
 				}
-				for j, m := range masked[:tk] {
-					if m {
-						row[j] = -1000
-					}
-				}
-				taSoftmaxInPlace(row)
+				row[j] = s
 			}
+			for j, m := range masked[:tk] {
+				if m {
+					row[j] = -1000
+				}
+			}
+			taSoftmaxInPlace(row)
 		}
 	})
 	return out, ts
@@ -188,12 +186,10 @@ func taWeighted(wts []float32, heads, t, tk, ts int, v []float32, d int) []float
 	})
 	out := make([]float32, t*heads*d)
 	nb := (t + taRowBlock - 1) / taRowBlock
-	parallel.For(heads*nb, 1, func(lo, hi int) {
-		for u := lo; u < hi; u++ {
-			hh, i0 := u/nb, (u%nb)*taRowBlock
-			i1 := min(i0+taRowBlock, t)
-			simd.MatTB(wts[hh*t*ts+i0*ts:], ts, vt[hh*d*ts:], ts, out[i0*heads*d+hh*d:], heads*d, i1-i0, d, ts)
-		}
+	taTasks(heads*nb, func(u int) {
+		hh, i0 := u/nb, (u%nb)*taRowBlock
+		i1 := min(i0+taRowBlock, t)
+		simd.MatTB(wts[hh*t*ts+i0*ts:], ts, vt[hh*d*ts:], ts, out[i0*heads*d+hh*d:], heads*d, i1-i0, d, ts)
 	})
 	return out
 }
@@ -222,8 +218,10 @@ func (s *taNonlinAttn) addTo(x []float32, t int, wts []float32, tk, ts int, cach
 	parallel.For(t, max(1, 4096/hid), func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			r := z[i*3*hid : (i+1)*3*hid]
-			for c := 0; c < hid; c++ {
-				xs[i*hid+c] = r[hid+c] * taTanh(r[c])
+			o := xs[i*hid : (i+1)*hid]
+			simd.TanhPolyTo(o, r[:hid])
+			for c := range o {
+				o[c] = r[hid+c] * o[c]
 			}
 		}
 	})
@@ -258,8 +256,10 @@ func (cv *taConv) addTo(x []float32, t int, cache *[]float32) {
 	parallel.For(t, max(1, 4096/d), func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			zr := z[i*2*d : (i+1)*2*d]
-			for c := 0; c < d; c++ {
-				g[i*d+c] = zr[c] * taSigmoid(zr[d+c])
+			o := g[i*d : (i+1)*d]
+			simd.SigmoidPolyTo(o, zr[d:])
+			for c := range o {
+				o[c] = zr[c] * o[c]
 			}
 		}
 	})
