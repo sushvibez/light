@@ -51,13 +51,13 @@ dot4:
 	B      dot4
 
 dotreduce:
-	VFADD V1.S4, V0.S4, V0.S4 // V0 + V1
-	VFADD V3.S4, V2.S4, V2.S4 // V2 + V3
-	VFADD V2.S4, V0.S4, V0.S4
-	VFADD V5.S4, V4.S4, V4.S4 // V4 + V5
-	VFADD V7.S4, V6.S4, V6.S4 // V6 + V7
-	VFADD V6.S4, V4.S4, V4.S4
-	VFADD V4.S4, V0.S4, V0.S4
+	WORD $0x4e21d400 /* VFADD V1.S4, V0.S4, V0.S4 */// V0 + V1
+	WORD $0x4e23d442 /* VFADD V3.S4, V2.S4, V2.S4 */// V2 + V3
+	WORD $0x4e22d400 /* VFADD V2.S4, V0.S4, V0.S4 */
+	WORD $0x4e25d484 /* VFADD V5.S4, V4.S4, V4.S4 */// V4 + V5
+	WORD $0x4e27d4c6 /* VFADD V7.S4, V6.S4, V6.S4 */// V6 + V7
+	WORD $0x4e26d484 /* VFADD V6.S4, V4.S4, V4.S4 */
+	WORD $0x4e24d400 /* VFADD V4.S4, V0.S4, V0.S4 */
 	VDUP  V0.S[1], V1.S4      // F1 = s1
 	VDUP  V0.S[2], V2.S4      // F2 = s2
 	VDUP  V0.S[3], V3.S4      // F3 = s3 (F0 is s0)

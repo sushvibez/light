@@ -11,29 +11,29 @@
 // (rounded products, no FMLA); clobbers V3..V7. Plan 9 order: VFSUB Vm,
 // Vn, Vd is Vd = Vn - Vm.
 #define EXPPOLY \
-	VFMAX  V17.S4, V3.S4, V3.S4; \
-	VFMIN  V18.S4, V3.S4, V3.S4; \
-	VFADD  V19.S4, V3.S4, V4.S4; \
-	VFSUB  V19.S4, V4.S4, V4.S4; \
-	VFCMGT V3.S4, V4.S4, V5.S4; \
+	WORD $0x4e31f463 /* VFMAX V17.S4, V3.S4, V3.S4 */; \
+	WORD $0x4eb2f463 /* VFMIN V18.S4, V3.S4, V3.S4 */; \
+	WORD $0x4e33d464 /* VFADD V19.S4, V3.S4, V4.S4 */; \
+	WORD $0x4eb3d484 /* VFSUB V19.S4, V4.S4, V4.S4 */; \
+	WORD $0x6ea3e485 /* VFCMGT V3.S4, V4.S4, V5.S4 */; \
 	VAND   V20.B16, V5.B16, V5.B16; \
-	VFSUB  V5.S4, V4.S4, V4.S4; \
-	VFSUB  V4.S4, V3.S4, V6.S4; \
-	VFMUL  V21.S4, V6.S4, V7.S4; \
-	VFADD  V22.S4, V7.S4, V7.S4; \
-	VFMUL  V6.S4, V7.S4, V7.S4; \
-	VFADD  V23.S4, V7.S4, V7.S4; \
-	VFMUL  V6.S4, V7.S4, V7.S4; \
-	VFADD  V24.S4, V7.S4, V7.S4; \
-	VFMUL  V6.S4, V7.S4, V7.S4; \
-	VFADD  V25.S4, V7.S4, V7.S4; \
-	VFMUL  V6.S4, V7.S4, V7.S4; \
-	VFADD  V20.S4, V7.S4, V7.S4; \
-	VFADD  V26.S4, V4.S4, V8.S4; \
-	VFADD  V27.S4, V8.S4, V8.S4; \
+	WORD $0x4ea5d484 /* VFSUB V5.S4, V4.S4, V4.S4 */; \
+	WORD $0x4ea4d466 /* VFSUB V4.S4, V3.S4, V6.S4 */; \
+	WORD $0x6e35dcc7 /* VFMUL V21.S4, V6.S4, V7.S4 */; \
+	WORD $0x4e36d4e7 /* VFADD V22.S4, V7.S4, V7.S4 */; \
+	WORD $0x6e26dce7 /* VFMUL V6.S4, V7.S4, V7.S4 */; \
+	WORD $0x4e37d4e7 /* VFADD V23.S4, V7.S4, V7.S4 */; \
+	WORD $0x6e26dce7 /* VFMUL V6.S4, V7.S4, V7.S4 */; \
+	WORD $0x4e38d4e7 /* VFADD V24.S4, V7.S4, V7.S4 */; \
+	WORD $0x6e26dce7 /* VFMUL V6.S4, V7.S4, V7.S4 */; \
+	WORD $0x4e39d4e7 /* VFADD V25.S4, V7.S4, V7.S4 */; \
+	WORD $0x6e26dce7 /* VFMUL V6.S4, V7.S4, V7.S4 */; \
+	WORD $0x4e34d4e7 /* VFADD V20.S4, V7.S4, V7.S4 */; \
+	WORD $0x4e3ad488 /* VFADD V26.S4, V4.S4, V8.S4 */; \
+	WORD $0x4e3bd508 /* VFADD V27.S4, V8.S4, V8.S4 */; \
 	VSUB   V28.S4, V8.S4, V8.S4; \
 	VSHL   $23, V8.S4, V8.S4; \
-	VFMUL  V7.S4, V8.S4, V8.S4
+	WORD $0x6e27dd08 /* VFMUL V7.S4, V8.S4, V8.S4 */
 
 // func actPolyNEON(dst, src *float32, n int, mode int); n a multiple of 4,
 // > 0. mode 0: ExpPoly(x); 1: SigmoidPoly, 1 / (1 + ExpPoly(-x)); 2:
@@ -66,25 +66,25 @@ loop:
 	CMP    $1, R3
 	BEQ    sig
 	BGT    tanh
-	VFMUL  V16.S4, V0.S4, V3.S4
+	WORD $0x6e30dc03 /* VFMUL V16.S4, V0.S4, V3.S4 */
 	EXPPOLY
 	B      store
 
 sig:
-	VFNEG V0.S4, V0.S4           // -x
-	VFMUL V16.S4, V0.S4, V3.S4
+	WORD $0x6ea0f800 /* VFNEG V0.S4, V0.S4 */// -x
+	WORD $0x6e30dc03 /* VFMUL V16.S4, V0.S4, V3.S4 */
 	EXPPOLY
-	VFADD V20.S4, V8.S4, V8.S4   // 1 + e
-	VFDIV V8.S4, V20.S4, V8.S4   // 1 / (1 + e)
+	WORD $0x4e34d508 /* VFADD V20.S4, V8.S4, V8.S4 */// 1 + e
+	WORD $0x6e28fe88 /* VFDIV V8.S4, V20.S4, V8.S4 */// 1 / (1 + e)
 	B     store
 
 tanh:
-	VFMUL V29.S4, V0.S4, V0.S4   // 2x
-	VFMUL V16.S4, V0.S4, V3.S4
+	WORD $0x6e3ddc00 /* VFMUL V29.S4, V0.S4, V0.S4 */// 2x
+	WORD $0x6e30dc03 /* VFMUL V16.S4, V0.S4, V3.S4 */
 	EXPPOLY
-	VFADD V20.S4, V8.S4, V8.S4   // e + 1
-	VFDIV V8.S4, V29.S4, V8.S4   // 2 / (e + 1)
-	VFSUB V8.S4, V20.S4, V8.S4   // 1 - that
+	WORD $0x4e34d508 /* VFADD V20.S4, V8.S4, V8.S4 */// e + 1
+	WORD $0x6e28ffa8 /* VFDIV V8.S4, V29.S4, V8.S4 */// 2 / (e + 1)
+	WORD $0x4ea8d688 /* VFSUB V8.S4, V20.S4, V8.S4 */// 1 - that
 
 store:
 	VST1.P [V8.S4], 16(R0)
