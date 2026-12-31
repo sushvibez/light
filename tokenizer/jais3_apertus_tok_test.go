@@ -10,7 +10,7 @@ import (
 
 // Jais 3 (inception42/Jais-3-0.9B tokenizer.json, 64k byte-level BPE): a
 // Split regex with `(?i:…)`, `\p{M}` and `\u200C` / `\u200D` escapes that
-// RE2 spells `\x{…}`, and an NFC normalizer (the inputs are already NFC).
+// RE2 spells `\x{…}`, and an NFC normalizer.
 // Reference ids from tokenizers 0.23.3: Tokenizer.from_file(path).encode(
 // text, add_special_tokens=False).ids.
 var jais3TokRef = map[string][]int32{
@@ -66,4 +66,24 @@ func TestJais3TokenizerMatchesHF(t *testing.T) {
 func TestApertus15TokenizerMatchesHF(t *testing.T) {
 	testfix.Need(t)
 	checkTokRef(t, testfix.Path("../models/testdata/apertus15-tiny/tokenizer.json"), apertus15TokRef)
+}
+
+// Jais 3 inputs that NFC changes (combining marks; reference as above,
+// where the tokenizer's normalizer gives unicodedata's NFC of each).
+var jais3NFCTokRef = map[string][]int32{
+	"Cafe\u0301 re\u0301sume\u0301 nai\u0308ve A\u030a \u212b \u2126hm":                                                                              {36, 1869, 489, 14129, 409, 489, 1071, 19659, 370, 732, 229, 732, 229, 4314, 104, 14790},
+	"\u0645\u064e\u0651\u0631\u0651\u064e \u0627\u0644\u0644\u0651\u064e\u0647 \u0623\u064e\u062d\u0652\u0645\u064e\u062f \u0627\u0653 \u0627\u0654": {269, 14163, 276, 14163, 1142, 14163, 315, 405, 2677, 364, 61505, 49775, 1014, 405},
+	"Vie\u0323\u0302t Nam ti\u00ea\u0301ng Vi\u1ec7t q\u0307\u0323 s\u0323\u0307":                                                                    {25116, 25966, 85, 17733, 9304, 23502, 1121, 13827, 25966, 85, 6469, 138, 98, 138, 231, 222, 41239, 104},
+	"\u1100\u1161\u11a8 \u1112\u1161\u11ab\u1100\u1173\u11af \ud55c\uae00":                                                                           {15790, 225, 222, 23544, 23697, 224, 222, 23544, 23697, 224},
+	"\u0915\u093c \u0958 \u05e9\u05c1\u05bc a\u0328\u0301 \u1e9b\u0323":                                                                              {685, 1797, 477, 1797, 44144, 148, 122, 149, 225, 10330, 229, 53247, 222, 6818, 251, 138, 98},
+	"\u0301leading mark, x\u0335\u0301\u0327y":                                                                                                       {53247, 47923, 5610, 13, 1570, 138, 115, 138, 102, 53247, 90},
+}
+
+func TestJais3TokenizerNFC(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	paths, _ := filepath.Glob(filepath.Join(home, ".cache/huggingface/hub/models--inception42--Jais-3-0.9B/snapshots/*/tokenizer.json"))
+	if len(paths) == 0 {
+		t.Skip("inception42/Jais-3-0.9B tokenizer.json not in HF cache (hf download inception42/Jais-3-0.9B tokenizer.json tokenizer_config.json: 5 MB)")
+	}
+	checkTokRef(t, paths[0], jais3NFCTokRef)
 }

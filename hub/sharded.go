@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 )
 
 // indexJSON mirrors HuggingFace's `model.safetensors.index.json` layout.
@@ -34,6 +35,15 @@ func DownloadModelSafetensors(repo, revision string) ([]string, error) {
 // DownloadModelSafetensorsContext is DownloadModelSafetensors with a
 // context (see DownloadContext).
 func DownloadModelSafetensorsContext(ctx context.Context, repo, revision string) ([]string, error) {
+	return DownloadModelSafetensorsSkipping(ctx, repo, revision, nil)
+}
+
+// DownloadModelSafetensorsSkipping is DownloadModelSafetensorsContext that,
+// in the sharded layout, leaves out every shard whose tensors all start
+// with one of skip (tensor-name prefixes, e.g. a multimodal checkpoint's
+// "model.vision_tokenizer." when only its language model is loaded). A
+// single-file checkpoint is fetched whole.
+func DownloadModelSafetensorsSkipping(ctx context.Context, repo, revision string, skip []string) ([]string, error) {
 	if revision == "" {
 		revision = "main"
 	}
@@ -70,13 +80,25 @@ func DownloadModelSafetensorsContext(ctx context.Context, repo, revision string)
 		return nil, fmt.Errorf("DownloadModelSafetensors: empty weight_map in %s", repo)
 	}
 	uniq := make(map[string]struct{}, 8)
-	for _, shard := range idx.WeightMap {
+	needed := make(map[string]bool, 8) // shard → holds a tensor not skipped
+	for name, shard := range idx.WeightMap {
 		// Shard names are checkpoint-controlled: reject traversal before
 		// fetching anything.
 		if _, err := artifactPath(shard); err != nil {
 			return nil, fmt.Errorf("DownloadModelSafetensors: %s index: %w", repo, err)
 		}
 		uniq[shard] = struct{}{}
+		if !hasAnyPrefix(name, skip) {
+			needed[shard] = true
+		}
+	}
+	for s := range uniq {
+		if !needed[s] {
+			delete(uniq, s)
+		}
+	}
+	if len(uniq) == 0 {
+		return nil, fmt.Errorf("DownloadModelSafetensors: every shard of %s is skipped", repo)
 	}
 	if sha != "" {
 		revision = sha
@@ -95,4 +117,13 @@ func DownloadModelSafetensorsContext(ctx context.Context, repo, revision string)
 		paths[i] = p
 	}
 	return paths, nil
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }

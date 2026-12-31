@@ -19,7 +19,6 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
-	"github.com/sushvibez/light/hub"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tensor"
 	"github.com/sushvibez/light/tokenizer"
@@ -214,10 +213,12 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 	case tokPath == "" && spec.Repo == "":
 		return nil, errors.New("engine: spec needs Repo, TokenizerPath or GGUF for the tokenizer")
 	default:
-		if tokPath == "" && isRWKV(modelType) {
+		if isRWKV(modelType) && (tokPath == "" || strings.HasSuffix(tokPath, ".txt")) {
 			// The RWKV World vocabulary: greedy longest match, no tokenizer.json.
-			if tokPath, err = hub.Download(spec.Repo, "main", tokenizer.RWKVWorldVocab); err != nil {
-				return nil, fmt.Errorf("engine: tokenizer: %w", err)
+			if tokPath == "" {
+				if tokPath, err = rwkvVocab(ctx, spec.Repo); err != nil {
+					return nil, fmt.Errorf("engine: tokenizer: %w", err)
+				}
 			}
 			if tok, err = tokenizer.LoadRWKVWorldFile(tokPath); err != nil {
 				return nil, fmt.Errorf("engine: tokenizer: %w", err)
@@ -236,12 +237,7 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 			}
 			break
 		}
-		f, err := os.Open(tokPath)
-		if err != nil {
-			return nil, err
-		}
-		tok, err = tokenizer.LoadBPE(f)
-		f.Close()
+		tok, err = tokenizer.LoadBPEFile(tokPath) // with its tokenizer_config.json (Llama legacy false)
 		if err != nil {
 			return nil, fmt.Errorf("engine: tokenizer: %w", err)
 		}
@@ -355,8 +351,10 @@ func loadSpec(ctx context.Context, spec Spec) (*Model, error) {
 	}
 	if isRWKV(modelType) {
 		// ChatRWKV feeds the prompt as is (no leading 0) and ends a reply
-		// at the blank line before the next turn.
+		// at the blank line before the next turn, or at token 0 (end of
+		// text, which a .pth checkpoint has no generation_config.json for).
 		m.hasBOS = false
+		m.eos[0] = true
 		if ids := tok.Encode("\n\n"); len(ids) == 1 {
 			m.eos[int64(ids[0])] = true
 		}

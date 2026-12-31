@@ -70,7 +70,8 @@ func resolve(entries []engine.Entry, q string, kinds map[string]bool) (engine.En
 
 // resolveChat is resolve over chatKinds for the commands that load a model
 // (run, bench, serve), which also take a folder holding a checkpoint
-// (config.json, tokenizer.json and safetensors).
+// (config.json, tokenizer.json and safetensors) or a BlinkDL RWKV .pth
+// file (or a folder with one and no config.json).
 func resolveChat(entries []engine.Entry, q string) (engine.Entry, error) {
 	if _, err := os.Stat(filepath.Join(q, "config.json")); err == nil && q != "" {
 		dir, err := filepath.Abs(q)
@@ -78,6 +79,17 @@ func resolveChat(entries []engine.Entry, q string) (engine.Entry, error) {
 			return engine.Entry{}, err
 		}
 		return engine.Entry{Spec: engine.Spec{ID: dir, Repo: dir, DType: "bf16", Device: "gpu"}, Kind: "safetensors"}, nil
+	}
+	if file, ok := models.RWKVPth(q); ok && q != "" { // a BlinkDL RWKV .pth (or a folder with one)
+		abs, err := filepath.Abs(file)
+		if err != nil {
+			return engine.Entry{}, err
+		}
+		mt, err := models.RWKVPthModelType(abs)
+		if err != nil {
+			return engine.Entry{}, err
+		}
+		return engine.Entry{Spec: engine.Spec{ID: abs, Repo: abs, DType: "bf16", Device: "gpu"}, Kind: "pytorch", ModelType: mt}, nil
 	}
 	return resolve(entries, q, chatKinds)
 }

@@ -92,24 +92,56 @@ func rwkvKey(k string) string {
 	return k
 }
 
+// RWKVPth returns the BlinkDL-style .pth checkpoint path names: path
+// itself when it is a .pth file, or the only .pth file of a folder with no
+// config.json.
+func RWKVPth(path string) (string, bool) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", false
+	}
+	if !st.IsDir() {
+		return path, strings.EqualFold(filepath.Ext(path), ".pth")
+	}
+	if _, err := os.Stat(filepath.Join(path, "config.json")); err == nil {
+		return "", false
+	}
+	if p, _ := filepath.Glob(filepath.Join(path, "*.pth")); len(p) == 1 {
+		return p[0], true
+	}
+	return "", false
+}
+
+// RWKVPthModelType reads the tensor names (not the data) of a BlinkDL .pth
+// file and returns the model_type its RWKV/*-HF conversion would carry:
+// "rwkv6" (Finch, x060) or "rwkv5" (Eagle, x052).
+func RWKVPthModelType(file string) (string, error) {
+	pf, err := pth.Open(file, "")
+	if err != nil {
+		return "", err
+	}
+	defer pf.Close()
+	infos := pf.Infos()
+	has := func(n string) bool { _, ok := infos[n]; return ok }
+	switch {
+	case !has("emb.weight") || !has("blocks.0.ln1.weight"):
+		return "", fmt.Errorf("rwkv: %s is not an RWKV checkpoint", file)
+	case has("blocks.0.att.time_maa_w1"):
+		return "rwkv6", nil
+	case has("blocks.0.att.time_mix_k") && has("blocks.0.att.gate.weight"):
+		return "rwkv5", nil
+	}
+	return "", fmt.Errorf("rwkv: %s is not an RWKV v5.2 / v6 checkpoint (RWKV-4 and v7 are not supported)", file)
+}
+
 // rwkvTensors reads a checkpoint: a BlinkDL .pth file (or a folder with
 // one and no config.json), else a folder or HF repo in the RWKV/*-HF
 // layout (safetensors or pytorch_model.bin). Names come back in BlinkDL's
 // form, with the config.json head size when there is one (0 otherwise).
 func rwkvTensors(path string) (map[string]*tensor.Tensor, int, error) {
-	if st, err := os.Stat(path); err == nil {
-		file := ""
-		if !st.IsDir() {
-			file = path
-		} else if _, err := os.Stat(filepath.Join(path, "config.json")); err != nil {
-			if p, _ := filepath.Glob(filepath.Join(path, "*.pth")); len(p) == 1 {
-				file = p[0]
-			}
-		}
-		if file != "" {
-			hf, err := pth.Load(file, "", device.CPU())
-			return hf, 0, err
-		}
+	if file, ok := RWKVPth(path); ok {
+		hf, err := pth.Load(file, "", device.CPU())
+		return hf, 0, err
 	}
 	headSize := 0
 	var cfgPath string

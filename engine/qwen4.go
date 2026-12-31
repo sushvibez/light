@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -18,6 +20,25 @@ const Qwen4Tokenizer = "tokenizer-compat/tokenizer.json"
 // isRWKV reports the RWKV v5 / v6 model types, which use the RWKV World
 // vocabulary file instead of a tokenizer.json.
 func isRWKV(modelType string) bool { return modelType == "rwkv5" || modelType == "rwkv6" }
+
+// rwkvVocabRepo ships the RWKV World vocabulary file that BlinkDL's .pth
+// repos (BlinkDL/rwkv-6-world, ...) leave out; every v5 / v6 model uses it.
+const rwkvVocabRepo = "RWKV/v6-Finch-1B6-HF"
+
+// rwkvVocab finds the RWKV World vocabulary of repo: the repo's (or the
+// folder's) own copy, the copy beside a .pth file, else rwkvVocabRepo's.
+func rwkvVocab(ctx context.Context, repo string) (string, error) {
+	if file, ok := models.RWKVPth(repo); ok {
+		if p := filepath.Join(filepath.Dir(file), tokenizer.RWKVWorldVocab); fileExists(p) {
+			return p, nil
+		}
+	} else if p, err := hub.DownloadContext(ctx, repo, "main", tokenizer.RWKVWorldVocab); err == nil {
+		return p, nil
+	} else if ctx.Err() != nil {
+		return "", err
+	}
+	return hub.DownloadContext(ctx, rwkvVocabRepo, "main", tokenizer.RWKVWorldVocab)
+}
 
 func isQwen4(modelType string) bool {
 	return modelType == "qwen4_moe" || modelType == "qwen4_moe_text"

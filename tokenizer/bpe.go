@@ -44,6 +44,10 @@ type BPE struct {
 	spm             bool
 	spmStripLeading bool // decoder has a Strip step: drop one leading space on decode
 	spmSplit        bool // Metaspace split: BPE runs per "▁"-led word, not over the whole segment
+	// Metaspace prepend_scheme "first": the replacement ("▁") is prepended
+	// only to text at the very start of the input, not after a special
+	// token. "" otherwise (the normalizer prepends, if at all).
+	spmPrependFirst string
 	byteFallback    bool
 	normalizer      *textNormalizer
 	unkID           int32 // -1 when absent
@@ -196,7 +200,7 @@ func (b *BPE) Encode(text string) []int32 {
 		return nil
 	}
 	var out []int32
-	for _, segment := range b.splitOnSpecials(text) {
+	for i, segment := range b.splitOnSpecials(text) {
 		if id, ok := segment.specialID(); ok {
 			out = append(out, id)
 			continue
@@ -205,7 +209,11 @@ func (b *BPE) Encode(text string) []int32 {
 			out = b.encodeNormalized(segment.text, out)
 			continue
 		}
-		out = append(out, b.encodePlain(segment.text)...)
+		seg := segment.text
+		if p := b.spmPrependFirst; p != "" && b.spm && i == 0 && seg != "" && !strings.HasPrefix(seg, " ") && !strings.HasPrefix(seg, p) {
+			seg = p + seg
+		}
+		out = append(out, b.encodePlain(seg)...)
 	}
 	return out
 }

@@ -1,14 +1,17 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/hub"
+	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 )
 
@@ -77,6 +80,31 @@ func fetchApertusConfig(repo string) (LlamaConfig, int, error) {
 	return cfg, out, nil
 }
 
+// apertus15MediaPrefixes name Apertus 1.5's vision and audio tokenizers
+// (model-vision_tokenizer-model.safetensors, 0.9 GB, and
+// model-wavtokenizer-model.safetensors, 0.3 GB), which a text-only load
+// neither fetches nor reads.
+var apertus15MediaPrefixes = []string{"model.vision_tokenizer.", "model.audio_tokenizer."}
+
+// TextOnlySkippedTensors returns the tensor-name prefixes of the parts of
+// a model_type's checkpoint that Light's text-only load does not read (see
+// hub.DownloadModelSafetensorsSkipping), or nil.
+func TextOnlySkippedTensors(modelType string) []string {
+	if modelType == "apertus1p5" {
+		return apertus15MediaPrefixes
+	}
+	return nil
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // LoadApertusFromHF loads an Apertus checkpoint (swiss-ai/Apertus-8B-2509,
 // Apertus-v1.1-*, or the language model of Apertus 1.5, e.g.
 // swiss-ai/Apertus-v1.5-8B) as a *Llama. Text only: for Apertus 1.5 the
@@ -96,9 +124,18 @@ func LoadApertusFromHF(repo string, dev device.Device, weightDT dtype.DType) (*L
 	}
 	cfg.WeightDType = weightDT
 	cfg.SkipInit = true
-	hf, err := loadSafetensorsAuto(repo)
+	paths, err := hub.DownloadModelSafetensorsSkipping(context.Background(), repo, "main", TextOnlySkippedTensors("apertus1p5"))
 	if err != nil {
 		return nil, fmt.Errorf("LoadApertusFromHF: %w", err)
+	}
+	hf, _, err := safetensors.LoadFiles(paths, device.CPU())
+	if err != nil {
+		return nil, fmt.Errorf("LoadApertusFromHF: %w", err)
+	}
+	for name := range hf {
+		if hasAnyPrefix(name, apertus15MediaPrefixes) {
+			delete(hf, name) // a shard shared with the language model
+		}
 	}
 	prefix := llamaHFPrefix(hf)
 	acts := make([]*xielu, cfg.NumLayers)
