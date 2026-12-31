@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"github.com/sushvibez/light/internal/parallel"
 	"math"
 
 	"github.com/sushvibez/light/device"
@@ -35,18 +36,20 @@ func rmsnormF32(ctx *registry.Context) error {
 
 	cols := x.Dim(-1)
 	rows := x.NumElements() / cols
-	for r := range rows {
-		rowX := xS[r*cols : (r+1)*cols]
-		rowO := oS[r*cols : (r+1)*cols]
-		var sumSq float32
-		for _, v := range rowX {
-			sumSq += v * v
+	parallel.For(rows, max(1, parallel.Grain/(cols+1)), func(lo, hi int) {
+		for r := lo; r < hi; r++ {
+			rowX := xS[r*cols : (r+1)*cols]
+			rowO := oS[r*cols : (r+1)*cols]
+			var sumSq float32
+			for _, v := range rowX {
+				sumSq += v * v
+			}
+			inv := float32(1.0 / math.Sqrt(float64(sumSq/float32(cols))+eps))
+			for i, v := range rowX {
+				rowO[i] = v * inv * wS[i]
+			}
 		}
-		inv := float32(1.0 / math.Sqrt(float64(sumSq/float32(cols))+eps))
-		for i, v := range rowX {
-			rowO[i] = v * inv * wS[i]
-		}
-	}
+	})
 	return nil
 }
 
@@ -124,24 +127,26 @@ func layernormF32(ctx *registry.Context) error {
 	cols := x.Dim(-1)
 	rows := x.NumElements() / cols
 	colsF := float32(cols)
-	for r := range rows {
-		rowX := xS[r*cols : (r+1)*cols]
-		rowO := oS[r*cols : (r+1)*cols]
-		var sum float32
-		for _, v := range rowX {
-			sum += v
+	parallel.For(rows, max(1, parallel.Grain/(cols+1)), func(lo, hi int) {
+		for r := lo; r < hi; r++ {
+			rowX := xS[r*cols : (r+1)*cols]
+			rowO := oS[r*cols : (r+1)*cols]
+			var sum float32
+			for _, v := range rowX {
+				sum += v
+			}
+			mean := sum / colsF
+			var varSum float32
+			for _, v := range rowX {
+				d := v - mean
+				varSum += d * d
+			}
+			inv := float32(1.0 / math.Sqrt(float64(varSum/colsF)+eps))
+			for i, v := range rowX {
+				rowO[i] = (v-mean)*inv*gS[i] + bS[i]
+			}
 		}
-		mean := sum / colsF
-		var varSum float32
-		for _, v := range rowX {
-			d := v - mean
-			varSum += d * d
-		}
-		inv := float32(1.0 / math.Sqrt(float64(varSum/colsF)+eps))
-		for i, v := range rowX {
-			rowO[i] = (v-mean)*inv*gS[i] + bS[i]
-		}
-	}
+	})
 	return nil
 }
 

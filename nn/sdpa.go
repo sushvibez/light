@@ -73,6 +73,16 @@ func SDPAScaled(q, k, v, addMask *tensor.Tensor, scale float64) (*tensor.Tensor,
 		}
 		return ops.FlashAttention(q, k, v, false)
 	}
+	// F32 inference on an AVX2 CPU: the fused kernel scores query blocks in
+	// cache (no score tensor) with the bits of the materialised path below.
+	if SDPAFusedCPU && !q.RequiresGrad() && !k.RequiresGrad() && !v.RequiresGrad() &&
+		(addMask == nil || !addMask.RequiresGrad()) && ops.SDPAFusedOK(q, k, v) {
+		s, mul := float32(scale), scale != 1
+		if scale == 0 {
+			s = float32(1.0 / math.Sqrt(float64(D)))
+		}
+		return ops.SDPAFused(q, k, v, addMask, s, mul)
+	}
 	// Elsewhere the (B·NH, Sq, Sk) scores are materialised: past
 	// sdpaChunkBytes (16 heads over Idol's 12k tokens would be 9.7 GB, more
 	// than an iGPU's WebGPU heap) run the queries in chunks. Each query row
@@ -305,6 +315,10 @@ func scalarLike(v float64, dt dtype.DType, dev device.Device) (*tensor.Tensor, e
 // else the flash kernel) for unmasked self-attention; false runs the
 // generic materialised path (benchmarks).
 var SDPAFlashF32 = true
+
+// SDPAFusedCPU selects the fused CPU kernel (ops.SDPAFused) for F32
+// inference; false runs the materialised path (tests, benchmarks).
+var SDPAFusedCPU = true
 
 // sdpaChunkBytes bounds the score matrix SDPA materialises at once (see
 // SDPAScaled); a variable so tests can force chunking.

@@ -72,3 +72,17 @@ func geluErfAVX2(dst, src *float32, n int)
 
 //go:noescape
 func geluTanhAVX2(dst, src *float32, n int)
+
+// Row helpers (rowops_amd64.s); n a multiple of 8.
+
+//go:noescape
+func mulScalarAVX2(x *float32, n int, s float32)
+
+//go:noescape
+func divScalarAVX2(x *float32, n int, s float32)
+
+//go:noescape
+func addToAVX2(x, y *float32, n int)
+
+//go:noescape
+func maxAVX2(x *float32, n int) float32

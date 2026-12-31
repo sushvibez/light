@@ -3,6 +3,7 @@ package cpu
 import (
 	"math"
 	"math/rand/v2"
+	"runtime"
 	"testing"
 )
 
@@ -77,6 +78,37 @@ func TestMatmulF32FastRowsIndependent(t *testing.T) {
 			for q, v := range part {
 				if v != whole[i0*N+q] {
 					t.Fatalf("%d rows at %d: element %d = %g, whole %g", rows, i0, q, v, whole[i0*N+q])
+				}
+			}
+		}
+	}
+}
+
+// The row-block path of x · Wᵀ (A over aBlockFloats values) gives the bits
+// of the column split, which runs for a few rows at a time, at any
+// GOMAXPROCS.
+func TestMatmulF32FastRowBlocks(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	const M, K, N = 1100, 1001, 53
+	a, w := make([]float32, M*K), make([]float32, N*K)
+	for i := range a {
+		a[i] = float32(rng.NormFloat64())
+	}
+	for i := range w {
+		w[i] = float32(rng.NormFloat64())
+	}
+	for _, procs := range []int{1, 3} {
+		prev := runtime.GOMAXPROCS(procs)
+		whole := make([]float32, M*N)
+		matmulF32Fast(a, 0, []int{K, 1}, w, 0, []int{1, K}, whole, M, K, N)
+		runtime.GOMAXPROCS(prev)
+		for i0 := 0; i0 < M; i0 += 7 {
+			r := min(7, M-i0)
+			part := make([]float32, r*N)
+			matmulF32Fast(a, i0*K, []int{K, 1}, w, 0, []int{1, K}, part, r, K, N)
+			for q, v := range part {
+				if math.Float32bits(v) != math.Float32bits(whole[i0*N+q]) {
+					t.Fatalf("procs %d: rows at %d: element %d = %g, whole %g", procs, i0, q, v, whole[i0*N+q])
 				}
 			}
 		}

@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"runtime"
 	"sync"
 
 	"github.com/sushvibez/light/internal/parallel"
@@ -13,6 +14,13 @@ const tileRows = 48
 // transposeRows is the fewest A rows for which a row-major b is transposed
 // for the x · Wᵀ tiles: the copy costs one pass over b, the product M.
 const transposeRows = 16
+
+// blockRows is the A row block of the row-parallel x · Wᵀ path, taken when
+// A has more than aBlockFloats values (about the last-level cache's share).
+const (
+	blockRows    = 128
+	aBlockFloats = 1 << 20
+)
 
 var transposedPool sync.Pool
 
@@ -58,6 +66,25 @@ func matmulF32Fast(aS []float32, aOff int, aStr []int, bS []float32, bOff int, b
 		}
 		if N == 1 {
 			ldw = K
+		}
+		if mBlocks := (M + blockRows - 1) / blockRows; M*K > aBlockFloats && mBlocks >= 2*runtime.GOMAXPROCS(0) {
+			// Many A rows (more than the caches hold): blocks of blockRows
+			// A rows in parallel, each against every weight block in turn,
+			// so A is read from memory once and each pass over a weight
+			// block streams the A block from cache (the column split below
+			// re-reads all of A per tileRows weights). MatTB's outputs do
+			// not depend on the tiling, so the bits are the same.
+			parallel.For(mBlocks, 1, func(lo, hi int) {
+				for mb := lo; mb < hi; mb++ {
+					i0 := mb * blockRows
+					m := min(blockRows, M-i0)
+					for j0 := 0; j0 < N; j0 += tileRows {
+						j1 := min(j0+tileRows, N)
+						simd.MatTB(aS[aOff+i0*lda:], lda, bS[bOff+j0*ldw:], ldw, out[i0*N+j0:], N, m, j1-j0, K)
+					}
+				}
+			})
+			return true
 		}
 		parallel.For(N, grain, func(lo, hi int) {
 			for j0 := lo; j0 < hi; j0 += tileRows {

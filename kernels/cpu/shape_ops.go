@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"github.com/sushvibez/light/internal/parallel"
 	"math"
 	"sort"
 
@@ -100,26 +101,46 @@ func flipKernel[T dtype.Numeric](ctx *registry.Context) error {
 		strides[k] = s
 		s *= dims[k]
 	}
-	n := in.NumElements()
-	idx := make([]int, rank)
-	for i := range n {
-		o := 0
-		for k := range rank {
-			c := idx[k]
-			if flip[k] {
-				c = dims[k] - 1 - c
-			}
-			o += c * strides[k]
-		}
-		outS[o] = inS[i]
-		for k := rank - 1; k >= 0; k-- {
-			idx[k]++
-			if idx[k] < dims[k] {
-				break
-			}
-			idx[k] = 0
-		}
+	if rank == 0 {
+		copy(outS, inS[:1])
+		return nil
 	}
+	// One output row offset per row of the last axis, then the row copied
+	// (reversed when the last axis flips).
+	last := dims[rank-1]
+	rows := in.NumElements() / max(last, 1)
+	parallel.For(rows, max(1, parallel.Grain/(last+1)), func(lo, hi int) {
+		idx := make([]int, rank)
+		for k, r := rank-2, lo; k >= 0; k-- {
+			idx[k] = r % dims[k]
+			r /= dims[k]
+		}
+		for row := lo; row < hi; row++ {
+			o := 0
+			for k := range rank - 1 {
+				c := idx[k]
+				if flip[k] {
+					c = dims[k] - 1 - c
+				}
+				o += c * strides[k]
+			}
+			src, dst := inS[row*last:(row+1)*last], outS[o:o+last]
+			if flip[rank-1] {
+				for x, v := range src {
+					dst[last-1-x] = v
+				}
+			} else {
+				copy(dst, src)
+			}
+			for k := rank - 2; k >= 0; k-- {
+				idx[k]++
+				if idx[k] < dims[k] {
+					break
+				}
+				idx[k] = 0
+			}
+		}
+	})
 	return nil
 }
 
