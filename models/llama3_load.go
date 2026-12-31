@@ -636,8 +636,13 @@ func eosFromJSON(path string) ([]int64, error) {
 	return many, nil
 }
 
-// HFModelType returns config.json's model_type for a Hub repo.
+// HFModelType returns config.json's model_type for a Hub repo (for a
+// BlinkDL RWKV .pth file, or a folder holding one and no config.json,
+// rwkv5 or rwkv6 from its tensor names).
 func HFModelType(repo string) (string, error) {
+	if file, ok := RWKVPth(repo); ok { // a BlinkDL .pth: no config.json
+		return RWKVPthModelType(file)
+	}
 	path, err := hub.Download(repo, "main", "config.json")
 	if err != nil {
 		return "", err

@@ -85,6 +85,8 @@ func scanHFCache() ([]Entry, error) {
 				out = append(out, e)
 			} else if e, ok := imageEntry(root, d.Name(), repo); ok {
 				out = append(out, e)
+			} else {
+				out = append(out, rwkvPthEntries(root, d.Name(), repo)...)
 			}
 			continue
 		}
@@ -213,6 +215,45 @@ func mistral5Entry(root, dir, repo string) (Entry, bool) {
 		Spec: Spec{ID: repo, Repo: repo, DType: "bf16", Device: "gpu"}, Kind: "safetensors",
 		ModelType: "mistral5", Params: paramsFromName(repo), SizeBytes: size, VocabSize: 262144,
 	}, true
+}
+
+// rwkvPthEntries lists the cached BlinkDL RWKV v5 / v6 .pth files of a
+// repo without config.json (BlinkDL/rwkv-6-world ships several sizes), one
+// chat entry each, as "<repo>/<file without .pth>"; the spec's Repo is the
+// file itself.
+func rwkvPthEntries(root, dir, repo string) []Entry {
+	files, _ := filepath.Glob(filepath.Join(root, dir, "snapshots", "*", "*.pth"))
+	var out []Entry
+	for _, p := range files {
+		mt, err := models.RWKVPthModelType(p)
+		if err != nil {
+			continue
+		}
+		var size int64
+		if fi, err := os.Stat(p); err == nil {
+			size = fi.Size()
+		}
+		name := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+		out = append(out, Entry{
+			Spec: Spec{ID: repo + "/" + name, Repo: p, DType: "bf16", Device: "gpu"}, Kind: "pytorch",
+			ModelType: mt, Params: rwkvParams(name), SizeBytes: size, VocabSize: 65536,
+		})
+	}
+	return out
+}
+
+// rwkvSizeRe matches BlinkDL's size field: "-1B6-" (1.6B), "-3B-", "-430M-".
+var rwkvSizeRe = regexp.MustCompile(`-(\d+)([BM])(\d*)-`)
+
+func rwkvParams(name string) string {
+	m := rwkvSizeRe.FindStringSubmatch(name)
+	if m == nil {
+		return paramsFromName(name)
+	}
+	if m[3] != "" {
+		return m[1] + "." + m[3] + m[2]
+	}
+	return m[1] + m[2]
 }
 
 // speechEntry recognises a Moshi repo (no config.json; a moshi-core GGUF

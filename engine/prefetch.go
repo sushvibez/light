@@ -29,8 +29,8 @@ func prefetchSpec(ctx context.Context, spec Spec) error {
 	if spec.Repo == "" {
 		return nil
 	}
-	if st, err := os.Stat(spec.Repo); err == nil && st.IsDir() {
-		return nil // a local checkpoint directory: nothing to fetch
+	if _, err := os.Stat(spec.Repo); err == nil {
+		return nil // a local checkpoint directory (or BlinkDL .pth file): nothing to fetch
 	}
 	files := []string{"config.json", "tokenizer.json", "tokenizer_config.json", "generation_config.json"}
 	for _, f := range files {

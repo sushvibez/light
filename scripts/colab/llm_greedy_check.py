@@ -22,6 +22,13 @@ of generate() (remote code whose KV cache no longer works with current
 transformers: Jais 3's under transformers 5.24 repeats one token);
 DTYPE=bfloat16 for a model whose float32 weights do not fit (compare with
 Light's LIGHT_LLM_DTYPE=bf16 or w16).
+
+Chat: CHAT=1 makes the prompt one user turn (MESSAGES='<json list of
+{"role", "content"}>' gives the whole conversation instead), rendered with
+tokenizer.apply_chat_template(add_generation_prompt=True) and tokenized
+without special tokens, as apply_chat_template(tokenize=True) does; ref.json
+then also holds the messages and the rendered text, and the Go test builds
+the prompt through the engine's chat template (Model.PromptIDs / Generate).
 """
 import json, os, sys
 
@@ -45,7 +52,16 @@ except ValueError as e:  # a multimodal checkpoint (Apertus 1.5): its text path 
     from transformers import AutoModelForImageTextToText
     model = AutoModelForImageTextToText.from_pretrained(repo, **kw)
 model = model.to(dev).eval()
-ids = tok(prompt, return_tensors="pt").input_ids.to(dev)
+messages, chat_text = None, None
+if os.environ.get("MESSAGES"):
+    messages = json.loads(os.environ["MESSAGES"])
+elif os.environ.get("CHAT") == "1":
+    messages = [{"role": "user", "content": prompt}]
+if messages is not None:
+    chat_text = tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+    ids = tok(chat_text, add_special_tokens=False, return_tensors="pt").input_ids.to(dev)
+else:
+    ids = tok(prompt, return_tensors="pt").input_ids.to(dev)
 with torch.no_grad():
     last = model(ids).logits[0, -1].float()
     if os.environ.get("NO_CACHE") == "1":
@@ -63,5 +79,7 @@ text = tok.decode(new, skip_special_tokens=True)
 ref = {"repo": repo, "prompt": prompt, "ids": ids[0].tolist(), "top5_ids": torch.topk(last, 5).indices.tolist(),
        "greedy": new, "greedy_text": text, "device": dev,
        "transformers": __import__("transformers").__version__}
+if messages is not None:
+    ref["messages"], ref["chat_text"] = messages, chat_text
 json.dump(ref, open(os.path.join(out, "ref.json"), "w"), indent=1)
 print(repo, len(ref["ids"]), "prompt ids; top5", ref["top5_ids"], "greedy:", repr(text), flush=True)

@@ -326,6 +326,9 @@ func paligemmaTextDefaults(t gemmaHFConfig) gemmaHFConfig {
 // LoadChatModelFromHF dispatches on config.json's model_type across every
 // decoder family Light supports and returns the CausalLM interface.
 func LoadChatModelFromHF(repo string, dev device.Device, weightDT dtype.DType) (CausalLM, error) {
+	if file, ok := RWKVPth(repo); ok { // a BlinkDL .pth: no config.json
+		return LoadRWKV(file, dev, weightDT)
+	}
 	path, err := hub.Download(repo, "main", "config.json")
 	if err != nil {
 		if IsMistral5(repo) { // params.json + tekken.json, no config.json
