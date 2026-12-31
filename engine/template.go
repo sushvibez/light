@@ -18,6 +18,10 @@ type Message struct {
 	// Videos attached to the turn (after the images, before the text);
 	// for the models that take video (Muse Glimmer 1.5).
 	Videos []Video `json:"-"`
+	// Audios are clips attached to the turn (after the videos, before the
+	// text), each 16 kHz mono samples; for the models that hear
+	// (Qwen2.5-Omni). Decoded from {"type": "input_audio"} parts.
+	Audios [][]float32 `json:"-"`
 }
 
 // Video is a clip for Message.Videos: its frames, all one size, and its

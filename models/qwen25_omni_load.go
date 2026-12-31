@@ -310,16 +310,8 @@ func newQwen25OmniFromTensors(cfg Qwen25OmniConfig, hf map[string]*tensor.Tensor
 	if m.LM, err = loadQwen25OmniThinkerLM(cfg.Text, hf, lp, dev); err != nil {
 		return nil, err
 	}
-	if m.Audio, err = newQwen25OmniAudio(cfg.Audio, dev); err != nil {
+	if err := m.loadEncoders(hf, ap, vp, o.NoVision); err != nil {
 		return nil, err
-	}
-	if err := m.Audio.load(hf, ap); err != nil {
-		return nil, err
-	}
-	if _, ok := hf[vp+"patch_embed.proj.weight"]; ok && !o.NoVision {
-		if m.Vision, err = loadQwen25OmniVision(cfg.Vision, hf, vp, dev); err != nil {
-			return nil, err
-		}
 	}
 	if o.Speech {
 		if cfg.Talker == nil || cfg.DiT == nil || cfg.BigVGAN == nil {
@@ -331,6 +323,54 @@ func newQwen25OmniFromTensors(cfg Qwen25OmniConfig, hf map[string]*tensor.Tensor
 		if m.T2W, err = loadQwen25OmniToken2Wav(*cfg.DiT, *cfg.BigVGAN, hf, dev); err != nil {
 			return nil, err
 		}
+	}
+	return m, nil
+}
+
+// loadEncoders builds the audio encoder and (unless noVision, or the
+// checkpoint has none) the vision tower from the thinker's tensors.
+func (m *Qwen25Omni) loadEncoders(hf map[string]*tensor.Tensor, ap, vp string, noVision bool) error {
+	var err error
+	if m.Audio, err = newQwen25OmniAudio(m.Cfg.Audio, m.dev); err != nil {
+		return err
+	}
+	if err := m.Audio.load(hf, ap); err != nil {
+		return err
+	}
+	if _, ok := hf[vp+"patch_embed.proj.weight"]; ok && !noVision {
+		if m.Vision, err = loadQwen25OmniVision(m.Cfg.Vision, hf, vp, m.dev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LoadQwen25OmniEncoders loads the audio encoder and vision tower of a
+// Qwen2.5-Omni checkpoint around lm, its thinker decoder already loaded
+// (LoadQwen25OmniThinkerLM): what a text chat that is given audio or a
+// picture needs, without a second copy of the decoder. No talker; no
+// vision tower with noVision.
+func LoadQwen25OmniEncoders(repo string, lm *Llama, dev device.Device, noVision bool) (*Qwen25Omni, error) {
+	path, err := hub.Download(repo, "main", "config.json")
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := ParseQwen25OmniConfig(raw, lm.Cfg.WeightDType)
+	if err != nil {
+		return nil, err
+	}
+	hf, err := loadCheckpointTensors(repo)
+	if err != nil {
+		return nil, fmt.Errorf("LoadQwen25OmniEncoders: %w", err)
+	}
+	ap, vp, _ := qwen25OmniPrefixes(hf)
+	m := &Qwen25Omni{Cfg: cfg, LM: lm, dev: dev}
+	if err := m.loadEncoders(hf, ap, vp, noVision); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
