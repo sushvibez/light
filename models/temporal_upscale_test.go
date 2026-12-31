@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 
@@ -146,5 +147,20 @@ func TestTemporalUpscalerMatchesReference(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTemporalReflectPad: TecoGAN-PyTorch's pad_sequence order.
+func TestTemporalReflectPad(t *testing.T) {
+	order, warm := TemporalReflectPad(5, 8)
+	want := []int{5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7}
+	if warm != 5 || fmt.Sprint(order) != fmt.Sprint(want) {
+		t.Errorf("got %v (warm %d), want %v (warm 5)", order, warm, want)
+	}
+	if order, warm = TemporalReflectPad(5, 3); warm != 2 || fmt.Sprint(order) != "[2 1 0 1 2]" {
+		t.Errorf("3 frames: %v (warm %d)", order, warm)
+	}
+	if order, warm = TemporalReflectPad(0, 2); warm != 0 || fmt.Sprint(order) != "[0 1]" {
+		t.Errorf("no warm-up: %v (warm %d)", order, warm)
 	}
 }

@@ -395,6 +395,20 @@ func (u *TemporalUpscaler) Step(cur, prev, hrPrev *tensor.Tensor) (*tensor.Tenso
 	return u.StepFlow(cur, hf, hrPrev)
 }
 
+// TemporalReflectPad is the frame order of TecoGAN-PyTorch's test
+// (pad_sequence, reflect): frames n..1, then 0..frames-1. The first warm
+// outputs settle the recurrence and are dropped; n is capped at frames-1.
+func TemporalReflectPad(n, frames int) (order []int, warm int) {
+	warm = max(0, min(n, frames-1))
+	for i := warm; i >= 1; i-- {
+		order = append(order, i)
+	}
+	for i := range frames {
+		order = append(order, i)
+	}
+	return order, warm
+}
+
 // Reset starts a new sequence: the next frame is warped from zeros, as
 // infer_sequence does for the first frame.
 func (u *TemporalUpscaler) Reset() { u.prevLR, u.prevHR = nil, nil }

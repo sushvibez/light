@@ -39,6 +39,7 @@ func cmdUpscale(args []string) error {
 	bench := fs.Int("bench", 0, "time N frames back to back on a synthetic frame (-bench-size) after warm-up, instead of upscaling an image")
 	benchSize := fs.String("bench-size", "1920x1080", "input frame size for -bench, WxH")
 	replay := fs.Bool("replay", false, "with -bench on webgpu: also record the forward once (realtime.Record) and time replayed frames (one submit, no per-op host work)")
+	warmup := fs.Int("warmup", 5, "temporal models: first run frames N..1 (reflect padding, as TecoGAN-PyTorch's test does) to settle the recurrence; their outputs are dropped")
 	list := fs.Bool("list", false, "list the models and where their weights come from, then exit")
 	ksr := kandinskyImageSRFlags(fs)
 	k6 := kandinsky6VSRFlags(fs)
@@ -67,7 +68,7 @@ func cmdUpscale(args []string) error {
 		return runKandinsky6VSR(fs, k6, *weights, *dev)
 	}
 	if isTemporalUpscaler(*model) {
-		return runTemporalUpscale(fs, *model, *weights, *dev, *bench, *benchSize)
+		return runTemporalUpscale(fs, *model, *weights, *dev, *bench, *benchSize, *warmup)
 	}
 	if *bench == 0 && fs.NArg() != 2 {
 		fs.Usage()
