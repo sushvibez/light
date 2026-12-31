@@ -250,9 +250,9 @@ func (d *Device) Replay(q *Queue, ops []ComputeOp, _ *[1]uintptr) {
 	}
 	q.Submit(e.Finish())
 }
-func WrapInstance(uintptr) *Instance         { return &Instance{} }
-func WrapAdapter(_, _ uintptr) *Adapter      { return &Adapter{} }
-func WrapDevice(uintptr) *Device             { return &Device{} }
-func WrapBuffer(_ uintptr, n int) *Buffer    { return &Buffer{size: n} }
-func WrapTexture(_ uintptr, _ int) *Texture  { return &Texture{} }
-func (t *Texture) CreateView() *TextureView  { return &TextureView{} }
+func WrapInstance(uintptr) *Instance        { return &Instance{} }
+func WrapAdapter(_, _ uintptr) *Adapter     { return &Adapter{} }
+func WrapDevice(uintptr) *Device            { return &Device{} }
+func WrapBuffer(_ uintptr, n int) *Buffer   { return &Buffer{size: n} }
+func WrapTexture(_ uintptr, _ int) *Texture { return &Texture{} }
+func (t *Texture) CreateView() *TextureView { return &TextureView{} }
