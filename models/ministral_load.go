@@ -71,7 +71,9 @@ func loadMinistral(repo string, dev device.Device, weightDT dtype.DType, o Causa
 	if err := mapHFToLlamaPrefix(m, hf, "model."); err != nil {
 		return nil, fmt.Errorf("LoadMinistralFromHF: %w", err)
 	}
-	enc.finish(m, hf, "model.", scales, dev)
+	if err := enc.finish(m, hf, "model.", scales, dev, ""); err != nil { // renamed tensors: the mapped pages
+		return nil, fmt.Errorf("LoadMinistralFromHF: %w", err)
+	}
 	return m, nil
 }
 

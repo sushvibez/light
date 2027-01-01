@@ -279,7 +279,9 @@ func loadLlama3Opts(repo string, dev device.Device, weightDT dtype.DType, o Caus
 	if err := mapHFToLlamaPrefix(llama, tensors, prefix); err != nil {
 		return nil, err
 	}
-	enc.finish(llama, tensors, prefix, fp8, dev)
+	if err := enc.finish(llama, tensors, prefix, fp8, dev, repo); err != nil {
+		return nil, err
+	}
 	linkExpertStreams(llama)
 	return llama, nil
 }

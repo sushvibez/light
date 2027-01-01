@@ -139,7 +139,9 @@ func loadQwen2Opts(repo string, dev device.Device, weightDT dtype.DType, o Causa
 	if err := mapHFToLlamaPrefix(llama, tensors, prefix); err != nil {
 		return nil, err
 	}
-	enc.finish(llama, tensors, prefix, fp8, dev)
+	if err := enc.finish(llama, tensors, prefix, fp8, dev, repo); err != nil {
+		return nil, err
+	}
 	linkExpertStreams(llama)
 	// MiMo-7B ships one multi-token-prediction layer: keep it as a draft
 	// head for speculative decoding (the forward never uses it).

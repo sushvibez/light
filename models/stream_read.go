@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,8 +26,9 @@ import (
 // LIGHT_STREAM_READ picks the reader: off (or mmap) keeps the mapped
 // pages; buffered reads through the page cache; direct keeps the bytes out
 // of it (Linux O_DIRECT, else pages dropped after each read); auto (the
-// default) is direct when the streamed bytes do not fit the free host
-// memory (the cache would only evict itself), buffered when they do, and
+// default) is direct when the streamed bytes take more than half the free
+// host memory (the cache would evict what comes after, or itself),
+// buffered when they do not, and
 // off on the CPU (the mapped pages need no upload). LIGHT_STREAM_READ_AHEAD
 // is the blocks read ahead (default 2), LIGHT_STREAM_READERS the parallel
 // reads (default 4), LIGHT_STREAM_READ_LOG=1 prints each pass's reads.
@@ -38,6 +40,7 @@ type streamReader struct {
 	ahead   int
 	maxBufs int
 	recycle bool // reuse buffers (the blocks copy their weights off them)
+	once    bool // passes do not follow each other: no read-ahead wraps past the last block
 	pinned  bool
 	log     bool
 
@@ -128,9 +131,13 @@ func newStreamReader(dir string, dev device.Device, order []int, names func(i in
 	case "direct":
 		rm = safetensors.ReadDirect
 	case "", "auto":
-		// Direct when a pass's bytes would not stay cached until the next
-		// pass (the mapped resident weights and the buffers need room too).
-		if avail := safetensors.HostMemAvailable(); avail > 0 && total > avail*3/4 {
+		// Direct when a pass's bytes take more than half the free host
+		// memory: cached, they would crowd out the checkpoints the pipeline
+		// maps after the steps (the FP8 H3 DiT's 16.6 GB of a 27 GB cap
+		// left the VAE's 10 GB to the disk: 12 to 52 s to load it, 3 s with
+		// the passes read direct, the steps as fast), or not stay cached
+		// until the next pass at all.
+		if avail := safetensors.HostMemAvailable(); avail > 0 && total > avail/2 {
 			rm = safetensors.ReadDirect
 		}
 	}
@@ -163,19 +170,19 @@ func (s *streamReader) take(i int) (map[string]*tensor.Tensor, func(), error) {
 	}
 	delete(s.jobs, i)
 	// Read ahead the next blocks (the pass wraps: after the last comes the
-	// next step's first); anything else in flight was not needed.
-	want := map[int]bool{}
-	for d := 1; d <= s.ahead && d < len(s.order); d++ {
-		want[s.order[(k+d)%len(s.order)]] = true
+	// next step's first, unless once); anything else in flight was not needed.
+	var next []int
+	for d := 1; d <= s.ahead && d < len(s.order) && !(s.once && k+d >= len(s.order)); d++ {
+		next = append(next, s.order[(k+d)%len(s.order)])
 	}
 	for b, o := range s.jobs {
-		if !want[b] {
+		if !slices.Contains(next, b) {
 			delete(s.jobs, b)
 			go func() { <-o.done; s.put(o.buf) }()
 		}
 	}
-	for d := 1; d <= s.ahead && d < len(s.order); d++ {
-		if b := s.order[(k+d)%len(s.order)]; s.jobs[b] == nil {
+	for _, b := range next {
+		if s.jobs[b] == nil {
 			s.jobs[b] = s.start(b, false)
 		}
 	}

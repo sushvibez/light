@@ -90,6 +90,7 @@ type MiniMaxH3VAE struct {
 	DecNormW, DecNormB     *tensor.Tensor
 	DecProjOut             *nn.Linear
 	ones                   *tensor.Tensor // (head_dim) for the unweighted q / k norms
+	noFused                bool           // the fused block's flash attention refused the shapes once
 	// Tile is the pixel tile size and overlap (256, 64; 0 disables tiling).
 	Tile, TileOverlap int
 }
@@ -699,6 +700,11 @@ func (v *MiniMaxH3VAE) vitRoPE(f, h, w, extra int, dev device.Device) (*tensor.T
 }
 
 func (v *MiniMaxH3VAE) vitBlock(b *h3ViTBlock, x, cos, sin *tensor.Tensor) (*tensor.Tensor, error) {
+	if v.vitFusedOK(b, x) {
+		if y, ok, err := v.vitBlockFused(b, x, cos, sin); err != nil || ok {
+			return y, err
+		}
+	}
 	H, Dh := v.Cfg.DecHeads, v.Cfg.DecHeadDim
 	N := x.Dim(0)
 	n, err := ops.RMSNorm(x, b.Norm1, v.Cfg.DecNormEps)
