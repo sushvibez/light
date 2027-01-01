@@ -141,6 +141,29 @@ expdone:
 	VZEROUPPER
 	RET
 
+// func eluAVX2(dst, src *float32, n int, alpha float32)
+// dst = max(x, 0) + alpha·(e^{min(x, 0)} − 1): x itself above zero
+// (e⁰ − 1 = 0 exactly), alpha·(eˣ − 1) below; NaN stays NaN (x is the
+// operand MINPS / MAXPS return on NaN).
+TEXT ·eluAVX2(SB), NOSPLIT, $0-28
+	LOOPHEAD
+	VBROADCASTSS alpha+24(FP), Y6
+	VXORPS       Y7, Y7, Y7
+eluloop:
+	CMPQ    CX, $8
+	JL      eludone
+	VMOVUPS (SI), Y5
+	VMINPS  Y5, Y7, Y0
+	EXPY0
+	VSUBPS  ONE, Y0, Y0
+	VMULPS  Y6, Y0, Y0
+	VMAXPS  Y5, Y7, Y1
+	VADDPS  Y0, Y1, Y0
+	LOOPTAIL(eluloop)
+eludone:
+	VZEROUPPER
+	RET
+
 // func expSumAVX2(dst, src *float32, n int, sub float32) float32
 TEXT ·expSumAVX2(SB), NOSPLIT, $0-36
 	LOOPHEAD

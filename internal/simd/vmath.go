@@ -164,6 +164,54 @@ func GELUErf(dst, src []float32) { vec(dst, src, geluErfAVX2, geluErfNEON, geluE
 // x/2 · (1 + tanh(√(2/π) (x + 0.044715 x³))).
 func GELUTanh(dst, src []float32) { vec(dst, src, geluTanhAVX2, geluTanhNEON, geluTanhRef) }
 
+// ELU sets dst[i] = x for x > 0, else alpha·(eˣ − 1), x = src[i], with
+// Exp's eˣ; the subtraction is in float32, so near zero the result is
+// within about alpha·6e-8 absolute (not relative) of alpha·expm1(x). AVX2
+// runs it in one pass (eluAVX2); elsewhere Exp on chunks, with the same
+// bits.
+func ELU(dst, src []float32, alpha float32) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	_ = dst[n-1]
+	if useAVX2 {
+		n8 := n &^ 7
+		if n8 > 0 {
+			eluAVX2(&dst[0], &src[0], n8, alpha)
+		}
+		if n8 < n {
+			var b [8]float32
+			copy(b[:], src[n8:])
+			eluAVX2(&b[0], &b[0], 8, alpha)
+			copy(dst[n8:n], b[:])
+		}
+		return
+	}
+	eluGo(dst, src, alpha)
+}
+
+// eluGo: the sign bit splits x into a negative part (exp'd) and a
+// non-negative part p, ELU = p + alpha·(e^{neg} − 1), branch-free.
+func eluGo(dst, src []float32, alpha float32) {
+	n := len(src)
+	var buf [512]float32
+	for i := 0; i < n; i += len(buf) {
+		s := src[i:min(i+len(buf), n)]
+		d := dst[i : i+len(s)]
+		e := buf[:len(s)]
+		for j, v := range s {
+			b := math.Float32bits(v)
+			e[j] = math.Float32frombits(b & uint32(int32(b)>>31))
+		}
+		Exp(e, e)
+		for j, v := range s {
+			b := math.Float32bits(v)
+			d[j] = math.Float32frombits(b&^uint32(int32(b)>>31)) + alpha*(e[j]-1)
+		}
+	}
+}
+
 // Exp1, Sigmoid1, SiLU1, Erf1, GELUErf1 and GELUTanh1 are the one-value
 // forms (bit-identical to the slice forms).
 func Exp1(x float32) float32      { return one(x, expAVX2, expNEON, expRef) }

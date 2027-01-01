@@ -222,6 +222,21 @@ func TestUnaryParity(t *testing.T) {
 	t.Run("tan", func(t *testing.T) { parity1(t, "tan", as, ops.Tan, 1e-3) })
 }
 
+// Sin and cos of large arguments (Fourier point embeddings reach ~3000
+// rad, RoPE more): the builtins lost ~1e-4 there on a Vulkan driver, and
+// a reduction written without fma was folded into x - k*(pi/2) (1.6e-3).
+func TestSinCosLargeArgs(t *testing.T) {
+	cpu := device.CPU()
+	n := 4096
+	xs := make([]float32, n)
+	for i, v := range randF32(n, 23) {
+		xs[i] = v * 30000 // |x| < 60000
+	}
+	a := mustNew(t, xs, []int{n}, cpu)
+	t.Run("sin", func(t *testing.T) { parity1(t, "sin", a, ops.Sin, 5e-7) })
+	t.Run("cos", func(t *testing.T) { parity1(t, "cos", a, ops.Cos, 5e-7) })
+}
+
 func TestMatMulParity(t *testing.T) {
 	cpu := device.CPU()
 	for _, sz := range [][3]int{{4, 5, 6}, {33, 17, 65}, {128, 64, 256}, {1, 768, 50}} {

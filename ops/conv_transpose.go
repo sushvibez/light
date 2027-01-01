@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 
+	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/internal/registry"
 	"github.com/sushvibez/light/tensor"
 )
@@ -16,6 +17,8 @@ type ConvTranspose2dOpts struct {
 	OutputPadding [2]int
 	Dilation      [2]int
 	Groups        int
+
+	cropW int // trailing output columns not computed (ConvTranspose1dCrop, CPU)
 }
 
 func (o ConvTranspose2dOpts) norm() ConvTranspose2dOpts {
@@ -60,7 +63,7 @@ func ConvTranspose2d(input, weight, bias *tensor.Tensor, opts ConvTranspose2dOpt
 	Cout := weight.Dim(1) * o.Groups
 	kH, kW := weight.Dim(2), weight.Dim(3)
 	Hout := (H-1)*o.Stride[0] - 2*o.Padding[0] + o.Dilation[0]*(kH-1) + o.OutputPadding[0] + 1
-	Wout := (W-1)*o.Stride[1] - 2*o.Padding[1] + o.Dilation[1]*(kW-1) + o.OutputPadding[1] + 1
+	Wout := (W-1)*o.Stride[1] - 2*o.Padding[1] + o.Dilation[1]*(kW-1) + o.OutputPadding[1] + 1 - o.cropW
 	if Hout <= 0 || Wout <= 0 {
 		return nil, fmt.Errorf("ConvTranspose2d: output dims non-positive (%d, %d)", Hout, Wout)
 	}
@@ -133,6 +136,48 @@ func ConvTranspose1d(input, weight, bias *tensor.Tensor, stride, padding, output
 		Stride: [2]int{1, stride}, Padding: [2]int{0, padding}, OutputPadding: [2]int{0, outputPadding},
 		Dilation: [2]int{1, dilation}, Groups: groups,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return out.Reshape(out.Dim(0), out.Dim(1), out.Dim(3))
+}
+
+// ConvTranspose1dCrop is ConvTranspose1d (no padding, dilation 1) with the
+// last crop output samples dropped, as causal codec decoders trim them
+// (Mimi, EnCodec). The CPU kernels gather each output from its inputs, so
+// there the dropped samples are never computed and no cropped copy is
+// made; other devices narrow a full result.
+func ConvTranspose1dCrop(input, weight, bias *tensor.Tensor, stride, groups, crop int) (*tensor.Tensor, error) {
+	if crop < 0 {
+		return nil, fmt.Errorf("ConvTranspose1dCrop: negative crop")
+	}
+	if input.Device().Kind() != device.KindCPU || input.Rank() != 3 || weight.Rank() != 3 {
+		y, err := ConvTranspose1d(input, weight, bias, stride, 0, 0, 1, groups)
+		if err != nil || crop == 0 {
+			return y, err
+		}
+		if y, err = y.Narrow(2, 0, y.Dim(2)-crop); err != nil {
+			return nil, err
+		}
+		return y.Contiguous()
+	}
+	src, err := ensureContig(input)
+	if err != nil {
+		return nil, err
+	}
+	x4, err := src.Reshape(input.Dim(0), input.Dim(1), 1, input.Dim(2))
+	if err != nil {
+		return nil, err
+	}
+	wC, err := ensureContig(weight)
+	if err != nil {
+		return nil, err
+	}
+	w4, err := wC.Reshape(weight.Dim(0), weight.Dim(1), 1, weight.Dim(2))
+	if err != nil {
+		return nil, err
+	}
+	out, err := ConvTranspose2d(x4, w4, bias, ConvTranspose2dOpts{Stride: [2]int{1, stride}, Groups: groups, cropW: crop})
 	if err != nil {
 		return nil, err
 	}

@@ -66,9 +66,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         case 8u:  { out[idx] = x / (1.0 + exp(-x)); }
         case 9u:  { out[idx] = abs(x); }
-        case 10u: { out[idx] = sin(x); }
-        case 11u: { out[idx] = cos(x); }
-        case 12u: { out[idx] = tan(x); }
+        case 10u: { out[idx] = light_sincos(x).x; } // sincos.wgsl: the builtins drift at large |x|
+        case 11u: { out[idx] = light_sincos(x).y; }
+        case 12u: { let sc = light_sincos(x); out[idx] = sc.x / sc.y; }
         case 13u: { out[idx] = floor(x); }
         case 14u: { out[idx] = ceil(x); }
         case 15u: { out[idx] = sign(x) * floor(abs(x) + 0.5); }

@@ -356,7 +356,7 @@ func init() {
 			}
 			return p0 * (math.Exp(a) - 1)
 		}
-	})
+	}, eluF32)
 	registerUnaryParam("leaky_relu", func(p0, _ float64) func(float64) float64 {
 		return func(a float64) float64 {
 			if a > 0 {
@@ -405,10 +405,20 @@ func hardSigmoid64(x float64) float64 {
 	return math.Min(math.Max((x+3)/6, 0), 1)
 }
 
+// eluF32 is ELU over contiguous F32 slices by simd.ELU (the float64
+// math.Exp loop was a codec decoder's largest non-matmul cost). The
+// subtraction is in F32, so results near zero are within about 6e-8
+// absolute (one ulp of 1) of alpha·expm1(x), not relative.
+func eluF32(p0, _ float64) func(dst, src []float32) {
+	alpha := float32(p0)
+	return func(dst, src []float32) { simd.ELU(dst, src, alpha) }
+}
+
 // registerUnaryParam wires a unary op whose scalar parameters arrive in
 // Attrs["p0"] / Attrs["p1"] (float64) across F32/F64/F16/BF16. `mk` builds
-// the F64 kernel for a given parameter pair; F32 and halves go through it.
-func registerUnaryParam(op string, mk func(p0, p1 float64) func(float64) float64) {
+// the F64 kernel for a given parameter pair; F32 and halves go through it,
+// except contiguous F32 when a slice kernel vec32 is given.
+func registerUnaryParam(op string, mk func(p0, p1 float64) func(float64) float64, vec32 ...func(p0, p1 float64) func(dst, src []float32)) {
 	reg := func(dt dtype.DType, k registry.Kernel) {
 		registry.Register(registry.Key{Op: op, Dev: device.KindCPU, DType: dt}, k)
 	}
@@ -422,7 +432,17 @@ func registerUnaryParam(op string, mk func(p0, p1 float64) func(float64) float64
 		return func(a float32) float32 { return float32(f(float64(a))) }
 	}
 	reg(dtype.F64, func(ctx *registry.Context) error { return unaryOp(ctx, mk(params(ctx))) })
-	reg(dtype.F32, func(ctx *registry.Context) error { return unaryOp(ctx, f32(ctx)) })
+	reg(dtype.F32, func(ctx *registry.Context) error {
+		a, out := ctx.Inputs[0], ctx.Output
+		if len(vec32) == 0 || !a.IsContiguous() || !a.Shape().Equal(out.Shape()) {
+			return unaryOp(ctx, f32(ctx))
+		}
+		vec := vec32[0](params(ctx))
+		aS := asSlice[float32](a)[a.Offset():]
+		outS := asSlice[float32](out)
+		parallel.For(out.NumElements(), parallel.Grain, func(lo, hi int) { vec(outS[lo:hi], aS[lo:hi]) })
+		return nil
+	})
 	reg(dtype.F16, func(ctx *registry.Context) error { return unaryHalfOp(ctx, f32(ctx)) })
 	reg(dtype.BF16, func(ctx *registry.Context) error { return unaryBF16Op(ctx, f32(ctx)) })
 }

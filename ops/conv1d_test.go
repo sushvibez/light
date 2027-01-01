@@ -119,3 +119,58 @@ func TestConv1dLargeMatchesDirect(t *testing.T) {
 		t.Fatalf("max |diff| %.2e", worst)
 	}
 }
+
+// Conv1dPad gives the bits of Pad then an unpadded Conv1d (the direct loop
+// and the matmul path, strided, 1x1), and ConvTranspose1dCrop those of the
+// full ConvTranspose1d narrowed.
+func TestConv1dPadAndConvTransposeCrop(t *testing.T) {
+	rng := rand.New(rand.NewSource(2))
+	mk := func(dims ...int) *tensor.Tensor {
+		n := 1
+		for _, d := range dims {
+			n *= d
+		}
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(rng.NormFloat64())
+		}
+		x, _ := tensor.New(v, dims, device.CPU())
+		return x
+	}
+	same := func(name string, a, b *tensor.Tensor) {
+		t.Helper()
+		if !slices.Equal(a.Shape().Dims(), b.Shape().Dims()) || !slices.Equal(tensor.MustSlice[float32](a), tensor.MustSlice[float32](b)) {
+			t.Errorf("%s: %v vs %v, or values differ", name, a.Shape(), b.Shape())
+		}
+	}
+	for _, c := range []struct{ Cin, L, Cout, k, s, left, right int }{
+		{3, 9, 2, 3, 1, 2, 0}, {64, 300, 32, 7, 1, 6, 0}, {32, 120, 64, 8, 4, 4, 2}, {48, 200, 48, 1, 1, 0, 0}, {16, 50, 24, 3, 2, 0, 3},
+	} {
+		x, w, b := mk(1, c.Cin, c.L), mk(c.Cout, c.Cin, c.k), mk(c.Cout)
+		got, err := ops.Conv1dPad(x, w, b, c.s, c.left, c.right)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, _ := ops.Pad(x, 2, c.left, c.right)
+		want, err := ops.Conv1d(p, w, b, c.s, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same("Conv1dPad", got, want)
+	}
+	for _, c := range []struct{ Cin, L, CoutG, k, s, groups int }{{64, 40, 32, 16, 8, 1}, {16, 30, 1, 4, 2, 16}, {12, 21, 3, 6, 3, 2}} {
+		x, w, b := mk(1, c.Cin, c.L), mk(c.Cin, c.CoutG, c.k), mk(c.CoutG*c.groups)
+		crop := c.k - c.s
+		got, err := ops.ConvTranspose1dCrop(x, w, b, c.s, c.groups, crop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		y, err := ops.ConvTranspose1d(x, w, b, c.s, 0, 0, 1, c.groups)
+		if err != nil {
+			t.Fatal(err)
+		}
+		y, _ = y.Narrow(2, 0, y.Dim(2)-crop)
+		y, _ = y.Contiguous()
+		same("ConvTranspose1dCrop", got, y)
+	}
+}

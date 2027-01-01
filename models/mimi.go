@@ -134,12 +134,10 @@ func (c *mimiConv) forward(x *tensor.Tensor, st *mimiConvState) (*tensor.Tensor,
 	nFrames := int(math.Ceil(float64(L-k+padTotal)/float64(s)+1)) - 1
 	ideal := nFrames*s + k - padTotal
 	extra := ideal - L
-	var err error
-	if c.replicate {
-		x, err = replicatePad(x, padTotal, extra)
-	} else {
-		x, err = ops.Pad(x, 2, padTotal, extra)
+	if !c.replicate {
+		return ops.Conv1dPad(x, c.W, c.B, s, padTotal, extra)
 	}
+	x, err := replicatePad(x, padTotal, extra)
 	if err != nil {
 		return nil, err
 	}
@@ -193,11 +191,14 @@ type mimiConvTState struct {
 // kernel−stride samples dropped) or one streaming step producing exactly
 // stride·T samples.
 func (c *mimiConvT) forward(x *tensor.Tensor, st *mimiConvTState) (*tensor.Tensor, error) {
+	trim := c.W.Dim(2) - c.stride
+	if st == nil {
+		return ops.ConvTranspose1dCrop(x, c.W, c.B, c.stride, c.groups, trim)
+	}
 	y, err := ops.ConvTranspose1d(x, c.W, c.B, c.stride, 0, 0, 1, c.groups)
 	if err != nil {
 		return nil, err
 	}
-	trim := c.W.Dim(2) - c.stride
 	if trim == 0 {
 		return y, nil
 	}
