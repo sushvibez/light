@@ -11,6 +11,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/tensor"
 )
@@ -43,7 +44,9 @@ func TestNemotronHTinyMatchesReference(t *testing.T) {
 	for range T - ref.Prefill {
 		steps = append(steps, 1)
 	}
-	run := func(t *testing.T, dev device.Device, dt dtype.DType, tol float64) {
+	// run checks dev at dt against the reference and returns the logits of
+	// the forward without a cache.
+	run := func(t *testing.T, dev device.Device, dt dtype.DType, tol float64) []float32 {
 		m, err := LoadChatModelFromHF("testdata/nemotron_h/tiny", dev, dt)
 		if err != nil {
 			t.Fatal(err)
@@ -70,7 +73,8 @@ func TestNemotronHTinyMatchesReference(t *testing.T) {
 				t.Errorf("%s: %d logits differ by up to %g, want %d within %g", what, len(got), d, len(want), tol)
 			}
 		}
-		check("no cache", forward(ref.IDs, nil), ref.Logits)
+		noCache := forward(ref.IDs, nil)
+		check("no cache", noCache, ref.Logits)
 		for _, pieces := range []struct {
 			name string
 			n    []int
@@ -98,7 +102,7 @@ func TestNemotronHTinyMatchesReference(t *testing.T) {
 		last := tensor.MustSlice[float32](row)
 		check("Prefill by 8", last, ref.Logits[(T-1)*V:])
 		if dt != dtype.F32 {
-			return // a random model's top two are closer than BF16 resolves
+			return noCache // a random model's top two are closer than BF16 resolves
 		}
 		for i, want := range ref.Greedy {
 			got := argmaxF32(last)
@@ -107,9 +111,28 @@ func TestNemotronHTinyMatchesReference(t *testing.T) {
 			}
 			last = forward([]int64{got}, cache)
 		}
+		return noCache
 	}
 	t.Run("cpu", func(t *testing.T) { run(t, device.CPU(), dtype.F32, 3e-5) })
-	t.Run("cpu bf16", func(t *testing.T) { run(t, device.CPU(), dtype.BF16, 1.5*ref.DriftBF16) })
+	var cpu16 []float32
+	t.Run("cpu bf16", func(t *testing.T) { cpu16 = run(t, device.CPU(), dtype.BF16, 1.5*ref.DriftBF16) })
+	if g := devtest.Metal(); g != nil {
+		// The 16-bit kernels on Metal: against the reference as the CPU,
+		// and against the CPU's BF16 logits within the reference's own
+		// BF16 drift (the same roundings up to F32 summation order).
+		t.Run("metal bf16", func(t *testing.T) {
+			devtest.TraceFallbacks(t, g)
+			got := run(t, g, dtype.BF16, 1.5*ref.DriftBF16)
+			if len(cpu16) != len(got) {
+				t.Fatalf("CPU BF16 gave %d logits, Metal %d", len(cpu16), len(got))
+			}
+			d := maxAbsDiff(cpu16, got)
+			t.Logf("Metal BF16 vs CPU BF16 (no cache): largest difference %.3g", d)
+			if !(d <= ref.DriftBF16) {
+				t.Errorf("Metal BF16 logits differ from the CPU's by %.3g, want within %.3g", d, ref.DriftBF16)
+			}
+		})
+	}
 	if dev, err := device.WebGPU(0); err == nil {
 		t.Run("webgpu", func(t *testing.T) { run(t, dev, dtype.F32, 1e-4) })
 	}

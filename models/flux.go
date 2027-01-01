@@ -487,7 +487,7 @@ func attendRotated(q, k, v *tensor.Tensor, bf16 bool) (*tensor.Tensor, error) {
 			}
 		}
 	}
-	if bf16 && !q.RequiresGrad() {
+	if bf16 && !q.RequiresGrad() && device.IsCUDA(q.Device()) { // Mixed16 is CUDA's (Metal has the kernel too)
 		if o, ok, err := attendBF16(q, k, v); err != nil || ok {
 			return o, err
 		}

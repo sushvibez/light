@@ -20,11 +20,16 @@ var (
 // its own file. The 16-bit and FP8 kernels live in libraries of their own,
 // so a compile error there cannot take the F32 kernels down with it.
 var libDeps = map[string][]string{
-	"ew16":   {"elementwise", "f16util"},
-	"norm16": {"f16util"},
-	"mmx":    {"f16util"},
-	"conv16": {"f16util"},
-	"fp8":    {"f16util"},
+	"ew16":    {"elementwise", "f16util"},
+	"norm16":  {"f16util"},
+	"mmx":     {"f16util"},
+	"conv16":  {"f16util"},
+	"fp8":     {"f16util"},
+	"attn16":  {"f16util"},
+	"conv16b": {"f16util"},
+	"gnorm16": {"f16util"},
+	"index":   {"f16util"},
+	"castx":   {"f16util"},
 }
 
 // source returns the MSL of library lib: shaders/common.metal, the files

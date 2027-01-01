@@ -14,7 +14,8 @@ func init() {
 	}
 }
 
-// castModes are cast.metal's modes; other pairs run on the CPU in place.
+// castModes are cast.metal's modes; castx.metal takes F16 <-> BF16 and
+// F32 / BF16 / F16 -> F8E4M3; other pairs run on the CPU in place.
 var castModes = map[[2]dtype.DType]struct {
 	fn   string
 	mode uint32
@@ -44,11 +45,15 @@ func castLauncher(ctx *registry.Context) error {
 		return copyBytes(d, out, a, from.ByteSize(n))
 	}
 	c, ok := castModes[[2]dtype.DType{from, to}]
-	if !ok {
+	ci, co, okx := castxCodes(from, to)
+	if !ok && (!okx || !out.IsContiguous()) {
 		return onCPU("cast", ctx)
 	}
 	if err := checkU32("cast", n); err != nil {
 		return err
+	}
+	if !ok {
+		return castX(d, a, out, ci, co, n) // F16 <-> BF16, to F8E4M3
 	}
 	return run1D(d, "cast", c.fn, []metaldev.Arg{arg(a), arg(out), words(c.mode, uint32(n), 0, 0)}, n)
 }

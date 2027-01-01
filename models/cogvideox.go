@@ -531,7 +531,7 @@ func (b *cogBlock) attn(j *tensor.Tensor, L int, cos, sin *tensor.Tensor) (*tens
 	if err != nil {
 		return nil, err
 	}
-	if b.Q.Mixed16 && b.Q.W.DType() == dtype.F16 {
+	if b.Q.Mixed16 && b.Q.W.DType() == dtype.F16 && device.IsCUDA(q.Device()) {
 		// FP16 weights (the 2B): attention on FP16 tensor cores as diffusers
 		// runs it, not BF16 (3 mantissa bits fewer)
 		if o, ok, err := attendF16(q, k, v); err != nil || ok {

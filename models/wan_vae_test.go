@@ -51,6 +51,13 @@ func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 		devs = append(devs, g)
 	}
 	devs = devtest.AddMetal(devs)
+	// The CPU's BF16-convolution decode per model and its distance from
+	// the reference.
+	type wanCPU16 struct {
+		video     []float32
+		mean, max float64
+	}
+	cpu16 := map[string]wanCPU16{}
 	for _, name := range []string{"wan21", "wan22"} {
 		ref, _, err := safetensors.LoadFiles([]string{testfix.Path("testdata/wan-vae-tiny/") + name + ".ref.safetensors"}, device.CPU())
 		if err != nil {
@@ -166,8 +173,8 @@ func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 					t.Errorf("normalise round trip off by %.3g", md)
 				}
 
-				// 16-bit convolutions (the CPU and CUDA have BF16 Conv3d).
-				if k := dev.Kind(); k != device.KindCPU && k != device.KindCUDA {
+				// 16-bit convolutions (the CPU, CUDA and Metal have BF16 Conv3d).
+				if k := dev.Kind(); k != device.KindCPU && k != device.KindCUDA && k != device.KindMetal {
 					return
 				}
 				v.SetConv16(dtype.BF16)
@@ -191,6 +198,24 @@ func TestWanVAETinyMatchesDiffusers(t *testing.T) {
 				// TestWanVAERealMatchesDiffusers).
 				if mean > 0.02 || md > 0.2 || md == 0 {
 					t.Errorf("BF16-convolution decode differs by %.3g (mean %.3g)", md, mean)
+				}
+				// Metal against the CPU's BF16 run: the same roundings up to
+				// F32 summation order, so inside the CPU's own BF16-vs-F32 gap
+				// (the CPU: mean 8.6e-3 / 6.8e-3, max 0.083 / 0.075).
+				if dev.Kind() == device.KindCPU {
+					cpu16[name] = wanCPU16{w16, mean, md}
+				} else if c, ok := cpu16[name]; ok && dev.Kind() == device.KindMetal {
+					var mx, mn float64
+					for i := range c.video {
+						d := math.Abs(float64(w16[i] - c.video[i]))
+						mx, mn = math.Max(mx, d), mn+d
+					}
+					mn /= float64(len(c.video))
+					t.Logf("%v BF16 convolutions vs the CPU's: mean |diff| %.3g, max %.3g", dev, mn, mx)
+					if mn > c.mean/2 || mx > c.max {
+						t.Errorf("%v BF16-convolution decode differs from the CPU's by %.3g (mean %.3g), want under the CPU's BF16-vs-F32 %.3g (mean / 2: %.3g)",
+							dev, mx, mn, c.max, c.mean/2)
+					}
 				}
 				if f32, err := v.Decode(lat); err != nil || wanMaxDiff(t, f32, video) != 0 {
 					t.Errorf("F32 decode after SetConv16(F32) changed (%v)", err)
