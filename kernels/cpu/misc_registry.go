@@ -5,6 +5,7 @@ import (
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
+	"github.com/sushvibez/light/internal/parallel"
 	"github.com/sushvibez/light/internal/registry"
 	"math/rand/v2"
 )
@@ -41,21 +42,31 @@ func ropeF32CPU(ctx *registry.Context) error {
 	seqLen := x.Dim(-2)
 	batch := x.NumElements() / (seqLen * headDim)
 	half := headDim / 2
-	for b := range batch {
-		for s := range seqLen {
-			pos := float64(posS[s])
-			rowBase := (b*seqLen + s) * headDim
+	// The angles depend on (s, i) only: one table for every head and batch
+	// row (the same float64 formula, so the same bits as per element).
+	cs := make([]float32, 2*seqLen*half)
+	for s := range seqLen {
+		pos := float64(posS[s])
+		for i := 0; i < half; i++ {
+			theta := pos * math.Pow(base, -float64(2*i)/float64(headDim))
+			cs[2*(s*half+i)] = float32(math.Cos(theta))
+			cs[2*(s*half+i)+1] = float32(math.Sin(theta))
+		}
+	}
+	parallel.For(batch*seqLen, max(1, parallel.Grain/(headDim+1)), func(lo, hi int) {
+		for r := lo; r < hi; r++ {
+			s := r % seqLen
+			rowBase := r * headDim
+			t := cs[2*s*half:][:2*half]
 			for i := 0; i < half; i++ {
-				theta := pos * math.Pow(base, -float64(2*i)/float64(headDim))
-				c := float32(math.Cos(theta))
-				sn := float32(math.Sin(theta))
+				c, sn := t[2*i], t[2*i+1]
 				x0 := xS[rowBase+i]
 				x1 := xS[rowBase+i+half]
 				outS[rowBase+i] = x0*c - x1*sn
 				outS[rowBase+i+half] = x0*sn + x1*c
 			}
 		}
-	}
+	})
 	return nil
 }
 

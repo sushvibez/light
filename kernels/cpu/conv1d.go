@@ -7,6 +7,7 @@ import (
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/parallel"
 	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/simd"
 )
 
 func init() {
@@ -42,29 +43,15 @@ func conv1dF32(ctx *registry.Context) error {
 	if N > 1 && Lout < conv1dBatchLen {
 		return conv1dBatched(inS, wS, biasS, outS, N, Cin, L, Cout, kL, Lout, stride, pad)
 	}
+	if Lout*K > conv1dTileMin && Cout*K <= conv1dTileMaxW {
+		conv1dTiled(inS, wS, biasS, outS, N, Cin, L, Cout, kL, Lout, stride, pad)
+		return nil
+	}
 	colT := make([]float32, Lout*K)
 	for n := range N {
 		x := inS[n*Cin*L : (n+1)*Cin*L]
 		parallel.For(Lout, max(1, 4096/K), func(lo, hi int) {
-			for o := lo; o < hi; o++ {
-				row := colT[o*K : (o+1)*K]
-				base := o*stride - pad
-				for ci := range Cin {
-					xr := x[ci*L : (ci+1)*L]
-					r := row[ci*kL : (ci+1)*kL]
-					if base >= 0 && base+kL <= L {
-						copy(r, xr[base:base+kL])
-						continue
-					}
-					for j := range kL {
-						if p := base + j; p >= 0 && p < L {
-							r[j] = xr[p]
-						} else {
-							r[j] = 0
-						}
-					}
-				}
-			}
+			conv1dUnfold(colT[lo*K:], x, Cin, L, kL, stride, pad, lo, hi)
 		})
 		o := outS[n*Cout*Lout : (n+1)*Cout*Lout]
 		if !matmulF32Fast(wS, 0, []int{K, 1}, colT, 0, []int{1, K}, o, Cout, K, Lout) {
@@ -81,6 +68,159 @@ func conv1dF32(ctx *registry.Context) error {
 		}
 	}
 	return nil
+}
+
+// conv1dTiled is conv1dF32 for long sequences and small weights (codec
+// decoders' last stages: 64 channels at 96k samples unfold to 74 MB): each
+// worker unfolds a block of outputs into a buffer that stays in cache, runs
+// MatTB of W against it in tileRows chunks as matmulF32Fast does, and adds
+// the bias while the block is hot. MatTB's outputs do not depend on the
+// tiling, so the bits are those of the whole-sequence unfold.
+const (
+	conv1dTileMin  = 1 << 21 // Lout·K floats above which blocks pay off
+	conv1dTileMaxW = 1 << 18 // Cout·K floats: W re-read from cache per block
+)
+
+func conv1dTiled(inS, wS, biasS, outS []float32, N, Cin, L, Cout, kL, Lout, stride, pad int) {
+	K := Cin * kL
+	if stride == 1 && kL > 1 {
+		conv1dWindows(inS, wS, biasS, outS, N, Cin, L, Cout, kL, Lout, pad)
+		return
+	}
+	nb := min(1024, max(tileRows, 32768/K/tileRows*tileRows))
+	blocks := (Lout + nb - 1) / nb
+	parallel.For(N*blocks, 1, func(lo, hi int) {
+		colT := make([]float32, nb*K)
+		for q := lo; q < hi; q++ {
+			n, o0 := q/blocks, q%blocks*nb
+			o1 := min(Lout, o0+nb)
+			conv1dUnfold(colT, inS[n*Cin*L:(n+1)*Cin*L], Cin, L, kL, stride, pad, o0, o1)
+			o := outS[n*Cout*Lout:][:Cout*Lout]
+			for j0 := o0; j0 < o1; j0 += tileRows {
+				j1 := min(j0+tileRows, o1)
+				simd.MatTB(wS, K, colT[(j0-o0)*K:], K, o[j0:], Lout, Cout, j1-j0, K)
+			}
+			if biasS != nil {
+				for co, b := range biasS[:Cout] {
+					r := o[co*Lout+o0 : co*Lout+o1]
+					for i := range r {
+						r[i] += b
+					}
+				}
+			}
+		}
+	})
+}
+
+// conv1dWindows is conv1dTiled at stride 1 without an unfold: with x
+// transposed to rows xT[r] = x[:, r − pad] (zero rows outside) and W's taps
+// reordered to W'[co, j·Cin + ci] = W[co, ci, j], output o is W'_co · the
+// kL·Cin floats from xT[o] on, so MatTB reads the receptive fields as
+// overlapping rows of xT (row stride Cin). That writes Cin·L floats where
+// the unfold wrote kL times as many (the stores dominated the last stages
+// on several threads). The terms are summed tap-major, so the bits differ
+// from the unfold's (ci-major) by rounding.
+func conv1dWindows(inS, wS, biasS, outS []float32, N, Cin, L, Cout, kL, Lout, pad int) {
+	K := Cin * kL
+	wr := make([]float32, Cout*K)
+	for co := range Cout {
+		for ci := range Cin {
+			for j := range kL {
+				wr[co*K+j*Cin+ci] = wS[co*K+ci*kL+j]
+			}
+		}
+	}
+	R := Lout - 1 + kL // xT rows
+	xT := make([]float32, R*Cin)
+	rA, rB := min(pad, R), min(pad+L, R) // rows holding input columns
+	nb := min(1024, max(tileRows, 32768/K/tileRows*tileRows))
+	blocks := (Lout + nb - 1) / nb
+	for n := range N {
+		x := inS[n*Cin*L : (n+1)*Cin*L]
+		if rB > rA {
+			parallel.For((rB-rA+7)/8, max(1, 8192/(8*Cin+1)), func(lo, hi int) {
+				r0, r1 := rA+lo*8, min(rB, rA+hi*8)
+				transposeTiles(xT[r0*Cin:], Cin, x[r0-pad:], L, Cin, r1-r0)
+			})
+		}
+		o := outS[n*Cout*Lout:][:Cout*Lout]
+		parallel.For(blocks, 1, func(lo, hi int) {
+			for q := lo; q < hi; q++ {
+				o0, o1 := q*nb, min(Lout, (q+1)*nb)
+				for j0 := o0; j0 < o1; j0 += tileRows {
+					j1 := min(j0+tileRows, o1)
+					simd.MatTB(wr, K, xT[j0*Cin:], Cin, o[j0:], Lout, Cout, j1-j0, K)
+				}
+				if biasS != nil {
+					for co, b := range biasS[:Cout] {
+						r := o[co*Lout+o0 : co*Lout+o1]
+						for i := range r {
+							r[i] += b
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// conv1dUnfold writes the receptive fields of outputs o0 ≤ o < o1 of one
+// batch item x (Cin, L) as consecutive rows of dst (Cin·kL each, zeros
+// outside the input): row o holds x[ci, o·stride − pad + j] at ci·kL + j.
+// Stride 1 runs as kL tiled transposes (no memmove call or kL-float loop
+// per output and channel); other strides and the padded edges go in blocks
+// of 32 outputs channel by channel.
+func conv1dUnfold(dst, x []float32, Cin, L, kL, stride, pad, o0, o1 int) {
+	K := Cin * kL
+	if stride == 1 {
+		// Tap j of the outputs whose fields lie inside the input is a
+		// tiled transpose of x shifted by j − pad into column ci·kL + j;
+		// the edges take the loop below.
+		iLo, iHi := max(o0, pad), min(o1, L-kL+pad+1)
+		if iHi-iLo >= 8 {
+			for j := range kL {
+				transposeTilesInc(dst[(iLo-o0)*K+j:], K, kL, x[iLo-pad+j:], L, Cin, iHi-iLo)
+			}
+			if o0 < iLo {
+				conv1dUnfoldLoop(dst, x, Cin, L, kL, stride, pad, o0, iLo, o0)
+			}
+			if iHi < o1 {
+				conv1dUnfoldLoop(dst[(iHi-o0)*K:], x, Cin, L, kL, stride, pad, iHi, o1, iHi)
+			}
+			return
+		}
+	}
+	conv1dUnfoldLoop(dst, x, Cin, L, kL, stride, pad, o0, o1, o0)
+}
+
+// conv1dUnfoldLoop is conv1dUnfold for outputs o0 ≤ o < o1 element by
+// element, row o at dst[(o − d0)·K].
+func conv1dUnfoldLoop(dst, x []float32, Cin, L, kL, stride, pad, o0, o1, d0 int) {
+	K := Cin * kL
+	for b0 := o0; b0 < o1; b0 += 32 {
+		b1 := min(b0+32, o1)
+		for ci := range Cin {
+			xr := x[ci*L : (ci+1)*L]
+			for o := b0; o < b1; o++ {
+				r := dst[(o-d0)*K+ci*kL:][:kL]
+				base := o*stride - pad
+				if base >= 0 && base+kL <= L {
+					src := xr[base : base+kL]
+					for j := range r {
+						r[j] = src[j]
+					}
+					continue
+				}
+				for j := range r {
+					if p := base + j; p >= 0 && p < L {
+						r[j] = xr[p]
+					} else {
+						r[j] = 0
+					}
+				}
+			}
+		}
+	}
 }
 
 // conv1dKernel implements naive 1-D convolution:
@@ -191,26 +331,11 @@ func conv1dBatched(inS, wS, biasS, outS []float32, N, Cin, L, Cout, kL, Lout, st
 		g := min(group, N-n0)
 		cols := g * Lout
 		parallel.For(cols, max(1, 4096/K), func(lo, hi int) {
-			for c := lo; c < hi; c++ {
+			for c := lo; c < hi; {
 				n, o := n0+c/Lout, c%Lout
-				x := inS[n*Cin*L : (n+1)*Cin*L]
-				row := colT[c*K : (c+1)*K]
-				base := o*stride - pad
-				for ci := range Cin {
-					xr := x[ci*L : (ci+1)*L]
-					r := row[ci*kL : (ci+1)*kL]
-					if base >= 0 && base+kL <= L {
-						copy(r, xr[base:base+kL])
-						continue
-					}
-					for j := range kL {
-						if p := base + j; p >= 0 && p < L {
-							r[j] = xr[p]
-						} else {
-							r[j] = 0
-						}
-					}
-				}
+				o1 := min(Lout, o+hi-c)
+				conv1dUnfold(colT[c*K:], inS[n*Cin*L:(n+1)*Cin*L], Cin, L, kL, stride, pad, o, o1)
+				c += o1 - o
 			}
 		})
 		if !matmulF32Fast(wS, 0, []int{K, 1}, colT, 0, []int{1, K}, tmp, Cout, K, cols) {

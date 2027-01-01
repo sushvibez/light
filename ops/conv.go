@@ -11,6 +11,31 @@ import (
 
 // Conv1d runs a 1-D convolution: (N, Cin, L) × (Cout, Cin, kL) → (N, Cout, Lout).
 func Conv1d(input, weight, bias *tensor.Tensor, stride, padding int) (*tensor.Tensor, error) {
+	return conv1d(input, weight, bias, stride, padding, padding)
+}
+
+// Conv1dPad is Conv1d with left and right zero padding of their own, the
+// same as Pad(input, 2, left, right) then Conv1d without padding. The CPU
+// kernels read the zeros in place (causal codec convs skip the padded
+// copy); other devices pad first.
+func Conv1dPad(input, weight, bias *tensor.Tensor, stride, left, right int) (*tensor.Tensor, error) {
+	if left < 0 || right < 0 {
+		return nil, fmt.Errorf("Conv1dPad: negative padding")
+	}
+	if input.Device().Kind() != device.KindCPU {
+		p, err := Pad(input, 2, left, right)
+		if err != nil {
+			return nil, err
+		}
+		return Conv1d(p, weight, bias, stride, 0)
+	}
+	return conv1d(input, weight, bias, stride, left, right)
+}
+
+// conv1d: the CPU kernels take the left padding as "padding" and bound the
+// right side by the output length, so asymmetric padding needs no kernel
+// change there.
+func conv1d(input, weight, bias *tensor.Tensor, stride, padding, padRight int) (*tensor.Tensor, error) {
 	if input.Rank() != 3 {
 		return nil, fmt.Errorf("Conv1d: input must be (N, Cin, L)")
 	}
@@ -31,7 +56,7 @@ func Conv1d(input, weight, bias *tensor.Tensor, stride, padding int) (*tensor.Te
 	N, _, L := inDims[0], inDims[1], inDims[2]
 	Cout := wDims[0]
 	kL := wDims[2]
-	Lout := (L+2*padding-kL)/stride + 1
+	Lout := (L+padding+padRight-kL)/stride + 1
 	if Lout <= 0 {
 		return nil, fmt.Errorf("Conv1d: output dim non-positive")
 	}

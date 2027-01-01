@@ -59,6 +59,9 @@ func expAVX2(dst, src *float32, n int)
 func expSumAVX2(dst, src *float32, n int, sub float32) float32
 
 //go:noescape
+func eluAVX2(dst, src *float32, n int, alpha float32)
+
+//go:noescape
 func sigmoidAVX2(dst, src *float32, n int)
 
 //go:noescape
