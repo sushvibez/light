@@ -18,6 +18,16 @@
 // (mmq_row_scale) so its largest magnitude lands below 2^14: no overflow,
 // F16's 11-bit precision relative to the row's range; the output is scaled
 // back exactly. BF16 needs no scale.
+//
+// Near-F32 compute (mmq_tc_<fmt>_s2_64, F32 x): every format's weight is a
+// small integer code times a scale (minus a min) that is constant over 16
+// or 32 consecutive k, so the B tile holds the codes, exact in F16, and the
+// scales go to shared memory apart. Each scaled x value splits into
+// hi = f16(x) and lo = f16(x − hi) (x to about 22 bits); two mma per k16
+// step (hi · q, lo · q, products exact, F32 accumulation) give the step's
+// partial sums, which are scaled per weight row and added to the F32
+// accumulators; the min term is the row's F32 sum of x over the step times
+// the min. The result is the F32 product up to F32 rounding.
 
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
@@ -91,6 +101,9 @@ static __device__ __forceinline__ unsigned mmq_byte(const uint4 &q, int i) {
 // Formats. load(): fetch what thread (row n, chunk c of 32, half h) needs
 // into registers; decode(): its 16 weights, k = 32c + 16h + i.
 // rowBytes = bytes per weight row; s, z, G only for INT4.
+// For the near-F32 kernel: codes() gives the 16 integer codes q and
+// scale() / minv() the weight = scale · q − minv (the same for all 16;
+// minv the same over the 32 of chunk c); kMin says whether minv is used.
 
 struct FmtQ4_0 { // 32 / 18 B: [f16 d | qs[16]]
   struct Raw { uint4 q; float d; int sh; };
@@ -105,6 +118,13 @@ struct FmtQ4_0 { // 32 / 18 B: [f16 d | qs[16]]
 #pragma unroll
     for (int i = 0; i < 16; i++) v[i] = r.d * (float)((int)((mmq_byte(r.q, i) >> r.sh) & 15u) - 8);
   }
+  static constexpr bool kMin = false;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = (float)((int)((mmq_byte(r.q, i) >> r.sh) & 15u) - 8);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.d; }
+  static __device__ __forceinline__ float minv(const Raw &) { return 0.0f; }
 };
 
 struct FmtQ5_0 { // 32 / 22 B: [f16 d | u32 qh | qs[16]]
@@ -125,6 +145,14 @@ struct FmtQ5_0 { // 32 / 22 B: [f16 d | u32 qh | qs[16]]
       v[i] = r.d * (float)(q - 16);
     }
   }
+  static constexpr bool kMin = false;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++)
+      v[i] = (float)(((int)((mmq_byte(r.q, i) >> r.sh) & 15u) | (int)(((r.hb >> i) & 1u) << 4)) - 16);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.d; }
+  static __device__ __forceinline__ float minv(const Raw &) { return 0.0f; }
 };
 
 struct FmtQ8_0 { // 32 / 34 B: [f16 d | int8 qs[32]]
@@ -139,6 +167,13 @@ struct FmtQ8_0 { // 32 / 34 B: [f16 d | int8 qs[32]]
 #pragma unroll
     for (int i = 0; i < 16; i++) v[i] = r.d * (float)(signed char)mmq_byte(r.q, i);
   }
+  static constexpr bool kMin = false;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = (float)(signed char)mmq_byte(r.q, i);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.d; }
+  static __device__ __forceinline__ float minv(const Raw &) { return 0.0f; }
 };
 
 // K-quant 6-bit scale / min of sub-block j from the 12 scale bytes.
@@ -178,6 +213,13 @@ struct FmtQ4_K { // 256 / 144 B: [f16 d | f16 dmin | scales[12] | qs[128]]
 #pragma unroll
     for (int i = 0; i < 16; i++) v[i] = r.dl * (float)((mmq_byte(r.q, i) >> r.sh) & 15u) - r.ml;
   }
+  static constexpr bool kMin = true;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = (float)((mmq_byte(r.q, i) >> r.sh) & 15u);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.dl; }
+  static __device__ __forceinline__ float minv(const Raw &r) { return r.ml; }
 };
 
 struct FmtQ5_K { // 256 / 176 B: [f16 d | f16 dmin | scales[12] | qh[32] | qs[128]]
@@ -199,6 +241,14 @@ struct FmtQ5_K { // 256 / 176 B: [f16 d | f16 dmin | scales[12] | qh[32] | qs[12
       v[i] = r.dl * (float)q - r.ml;
     }
   }
+  static constexpr bool kMin = true;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++)
+      v[i] = (float)(((mmq_byte(r.q, i) >> r.sh) & 15u) | (((mmq_byte(r.qh, i) >> r.j) & 1u) << 4));
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.dl; }
+  static __device__ __forceinline__ float minv(const Raw &r) { return r.ml; }
 };
 
 struct FmtQ6_K { // 256 / 210 B: [ql[128] | qh[64] | int8 scales[16] | f16 d]
@@ -221,6 +271,14 @@ struct FmtQ6_K { // 256 / 210 B: [ql[128] | qh[64] | int8 scales[16] | f16 d]
       v[i] = r.ds * (float)(q - 32);
     }
   }
+  static constexpr bool kMin = false;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++)
+      v[i] = (float)(((int)((mmq_byte(r.ql, i) >> r.shl) & 15u) | (int)(((mmq_byte(r.qh, i) >> r.shh) & 3u) << 4)) - 32);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.ds; }
+  static __device__ __forceinline__ float minv(const Raw &) { return 0.0f; }
 };
 
 struct FmtInt4 { // codes U32 (N, K/8), scales / zeros F32 (N, K/G)
@@ -239,6 +297,16 @@ struct FmtInt4 { // codes U32 (N, K/8), scales / zeros F32 (N, K/G)
       v[i] = r.s * ((float)((w >> (4 * (i & 7))) & 15u) - r.z);
     }
   }
+  static constexpr bool kMin = true;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) {
+      const unsigned w = i < 8 ? r.q.x : r.q.y;
+      v[i] = (float)((w >> (4 * (i & 7))) & 15u);
+    }
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.s; }
+  static __device__ __forceinline__ float minv(const Raw &r) { return r.s * r.z; }
 };
 
 template <class F, typename XT, typename T, typename O, int BM>
@@ -377,6 +445,185 @@ MMQ_TC_FMT(q6_k, FmtQ6_K)
 MMQ_TC_FMT(int4, FmtInt4)
 // BF16 activations and output (MatMulInt4 on BF16 x).
 MMQ_TC_TILES(int4_bf16x, FmtInt4, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16)
+
+// The near-F32 kernel (see the top): F32 x scaled by rs (mmq_row_scale),
+// 64-row tiles only (the hi and lo x tiles, the code tile and the scales
+// take 44.5 KiB of the 48 of static shared memory).
+template <class F>
+static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ x, const unsigned char *__restrict__ w,
+                                                      const float *__restrict__ s, const float *__restrict__ z,
+                                                      const float *__restrict__ rs, float *__restrict__ out, int M,
+                                                      int N, int K, int G, long long rowBytes) {
+  constexpr int BM = 64, BN = 128, BK = 32, KP = BK + 8;
+  constexpr int WM = BM / 2, WN = BN / 4, MT = WM / 16, NT = WN / 8;
+  constexpr int A_PER = BM * BK / 4 / 256;
+  __shared__ __align__(16) unsigned short Ah[2][BM][KP];
+  __shared__ __align__(16) unsigned short Al[2][BM][KP];
+  __shared__ __align__(16) unsigned short Bs[2][BN][KP];
+  __shared__ __align__(16) float Ds[2][2][BN]; // scale of weight row n for k16 half h: Ds[buf][h][n]
+  __shared__ __align__(16) float Ms[2][BN];    // min of weight row n over the step
+  __shared__ float Sx[2][BM];                  // Σ over the step of row m's scaled x
+
+  const int t = threadIdx.x, lane = t % 32, warp = t / 32, wm = warp / 4, wn = warp % 4;
+  const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
+  const int bn = n0 + t / 2, bh = t & 1;
+  const bool bin = bn < N;
+  const unsigned char *wrow = w + (long long)(bin ? bn : 0) * rowBytes;
+
+  float sc[A_PER];
+  const float *xr[A_PER];
+#pragma unroll
+  for (int j = 0; j < A_PER; j++) {
+    const int e = t + 256 * j, m = m0 + e / 8;
+    sc[j] = m < M ? rs[m] : 0.0f;
+    xr[j] = x + (long long)(m < M ? m : 0) * K + (e % 8) * 4;
+  }
+
+  float4 ra[A_PER];
+  typename F::Raw rb;
+  auto loadTile = [&](int c) {
+#pragma unroll
+    for (int j = 0; j < A_PER; j++) ra[j] = mmq_x4(xr[j] + c * BK);
+    if (bin) F::load(rb, wrow, c, bh, bn, K, s, z, G);
+  };
+  auto storeTile = [&](int buf) {
+#pragma unroll
+    for (int j = 0; j < A_PER; j++) {
+      const int e = t + 256 * j;
+      const float f = sc[j];
+      const float4 v = make_float4(ra[j].x * f, ra[j].y * f, ra[j].z * f, ra[j].w * f);
+      const __half2 h0 = __floats2half2_rn(v.x, v.y), h1 = __floats2half2_rn(v.z, v.w);
+      const float2 g0 = __half22float2(h0), g1 = __half22float2(h1);
+      const __half2 l0 = __floats2half2_rn(v.x - g0.x, v.y - g0.y), l1 = __floats2half2_rn(v.z - g1.x, v.w - g1.y);
+      *reinterpret_cast<uint2 *>(&Ah[buf][e / 8][(e % 8) * 4]) =
+          make_uint2(*reinterpret_cast<const unsigned *>(&h0), *reinterpret_cast<const unsigned *>(&h1));
+      *reinterpret_cast<uint2 *>(&Al[buf][e / 8][(e % 8) * 4]) =
+          make_uint2(*reinterpret_cast<const unsigned *>(&l0), *reinterpret_cast<const unsigned *>(&l1));
+      if (F::kMin) { // the 8 lanes of a row are lanes 8i .. 8i + 7
+        float r = (v.x + v.y) + (v.z + v.w);
+        r += __shfl_xor_sync(0xffffffffu, r, 1);
+        r += __shfl_xor_sync(0xffffffffu, r, 2);
+        r += __shfl_xor_sync(0xffffffffu, r, 4);
+        if ((t & 7) == 0) Sx[buf][e / 8] = r;
+      }
+    }
+    unsigned p[8];
+    float d = 0.0f, mn = 0.0f;
+    if (bin) {
+      float v[16];
+      F::codes(rb, v);
+#pragma unroll
+      for (int i = 0; i < 8; i++) p[i] = mmq_h<__half>::pack(v[2 * i], v[2 * i + 1]);
+      d = F::scale(rb);
+      mn = F::minv(rb);
+    } else {
+#pragma unroll
+      for (int i = 0; i < 8; i++) p[i] = 0u;
+    }
+    *reinterpret_cast<uint4 *>(&Bs[buf][t / 2][16 * bh]) = make_uint4(p[0], p[1], p[2], p[3]);
+    *reinterpret_cast<uint4 *>(&Bs[buf][t / 2][16 * bh + 8]) = make_uint4(p[4], p[5], p[6], p[7]);
+    Ds[buf][bh][t / 2] = d;
+    if (F::kMin && bh == 0) Ms[buf][t / 2] = mn;
+  };
+
+  const int iters = K / BK;
+  loadTile(0);
+  storeTile(0);
+  __syncthreads();
+
+  float acc[MT][NT][4];
+#pragma unroll
+  for (int i = 0; i < MT; i++)
+#pragma unroll
+    for (int j = 0; j < NT; j++)
+#pragma unroll
+      for (int k = 0; k < 4; k++) acc[i][j][k] = 0.0f;
+
+  // Accumulator i of an m16n8 tile: row lane / 4 (+ 8 for i >= 2), column
+  // 2 (lane % 4) + i % 2.
+  const int cb = wn * WN + (lane % 4) * 2, rb0 = wm * WM + lane / 4;
+  for (int it = 0; it < iters; it++) {
+    const int buf = it & 1;
+    const bool more = it + 1 < iters;
+    if (more) loadTile(it + 1);
+    if (F::kMin) {
+#pragma unroll
+      for (int mt = 0; mt < MT; mt++) {
+        const float s0 = Sx[buf][rb0 + mt * 16], s1 = Sx[buf][rb0 + mt * 16 + 8];
+#pragma unroll
+        for (int nt = 0; nt < NT; nt++) {
+          const float2 mv = *reinterpret_cast<const float2 *>(&Ms[buf][cb + nt * 8]);
+          acc[mt][nt][0] -= mv.x * s0;
+          acc[mt][nt][1] -= mv.y * s0;
+          acc[mt][nt][2] -= mv.x * s1;
+          acc[mt][nt][3] -= mv.y * s1;
+        }
+      }
+    }
+#pragma unroll
+    for (int ks = 0; ks < BK; ks += 16) {
+      unsigned ah[MT][4], al[MT][4], b[NT][2];
+#pragma unroll
+      for (int mt = 0; mt < MT; mt++) {
+        mmq_ldm4(ah[mt], &Ah[buf][wm * WM + mt * 16 + lane % 16][ks + (lane / 16) * 8]);
+        mmq_ldm4(al[mt], &Al[buf][wm * WM + mt * 16 + lane % 16][ks + (lane / 16) * 8]);
+      }
+#pragma unroll
+      for (int nt = 0; nt < NT; nt += 2) {
+        unsigned q[4];
+        mmq_ldm4(q, &Bs[buf][wn * WN + nt * 8 + lane % 8 + (lane >> 4) * 8][ks + ((lane >> 3) & 1) * 8]);
+        b[nt][0] = q[0], b[nt][1] = q[1], b[nt + 1][0] = q[2], b[nt + 1][1] = q[3];
+      }
+#pragma unroll
+      for (int nt = 0; nt < NT; nt++) {
+        const float2 dv = *reinterpret_cast<const float2 *>(&Ds[buf][ks / 16][cb + nt * 8]);
+#pragma unroll
+        for (int mt = 0; mt < MT; mt++) {
+          float p[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+          mmq_h<__half>::mma(p, al[mt], b[nt]);
+          mmq_h<__half>::mma(p, ah[mt], b[nt]);
+          acc[mt][nt][0] = fmaf(dv.x, p[0], acc[mt][nt][0]);
+          acc[mt][nt][1] = fmaf(dv.y, p[1], acc[mt][nt][1]);
+          acc[mt][nt][2] = fmaf(dv.x, p[2], acc[mt][nt][2]);
+          acc[mt][nt][3] = fmaf(dv.y, p[3], acc[mt][nt][3]);
+        }
+      }
+    }
+    if (more) storeTile(buf ^ 1);
+    __syncthreads();
+  }
+
+#pragma unroll
+  for (int mt = 0; mt < MT; mt++)
+#pragma unroll
+    for (int i = 0; i < 4; i += 2) {
+      const int m = m0 + rb0 + mt * 16 + i * 4;
+      if (m >= M) continue;
+      const float inv = 1.0f / rs[m];
+      float *orow = out + (long long)m * N;
+#pragma unroll
+      for (int nt = 0; nt < NT; nt++)
+#pragma unroll
+        for (int j = 0; j < 2; j++) {
+          const int n = n0 + cb + nt * 8 + j;
+          if (n < N) orow[n] = acc[mt][nt][i + j] * inv;
+        }
+    }
+}
+
+#define MMQ_TC_S2(FN, F)                                                                                           \
+  extern "C" __global__ void __launch_bounds__(256, 2)                                                             \
+      mmq_tc_##FN##_s2_64(const float *x, const unsigned char *w, const float *s, const float *z, const float *rs, \
+                          float *out, int M, int N, int K, int G, long long rowBytes) {                            \
+    mmq_tc_s2_body<F>(x, w, s, z, rs, out, M, N, K, G, rowBytes);                                                  \
+  }
+MMQ_TC_S2(q4_0, FmtQ4_0)
+MMQ_TC_S2(q5_0, FmtQ5_0)
+MMQ_TC_S2(q8_0, FmtQ8_0)
+MMQ_TC_S2(q4_k, FmtQ4_K)
+MMQ_TC_S2(q5_k, FmtQ5_K)
+MMQ_TC_S2(q6_k, FmtQ6_K)
+MMQ_TC_S2(int4, FmtInt4)
 
 // rs[m] = 2^e with e chosen so that max_k |x[m, k]| · rs[m] < 2^14 (1 for
 // a zero or non-finite row): the F16 kernels' exact row scale. One block

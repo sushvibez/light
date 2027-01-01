@@ -66,12 +66,13 @@ const int4GEMVMaxM = 8
 const int4TCMaxRowsBF16 = 512
 
 // MatMulInt4 computes x · Wᵀ for a 4-bit weight w: x is (M, K) F32 or BF16,
-// the result (M, N) at x's dtype. Up to 8 rows (decode) on CUDA it runs a
+// the result (M, N) at x's dtype. On compute capability 8.0+ F32 x from 2
+// rows runs the near-F32 tensor-core kernel decoding the codes into shared
+// memory (see QuantPrefillNearF32). Up to 8 rows (decode) on CUDA it runs a
 // fused GEMV reading the packed codes directly (half a byte per weight);
-// past that, on compute capability 8.0+, the tensor-core kernel decoding
-// the codes into shared memory (BF16 x at BF16, F32 x at F16: see
-// QuantPrefillF16); otherwise the weight is expanded into the shared
-// scratch buffer (see fp8Scratch) and multiplied by the regular GEMM.
+// past that BF16 x takes the tensor-core kernel at BF16; otherwise the
+// weight is expanded into the shared scratch buffer (see fp8Scratch) and
+// multiplied by the regular GEMM.
 func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 	if x.Rank() != 2 || x.Dim(1) != w.K() {
 		return nil, fmt.Errorf("ops.MatMulInt4: x %v, weight (%d, %d)", x.Shape(), w.N(), w.K())
@@ -91,6 +92,38 @@ func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 			return nil, err
 		}
 	}
+	// Tensor cores (CUDA, compute capability 8.0+): BF16 x at BF16, as the
+	// dequantize + MatMulMixed route below rounds it, from 9 to
+	// int4TCMaxRowsBF16 rows; F32 x near F32 (QuantPrefillNearF32) or at
+	// F16 (QuantPrefillF16) from MatMulQTCMinRows rows, ahead of the GEMV
+	// (0.46 against 1.0 to 3.9 ms from 2 to 8 rows on an 11008 x 4096 g128
+	// weight, RTX 5060 Ti).
+	tc := func(half dtype.DType) (*tensor.Tensor, bool, error) {
+		k, err := registry.Lookup(registry.Key{Op: "int4_matmul_tc", Dev: x.Device().Kind(), DType: x.DType()})
+		if err != nil {
+			return nil, false, nil
+		}
+		out, err := tensor.Empty(x.DType(), []int{M, N}, x.Device())
+		if err != nil {
+			return nil, false, err
+		}
+		err = k(&registry.Context{Inputs: []*tensor.Tensor{xc, w.Codes, w.Scales, w.Zeros}, Output: out,
+			Attrs: map[string]any{"group": w.Group, "half": half}})
+		if errors.Is(err, registry.ErrUnsupported) {
+			return nil, false, nil
+		}
+		return out, err == nil, err
+	}
+	if device.IsCUDA(x.Device()) && x.DType() == dtype.F32 && M >= MatMulQTCMinRows &&
+		(QuantPrefillF16 || quantPrefillNearF32Rows(M)) {
+		half := dtype.F32
+		if QuantPrefillF16 {
+			half = dtype.F16
+		}
+		if out, ok, err := tc(half); ok || err != nil {
+			return out, err
+		}
+	}
 	// The fused kernel: decode GEMV for M ≤ 8 on GPUs; on the CPU it is the
 	// row-decode + SIMD dot kernel for any M.
 	if (M <= int4GEMVMaxM || device.IsCPU(x.Device())) && w.K()%32 == 0 && w.Group%32 == 0 {
@@ -106,28 +139,9 @@ func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 			return out, nil
 		}
 	}
-	// Prefill on tensor cores (CUDA, compute capability 8.0+): BF16 x at
-	// BF16, as the dequantize + MatMulMixed route below rounds it, up to
-	// int4TCMaxRowsBF16 rows; F32 x at F16 when QuantPrefillF16 allows it.
-	if device.IsCUDA(x.Device()) && M >= MatMulQTCMinRows &&
-		(x.DType() == dtype.BF16 && M <= int4TCMaxRowsBF16 || x.DType() == dtype.F32 && QuantPrefillF16) {
-		half := dtype.BF16
-		if x.DType() == dtype.F32 {
-			half = dtype.F16
-		}
-		if k, err := registry.Lookup(registry.Key{Op: "int4_matmul_tc", Dev: x.Device().Kind(), DType: x.DType()}); err == nil {
-			out, err := tensor.Empty(x.DType(), []int{M, N}, x.Device())
-			if err != nil {
-				return nil, err
-			}
-			err = k(&registry.Context{Inputs: []*tensor.Tensor{xc, w.Codes, w.Scales, w.Zeros}, Output: out,
-				Attrs: map[string]any{"group": w.Group, "half": half}})
-			if err == nil {
-				return out, nil
-			}
-			if !errors.Is(err, registry.ErrUnsupported) {
-				return nil, err
-			}
+	if device.IsCUDA(x.Device()) && x.DType() == dtype.BF16 && M >= MatMulQTCMinRows && M <= int4TCMaxRowsBF16 {
+		if out, ok, err := tc(dtype.BF16); ok || err != nil {
+			return out, err
 		}
 	}
 	gemm := func(dq *tensor.Tensor) (*tensor.Tensor, error) {

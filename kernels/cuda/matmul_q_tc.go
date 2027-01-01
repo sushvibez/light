@@ -38,7 +38,8 @@ var MatMulQTCTileM = 0
 // capability 8.0 and newer; ErrUnsupported elsewhere):
 //
 //	matmul_q_tc (DType = GGUF weight type): Inputs x F32 (M, K), w (N, K)
-//	  quantized; Output F32 (M, N); Attrs "half" dtype.F16 or dtype.BF16.
+//	  quantized; Output F32 (M, N); Attrs "half" dtype.F16, dtype.BF16 or
+//	  dtype.F32 (near-F32: see below).
 //	int4_matmul_tc (DType = x's, F32 or BF16): Inputs x (M, K), codes U32
 //	  (N, K/8), scales, zeros F32 (N, K/G); Output (M, N) at x's dtype;
 //	  Attrs "group", "half" (BF16 x: BF16 only).
@@ -46,6 +47,10 @@ var MatMulQTCTileM = 0
 // The weight tiles decode to the 16-bit type in shared memory; with F16 the
 // x rows are scaled by a power of two first (mmq_row_scale), so the result
 // is exact up to the rounding of x and w to 16 bits and F32 accumulation.
+// "half" F32 runs the near-F32 kernels (mmq_tc_*_s2_64): the weight's
+// integer codes in F16 (exact), x split into two F16 parts after the row
+// scale (about 22 bits), two mma per step and the weight scales applied in
+// F32, which is the F32 product up to F32 rounding.
 func init() {
 	modules = append(modules, &lazyModule{name: "matmul_q_tc", data: matmulQTCPTX})
 	for dt := range matmulQTCNames {
@@ -101,8 +106,8 @@ func int4MatMulTCLauncher(ctx *registry.Context) error {
 func mmqTC(ctx *registry.Context, name string, x, w, s, z *tensor.Tensor, G int, out *tensor.Tensor, rowBytes int64) error {
 	M, K, N := x.Dim(0), x.Dim(1), w.Dim(0)
 	half, _ := ctx.Attrs["half"].(dtype.DType)
-	if half != dtype.F16 && half != dtype.BF16 {
-		return fmt.Errorf("cuda %s: half %v (want F16 or BF16)", name, half)
+	if half != dtype.F16 && half != dtype.BF16 && (half != dtype.F32 || x.DType() != dtype.F32) {
+		return fmt.Errorf("cuda %s: half %v (want F16 or BF16, or F32 for F32 x)", name, half)
 	}
 	if K%32 != 0 || x.Offset() != 0 || w.Offset() != 0 || out.Offset() != 0 || !x.IsContiguous() || M == 0 || N == 0 {
 		return registry.ErrUnsupported
@@ -115,7 +120,7 @@ func mmqTC(ctx *registry.Context, name string, x, w, s, z *tensor.Tensor, G int,
 	}
 	kname := "mmq_tc_" + name
 	if name != "int4_bf16x" {
-		kname += map[dtype.DType]string{dtype.F16: "_f16", dtype.BF16: "_bf16"}[half]
+		kname += map[dtype.DType]string{dtype.F16: "_f16", dtype.BF16: "_bf16", dtype.F32: "_s2"}[half]
 	}
 	// 64-row tiles up to 255 rows (twice the blocks; 0.32 against 0.51 ms
 	// for 64 x 4096 · (11008 x 4096)ᵀ on an RTX 5060 Ti), 128 from 256
@@ -127,6 +132,9 @@ func mmqTC(ctx *registry.Context, name string, x, w, s, z *tensor.Tensor, G int,
 			bm = 128
 		}
 	}
+	if half == dtype.F32 {
+		bm = 64 // the near-F32 kernels' only tile
+	}
 	fn, err := GetKernel(fmt.Sprintf("%s_%d", kname, bm))
 	if err != nil {
 		return err
@@ -137,7 +145,7 @@ func mmqTC(ctx *registry.Context, name string, x, w, s, z *tensor.Tensor, G int,
 		sP, zP = s.Storage().CUDAPtr(), z.Storage().CUDAPtr()
 	}
 	var rs *tensor.Tensor
-	if half == dtype.F16 {
+	if half == dtype.F16 || half == dtype.F32 {
 		if rs, err = tensor.Empty(dtype.F32, []int{M}, out.Device()); err != nil {
 			return err
 		}

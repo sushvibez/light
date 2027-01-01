@@ -22,9 +22,9 @@ import (
 //	     CUDA kernels, and every GGUF type plus FV5 / FV5B fused CPU ones
 //	     (rows decoded to quant.Dequantize's floats); the rest fall back
 //	     to quant.Dequantize + MatMul, which costs a full F32 copy of w.
-//	     With QuantPrefillF16 (opt-in, approximate) those six run on
-//	     tensor cores at F16 from MatMulQTCMinRows rows on compute
-//	     capability 8.0+ GPUs.
+//	     From 2 rows those six run on tensor cores near F32 on compute
+//	     capability 8.0+ GPUs (QuantPrefillNearF32), or at F16 with
+//	     QuantPrefillF16 (opt-in, approximate).
 //	returns F32 (M, N)
 //
 // K must be a multiple of the format's block size (32 or 256), which GGUF
@@ -57,6 +57,12 @@ func MatMulQ(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 	if device.IsCUDA(x.Device()) && M >= MatMulQTCMinRows && QuantPrefillF16 {
 		// F16 tensor cores (see QuantPrefillF16).
 		if y, ok, err := matMulQTC(xC, w, dtype.F16); ok || err != nil {
+			return y, err
+		}
+	}
+	if device.IsCUDA(x.Device()) && quantPrefillNearF32Rows(M) {
+		// Near-F32 tensor cores (see QuantPrefillNearF32).
+		if y, ok, err := matMulQTC(xC, w, dtype.F32); ok || err != nil {
 			return y, err
 		}
 	}
@@ -97,7 +103,8 @@ var MatMulQDequantMinRows = 8
 // capability 8.0 and newer run the quantized matmuls on Light's
 // tensor-core kernels (kernels/cuda/src/matmul_q_tc.cu): MatMulQMixed and
 // MatMulInt4 on BF16 activations past its 8-row GEMV at BF16, MatMulQ and
-// F32 MatMulInt4 at F16 with QuantPrefillF16. The weight decodes tile by
+// F32 MatMulInt4 near F32 (QuantPrefillNearF32, its own row bounds) or at
+// F16 with QuantPrefillF16. The weight decodes tile by
 // tile into shared memory as 16-bit values, so it is never expanded in
 // device memory, and the products accumulate in F32. One row keeps the
 // decode GEMV kernels. On an RTX 5060 Ti a Q4_K 11008 x 4096 weight takes
@@ -120,10 +127,36 @@ var MatMulQTCMaxRowsBF16 = 1024
 // random weights and N(0, 1) activations with outlier rows, 2.3e-4
 // relative RMS and 3.9e-4 max difference over the output's max
 // (TestCUDAMatMulQTensorCores; BF16's bars are 5e-3 and 2e-2). Opt-in
-// (LIGHT_QUANT_TC=1): the F32 routes agree with the dequantized F32 matmul
-// to 2e-4 and tests hold them to that (TestCUDAMatMulQParity,
-// TestFluxGGUFMatchesDequantized), which F16 inputs miss.
+// (LIGHT_QUANT_TC=1), ahead of QuantPrefillNearF32: the F32 routes agree
+// with the dequantized F32 matmul to 2e-4 and tests hold them to that
+// (TestCUDAMatMulQParity, TestFluxGGUFMatchesDequantized), which F16
+// inputs miss. About 1.8x faster than near-F32 from 256 rows, 1.2 to 1.6x
+// below.
 var QuantPrefillF16 = os.Getenv("LIGHT_QUANT_TC") == "1"
+
+// QuantPrefillNearF32 lets MatMulQ and MatMulInt4 with F32 activations
+// take the near-F32 tensor-core kernels from QuantPrefillNearF32MinRows to
+// QuantPrefillNearF32MaxRows rows: the weight's integer codes go to the
+// tensor cores in F16, which holds them exactly, each x value (after the
+// F16 row scale) as two F16 parts carrying about 22 bits, two mma per
+// step, and the weight's scales and mins are applied in F32. The result is
+// the F32 product up to F32 rounding: 3e-7 relative RMS, 5e-7 max over the
+// output's max on random weights (TestCUDAMatMulQTensorCores), where the
+// F32 routes are held to 2e-4. On an RTX 5060 Ti (TestMatMulQNearF32Bench)
+// it is faster than those routes for all six GGUF formats and 4-bit from 2
+// to 4096 rows: Q4_K 11008 x 4096 0.47 ms from 2 to 64 rows (1.1 to 2.0 ms),
+// 5.5 ms at 1024 (7.9), 21.8 at 4096 (27.6); Q6_K and Q8_0 gain least at
+// 4096 rows (4 and 6 %). LIGHT_QUANT_TC=0 turns it off.
+var QuantPrefillNearF32 = os.Getenv("LIGHT_QUANT_TC") != "0"
+
+// QuantPrefillNearF32MinRows and QuantPrefillNearF32MaxRows bound the rows
+// that take the near-F32 kernels (see QuantPrefillNearF32); one row keeps
+// the decode GEMV kernels (0.09 ms for Q4_K 11008 x 4096 against 0.47).
+var QuantPrefillNearF32MinRows, QuantPrefillNearF32MaxRows = 2, 1 << 30
+
+func quantPrefillNearF32Rows(M int) bool {
+	return QuantPrefillNearF32 && M >= QuantPrefillNearF32MinRows && M <= QuantPrefillNearF32MaxRows
+}
 
 // matMulQTC runs x · dequant(w)ᵀ on the tensor-core kernel computing at
 // half (F16 or BF16); ok is false where there is none for w's format or

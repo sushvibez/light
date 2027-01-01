@@ -23,9 +23,9 @@ import (
 // TestLlamaQuantPrefillBench times a prompt prefill through a few
 // Llama-2-7B-shaped layers (width 4096, MLP 11008, 32 heads of 128) with
 // random Q4_K and 4-bit (g128) weights, with the quantized prefill matmuls
-// on the dequantize + cuBLAS F32 route and on the F16 tensor-core kernels
-// (ops.QuantPrefillF16), and the logits' relative RMS difference between
-// the two.
+// on the dequantize + cuBLAS F32 route, the near-F32 tensor-core kernels
+// (ops.QuantPrefillNearF32) and the F16 ones (ops.QuantPrefillF16), and
+// the logits' relative RMS difference from the first.
 //
 //	LIGHT_QPREFILL_BENCH=1 go test ./models -run TestLlamaQuantPrefillBench -v
 func TestLlamaQuantPrefillBench(t *testing.T) {
@@ -36,7 +36,7 @@ func TestLlamaQuantPrefillBench(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	defer func(v bool) { ops.QuantPrefillF16 = v }(ops.QuantPrefillF16)
+	defer func(v, n bool) { ops.QuantPrefillF16, ops.QuantPrefillNearF32 = v, n }(ops.QuantPrefillF16, ops.QuantPrefillNearF32)
 	cfg := LlamaConfig{VocabSize: 2048, HiddenSize: 4096, IntermediateSize: 11008, NumLayers: 4, NumHeads: 32,
 		NumKVHeads: 32, HeadDim: 128, MaxPosition: 4096, RopeBase: 10000, RmsEps: 1e-5, LazyLinear: true}
 	rng := rand.New(rand.NewPCG(7, 8))
@@ -98,21 +98,28 @@ func TestLlamaQuantPrefillBench(t *testing.T) {
 				sort.Float64s(ds)
 				return out, ds[len(ds)/2]
 			}
-			ops.QuantPrefillF16 = false
+			ops.QuantPrefillF16, ops.QuantPrefillNearF32 = false, false
 			ref, before := run()
+			ops.QuantPrefillNearF32 = true
+			near, nearT := run()
 			ops.QuantPrefillF16 = true
 			got, after := run()
 			a, _ := ref.To(device.CPU())
-			b, _ := got.To(device.CPU())
-			av, bv := tensor.MustSlice[float32](a), tensor.MustSlice[float32](b)
-			var num, den float64
-			for i := range av {
-				d := float64(bv[i] - av[i])
-				num += d * d
-				den += float64(av[i]) * float64(av[i])
+			av := tensor.MustSlice[float32](a)
+			diff := func(y *tensor.Tensor) float64 {
+				b, _ := y.To(device.CPU())
+				bv := tensor.MustSlice[float32](b)
+				var num, den float64
+				for i := range av {
+					d := float64(bv[i] - av[i])
+					num += d * d
+					den += float64(av[i]) * float64(av[i])
+				}
+				return math.Sqrt(num / den)
 			}
-			t.Logf("%s, %d layers, %d tokens: dequant + cuBLAS F32 %.1f ms (%.0f tok/s), F16 tensor cores %.1f ms (%.0f tok/s), %.2fx; logits rel RMS diff %.2g",
-				format, cfg.NumLayers, T, before*1e3, float64(T)/before, after*1e3, float64(T)/after, before/after, math.Sqrt(num/den))
+			t.Logf("%s, %d layers, %d tokens: dequant + cuBLAS F32 %.1f ms (%.0f tok/s); near-F32 tensor cores %.1f ms (%.0f tok/s), %.2fx, logits rel RMS diff %.2g; F16 tensor cores %.1f ms (%.0f tok/s), %.2fx, logits rel RMS diff %.2g",
+				format, cfg.NumLayers, T, before*1e3, float64(T)/before, nearT*1e3, float64(T)/nearT, before/nearT, diff(near),
+				after*1e3, float64(T)/after, before/after, diff(got))
 		}
 	}
 }
