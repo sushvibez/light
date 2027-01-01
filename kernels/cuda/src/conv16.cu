@@ -30,6 +30,22 @@ static __device__ __forceinline__ void conv_put(__half *p, float v) { *p = __flo
 
 #include "conv_common.cuh"
 
+// conv16_put2 stores two adjacent outputs (p 4- / 8-byte aligned), each
+// rounded once as conv_put rounds it.
+static __device__ __forceinline__ void conv16_put2(__nv_bfloat16 *p, float a, float b) {
+  __nv_bfloat162 v;
+  v.x = __float2bfloat16_rn(a), v.y = __float2bfloat16_rn(b);
+  *reinterpret_cast<__nv_bfloat162 *>(p) = v;
+}
+static __device__ __forceinline__ void conv16_put2(__half *p, float a, float b) {
+  __half2 v;
+  v.x = __float2half_rn(a), v.y = __float2half_rn(b);
+  *reinterpret_cast<__half2 *>(p) = v;
+}
+static __device__ __forceinline__ void conv16_put2(float *p, float a, float b) {
+  *reinterpret_cast<float2 *>(p) = make_float2(a, b);
+}
+
 template <typename T> struct conv16_mma;
 template <> struct conv16_mma<__nv_bfloat16> {
   static __device__ __forceinline__ void run(float *d, const unsigned *a, const unsigned *b) {
@@ -195,6 +211,32 @@ static __device__ __forceinline__ void conv16_body(
 
   // Accumulator i of an m16n8 tile: row lane / 4 (+ 8 for i >= 2), column
   // 2 (lane % 4) + i % 2.
+  if (r == 1 && P % 2 == 0) {
+    // No shuffle: a thread's two columns are adjacent pixels of one
+    // output row, even-aligned, stored as one pair (the same arithmetic
+    // as conv_out1, inline).
+#pragma unroll
+    for (int mt = 0; mt < MT; mt++)
+#pragma unroll
+      for (int i = 0; i < 4; i += 2) {
+        const int co = m0 + wm * WM + mt * 16 + lane / 4 + i * 4;
+        if (co >= Cout) continue;
+        const long long ob = (n * Cout + co) * P;
+#pragma unroll
+        for (int nt = 0; nt < NT; nt++) {
+          const long long p = p0 + wn * WN + nt * 8 + (lane % 4) * 2;
+          if (p >= P) continue;
+          float v0 = conv_epi(acc[mt][nt][i], co, bias, slope, act, alpha, slopeShared);
+          float v1 = conv_epi(acc[mt][nt][i + 1], co, bias, slope, act, alpha, slopeShared);
+          if (res) {
+            v0 = __fadd_rn(v0, conv_f(res[ob + p]));
+            v1 = __fadd_rn(v1, conv_f(res[ob + p + 1]));
+          }
+          conv16_put2(&out[ob + p], v0, v1);
+        }
+      }
+    return;
+  }
 #pragma unroll
   for (int mt = 0; mt < MT; mt++)
 #pragma unroll
