@@ -65,14 +65,23 @@ const int4GEMVMaxM = 8
 // against 0.32 ms at 256).
 const int4TCMaxRowsBF16 = 512
 
+// Int4BF16TCMinRows is the row count from which MatMulInt4 with BF16
+// activations takes the tensor-core kernel (BF16 compute, the small-row
+// kernel up to 16 rows) ahead of the decode GEMV: on an RTX 5060 Ti,
+// 11008 x 4096, 0.10 to 0.15 ms from 2 to 8 rows for groups of 32 and 128,
+// where the GEMV takes 0.51 to 2.0 ms (TestMatMulQRouteBench). One row
+// keeps the GEMV (0.27 ms; the small-row kernel's 0.11, but at BF16
+// rounding of the weight, where the GEMV multiplies it in F32).
+var Int4BF16TCMinRows = 2
+
 // MatMulInt4 computes x · Wᵀ for a 4-bit weight w: x is (M, K) F32 or BF16,
 // the result (M, N) at x's dtype. On compute capability 8.0+ F32 x from 2
-// rows runs the near-F32 tensor-core kernel decoding the codes into shared
-// memory (see QuantPrefillNearF32). Up to 8 rows (decode) on CUDA it runs a
-// fused GEMV reading the packed codes directly (half a byte per weight);
-// past that BF16 x takes the tensor-core kernel at BF16; otherwise the
-// weight is expanded into the shared scratch buffer (see fp8Scratch) and
-// multiplied by the regular GEMM.
+// rows runs the near-F32 tensor-core kernels decoding the codes on the fly
+// (see QuantPrefillNearF32), BF16 x from 2 to int4TCMaxRowsBF16 rows the
+// BF16 ones. Otherwise up to 8 rows (one-row decode, older GPUs) on CUDA it
+// runs a fused GEMV reading the packed codes directly (half a byte per
+// weight); past that the weight is expanded into the shared scratch buffer
+// (see fp8Scratch) and multiplied by the regular GEMM.
 func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 	if x.Rank() != 2 || x.Dim(1) != w.K() {
 		return nil, fmt.Errorf("ops.MatMulInt4: x %v, weight (%d, %d)", x.Shape(), w.N(), w.K())
@@ -92,12 +101,12 @@ func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 			return nil, err
 		}
 	}
-	// Tensor cores (CUDA, compute capability 8.0+): BF16 x at BF16, as the
-	// dequantize + MatMulMixed route below rounds it, from 9 to
-	// int4TCMaxRowsBF16 rows; F32 x near F32 (QuantPrefillNearF32) or at
-	// F16 (QuantPrefillF16) from MatMulQTCMinRows rows, ahead of the GEMV
-	// (0.46 against 1.0 to 3.9 ms from 2 to 8 rows on an 11008 x 4096 g128
-	// weight, RTX 5060 Ti).
+	// Tensor cores (CUDA, compute capability 8.0+), ahead of the GEMV: BF16
+	// x at BF16, as the dequantize + MatMulMixed route below rounds it,
+	// from Int4BF16TCMinRows to int4TCMaxRowsBF16 rows; F32 x near F32
+	// (QuantPrefillNearF32) or at F16 (QuantPrefillF16) from
+	// MatMulQTCMinRows rows (0.13 to 0.15 against 1.0 to 3.9 ms from 2 to 8
+	// rows on an 11008 x 4096 g128 weight, RTX 5060 Ti).
 	tc := func(half dtype.DType) (*tensor.Tensor, bool, error) {
 		k, err := registry.Lookup(registry.Key{Op: "int4_matmul_tc", Dev: x.Device().Kind(), DType: x.DType()})
 		if err != nil {
@@ -124,6 +133,11 @@ func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 			return out, err
 		}
 	}
+	if device.IsCUDA(x.Device()) && x.DType() == dtype.BF16 && M >= Int4BF16TCMinRows && M <= int4TCMaxRowsBF16 {
+		if out, ok, err := tc(dtype.BF16); ok || err != nil {
+			return out, err
+		}
+	}
 	// The fused kernel: decode GEMV for M ≤ 8 on GPUs; on the CPU it is the
 	// row-decode + SIMD dot kernel for any M.
 	if (M <= int4GEMVMaxM || device.IsCPU(x.Device())) && w.K()%32 == 0 && w.Group%32 == 0 {
@@ -140,7 +154,7 @@ func MatMulInt4(x *tensor.Tensor, w quant.Int4) (*tensor.Tensor, error) {
 		}
 	}
 	if device.IsCUDA(x.Device()) && x.DType() == dtype.BF16 && M >= MatMulQTCMinRows && M <= int4TCMaxRowsBF16 {
-		if out, ok, err := tc(dtype.BF16); ok || err != nil {
+		if out, ok, err := tc(dtype.BF16); ok || err != nil { // past the GEMV's rows
 			return out, err
 		}
 	}
