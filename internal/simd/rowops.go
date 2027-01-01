@@ -2,7 +2,7 @@ package simd
 
 // Row helpers of the fused attention kernel. Each is the plain loop's IEEE
 // operation lane by lane (one rounding per element, no fused multiply-add),
-// so the vector path gives the loop's bits.
+// so the vector paths (AVX2, 8 lanes; NEON, 4) give the loop's bits.
 
 // MulScalar sets x[i] *= s.
 func MulScalar(x []float32, s float32) {
@@ -10,6 +10,9 @@ func MulScalar(x []float32, s float32) {
 	if useAVX2 && len(x) >= 8 {
 		n8 = len(x) &^ 7
 		mulScalarAVX2(&x[0], n8, s)
+	} else if useNEON && len(x) >= 4 {
+		n8 = len(x) &^ 3
+		mulScalarNEON(&x[0], n8, s)
 	}
 	for i := n8; i < len(x); i++ {
 		x[i] *= s
@@ -22,6 +25,9 @@ func DivScalar(x []float32, s float32) {
 	if useAVX2 && len(x) >= 8 {
 		n8 = len(x) &^ 7
 		divScalarAVX2(&x[0], n8, s)
+	} else if useNEON && len(x) >= 4 {
+		n8 = len(x) &^ 3
+		divScalarNEON(&x[0], n8, s)
 	}
 	for i := n8; i < len(x); i++ {
 		x[i] /= s
@@ -38,6 +44,9 @@ func AddTo(x, y []float32) {
 	if useAVX2 && len(x) >= 8 {
 		n8 = len(x) &^ 7
 		addToAVX2(&x[0], &y[0], n8)
+	} else if useNEON && len(x) >= 4 {
+		n8 = len(x) &^ 3
+		addToNEON(&x[0], &y[0], n8)
 	}
 	for i := n8; i < len(x); i++ {
 		x[i] += y[i]
@@ -52,6 +61,9 @@ func Max(x []float32) float32 {
 	if useAVX2 && len(x) >= 8 {
 		i = len(x) &^ 7
 		m = maxAVX2(&x[0], i)
+	} else if useNEON && len(x) >= 4 {
+		i = len(x) &^ 3
+		m = maxNEON(&x[0], i)
 	}
 	for ; i < len(x); i++ {
 		if x[i] > m {

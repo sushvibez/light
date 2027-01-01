@@ -58,6 +58,11 @@ func TestGGUFDecodersMatchDequantize(t *testing.T) {
 				decodeRowAVX2(dt, raw, K, got, make([]float32, K/32))
 				check("avx2", got)
 			}
+			if ggufNEON[dt] {
+				got := make([]float32, K)
+				decodeRowNEON(dt, raw, K, got, make([]float32, K/32))
+				check("neon", got)
+			}
 		}
 	}
 }

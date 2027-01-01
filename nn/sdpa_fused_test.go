@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/simd"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/tensor"
 )
@@ -35,7 +36,10 @@ func TestSDPAFusedMatchesMaterialised(t *testing.T) {
 	for _, c := range cases {
 		q, k, v := mk(c.B, c.NH, c.Sq, c.D), mk(c.B, c.NH, c.Sk, c.D), mk(c.B, c.NH, c.Sk, c.D)
 		if !ops.SDPAFusedOK(q, k, v) {
-			t.Skip("fused CPU attention needs AVX2")
+			if simd.Accelerated() || simd.NEON() {
+				t.Fatalf("%+v: SDPAFusedOK false with AVX2 / NEON", c)
+			}
+			t.Skip("fused CPU attention needs AVX2 or NEON")
 		}
 		m2 := mk(c.Sq, c.Sk)
 		h := tensor.MustSlice[float32](m2)

@@ -20,7 +20,8 @@ const sdpaFusedRows = 16
 // sdpaFusedKernel is softmax(scale·q·kᵀ + mask)·v without the (BH, Sq, Sk)
 // score tensor: query blocks of each head in parallel, every step on the
 // block in cache. It gives the bits of nn.SDPA's materialised path on AVX2
-// (ops.SDPAFusedOK): the scores are MatTB's q_i · k_j, as the transposed
+// and on NEON (ops.SDPAFusedOK): the scores are MatTB's q_i · k_j, as the
+// transposed
 // path of matmulF32Fast and TBLanes give them; then the same F32 multiply,
 // mask add and softmax (max, simd.ExpSum, divide); the probabilities x
 // values is MatTB on vᵀ, which the batched matmul gives for 16 or more

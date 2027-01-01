@@ -128,8 +128,8 @@ func sweep(f vfun, step uint32, inRange func(float32) bool) (worst float64, at f
 // formula over a sweep of all float32 bit patterns (every 61st; every
 // 4093rd with -short), against the same formula as the fallback path.
 func TestVMathULP(t *testing.T) {
-	if !Accelerated() {
-		t.Skip("no AVX2: the fallback is the float64 formula itself")
+	if !Accelerated() && !NEON() {
+		t.Skip("no AVX2 or NEON: the fallback is the float64 formula itself")
 	}
 	step := uint32(61)
 	if testing.Short() {

@@ -263,9 +263,8 @@ func matmulQCPU(ctx *registry.Context) error {
 	raw := w.Storage().CPUBytes()[w.DType().ByteSize(w.Offset()):]
 	rowBytes := w.DType().ByteSize(K)
 	xs := asSlice[float32](x)[x.Offset():]
-	_, fast := ggufAVX2[w.DType()]
-	fast = fast && decodeAVX2
-	if fast && M == 1 && w.DType() == dtype.FV5 {
+	fast := ggufFast(w.DType())
+	if fast && decodeAVX2 && M == 1 && w.DType() == dtype.FV5 {
 		// Decode-shaped: dot each packed row with x, nothing stored.
 		o := asSlice[float32](out)
 		parallel.For(N, max(1, 16384/(K+1)), func(lo, hi int) {
@@ -279,8 +278,7 @@ func matmulQCPU(ctx *registry.Context) error {
 		r := raw[n*rowBytes:]
 		if fast {
 			var ds [2048]float32 // block scales (K ≤ 65536)
-			if K/32 <= len(ds) {
-				decodeRowAVX2(w.DType(), r, K, dst, ds[:])
+			if K/32 <= len(ds) && decodeRowFast(w.DType(), r, K, dst, ds[:]) {
 				return
 			}
 		}
@@ -306,8 +304,7 @@ func int4MatMulCPU(ctx *registry.Context) error {
 	xs := asSlice[float32](x)[x.Offset():]
 	ng := K / G
 	rowsTimesX(xs, asSlice[float32](out), M, K, N, func(n int, dst []float32) {
-		if decodeAVX2 && G%8 == 0 {
-			int4RowAVX2(&cs[n*(K/8)], &ss[n*ng], &zs[n*ng], &dst[0], ng, G/8)
+		if G%8 == 0 && int4RowFast(&cs[n*(K/8)], &ss[n*ng], &zs[n*ng], &dst[0], ng, G/8) {
 			return
 		}
 		words := cs[n*(K/8):]
@@ -324,27 +321,92 @@ func int4MatMulCPU(ctx *registry.Context) error {
 	return nil
 }
 
+// rowKernels are one instruction set's row and block decoders (nil where
+// it has none), each giving the Go decoders' floats exactly.
+type rowKernels struct {
+	q8_0, q4_0, q5_0 func(raw *byte, d *float32, dst *float32, nb int)
+	q4K              func(qs *byte, sc *float32, mn *float32, dst *float32)
+	q2K              func(qs *byte, dl *float32, ml *float32, dst *float32)
+	q3K              func(qs *byte, hm *byte, dl *float32, dst *float32)
+	q5K              func(qh *byte, qs *byte, sc *float32, mn *float32, dst *float32)
+	q6K              func(ql *byte, qh *byte, sc *float32, dst *float32)
+	fv5              func(raw *byte, dst *float32, nb int)
+}
+
+var avx2Kernels = rowKernels{q8_0RowAVX2, q4_0RowAVX2, q5_0RowAVX2, q4KBlockAVX2, q2KBlockAVX2, q3KBlockAVX2, q5KBlockAVX2, q6KBlockAVX2, fv5RowAVX2}
+
+// neonKernels: Q2_K, Q3_K and FV5 have no NEON decoder yet.
+var neonKernels = rowKernels{q8_0: q8_0RowNEON, q4_0: q4_0RowNEON, q5_0: q5_0RowNEON, q4K: q4KBlockNEON, q5K: q5KBlockNEON, q6K: q6KBlockNEON}
+
+// ggufNEON lists the formats decodeRowNEON handles.
+var ggufNEON = map[dtype.DType]bool{dtype.Q8_0: true, dtype.Q4_0: true, dtype.Q5_0: true, dtype.Q4_K: true, dtype.Q5_K: true, dtype.Q6_K: true}
+
+// ggufFast reports whether decodeRowFast has a vector decoder for dt on
+// this CPU.
+func ggufFast(dt dtype.DType) bool { return decodeAVX2 && ggufAVX2[dt] || decodeNEON && ggufNEON[dt] }
+
+// decodeRowFast is decodeRowAVX2 or decodeRowNEON, whichever this CPU
+// runs (false: neither, or no decoder for dt).
+func decodeRowFast(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
+	switch {
+	case decodeAVX2:
+		return decodeRowAVX2(dt, raw, K, dst, ds)
+	case decodeNEON:
+		return decodeRowNEON(dt, raw, K, dst, ds)
+	}
+	return false
+}
+
 // decodeRowAVX2 decodes a GGUF weight row of K elements with the AVX2
 // decoders (bit-identical to the Go ones); ds needs K/32 floats of scratch.
 // It reports false for formats without one.
 func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
+	return decodeRowWith(&avx2Kernels, dt, raw, K, dst, ds)
+}
+
+// decodeRowNEON is decodeRowAVX2 with the NEON decoders (their Go models
+// where the assembly is not built).
+func decodeRowNEON(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
+	return decodeRowWith(&neonKernels, dt, raw, K, dst, ds)
+}
+
+// int4RowFast is int4RowAVX2 or int4RowNEON (GPTQ / AWQ rows, G % 8 == 0),
+// false where neither runs.
+func int4RowFast(codes *uint32, s *float32, z *float32, dst *float32, groups, wpg int) bool {
+	switch {
+	case decodeAVX2:
+		int4RowAVX2(codes, s, z, dst, groups, wpg)
+	case decodeNEON:
+		int4RowNEON(codes, s, z, dst, groups, wpg)
+	default:
+		return false
+	}
+	return true
+}
+
+func decodeRowWith(k *rowKernels, dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 	switch dt {
 	case dtype.Q8_0, dtype.Q4_0, dtype.Q5_0:
-		bb := map[dtype.DType]int{dtype.Q8_0: 34, dtype.Q4_0: 18, dtype.Q5_0: 22}[dt]
+		f, bb := k.q8_0, 34
+		switch dt {
+		case dtype.Q4_0:
+			f, bb = k.q4_0, 18
+		case dtype.Q5_0:
+			f, bb = k.q5_0, 22
+		}
+		if f == nil {
+			return false
+		}
 		nb := K / 32
 		for b := range nb {
 			ds[b] = f16(raw[b*bb:])
 		}
-		switch dt {
-		case dtype.Q8_0:
-			q8_0RowAVX2(&raw[0], &ds[0], &dst[0], nb)
-		case dtype.Q4_0:
-			q4_0RowAVX2(&raw[0], &ds[0], &dst[0], nb)
-		default:
-			q5_0RowAVX2(&raw[0], &ds[0], &dst[0], nb)
-		}
+		f(&raw[0], &ds[0], &dst[0], nb)
 		return true
 	case dtype.Q4_K:
+		if k.q4K == nil {
+			return false
+		}
 		var sc, mn [8]float32
 		for b := 0; b < K/256; b++ {
 			blk := raw[b*144:]
@@ -353,10 +415,13 @@ func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 				s, m := scaleMinK4(j, blk[4:16])
 				sc[j], mn[j] = d*float32(s), dmin*float32(m)
 			}
-			q4KBlockAVX2(&blk[16], &sc[0], &mn[0], &dst[b*256])
+			k.q4K(&blk[16], &sc[0], &mn[0], &dst[b*256])
 		}
 		return true
 	case dtype.Q2_K:
+		if k.q2K == nil {
+			return false
+		}
 		var dl, ml [16]float32
 		for b := 0; b < K/256; b++ {
 			blk := raw[b*84:]
@@ -364,10 +429,13 @@ func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 			for s := range 16 {
 				dl[s], ml[s] = d*float32(blk[s]&15), dmin*float32(blk[s]>>4)
 			}
-			q2KBlockAVX2(&blk[16], &dl[0], &ml[0], &dst[b*256])
+			k.q2K(&blk[16], &dl[0], &ml[0], &dst[b*256])
 		}
 		return true
 	case dtype.Q3_K:
+		if k.q3K == nil {
+			return false
+		}
 		var dl [16]float32
 		var sc [16]int8
 		for b := 0; b < K/256; b++ {
@@ -377,10 +445,13 @@ func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 			for s := range 16 {
 				dl[s] = d * float32(sc[s])
 			}
-			q3KBlockAVX2(&blk[32], &blk[0], &dl[0], &dst[b*256])
+			k.q3K(&blk[32], &blk[0], &dl[0], &dst[b*256])
 		}
 		return true
 	case dtype.Q5_K:
+		if k.q5K == nil {
+			return false
+		}
 		var sc, mn [8]float32
 		for b := 0; b < K/256; b++ {
 			blk := raw[b*176:]
@@ -389,10 +460,13 @@ func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 				s, m := scaleMinK4(j, blk[4:16])
 				sc[j], mn[j] = d*float32(s), dmin*float32(m)
 			}
-			q5KBlockAVX2(&blk[16], &blk[48], &sc[0], &mn[0], &dst[b*256])
+			k.q5K(&blk[16], &blk[48], &sc[0], &mn[0], &dst[b*256])
 		}
 		return true
 	case dtype.Q6_K:
+		if k.q6K == nil {
+			return false
+		}
 		var sc [16]float32
 		for b := 0; b < K/256; b++ {
 			blk := raw[b*210:]
@@ -400,11 +474,14 @@ func decodeRowAVX2(dt dtype.DType, raw []byte, K int, dst, ds []float32) bool {
 			for j := range 16 {
 				sc[j] = d * float32(int8(blk[192+j]))
 			}
-			q6KBlockAVX2(&blk[0], &blk[128], &sc[0], &dst[b*256])
+			k.q6K(&blk[0], &blk[128], &sc[0], &dst[b*256])
 		}
 		return true
 	case dtype.FV5:
-		fv5RowAVX2(&raw[0], &dst[0], K/256)
+		if k.fv5 == nil {
+			return false
+		}
+		k.fv5(&raw[0], &dst[0], K/256)
 		return true
 	}
 	return false

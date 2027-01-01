@@ -139,8 +139,7 @@ func moeGemmQCPU(ctx *registry.Context) error {
 		runs = append(runs, run{int(expS[i]), i, j})
 		i = j
 	}
-	_, fast := ggufAVX2[w.DType()]
-	fast = fast && decodeAVX2
+	fast := ggufFast(w.DType())
 	parallel.For(len(runs)*N, max(1, 4096/(K+1)), func(lo, hi int) {
 		bp := rowBuf(K)
 		defer rowBufs.Put(bp)
@@ -149,7 +148,7 @@ func moeGemmQCPU(ctx *registry.Context) error {
 		for idx := lo; idx < hi; idx++ {
 			rn, n := runs[idx/N], idx%N
 			r := raw[(rn.e*N+n)*rowBytes:]
-			if !(fast && K/32 <= len(ds) && decodeRowAVX2(w.DType(), r, K, row, ds[:])) {
+			if !(fast && K/32 <= len(ds) && decodeRowFast(w.DType(), r, K, row, ds[:])) {
 				for b := 0; b < K/dec.elems; b++ {
 					dec.decode(r[b*dec.bytes:], row[b*dec.elems:])
 				}

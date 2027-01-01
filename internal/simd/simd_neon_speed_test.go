@@ -46,5 +46,21 @@ func TestNEONSpeedLog(t *testing.T) {
 		}
 	})
 	t.Logf("TanhPolyTo n=4096: NEON %.0f ns/op, Go %.0f ns/op (%.1fx)", pn, pg, pg/pn)
+
+	en := timeIt(2000, func() { sink += ExpSum(dst, src, 0.5) })
+	eg := timeIt(2000, func() {
+		for i, v := range src {
+			dst[i] = float32(expRef(float64(v - 0.5)))
+			sink += dst[i]
+		}
+	})
+	t.Logf("ExpSum n=4096: NEON %.0f ns/op, float64 Go %.0f ns/op (%.1fx)", en, eg, eg/en)
+	gn := timeIt(500, func() { GELUErf(dst, src) })
+	gg := timeIt(500, func() {
+		for i, v := range src {
+			dst[i] = float32(geluErfRef(float64(v)))
+		}
+	})
+	t.Logf("GELUErf n=4096: NEON %.0f ns/op, float64 Go %.0f ns/op (%.1fx)", gn, gg, gg/gn)
 	_ = sink
 }

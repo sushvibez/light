@@ -4,8 +4,10 @@ import "math"
 
 // Vector transcendentals on float32: Exp, ExpSum, Sigmoid, SiLU, Erf,
 // GELUErf and GELUTanh. With AVX2 + FMA they run 8 lanes of Go assembly
-// (Cephes-style range reduction and minimax polynomials); otherwise they
-// evaluate the float64 formulas below per element and round. dst and src
+// (Cephes-style range reduction and minimax polynomials), on arm64 the
+// same operations on 4 NEON lanes (the same bits: vmath_model.go);
+// otherwise they evaluate the float64 formulas below per element and
+// round. dst and src
 // may alias. Measured over float32 bit patterns against those formulas
 // (vmath_test.go): exp 1.0 ulp, erf 2.4, sigmoid 2.3, SiLU 2.9, GELU-tanh
 // 2.8, GELU-erf 5.0; GELU-tanh's far negative tail (output < |x|/10) is
@@ -83,13 +85,16 @@ func splatBits(b uint32) [8]float32 { return splat(math.Float32frombits(b)) }
 // vec runs an 8-lane kernel over len(src) values: whole vectors in place,
 // the tail through a padded copy, so every element gets the same lanes'
 // arithmetic whatever its position.
-func vec(dst, src []float32, k func(dst, src *float32, n int), ref func(float64) float64) {
+func vec(dst, src []float32, avx, neon func(dst, src *float32, n int), ref func(float64) float64) {
 	n := len(src)
 	if n == 0 {
 		return
 	}
 	_ = dst[n-1]
-	if !useAVX2 {
+	k := avx
+	if useNEON {
+		k = neon
+	} else if !useAVX2 {
 		for i, v := range src {
 			dst[i] = float32(ref(float64(v)))
 		}
@@ -109,8 +114,11 @@ func vec(dst, src []float32, k func(dst, src *float32, n int), ref func(float64)
 
 // one evaluates a kernel at a single value (strided callers), with the
 // same result the slice form gives at any position.
-func one(x float32, k func(dst, src *float32, n int), ref func(float64) float64) float32 {
-	if !useAVX2 {
+func one(x float32, avx, neon func(dst, src *float32, n int), ref func(float64) float64) float32 {
+	k := avx
+	if useNEON {
+		k = neon
+	} else if !useAVX2 {
 		return float32(ref(float64(x)))
 	}
 	var b [8]float32
@@ -138,32 +146,32 @@ func geluTanhRef(x float64) float64 {
 }
 
 // Exp sets dst[i] = e^{src[i]}.
-func Exp(dst, src []float32) { vec(dst, src, expAVX2, expRef) }
+func Exp(dst, src []float32) { vec(dst, src, expAVX2, expNEON, expRef) }
 
 // Sigmoid sets dst[i] = 1 / (1 + e^{−src[i]}).
-func Sigmoid(dst, src []float32) { vec(dst, src, sigmoidAVX2, sigmoidRef) }
+func Sigmoid(dst, src []float32) { vec(dst, src, sigmoidAVX2, sigmoidNEON, sigmoidRef) }
 
 // SiLU sets dst[i] = src[i] / (1 + e^{−src[i]}).
-func SiLU(dst, src []float32) { vec(dst, src, siluAVX2, siluRef) }
+func SiLU(dst, src []float32) { vec(dst, src, siluAVX2, siluNEON, siluRef) }
 
 // Erf sets dst[i] = erf(src[i]).
-func Erf(dst, src []float32) { vec(dst, src, erfAVX2, erfRef) }
+func Erf(dst, src []float32) { vec(dst, src, erfAVX2, erfNEON, erfRef) }
 
 // GELUErf sets dst[i] = x/2 · (1 + erf(x/√2)), x = src[i] (exact GELU).
-func GELUErf(dst, src []float32) { vec(dst, src, geluErfAVX2, geluErfRef) }
+func GELUErf(dst, src []float32) { vec(dst, src, geluErfAVX2, geluErfNEON, geluErfRef) }
 
 // GELUTanh sets dst[i] to the tanh-approximated GELU
 // x/2 · (1 + tanh(√(2/π) (x + 0.044715 x³))).
-func GELUTanh(dst, src []float32) { vec(dst, src, geluTanhAVX2, geluTanhRef) }
+func GELUTanh(dst, src []float32) { vec(dst, src, geluTanhAVX2, geluTanhNEON, geluTanhRef) }
 
 // Exp1, Sigmoid1, SiLU1, Erf1, GELUErf1 and GELUTanh1 are the one-value
 // forms (bit-identical to the slice forms).
-func Exp1(x float32) float32      { return one(x, expAVX2, expRef) }
-func Sigmoid1(x float32) float32  { return one(x, sigmoidAVX2, sigmoidRef) }
-func SiLU1(x float32) float32     { return one(x, siluAVX2, siluRef) }
-func Erf1(x float32) float32      { return one(x, erfAVX2, erfRef) }
-func GELUErf1(x float32) float32  { return one(x, geluErfAVX2, geluErfRef) }
-func GELUTanh1(x float32) float32 { return one(x, geluTanhAVX2, geluTanhRef) }
+func Exp1(x float32) float32      { return one(x, expAVX2, expNEON, expRef) }
+func Sigmoid1(x float32) float32  { return one(x, sigmoidAVX2, sigmoidNEON, sigmoidRef) }
+func SiLU1(x float32) float32     { return one(x, siluAVX2, siluNEON, siluRef) }
+func Erf1(x float32) float32      { return one(x, erfAVX2, erfNEON, erfRef) }
+func GELUErf1(x float32) float32  { return one(x, geluErfAVX2, geluErfNEON, geluErfRef) }
+func GELUTanh1(x float32) float32 { return one(x, geluTanhAVX2, geluTanhNEON, geluTanhRef) }
 
 // ExpSum sets dst[i] = e^{src[i] − sub} and returns Σ dst[i] (the
 // softmax numerator and denominator in one pass; the sum is accumulated
@@ -174,7 +182,10 @@ func ExpSum(dst, src []float32, sub float32) float32 {
 		return 0
 	}
 	_ = dst[n-1]
-	if !useAVX2 {
+	k := expSumAVX2
+	if useNEON {
+		k = expSumNEON
+	} else if !useAVX2 {
 		var s float32
 		for i, v := range src {
 			e := float32(math.Exp(float64(v - sub)))
@@ -186,12 +197,12 @@ func ExpSum(dst, src []float32, sub float32) float32 {
 	n8 := n &^ 7
 	var s float32
 	if n8 > 0 {
-		s = expSumAVX2(&dst[0], &src[0], n8, sub)
+		s = k(&dst[0], &src[0], n8, sub)
 	}
 	if n8 < n {
 		b := vconst[39]
 		copy(b[:], src[n8:])
-		s += expSumAVX2(&b[0], &b[0], 8, sub)
+		s += k(&b[0], &b[0], 8, sub)
 		copy(dst[n8:n], b[:])
 	}
 	return s

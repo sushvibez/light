@@ -99,9 +99,14 @@ func MulAdd(dst, a, b []float32) {
 		if n8 > 0 {
 			mulAddAVX2(&dst[0], &a[0], &b[0], n8)
 		}
+	} else if useNEON {
+		n8 = n &^ 3
+		if n8 > 0 {
+			mulAddNEON(&dst[0], &a[0], &b[0], n8)
+		}
 	}
 	for i := n8; i < n; i++ {
-		dst[i] += a[i] * b[i]
+		dst[i] += float32(a[i] * b[i]) // unfused on arm64 too
 	}
 }
 
