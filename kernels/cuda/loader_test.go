@@ -29,6 +29,21 @@ func TestModulePTXByComputeCapability(t *testing.T) {
 	seen := map[string]bool{}
 	for _, lm := range all {
 		seen[lm.name] = true
+		if tgt := ptxTargetCC(lm.data); tgt > 80 { // attn8_sm89: that GPU or newer only
+			for _, cc := range []int{70, 75, 80, 86, 90, 120} {
+				b, err := ptxForCC(lm.name, lm.data, cc)
+				if cc >= tgt && (err != nil || !bytes.Equal(b, lm.data)) {
+					t.Errorf("%s at %d: not its compute_%d PTX (%v)", lm.name, cc, tgt, err)
+				}
+				if want := fmt.Sprintf("%d.%d", tgt/10, tgt%10); cc < tgt && (err == nil || !strings.Contains(err.Error(), want)) {
+					t.Errorf("%s at %d: error %v, want one naming compute capability %s", lm.name, cc, err, want)
+				}
+			}
+			if _, ok := sm75PTX[lm.name]; ok {
+				t.Errorf("sm75.zip has %s, built for compute_%d", lm.name, tgt)
+			}
+			continue
+		}
 		for _, cc := range []int{80, 86, 90, 120} {
 			b, err := ptxForCC(lm.name, lm.data, cc)
 			if err != nil || !bytes.Equal(b, lm.data) {

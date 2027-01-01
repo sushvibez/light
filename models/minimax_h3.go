@@ -111,6 +111,7 @@ type MiniMaxH3Transformer struct {
 	pi               *h3Pi        // an applied pi-H3 adapter
 	anyflow          *h3AnyFlow   // an applied AnyFlow adapter's output heads
 	scratch          *h3Scratch   // the fused path's buffers, kept between steps
+	attn8PV          ops.Attn8PV  // 8-bit attention's P·V format (tests pick one)
 }
 
 // DropBuffers frees the working buffers Forward keeps for the next step

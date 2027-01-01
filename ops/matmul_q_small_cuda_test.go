@@ -46,7 +46,7 @@ func TestMatMulQTCTuneBench(t *testing.T) {
 		t.Skip("set LIGHT_MMQ_BENCH=1")
 	}
 	gpu := cudaOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "the GGUF / INT4 tensor-core prefill kernels")
 	defer func(a, b int) { cuda.MatMulQTCTileM, cuda.MatMulQTCSplitK = a, b }(cuda.MatMulQTCTileM, cuda.MatMulQTCSplitK)
 	defer func(v, f bool) { ops.QuantPrefillNearF32, ops.QuantPrefillF16 = v, f }(ops.QuantPrefillNearF32, ops.QuantPrefillF16)
 	minBF16, smallRows := ops.Int4BF16TCMinRows, cuda.MatMulQTCSmallRows
@@ -153,7 +153,7 @@ func TestMatMulQTCTuneBench(t *testing.T) {
 // product to BF16's half ulp), on small and tail row counts.
 func TestCUDAMatMulQTCTilesSplits(t *testing.T) {
 	gpu := cudaOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "the GGUF / INT4 tensor-core prefill kernels")
 	defer func(a, b, c int) { cuda.MatMulQTCTileM, cuda.MatMulQTCSplitK, cuda.MatMulQTCSmallRows = a, b, c }(
 		cuda.MatMulQTCTileM, cuda.MatMulQTCSplitK, cuda.MatMulQTCSmallRows)
 	rng := rand.New(rand.NewPCG(21, 22))

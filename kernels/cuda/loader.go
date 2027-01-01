@@ -221,6 +221,11 @@ func modulePTX(name string, data []byte) ([]byte, error) {
 // rebuilt locally for the GPU (LIGHT_PTX_ARCH=compute_75 scripts/build_ptx.sh)
 // is loaded as it is.
 func ptxForCC(name string, data []byte, cc int) ([]byte, error) {
+	// A module built for a newer target than compute_80 (attn8_sm89: FP8
+	// mma) has no build for older GPUs.
+	if tgt := ptxTargetCC(data); tgt > 80 && tgt < 1<<30 && tgt > cc {
+		return nil, fmt.Errorf("cuda: module %s needs a GPU of compute capability %d.%d or newer; this one is %d.%d", name, tgt/10, tgt%10, cc/10, cc%10)
+	}
 	if cc >= 80 || ptxTargetCC(data) <= cc {
 		return data, nil
 	}

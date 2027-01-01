@@ -38,8 +38,12 @@ for cu in "${SRC_DIR}"/*.cu; do
   [ -f "${cu}" ] || continue
   name="$(basename "${cu}" .cu)"
   out="${OUT_DIR}/${name}.ptx"
+  flags="${FLAGS}"
+  case "${name}" in
+    *_sm89) flags="${FLAGS/-arch=${ARCH}/-arch=compute_89}" ;; # FP8 mma: never below compute_89
+  esac
   echo "nvcc -> ${out}"
-  "${NVCC}" ${FLAGS} "${cu}" -o "${out}"
+  "${NVCC}" ${flags} "${cu}" -o "${out}"
   built=$((built + 1))
 done
 

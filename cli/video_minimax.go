@@ -35,6 +35,7 @@ type minimaxH3Flags struct {
 	bf16, streamEnc             *bool
 	tr, te                      *string
 	fp8, nvfp4, nativeFP        *bool
+	attn8                       *bool
 	resident, slots             *int
 	hostAdaLN                   *bool
 	ffRows                      *int
@@ -70,6 +71,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		te:        fs.String("text-encoder", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
 		nvfp4:     fs.Bool("nvfp4", false, "use this pipeline's transformer converted to NVFP4 (light convert -format nvfp4), about half the FP8 one, and its FP8 text encoder; the 4-bit weights are widened to BF16 unless -native-fp"),
 		nativeFP:  nativeFPFlag(fs),
+		attn8:     fs.Bool("attn8", false, "CUDA with -bf16: the DiT's self-attention in 8 bits, SageAttention-style (INT8 q·kᵀ, F32 softmax, P·V in FP8 on RTX 40, Hopper and Blackwell, F16 on older GPUs) instead of BF16; not yet compared with BF16 attention on a real clip"),
 		fp8:       fs.Bool("fp8", false, "use this pipeline's converted FP8 text encoder and transformer where the converted folders have them (light convert -list); -text-encoder and -transformer still win"),
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: on CUDA as many as fit, all of them if they do; elsewhere all)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
@@ -246,6 +248,12 @@ func cmdVideoMiniMaxH3(args []string) error {
 		f.pickConverted(repo, withRefs)
 	}
 	useNativeFP(*f.nativeFP, d)
+	if *f.attn8 || isFlagSet(f.fs, "attn8") { // else LIGHT_H3_ATTN8 decides
+		models.SetMiniMaxH3Attention8(*f.attn8)
+	}
+	if models.MiniMaxH3Attention8() && !device.IsCUDA(d) {
+		fmt.Fprintln(os.Stderr, "note: -attn8 is for CUDA; elsewhere the attention stays as it is")
+	}
 	// Without -bf16 the activations and the ops between the GEMMs run in F32:
 	// several times slower, which hides what -native-fp gains.
 	if device.IsCUDA(d) && !*f.bf16 && !isFlagSet(f.fs, "bf16") {

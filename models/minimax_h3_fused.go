@@ -3,6 +3,7 @@ package models
 import (
 	"fmt"
 	"os"
+	"sync/atomic"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
@@ -90,6 +91,28 @@ type h3Scratch struct {
 	m       *tensor.Tensor   // BF16 (M), or q's elements
 	lora    *h3LoRAScratch   // nil: no adapters
 	acts    [2]*ops.QuantAct // the input rounded to FP8, NVFP4 (made on first use)
+	w8      *tensor.Tensor   // 8-bit attention's scales (made on first use)
+}
+
+// h3Attn8: see SetMiniMaxH3Attention8.
+var h3Attn8 atomic.Bool
+
+func init() { h3Attn8.Store(os.Getenv("LIGHT_H3_ATTN8") == "1") }
+
+// SetMiniMaxH3Attention8 makes MiniMax-H3's fused blocks run their
+// self-attention SageAttention-style (ops.FlashAttention8SeqMajorInPlace:
+// INT8 q·kᵀ, F32 softmax, P·V in FP8 on CUDA 8.9 and newer, else F16)
+// instead of in BF16, for the whole process (LIGHT_H3_ATTN8=1 starts with
+// it on). Off by default: not yet compared with BF16 attention on a real
+// clip.
+func SetMiniMaxH3Attention8(on bool) { h3Attn8.Store(on) }
+
+// MiniMaxH3Attention8 reports the setting.
+func MiniMaxH3Attention8() bool { return h3Attn8.Load() }
+
+// attend8 reports whether the fused blocks use 8-bit attention on x's device.
+func (m *MiniMaxH3Transformer) attend8(x *tensor.Tensor) bool {
+	return h3Attn8.Load() && m.Cfg.HeadDim == 128 && ops.FlashAttention8On(x.Device())
 }
 
 // h3LoRARows is how many rows an adapter's side path runs at a time: its
@@ -437,7 +460,17 @@ func (m *MiniMaxH3Transformer) fusedBlock(b *h3Block, x *tensor.Tensor, mod ops.
 	if err != nil {
 		return err
 	}
-	if err := ops.FlashAttentionBF16SeqMajorInto(o, s.q, s.k, s.v); err != nil {
+	if m.attend8(x) {
+		if s.w8 == nil {
+			if s.w8, err = ops.NewAttn8Scratch(s.q); err != nil {
+				return err
+			}
+		}
+		// q, k and v are rewritten in place: all three are dead after this.
+		if err := ops.FlashAttention8SeqMajorInPlace(o, s.q, s.k, s.v, s.w8, m.attn8PV); err != nil {
+			return err
+		}
+	} else if err := ops.FlashAttentionBF16SeqMajorInto(o, s.q, s.k, s.v); err != nil {
 		return err
 	}
 	if err := ops.CastInto(s.q, o); err != nil { // q is free: the output GEMM's input, which leaves a free

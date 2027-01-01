@@ -11,6 +11,8 @@ Modules whose PTX needs sm_80 instructions (cp.async, the m16n8k16
 tensor-core mma, native BF16 arithmetic) are left out and listed in its
 sm80_only.txt; their kernels report that they need an Ampere or newer GPU.
 The compute_80 PTX, which every newer GPU loads, is unchanged by this.
+A module named <x>_sm<NN> (NN above 80, e.g. attn8_sm89's FP8 mma) is
+compiled for compute_NN and left out of sm75.zip.
 
 This is how the committed PTX is built, on Linux or Windows: NVRTC compiles
 CUDA C++ to PTX in-process and needs neither a host compiler nor a GPU.
@@ -112,9 +114,17 @@ def compile_ptx(path, arch):
     return buf.value
 
 
+def min_arch(name):
+    """A module named <x>_sm<NN> uses instructions of compute capability NN
+    (e.g. the FP8 mma of sm_89) and is compiled for compute_NN, never for
+    compute_75; the Go loader reports that it needs such a GPU."""
+    m = re.search(r"_sm(\d\d)$", name)
+    return f"compute_{m.group(1)}" if m and int(m.group(1)) > 80 else None
+
+
 def compile_one(path):
     name = os.path.splitext(os.path.basename(path))[0]
-    ptx = compile_ptx(path, ARCH)
+    ptx = compile_ptx(path, min_arch(name) or ARCH)
     out = os.path.join(OUT, name + ".ptx")
     with open(out, "wb") as f:
         f.write(ptx)
@@ -132,6 +142,8 @@ def write_sm75(paths):
     with zipfile.ZipFile(buf, "w") as z:
         for p in paths:
             name = os.path.splitext(os.path.basename(p))[0]
+            if min_arch(name):
+                continue
             ptx = compile_ptx(p, "compute_75")
             m = SM80_ONLY.search(ptx)
             if m:
