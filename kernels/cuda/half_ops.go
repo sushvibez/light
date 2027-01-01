@@ -24,15 +24,7 @@ func init() {
 	reg := func(op string, dt dtype.DType, k registry.Kernel) {
 		registry.Register(registry.Key{Op: op, Dev: device.KindCUDA, DType: dt}, k)
 	}
-	reg("conv2d", dtype.F16, func(ctx *registry.Context) error {
-		if a, ok := conv2dLightArgs(ctx, ""); ok {
-			if len(ctx.Inputs) > 2 {
-				a.bias = ctx.Inputs[2]
-			}
-			return lightConv(a)
-		}
-		return conv2dCudnnLauncher(ctx, cudart.DnnF16, dtype.F16)
-	})
+	reg("conv2d", dtype.F16, func(ctx *registry.Context) error { return conv2d16Launcher(ctx, cudart.DnnF16) })
 	reg("groupnorm", dtype.F16, groupnormF16CUDA)
 	reg("softmax", dtype.F16, softmaxF16CUDA)
 	// upsample_nearest_bf16 moves 16-bit values without arithmetic.

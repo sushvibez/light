@@ -39,16 +39,66 @@ func init() {
 // accumulate / BF16 out on tensor cores. Bias is added by cuDNN's
 // `cudnnAddTensor` after conv.
 func conv2dBF16Launcher(ctx *registry.Context) error {
+	return conv2d16Launcher(ctx, cudart.DnnBF16)
+}
+
+// conv2d16Launcher is conv2d in BF16 or F16 (out's dtype, dnn cuDNN's
+// name for it). ops.Conv2d lets the bias stay F32 with a 16-bit input;
+// the kernels read the bias as the output's dtype, so an F32 bias takes
+// conv2d16BiasF32.
+func conv2d16Launcher(ctx *registry.Context, dnn cudart.DnnDType) error {
+	if len(ctx.Inputs) > 2 && ctx.Inputs[2] != nil && ctx.Inputs[2].DType() == dtype.F32 {
+		return conv2d16BiasF32(ctx, dnn)
+	}
+	dt := ctx.Output.DType()
 	if a, ok := conv2dLightArgs(ctx, ""); ok {
 		if len(ctx.Inputs) > 2 {
 			a.bias = ctx.Inputs[2]
 		}
 		return lightConv(a)
 	}
-	if convBF16ViaF32(ctx.Output) {
+	if dt == dtype.BF16 && convBF16ViaF32(ctx.Output) {
 		return bf16ViaF32(ctx, conv2dF32Launcher)
 	}
-	return conv2dCudnnLauncher(ctx, cudart.DnnBF16, dtype.BF16)
+	return conv2dCudnnLauncher(ctx, dnn, dt)
+}
+
+// conv2d16BiasF32 is a 16-bit conv2d with an F32 bias. On Light's kernels
+// it runs with an F32 output (the _o32 variants: the bias added to the F32
+// sums), then rounds once into ctx.Output, as with a 16-bit bias. On cuDNN
+// (which rounds its output before adding the bias anyway) and the Turing
+// route the bias is rounded to the output's dtype first.
+func conv2d16BiasF32(ctx *registry.Context, dnn cudart.DnnDType) error {
+	dt, bias := ctx.Output.DType(), ctx.Inputs[2]
+	o32, err := tensor.Empty(dtype.F32, ctx.Output.Shape().Dims(), ctx.Output.Device())
+	if err != nil {
+		return err
+	}
+	c := *ctx
+	c.Output = o32
+	if a, ok := conv2dLightArgs(&c, ""); ok {
+		a.bias = bias
+		if err := lightConv(a); err != nil {
+			return err
+		}
+		if n := uint64(o32.NumElements()); n > 0 {
+			return launchCast(dtype.F32, dt, o32.Storage().CUDAPtr(), wanPtr(ctx.Output), n)
+		}
+		return nil
+	}
+	b16, err := tensor.Empty(dt, bias.Shape().Dims(), bias.Device())
+	if err != nil {
+		return err
+	}
+	if n := uint64(bias.NumElements()); n > 0 {
+		if err := launchCast(dtype.F32, dt, wanPtr(bias), b16.Storage().CUDAPtr(), n); err != nil {
+			return err
+		}
+	}
+	c = *ctx
+	c.Inputs = append([]*tensor.Tensor{}, ctx.Inputs...)
+	c.Inputs[2] = b16
+	return conv2d16Launcher(&c, dnn)
 }
 
 // convBF16ViaF32 reports whether a BF16 cuDNN convolution into out runs as

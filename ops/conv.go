@@ -49,7 +49,7 @@ func Conv1d(input, weight, bias *tensor.Tensor, stride, padding int) (*tensor.Te
 		if bias.Rank() != 1 || bias.Dim(0) != Cout {
 			return nil, fmt.Errorf("Conv1d: bias must be (Cout,)")
 		}
-		bC, err := ensureContig(bias)
+		bC, err := biasAs(bias, input)
 		if err != nil {
 			return nil, err
 		}
@@ -107,6 +107,16 @@ func UpsampleNearest(input *tensor.Tensor, scale [2]int) (*tensor.Tensor, error)
 		return nil, err
 	}
 	return out, nil
+}
+
+// biasAs is bias contiguous in x's dtype (cast when it differs): the
+// conv1d and transposed-convolution kernels read the bias as their input's
+// dtype.
+func biasAs(bias, x *tensor.Tensor) (*tensor.Tensor, error) {
+	if bias.DType() != x.DType() {
+		return Cast(bias, x.DType())
+	}
+	return ensureContig(bias)
 }
 
 // Conv2d runs a 2-D convolution.

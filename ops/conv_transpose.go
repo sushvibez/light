@@ -81,7 +81,7 @@ func ConvTranspose2d(input, weight, bias *tensor.Tensor, opts ConvTranspose2dOpt
 		if bias.Rank() != 1 || bias.Dim(0) != Cout {
 			return nil, fmt.Errorf("ConvTranspose2d: bias must be (%d,)", Cout)
 		}
-		bC, err := ensureContig(bias)
+		bC, err := biasAs(bias, input)
 		if err != nil {
 			return nil, err
 		}

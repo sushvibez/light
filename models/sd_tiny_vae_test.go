@@ -104,6 +104,50 @@ func TestTinyVAEMatchesDiffusers(t *testing.T) {
 	}
 }
 
+// TestTinyVAE16OddSize checks the 16-bit tiny VAE on CUDA at sizes whose
+// stages have a pixel count off the fused bias-ReLU kernel's multiple of 4
+// (a 5 x 7 latent, and an image of 5 x 7 latent pixels): those
+// convolutions run unfused, a 16-bit input with the F32 bias, against the
+// F32 model on the CPU within tinyVAECases' tolerances.
+func TestTinyVAE16OddSize(t *testing.T) {
+	if !device.CUDAAvailable() {
+		t.Skip("no CUDA")
+	}
+	gpu, err := device.CUDA(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := LoadTinyVAE("testdata/taesd-tiny", dtype.F32, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rnd := func(scale float32, shape ...int) *tensor.Tensor {
+		x, err := tensor.Rand(dtype.F32, shape, device.CPU())
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := tensor.MustSlice[float32](x)
+		for i := range v {
+			v[i] = (2*v[i] - 1) * scale
+		}
+		return x
+	}
+	z, img := rnd(2, 1, ref.Latent, 5, 7), rnd(1, 1, 3, ref.Factor*5, ref.Factor*7)
+	wantDec := tinyVAERun(t, ref.Decode, z, device.CPU())
+	wantEnc := tinyVAERun(t, ref.Encode, img, device.CPU())
+	for _, c := range []struct {
+		dt  dtype.DType
+		tol float64
+	}{{dtype.BF16, 0.04}, {dtype.F16, 5e-3}} {
+		v, err := LoadTinyVAE("testdata/taesd-tiny", c.dt, gpu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relCompare(t, c.dt.String()+" decoded 5x7", tinyVAERun(t, v.Decode, z, gpu), wantDec, c.tol)
+		relCompare(t, c.dt.String()+" latents 5x7", tinyVAERun(t, v.Encode, img, gpu), wantEnc, c.tol)
+	}
+}
+
 // TestTinyVAEReal checks real weights: LIGHT_TAESD_REF is "repo=ref.safetensors"
 // pairs, comma separated (ref_sd_taesd.py real).
 func TestTinyVAEReal(t *testing.T) {
