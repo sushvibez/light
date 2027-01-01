@@ -9,7 +9,8 @@ import "math"
 // [sqrt(1/2), sqrt 2) and sums 2 atanh((m - 1) / (m + 1)) to s^11 (normal
 // x > 0). Swoosh is softplus(v - shift) - 0.08 v - c in place (icefall's
 // SwooshL / SwooshR) from those two; its AVX2 kernel does the same float32
-// operations in the same order, so it gives the scalar form's bits. Every
+// operations in the same order, so it gives the scalar form's bits (the
+// NEON kernel too, on 4 lanes). Every
 // product feeding a sum is rounded first (the float32() conversions: the
 // release's Rust does not fuse, and arm64's Go compiler would), so every
 // architecture computes the same bits, and the NEON kernel matches too.
@@ -45,10 +46,16 @@ func SoftplusPoly(x float32) float32 {
 // Swoosh sets x[i] = SoftplusPoly(x[i] - shift) - 0.08 x[i] - c.
 func Swoosh(x []float32, shift, c float32) {
 	n8 := 0
-	if useAVX2 {
+	switch {
+	case useAVX2:
 		n8 = len(x) &^ 7
 		if n8 > 0 {
 			swooshAVX2(&x[0], n8, shift, c)
+		}
+	case useNEON:
+		n8 = len(x) &^ 3
+		if n8 > 0 {
+			swooshNEON(&x[0], n8, shift, c)
 		}
 	}
 	for i := n8; i < len(x); i++ {

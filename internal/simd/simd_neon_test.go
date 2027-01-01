@@ -121,3 +121,24 @@ func TestNEONActPolyMatchesScalar(t *testing.T) {
 		}
 	}
 }
+
+// Swoosh's NEON kernel against the scalar form on whole vectors, inputs
+// from tiny to past ExpPoly's clamp (TestSwooshMatchesScalar covers the
+// public path with its tail).
+func TestNEONSwooshMatchesScalar(t *testing.T) {
+	rng := rand.New(rand.NewPCG(23, 24))
+	x := make([]float32, 1024)
+	for i := range x {
+		x[i] = float32(rng.NormFloat64() * []float64{1e-3, 3, 40, 300}[i%4])
+	}
+	x[0], x[1], x[2], x[3] = 0, float32(math.Copysign(0, -1)), 4, -4
+	for _, sc := range [][2]float32{{4, 0.035}, {1, 0.3132617}, {0, 0}} {
+		y := append([]float32(nil), x...)
+		swooshNEON(&y[0], len(y), sc[0], sc[1])
+		for i, v := range x {
+			if want := SoftplusPoly(v-sc[0]) - float32(0.08*v) - sc[1]; !bitsEq(y[i], want) {
+				t.Fatalf("shift %g x=%g: kernel %g (%#08x), scalar %g (%#08x)", sc[0], v, y[i], math.Float32bits(y[i]), want, math.Float32bits(want))
+			}
+		}
+	}
+}

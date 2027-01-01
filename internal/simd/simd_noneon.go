@@ -29,6 +29,13 @@ func actPolyNEON(dst, src *float32, n int, mode int) {
 	}
 }
 
+func swooshNEON(x *float32, n int, shift, c float32) {
+	xs := unsafe.Slice(x, n)
+	for i, v := range xs {
+		xs[i] = SoftplusPoly(v-shift) - float32(0.08*v) - c
+	}
+}
+
 func expNEON(dst, src *float32, n int)      { laneModel(expM, dst, src, n) }
 func sigmoidNEON(dst, src *float32, n int)  { laneModel(sigmoidM, dst, src, n) }
 func siluNEON(dst, src *float32, n int)     { laneModel(siluM, dst, src, n) }

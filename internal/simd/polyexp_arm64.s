@@ -91,3 +91,82 @@ store:
 	SUBS   $4, R2
 	BNE    loop
 	RET
+
+// func swooshNEON(x *float32, n int, shift, c float32); n a multiple of 4,
+// > 0. The scalar Swoosh's float32 operations lane by lane, in its order
+// (swooshAVX2's too; no fused multiply-adds): y = v − shift; e =
+// ExpPoly(−|y|) (EXPPOLY); u = 1 + e; LnPoly(u): k = int32(bits(u) −
+// LNOFF) >> 23, m = bits(u) − k << 23, s = (m − 1) / (m + 1), z = s², p =
+// 2 + z (L1 + z (L2 + z (L3 + z (L4 + z L5)))), ln = k·ln 2 + s·p; then
+// (max(y, 0) + ln) − 0.08 v − c.
+TEXT ·swooshNEON(SB), NOSPLIT, $0-24
+	MOVD  x+0(FP), R0
+	MOVD  n+8(FP), R2
+	FMOVS shift+16(FP), F30
+	VDUP  V30.S[0], V30.S4
+	FMOVS c+20(FP), F31
+	VDUP  V31.S[0], V31.S4
+	LOADC(1, V16)  // LOG2E
+	LOADC(2, V17)  // -126
+	LOADC(3, V18)  // 126
+	LOADC(4, V19)  // RND
+	LOADC(5, V20)  // 1
+	LOADC(6, V21)  // C5
+	LOADC(7, V22)  // C4
+	LOADC(8, V23)  // C3
+	LOADC(9, V24)  // C2
+	LOADC(10, V25) // C1
+	LOADC(11, V26) // 127
+	LOADC(12, V27) // 2^23
+	LOADC(13, V28) // 0x4b000000
+	LOADC(14, V9)  // LNOFF
+	LOADC(15, V10) // 2
+	LOADC(16, V11) // L5
+	LOADC(17, V12) // L4
+	LOADC(18, V13) // L3
+	LOADC(19, V14) // L2
+	LOADC(20, V15) // L1
+	LOADC(22, V29) // 0.08
+	MOVD $·swconst+(21*32)(SB), R6 // LN2, loaded per vector
+
+swloop:
+	VLD1   (R0), [V0.S4]             // v
+	WORD   $0x4ebed401 /* VFSUB V30.S4, V0.S4, V1.S4 */      // y = v - shift
+	WORD   $0x4ea0f822 /* VFABS V1.S4, V2.S4 */
+	WORD   $0x6ea0f842 /* VFNEG V2.S4, V2.S4 */              // -|y|
+	WORD   $0x6e30dc43 /* VFMUL V16.S4, V2.S4, V3.S4 */
+	EXPPOLY
+	WORD   $0x4e34d504 /* VFADD V20.S4, V8.S4, V4.S4 */      // u = 1 + e
+	VSUB   V9.S4, V4.S4, V5.S4
+	WORD   $0x4f2904a5 /* VSSHR $23, V5.S4, V5.S4 */         // k
+	VSHL   $23, V5.S4, V6.S4
+	VSUB   V6.S4, V4.S4, V6.S4       // m
+	WORD   $0x4eb4d4c7 /* VFSUB V20.S4, V6.S4, V7.S4 */      // m - 1
+	WORD   $0x4e34d4c6 /* VFADD V20.S4, V6.S4, V6.S4 */      // m + 1
+	WORD   $0x6e26fce7 /* VFDIV V6.S4, V7.S4, V7.S4 */       // s
+	WORD   $0x6e27dce6 /* VFMUL V7.S4, V7.S4, V6.S4 */       // z
+	WORD   $0x6e2bdcc3 /* VFMUL V11.S4, V6.S4, V3.S4 */
+	WORD   $0x4e2cd463 /* VFADD V12.S4, V3.S4, V3.S4 */
+	WORD   $0x6e26dc63 /* VFMUL V6.S4, V3.S4, V3.S4 */
+	WORD   $0x4e2dd463 /* VFADD V13.S4, V3.S4, V3.S4 */
+	WORD   $0x6e26dc63 /* VFMUL V6.S4, V3.S4, V3.S4 */
+	WORD   $0x4e2ed463 /* VFADD V14.S4, V3.S4, V3.S4 */
+	WORD   $0x6e26dc63 /* VFMUL V6.S4, V3.S4, V3.S4 */
+	WORD   $0x4e2fd463 /* VFADD V15.S4, V3.S4, V3.S4 */
+	WORD   $0x6e26dc63 /* VFMUL V6.S4, V3.S4, V3.S4 */
+	WORD   $0x4e2ad463 /* VFADD V10.S4, V3.S4, V3.S4 */      // p
+	WORD   $0x6e27dc63 /* VFMUL V7.S4, V3.S4, V3.S4 */       // s p
+	WORD   $0x4e21d8a5 /* VSCVTF V5.S4, V5.S4 */
+	VLD1   (R6), [V2.S4]
+	WORD   $0x6e22dca5 /* VFMUL V2.S4, V5.S4, V5.S4 */       // k ln 2
+	WORD   $0x4e23d4a5 /* VFADD V3.S4, V5.S4, V5.S4 */       // ln u
+	VEOR   V2.B16, V2.B16, V2.B16
+	WORD   $0x4e22f421 /* VFMAX V2.S4, V1.S4, V1.S4 */       // max(y, 0)
+	WORD   $0x4e25d421 /* VFADD V5.S4, V1.S4, V1.S4 */       // softplus(y)
+	WORD   $0x6e3ddc02 /* VFMUL V29.S4, V0.S4, V2.S4 */      // 0.08 v
+	WORD   $0x4ea2d421 /* VFSUB V2.S4, V1.S4, V1.S4 */
+	WORD   $0x4ebfd421 /* VFSUB V31.S4, V1.S4, V1.S4 */
+	VST1.P [V1.S4], 16(R0)
+	SUBS   $4, R2
+	BNE    swloop
+	RET

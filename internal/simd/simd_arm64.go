@@ -32,6 +32,12 @@ func dot4x4NEON(a0, a1, a2, a3, w0, w1, w2, w3 *float32, k int, out *float32)
 //go:noescape
 func actPolyNEON(dst, src *float32, n int, mode int)
 
+// swooshNEON is swooshAVX2 on 4 lanes (polyexp_arm64.s): the scalar
+// Swoosh's bits; n a multiple of 4, > 0.
+//
+//go:noescape
+func swooshNEON(x *float32, n int, shift, c float32)
+
 // The vector transcendentals (vmath_arm64.s): vmath_amd64.s's kernels on
 // 4 lanes with the same operations, so the AVX2 bits (vmath_model.go); n a
 // multiple of 4 (expSumNEON: of 8), > 0.
