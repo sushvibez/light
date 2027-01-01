@@ -26,13 +26,15 @@ var conv16Bar = map[dtype.DType]float64{dtype.BF16: 2e-2, dtype.F16: 3e-3}
 // conv16Mant is the explicit mantissa bits of BF16 / F16.
 var conv16Mant = map[dtype.DType]int{dtype.BF16: 7, dtype.F16: 10}
 
-func cc80OrSkip(t *testing.T) {
+// cc80OrSkip skips t below compute capability 8.0, where what (the
+// tensor-core kernels under test) does not run.
+func cc80OrSkip(t *testing.T, what string) {
 	p, err := cudart.GetDeviceProperties(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cc := p.ComputeMajor*10 + p.ComputeMinor; cc < 80 {
-		t.Skipf("Light's 16-bit convolutions need compute capability 8.0 (have %d)", cc)
+		t.Skipf("%s need compute capability 8.0 (have %d.%d)", what, p.ComputeMajor, p.ComputeMinor)
 	}
 }
 
@@ -106,7 +108,7 @@ func light16(cout int) bool { return cout >= 16 }
 // the rounded F32 one.
 func TestCUDAConvLight16(t *testing.T) {
 	gpu := gpuOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "Light's 16-bit convolutions")
 	rng := rand.New(rand.NewPCG(17, 19))
 	cases := []conv2dCase{
 		{1, 64, 27, 48, 64, 3, 3, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true},   // TecoGAN residual block
@@ -462,7 +464,7 @@ func TestCUDAConvLight16Bench(t *testing.T) {
 		t.Skip("LIGHT_CONV_BENCH=1 to run")
 	}
 	gpu := gpuOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "Light's 16-bit convolutions")
 	rng := rand.New(rand.NewPCG(5, 7))
 	two := func(cin, h, w, cout, k, pad int) conv3dCase {
 		return conv3dCase{1, cin, 1, h, w, cout, 1, k, k, [3]int{1, 1, 1}, [3]int{0, pad, pad}, true}

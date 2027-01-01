@@ -111,7 +111,7 @@ func TestMatMulQNearF32Bench(t *testing.T) {
 		t.Skip("set LIGHT_MMQ_BENCH=1")
 	}
 	gpu := cudaOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "the GGUF / INT4 tensor-core prefill kernels")
 	defer func(v, f bool) { ops.QuantPrefillNearF32, ops.QuantPrefillF16 = v, f }(ops.QuantPrefillNearF32, ops.QuantPrefillF16)
 	ops.QuantPrefillF16 = false
 	rng := rand.New(rand.NewPCG(3, 4))
@@ -310,7 +310,7 @@ func cpu32(t *testing.T, y *tensor.Tensor) []float32 {
 // Shapes cover both row tiles, M and N tails and several K blocks.
 func TestCUDAMatMulQTensorCores(t *testing.T) {
 	gpu := cudaOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "the GGUF / INT4 tensor-core prefill kernels")
 	defer func(v, n bool) { ops.QuantPrefillF16, ops.QuantPrefillNearF32 = v, n }(ops.QuantPrefillF16, ops.QuantPrefillNearF32)
 	rng := rand.New(rand.NewPCG(11, 12))
 	worst := map[string][2]float64{}
@@ -445,7 +445,7 @@ func TestMatMulQTCBench(t *testing.T) {
 		t.Skip("set LIGHT_MMQ_BENCH=1")
 	}
 	gpu := cudaOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "the GGUF / INT4 tensor-core prefill kernels")
 	defer func(v bool, r int) { ops.QuantPrefillF16, ops.MatMulQTCMinRows = v, r }(ops.QuantPrefillF16, ops.MatMulQTCMinRows)
 	defer func(v bool) { ops.QuantPrefillNearF32 = v }(ops.QuantPrefillNearF32)
 	ops.QuantPrefillNearF32 = false // the F32 routes as they were (TestMatMulQNearF32Bench times the near-F32 kernels)
