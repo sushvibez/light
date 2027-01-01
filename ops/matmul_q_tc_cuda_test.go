@@ -343,7 +343,7 @@ func TestCUDAMatMulQTensorCores(t *testing.T) {
 		xs := mmqActs(rng, M, K)
 		xc, _ := tensor.New(xs, []int{M, K}, device.CPU())
 		xg, _ := xc.To(gpu)
-		for _, dt := range []dtype.DType{dtype.Q4_0, dtype.Q5_0, dtype.Q8_0, dtype.Q4_K, dtype.Q5_K, dtype.Q6_K} {
+		for _, dt := range mmqTCTypes {
 			if K%dt.BlockElems() != 0 {
 				continue
 			}

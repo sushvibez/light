@@ -171,7 +171,7 @@ func TestCUDAMatMulQTCTilesSplits(t *testing.T) {
 			wd   []float32
 		}
 		var cases []wcase
-		for _, dt := range []dtype.DType{dtype.Q4_0, dtype.Q5_0, dtype.Q8_0, dtype.Q4_K, dtype.Q5_K, dtype.Q6_K} {
+		for _, dt := range mmqTCTypes {
 			w := randomQuantBlocks(rng, dt, N, K)
 			wf, err := quant.Dequantize(w)
 			if err != nil {
