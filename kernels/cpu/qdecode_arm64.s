@@ -372,3 +372,152 @@ i4next:
 	SUBS $1, R4
 	BNE  i4group
 	RET
+
+// func q2KBlockNEON(qs *byte, dl *float32, ml *float32, dst *float32)
+// Two 128-element halves h: qs[32h + 16t + l] >> 2j & 3 is element
+// 128h + 32j + 16t + l of sub-block s = 8h + 2j + t, so the sub-blocks
+// (dl[s]·q rounded, minus ml[s]) and the outputs run in order; each j
+// shifts the 32 code bytes right by 2.
+TEXT ·q2KBlockNEON(SB), NOSPLIT, $0-32
+	MOVD qs+0(FP), R0
+	MOVD dl+8(FP), R1
+	MOVD ml+16(FP), R2
+	MOVD dst+24(FP), R3
+	QCONST(1, V25) // 3
+	MOVD $2, R4
+
+q2khalf:
+	VLD1.P 32(R0), [V0.B16, V1.B16]
+	MOVD   $4, R5
+
+q2kj:
+	VAND  V25.B16, V0.B16, V2.B16
+	VAND  V25.B16, V1.B16, V3.B16
+	KSUB(R1, R2)
+	KSTORE(V2, R3)
+	KSUB(R1, R2)
+	KSTORE(V3, R3)
+	VUSHR $2, V0.B16, V0.B16
+	VUSHR $2, V1.B16, V1.B16
+	SUBS  $1, R5
+	BNE   q2kj
+	SUBS  $1, R4
+	BNE   q2khalf
+	RET
+
+// Q3STORE: dl (the next float at R2) times the 16 signed codes in b,
+// stored at R3 (post-incremented).
+#define Q3STORE(b) \
+	VORR b.B16, b.B16, V23.B16; \
+	SWIDEN; \
+	SPLAT(R2, F22, V22); \
+	MUL4; \
+	OUT4(R3)
+
+// func q3KBlockNEON(qs *byte, hm *byte, dl *float32, dst *float32)
+// Q2_K's layout for the low two bits; element 128h + 32j + 16t + l takes
+// its third bit from bit 4h + j of hm[16t + l] (hm shifted right by 1 per
+// j); code (low | high << 2) − 4, times dl[s] = d·(scale_s − 32).
+TEXT ·q3KBlockNEON(SB), NOSPLIT, $0-32
+	MOVD qs+0(FP), R0
+	MOVD hm+8(FP), R1
+	MOVD dl+16(FP), R2
+	MOVD dst+24(FP), R3
+	QCONST(1, V25)                // 3
+	QCONST(5, V26)                // 1
+	QCONST(10, V27)               // 4
+	VLD1 (R1), [V12.B16, V13.B16] // hm[0..31]
+	MOVD $2, R4
+
+q3khalf:
+	VLD1.P 32(R0), [V0.B16, V1.B16]
+	MOVD   $4, R5
+
+q3kj:
+	VAND  V25.B16, V0.B16, V2.B16
+	VAND  V25.B16, V1.B16, V3.B16
+	VAND  V26.B16, V12.B16, V8.B16
+	VAND  V26.B16, V13.B16, V9.B16
+	VSHL  $2, V8.B16, V8.B16
+	VSHL  $2, V9.B16, V9.B16
+	VORR  V8.B16, V2.B16, V2.B16
+	VORR  V9.B16, V3.B16, V3.B16
+	VSUB  V27.B16, V2.B16, V2.B16
+	VSUB  V27.B16, V3.B16, V3.B16
+	Q3STORE(V2)
+	Q3STORE(V3)
+	VUSHR $2, V0.B16, V0.B16
+	VUSHR $2, V1.B16, V1.B16
+	VUSHR $1, V12.B16, V12.B16
+	VUSHR $1, V13.B16, V13.B16
+	SUBS  $1, R5
+	BNE   q3kj
+	SUBS  $1, R4
+	BNE   q3khalf
+	RET
+
+// func fv5RowNEON(raw *byte, dst *float32, nb int)
+// 104-byte blocks: f32 s_lo, f32 s_hi, bp[32], bn[32], br[32]; element
+// 8j + i takes bit i of byte j of each plane. The AVX2 decoder's bit
+// operations (fv5_amd64.s), so quant.DecodeFV5Block's bits: per 16 bytes
+// j of the planes, TBL copies byte j into every byte of V4 / V5 / V6 (V3
+// the index, +1 per j) and CMTST against lanes 1, 2, 4, 8 and 16 .. 128
+// gives each element's plane masks. nb > 0.
+TEXT ·fv5RowNEON(SB), NOSPLIT, $0-24
+	MOVD raw+0(FP), R0
+	MOVD dst+8(FP), R1
+	MOVD nb+16(FP), R2
+	MOVD $·fv5NEONConst(SB), R9
+	VLD1 (R9), [V24.S4, V25.S4, V26.S4, V27.S4] // bits 0..3, bits 4..7, sign, bytes 1
+
+fv5blk:
+	FMOVS (R0), F20
+	VDUP  V20.S[0], V20.S4 // s_lo bits
+	FMOVS 4(R0), F21
+	VDUP  V21.S[0], V21.S4 // s_hi bits
+	VEOR  V20.B16, V21.B16, V22.B16
+	ADD   $8, R0, R3
+	MOVD  $2, R4
+
+fv5chunk:
+	VLD1 (R3), [V0.B16] // bp
+	ADD  $32, R3, R5
+	VLD1 (R5), [V1.B16] // bn
+	ADD  $64, R3, R5
+	VLD1 (R5), [V2.B16] // br
+	ADD  $16, R3
+	VEOR V3.B16, V3.B16, V3.B16
+	MOVD $16, R6
+
+fv5byte:
+	VTBL   V3.B16, [V0.B16], V4.B16
+	VTBL   V3.B16, [V1.B16], V5.B16
+	VTBL   V3.B16, [V2.B16], V6.B16
+	WORD   $0x4eb88c88 /* VCMTST V24.S4, V4.S4, V8.S4 */
+	WORD   $0x4eb98c89 /* VCMTST V25.S4, V4.S4, V9.S4 */
+	WORD   $0x4eb88caa /* VCMTST V24.S4, V5.S4, V10.S4 */
+	WORD   $0x4eb98cab /* VCMTST V25.S4, V5.S4, V11.S4 */
+	WORD   $0x4eb88ccc /* VCMTST V24.S4, V6.S4, V12.S4 */
+	WORD   $0x4eb98ccd /* VCMTST V25.S4, V6.S4, V13.S4 */
+	VAND   V22.B16, V12.B16, V12.B16
+	VAND   V22.B16, V13.B16, V13.B16
+	VEOR   V20.B16, V12.B16, V12.B16 // magnitude
+	VEOR   V20.B16, V13.B16, V13.B16
+	VEOR   V8.B16, V10.B16, V8.B16   // nonzero
+	VEOR   V9.B16, V11.B16, V9.B16
+	VAND   V8.B16, V12.B16, V12.B16
+	VAND   V9.B16, V13.B16, V13.B16
+	VAND   V26.B16, V10.B16, V10.B16 // sign
+	VAND   V26.B16, V11.B16, V11.B16
+	VEOR   V10.B16, V12.B16, V12.B16
+	VEOR   V11.B16, V13.B16, V13.B16
+	VST1.P [V12.S4, V13.S4], 32(R1)
+	VADD   V27.B16, V3.B16, V3.B16
+	SUBS   $1, R6
+	BNE    fv5byte
+	SUBS   $1, R4
+	BNE    fv5chunk
+	ADD    $104, R0
+	SUBS   $1, R2
+	BNE    fv5blk
+	RET

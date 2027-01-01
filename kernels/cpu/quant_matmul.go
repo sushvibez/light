@@ -335,11 +335,10 @@ type rowKernels struct {
 
 var avx2Kernels = rowKernels{q8_0RowAVX2, q4_0RowAVX2, q5_0RowAVX2, q4KBlockAVX2, q2KBlockAVX2, q3KBlockAVX2, q5KBlockAVX2, q6KBlockAVX2, fv5RowAVX2}
 
-// neonKernels: Q2_K, Q3_K and FV5 have no NEON decoder yet.
-var neonKernels = rowKernels{q8_0: q8_0RowNEON, q4_0: q4_0RowNEON, q5_0: q5_0RowNEON, q4K: q4KBlockNEON, q5K: q5KBlockNEON, q6K: q6KBlockNEON}
+var neonKernels = rowKernels{q8_0RowNEON, q4_0RowNEON, q5_0RowNEON, q4KBlockNEON, q2KBlockNEON, q3KBlockNEON, q5KBlockNEON, q6KBlockNEON, fv5RowNEON}
 
-// ggufNEON lists the formats decodeRowNEON handles.
-var ggufNEON = map[dtype.DType]bool{dtype.Q8_0: true, dtype.Q4_0: true, dtype.Q5_0: true, dtype.Q4_K: true, dtype.Q5_K: true, dtype.Q6_K: true}
+// ggufNEON lists the formats decodeRowNEON handles (ggufAVX2's).
+var ggufNEON = ggufAVX2
 
 // ggufFast reports whether decodeRowFast has a vector decoder for dt on
 // this CPU.

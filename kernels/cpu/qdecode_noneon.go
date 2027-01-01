@@ -4,6 +4,7 @@ package cpu
 
 import (
 	"encoding/binary"
+	"math"
 	"unsafe"
 )
 
@@ -54,6 +55,38 @@ func q4KBlockNEON(qs *byte, sc *float32, mn *float32, dst *float32) {
 			v := q[p*32+l]
 			o[p*64+l] = float32(s[2*p]*float32(v&15)) - m[2*p]
 			o[p*64+32+l] = float32(s[2*p+1]*float32(v>>4)) - m[2*p+1]
+		}
+	}
+}
+
+func q2KBlockNEON(qs *byte, dl *float32, ml *float32, dst *float32) {
+	q, d, m, o := unsafe.Slice(qs, 64), unsafe.Slice(dl, 16), unsafe.Slice(ml, 16), unsafe.Slice(dst, 256)
+	for i := range o {
+		h, j, t, l := i/128, i/32%4, i/16%2, i%16
+		s := 8*h + 2*j + t
+		o[i] = float32(d[s]*float32((q[32*h+16*t+l]>>(2*j))&3)) - m[s]
+	}
+}
+
+func q3KBlockNEON(qs *byte, hm *byte, dl *float32, dst *float32) {
+	q, hb, d, o := unsafe.Slice(qs, 64), unsafe.Slice(hm, 32), unsafe.Slice(dl, 16), unsafe.Slice(dst, 256)
+	for i := range o {
+		h, j, t, l := i/128, i/32%4, i/16%2, i%16
+		c := int((q[32*h+16*t+l]>>(2*j))&3) | int((hb[16*t+l]>>(4*h+j))&1)<<2
+		o[i] = d[8*h+2*j+t] * float32(c-4)
+	}
+}
+
+func fv5RowNEON(raw *byte, dst *float32, nb int) {
+	r, o := unsafe.Slice(raw, nb*104), unsafe.Slice(dst, nb*256)
+	for b := range nb {
+		blk := r[b*104:]
+		lo, hi := binary.LittleEndian.Uint32(blk[0:4]), binary.LittleEndian.Uint32(blk[4:8])
+		for k := range 256 {
+			bit := func(p int) uint32 { return -(uint32(blk[8+32*p+k/8]>>(k%8)) & 1) }
+			mp, mn, mr := bit(0), bit(1), bit(2)
+			mag := lo ^ ((lo ^ hi) & mr)
+			o[b*256+k] = math.Float32frombits(mag&(mp^mn) ^ (mn & 0x80000000))
 		}
 	}
 }
