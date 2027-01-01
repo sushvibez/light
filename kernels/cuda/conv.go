@@ -25,6 +25,9 @@ func init() {
 	for _, dt := range []dtype.DType{dtype.F32, dtype.BF16} {
 		sfx := map[dtype.DType]string{dtype.F32: "f32", dtype.BF16: "bf16"}[dt]
 		registry.Register(registry.Key{Op: "conv_transpose2d", Dev: device.KindCUDA, DType: dt}, convTranspose2dLauncher("conv_transpose2d_"+sfx))
+	}
+	for _, dt := range []dtype.DType{dtype.F32, dtype.BF16, dtype.F16} {
+		sfx := map[dtype.DType]string{dtype.F32: "f32", dtype.BF16: "bf16", dtype.F16: "f16"}[dt]
 		registry.Register(registry.Key{Op: "upsample_bilinear2d", Dev: device.KindCUDA, DType: dt}, upsampleBilinear2dLauncher("upsample_bilinear2d_"+sfx))
 	}
 }

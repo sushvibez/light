@@ -4,14 +4,16 @@
 // mapping as kernels/cpu/conv_transpose.go. input (N, Cin, H, W), weight
 // (Cin, Cout/g, kH, kW), bias (Cout) or null, output (N, Cout, Hout, Wout).
 //
-// upsample_bilinear2d_{f32,bf16}: F.interpolate(mode="bilinear") with both
-// align_corners modes; source index math in bilinear_src matches PyTorch.
+// upsample_bilinear2d_{f32,bf16,f16}: F.interpolate(mode="bilinear") with
+// both align_corners modes; source index math in bilinear_src matches
+// PyTorch.
 //
-// Every kernel is an unmangled `extern "C" __global__`; BF16 variants load/
-// store BF16 and accumulate in F32.
+// Every kernel is an unmangled `extern "C" __global__`; BF16 / F16 variants
+// load / store 16 bits and accumulate in F32.
 
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
+#include <cuda_fp16.h>
 
 #define IDENT(v) (v)
 
@@ -91,3 +93,4 @@ __device__ __forceinline__ void bilinear_src(unsigned long d, unsigned long in, 
   }
 UPSAMPLE_BILINEAR(upsample_bilinear2d_f32, float, IDENT, IDENT)
 UPSAMPLE_BILINEAR(upsample_bilinear2d_bf16, __nv_bfloat16, __bfloat162float, __float2bfloat16)
+UPSAMPLE_BILINEAR(upsample_bilinear2d_f16, __half, __half2float, __float2half)
