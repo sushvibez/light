@@ -6,28 +6,14 @@ import (
 	"github.com/sushvibez/light/internal/parallel"
 )
 
-// mambaVec selects mambaScan4 (amd64 with AVX2; a variable so tests can
-// compare it with the scalar scan).
+// mambaVec selects mambaScan4 (amd64 with AVX2, arm64 with NEON; a
+// variable so tests can compare it with the scalar scan).
 var mambaVec = mambaStep4OK
 
-// mambaConsts holds decayExp's constants as 4-lane float64 rows, then the
-// int32 rows 7 and 1023 (mambaStep4AVX2's layout).
-var mambaConsts = func() (c [36]float64) {
-	for l := range 4 {
-		for i, v := range []float64{log2e8, 0.5, ln2hi8, ln2lo8, 1, 1.0 / 6, 1.0 / 24, 1.0 / 120} {
-			c[4*i+l] = v
-		}
-	}
-	for l := range 4 {
-		ints := (*[8]int32)(unsafePointer(&c[32]))
-		ints[l], ints[4+l] = 7, 1023
-	}
-	return c
-}()
-
 // mambaScan4 is mambaScan four channels at a time, one per float64 lane of
-// mambaStep4AVX2, with the scalar scan's operations in its order, so the
-// result has its bits. A step whose decays leave decayExp's polynomial
+// mambaStep4 (mambaStep4AVX2 or mambaStep4NEON), with the scalar scan's
+// operations in its order as this architecture's Go compiler builds them
+// (unfused on amd64, FMADD / FMSUB on arm64), so the result has its bits. A step whose decays leave decayExp's polynomial
 // range (a·dt below -700, a NaN dt, or a positive a) runs the scalar loop.
 func mambaScan4(xs, dts, bc, ps, coef, st, fin, out []float32, B, T, E, R, N int) {
 	W := R + 2*N
@@ -65,7 +51,7 @@ func mambaScan4(xs, dts, bc, ps, coef, st, fin, out []float32, B, T, E, R, N int
 					}
 				}
 				if vec {
-					mambaStep4AVX2(&h[0], &a[0], &row[0], N, N, &dtu[0], &y[0], &mambaConsts[0], &exp2Eighths[0])
+					mambaStep4(&h[0], &a[0], &row[0], N, N, &dtu[0], &y[0])
 				} else {
 					for l := range 4 {
 						dt, u := dtu[l], dtu[4+l]

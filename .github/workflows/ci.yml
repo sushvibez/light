@@ -70,7 +70,7 @@ jobs:
       - name: "NEON kernels vs Go (verbose: first differing bits, rough ns/op)"
         run: |
           go test -timeout 10m -tags nocuda -count=1 -v -run '^(TestNEON|TestMatTB|TestDotAxpy|TestActPoly|TestSwoosh|TestVMath|TestExpSum|TestRowOps|TestMulAdd|TestFMA32)' ./internal/simd
-          go test -timeout 10m -tags nocuda -count=1 -v -run '^TestNEON' ./kernels/cpu
+          go test -timeout 10m -tags nocuda -count=1 -v -run '^(TestNEON|TestMambaScan4MatchesScalar$)' ./kernels/cpu
           go test -timeout 10m -tags nocuda -count=1 -v -run '^TestSDPAFusedMatchesMaterialised$' ./nn
           go test -timeout 10m -tags nocuda,purego -count=1 -run '^(TestNEON|TestMatTB|TestDotAxpy|TestActPoly)' ./internal/simd
       - name: "Metal tiny-model tests (verbose: device, max diffs, CPU-fallback ops)"

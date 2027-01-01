@@ -11,10 +11,12 @@ import (
 )
 
 // The four-channel vector scan gives the scalar scan's bits (outputs and
-// final state), steps past decayExp's polynomial range included.
+// final state), steps past decayExp's polynomial range included. On arm64
+// both sides are the fused forms (mambaStep4NEON against the compiled
+// scalar loop).
 func TestMambaScan4MatchesScalar(t *testing.T) {
 	if !mambaStep4OK {
-		t.Skip("needs AVX2")
+		t.Skip("needs AVX2 or NEON")
 	}
 	rng := rand.New(rand.NewPCG(13, 14))
 	const B, T, E, R, N = 2, 23, 12, 3, 16
