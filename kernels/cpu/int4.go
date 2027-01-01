@@ -35,8 +35,7 @@ func int4DequantCPU(ctx *registry.Context) error {
 	// fused int4_gemv kernel uses.
 	parallel.For(N, max(1, parallel.Grain/(K+1)), func(lo, hi int) {
 		for n := lo; n < hi; n++ {
-			if f32 != nil && decodeAVX2 && G%8 == 0 {
-				int4RowAVX2(&codes[n*(K/8)], &s[n*ng], &z[n*ng], &f32[n*K], ng, G/8)
+			if f32 != nil && G%8 == 0 && int4RowFast(&codes[n*(K/8)], &s[n*ng], &z[n*ng], &f32[n*K], ng, G/8) {
 				continue
 			}
 			for k := range K {
