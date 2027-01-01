@@ -8,170 +8,24 @@
 #include <cuda_fp16.h>
 
 // ---------------------------------------------------------------------------
-// sd_flash_f32_d<D>: softmax(scale · q·Kᵀ) V in exact F32 (F32 FMAs, online
-// softmax, nothing of the (Sq, Sk) scores in memory), wan_flash_f32
-// generalised to head dims D = 40, 64, 80, 128 (padded to DP, a multiple of
-// 16, in shared memory) and to rows ld floats apart: q row s of batch b at
-// Q + (b·Sq + s)·ldq + h·D (so q / k / v may be column slices of one fused
-// projection), out (B, Sq, H·D) contiguous. A block (256 threads, 16 x 16)
-// owns 64 query rows of one (batch, head): Q staged once in shared memory,
-// then K and V tiles of 64 keys in turn through one buffer (each fetched
-// into registers a phase ahead). Thread (tx, ty) computes the scores of
-// rows ty + 16i and keys tx + 16j (i, j < 4) from float4 shared loads,
-// keeps the rows' running max / sum, writes its probabilities to shared
-// memory and accumulates output rows ty + 16i, columns tx + 16c.
-#define SF_BQ 64
-#define SF_BK 64
-#define SF_PLD (SF_BK + 16)
+// sd_flash_f32_d<D>: softmax(scale · q·Kᵀ) V in exact F32 for head dims D =
+// 40, 64, 80, 128 on rows ld floats apart, 64-key tiles (flash_f32_tile.cuh,
+// wan_flash_f32 generalised). sd_flash_f32_d128_k32 is the head dim 128 one
+// with key tiles of 32: 61.5 KiB of shared memory instead of 86, for GPUs
+// that allow 64 KiB a block (Turing).
+#include "flash_f32_tile.cuh"
 
-template <int DP>
-__device__ __forceinline__ void sf_fetch(float4 *reg, const float *base, int k0, int S, long ld, int D, int tid) {
-#pragma unroll
-  for (int n = 0; n < DP / 16; n++) {
-    int i = tid + 256 * n, r = i / (DP / 4), c = (i % (DP / 4)) * 4;
-    reg[n] = k0 + r < S && c < D ? *reinterpret_cast<const float4 *>(base + (long)(k0 + r) * ld + c)
-                                 : make_float4(0.f, 0.f, 0.f, 0.f);
+#define SD_FLASH(name, D, BK)                                                                                  \
+  extern "C" __global__ void __launch_bounds__(256)                                                            \
+      name(const float *Q, const float *K, const float *V, float *O, int Sq, int Sk, int H, long ldq, long ldk, \
+           long ldv, float scale_log2) {                                                                       \
+    flash_f32_tile<D, BK, float, false, float>(Q, K, V, O, Sq, Sk, H, ldq, ldk, ldv, scale_log2, 0, 0);        \
   }
-}
-
-template <int DP>
-__device__ __forceinline__ void sf_store(float *KV, const float4 *reg, int tid) {
-#pragma unroll
-  for (int n = 0; n < DP / 16; n++) {
-    int i = tid + 256 * n, r = i / (DP / 4), c = (i % (DP / 4)) * 4;
-    *reinterpret_cast<float4 *>(KV + r * (DP + 4) + c) = reg[n];
-  }
-}
-
-template <int D>
-__device__ __forceinline__ void sd_flash_body(const float *Q, const float *K, const float *V, float *O, int Sq, int Sk,
-                                              int H, long ldq, long ldk, long ldv, float scale_log2) {
-  constexpr int DP = (D + 15) / 16 * 16, LD = DP + 4, NC = DP / 16;
-  extern __shared__ float sf_smem[];
-  float *Qs = sf_smem, *KV = sf_smem + SF_BQ * LD, *Ps = sf_smem + 2 * SF_BQ * LD;
-  const int tid = threadIdx.x, tx = tid & 15, ty = tid >> 4;
-  const int bh = blockIdx.y, b = bh / H, h = bh % H;
-  const int q0 = blockIdx.x * SF_BQ;
-  const long ldo = (long)H * D;
-  const float *Qb = Q + (long)b * Sq * ldq + h * D;
-  const float *Kb = K + (long)b * Sk * ldk + h * D;
-  const float *Vb = V + (long)b * Sk * ldv + h * D;
-  float *Ob = O + (long)b * Sq * ldo + h * D;
-  for (int i = tid; i < SF_BQ * (DP / 4); i += 256) {
-    int r = i / (DP / 4), c = (i % (DP / 4)) * 4;
-    float4 v = make_float4(0.f, 0.f, 0.f, 0.f);
-    if (q0 + r < Sq && c < D) v = *reinterpret_cast<const float4 *>(Qb + (long)(q0 + r) * ldq + c);
-    *reinterpret_cast<float4 *>(Qs + r * LD + c) = v;
-  }
-  float m[4], l[4], acc[4][NC];
-#pragma unroll
-  for (int i = 0; i < 4; i++) {
-    m[i] = -INFINITY;
-    l[i] = 0.f;
-#pragma unroll
-    for (int c = 0; c < NC; c++) acc[i][c] = 0.f;
-  }
-  float4 pre[DP / 16];
-  sf_fetch<DP>(pre, Kb, 0, Sk, ldk, D, tid);
-  for (int k0 = 0; k0 < Sk; k0 += SF_BK) {
-    __syncthreads();  // the previous V tile is consumed (and Q is staged)
-    sf_store<DP>(KV, pre, tid);
-    __syncthreads();
-    sf_fetch<DP>(pre, Vb, k0, Sk, ldv, D, tid);
-    float s[4][4];
-#pragma unroll
-    for (int i = 0; i < 4; i++)
-#pragma unroll
-      for (int j = 0; j < 4; j++) s[i][j] = 0.f;
-#pragma unroll 2
-    for (int d = 0; d < D; d += 4) {
-      float4 q[4], k[4];
-#pragma unroll
-      for (int i = 0; i < 4; i++) q[i] = *reinterpret_cast<const float4 *>(Qs + (ty + 16 * i) * LD + d);
-#pragma unroll
-      for (int j = 0; j < 4; j++) k[j] = *reinterpret_cast<const float4 *>(KV + (tx + 16 * j) * LD + d);
-#pragma unroll
-      for (int i = 0; i < 4; i++)
-#pragma unroll
-        for (int j = 0; j < 4; j++) {
-          s[i][j] = fmaf(q[i].x, k[j].x, s[i][j]);
-          s[i][j] = fmaf(q[i].y, k[j].y, s[i][j]);
-          s[i][j] = fmaf(q[i].z, k[j].z, s[i][j]);
-          s[i][j] = fmaf(q[i].w, k[j].w, s[i][j]);
-        }
-    }
-#pragma unroll
-    for (int i = 0; i < 4; i++) {
-      float mx = -INFINITY;
-#pragma unroll
-      for (int j = 0; j < 4; j++) {
-        s[i][j] = k0 + tx + 16 * j < Sk ? s[i][j] * scale_log2 : -INFINITY;
-        mx = fmaxf(mx, s[i][j]);
-      }
-#pragma unroll
-      for (int o = 8; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
-      float mn = fmaxf(m[i], mx);
-      float corr = exp2f(m[i] - mn);
-      float sum = 0.f;
-#pragma unroll
-      for (int j = 0; j < 4; j++) {
-        float p = exp2f(s[i][j] - mn);
-        sum += p;
-        Ps[(ty + 16 * i) * SF_PLD + tx + 16 * j] = p;
-      }
-#pragma unroll
-      for (int o = 8; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
-      l[i] = l[i] * corr + sum;
-      m[i] = mn;
-#pragma unroll
-      for (int c = 0; c < NC; c++) acc[i][c] *= corr;
-    }
-    __syncthreads();  // P written, K consumed
-    sf_store<DP>(KV, pre, tid);
-    __syncthreads();
-    if (k0 + SF_BK < Sk) sf_fetch<DP>(pre, Kb, k0 + SF_BK, Sk, ldk, D, tid);
-    const int kn = min(SF_BK, Sk - k0);  // keys past Sk have p = 0 (and V = 0)
-#pragma unroll 2
-    for (int kk = 0; kk < kn; kk += 4) {
-      float4 p[4];
-#pragma unroll
-      for (int i = 0; i < 4; i++) p[i] = *reinterpret_cast<const float4 *>(Ps + (ty + 16 * i) * SF_PLD + kk);
-#pragma unroll
-      for (int u = 0; u < 4; u++) {
-        float v[NC];
-#pragma unroll
-        for (int c = 0; c < NC; c++) v[c] = KV[(kk + u) * LD + tx + 16 * c];
-#pragma unroll
-        for (int i = 0; i < 4; i++) {
-          float pv = u == 0 ? p[i].x : u == 1 ? p[i].y : u == 2 ? p[i].z : p[i].w;
-#pragma unroll
-          for (int c = 0; c < NC; c++) acc[i][c] = fmaf(pv, v[c], acc[i][c]);
-        }
-      }
-    }
-  }
-#pragma unroll
-  for (int i = 0; i < 4; i++) {
-    int r = q0 + ty + 16 * i;
-    if (r >= Sq) continue;
-    float inv = 1.0f / l[i];
-    float *o = Ob + (long)r * ldo;
-#pragma unroll
-    for (int c = 0; c < NC; c++)
-      if (tx + 16 * c < D) o[tx + 16 * c] = acc[i][c] * inv;
-  }
-}
-
-#define SD_FLASH(D)                                                                                                \
-  extern "C" __global__ void __launch_bounds__(256)                                                                \
-      sd_flash_f32_d##D(const float *Q, const float *K, const float *V, float *O, int Sq, int Sk, int H, long ldq, \
-                        long ldk, long ldv, float scale_log2) {                                                    \
-    sd_flash_body<D>(Q, K, V, O, Sq, Sk, H, ldq, ldk, ldv, scale_log2);                                            \
-  }
-SD_FLASH(40)
-SD_FLASH(64)
-SD_FLASH(80)
-SD_FLASH(128)
+SD_FLASH(sd_flash_f32_d40, 40, 64)
+SD_FLASH(sd_flash_f32_d64, 64, 64)
+SD_FLASH(sd_flash_f32_d80, 80, 64)
+SD_FLASH(sd_flash_f32_d128, 128, 64)
+SD_FLASH(sd_flash_f32_d128_k32, 128, 32)
 
 // ---------------------------------------------------------------------------
 // GroupNorm in three launches with the whole device busy (the old kernel ran

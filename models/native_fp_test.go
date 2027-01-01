@@ -16,6 +16,7 @@ import (
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/testtmp"
 	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 )
@@ -300,7 +301,8 @@ func TestWanNVFP4(t *testing.T) {
 			}
 			if !native {
 				wide = got
-			} else if h3RelL2(got, wide) == 0 {
+			} else if h3RelL2(got, wide) == 0 && ops.NativeFPOK(dev, true, 64, 64, 64) {
+				// Without NVFP4 tensor cores (CUDA below 10.0) native is widened.
 				t.Errorf("%v: native equals widened", dev)
 			}
 		}

@@ -26,11 +26,23 @@ func init() {
 	registry.Register(registry.Key{Op: "sd_flash_attention", Dev: device.KindCUDA, DType: dtype.F32}, sdFlashCUDA)
 }
 
-// sdFlashSmem is sd_flash_f32_d<D>'s dynamic shared memory: Q and one K /
-// V tile of 64 x (DP + 4) floats (DP = D rounded up to 16), P 64 x 80.
-func sdFlashSmem(D int) int {
+// sdFlashSmem is sd_flash_f32_d<D>'s dynamic shared memory for key tiles of
+// bk: Q 64 x (DP + 4) floats (DP = D rounded up to 16), one K / V tile bk x
+// (DP + 4), P 64 x (bk + 16). bk is 64, or 32 in sd_flash_f32_d128_k32.
+func sdFlashSmem(D, bk int) int {
 	dp := (D + 15) / 16 * 16
-	return (2*64*(dp+4) + 64*80) * 4
+	return ((64+bk)*(dp+4) + 64*(bk+16)) * 4
+}
+
+// sdFlashKernel is the sd_flash kernel for head dim D on GPU ord and its
+// dynamic shared memory: at head dim 128, where 64-key tiles take 86 KiB,
+// the 32-key one if the GPU allows less (Turing: 64 KiB).
+func sdFlashKernel(D, ord int) (string, int) {
+	name, smem := fmt.Sprintf("sd_flash_f32_d%d", D), sdFlashSmem(D, 64)
+	if D == 128 && flashSmemFits("sd_flash_attention", smem, ord) != nil {
+		name, smem = "sd_flash_f32_d128_k32", sdFlashSmem(D, 32)
+	}
+	return name, smem
 }
 
 var sdFlashAttr sync.Map // kernel names whose shared-memory limit is raised
@@ -57,12 +69,11 @@ func sdFlashCUDA(ctx *registry.Context) error {
 	if err := cudart.SetDevice(out.Device().Ordinal()); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("sd_flash_f32_d%d", D)
+	name, smem := sdFlashKernel(D, out.Device().Ordinal())
 	fn, err := GetKernel(name)
 	if err != nil {
 		return err
 	}
-	smem := sdFlashSmem(D)
 	if smem > 48<<10 {
 		if _, ok := sdFlashAttr.Load(name); !ok {
 			if err := flashSmemFits("sd_flash_attention", smem, out.Device().Ordinal()); err != nil {

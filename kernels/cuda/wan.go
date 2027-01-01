@@ -62,8 +62,16 @@ func wanFlashCUDA(ctx *registry.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := flashSmemFits("wan_flash_attention", wanFlashSmem, out.Device().Ordinal()); err != nil {
-		return err
+	if flashSmemFits("wan_flash_attention", wanFlashSmem, out.Device().Ordinal()) != nil {
+		// Too little shared memory a block (Turing): sd_flash's 32-key tiles,
+		// the same attention on rows H·128 floats apart.
+		o3, err := out.Reshape(B, Sq, H*D)
+		if err != nil {
+			return err
+		}
+		ld := H * D
+		return sdFlashCUDA(&registry.Context{Inputs: []*tensor.Tensor{q, k, v}, Output: o3,
+			Attrs: map[string]any{"heads": H, "ldq": ld, "ldk": ld, "ldv": ld}})
 	}
 	var aerr error
 	wanFlashAttr.Do(func() { aerr = fn.SetMaxDynamicSharedMemory(wanFlashSmem) })
@@ -85,8 +93,8 @@ var smemOptin sync.Map // device ordinal -> device.CUDASharedMemOptin
 
 // flashSmemFits is nil when a block of op may use smem bytes of dynamic
 // shared memory on the GPU at ord, else an error naming both sizes
-// (Turing allows 64 KiB per block; ops.SDFlashOK and ops.WanFlashOK send
-// such shapes to the cuBLAS attention instead).
+// (Turing allows 64 KiB per block: head dim 128 then takes
+// sd_flash_f32_d128_k32's smaller tiles).
 func flashSmemFits(op string, smem, ord int) error {
 	v, ok := smemOptin.Load(ord)
 	if !ok {

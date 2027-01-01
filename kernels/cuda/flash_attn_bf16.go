@@ -5,6 +5,7 @@ package cuda
 import (
 	_ "embed"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"unsafe"
@@ -13,13 +14,18 @@ import (
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/cudart"
 	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/tensor"
 )
 
 //go:embed ptx/flash_attn_hopper.ptx
 var flashHopperPTX []byte
 
+//go:embed ptx/flash_attn_sm75.ptx
+var flashSM75PTX []byte
+
 func init() {
-	modules = append(modules, &lazyModule{name: "flash_attn_hopper", data: flashHopperPTX})
+	modules = append(modules, &lazyModule{name: "flash_attn_hopper", data: flashHopperPTX},
+		&lazyModule{name: "flash_attn_sm75", data: flashSM75PTX})
 	registry.Register(registry.Key{Op: "flash_attention_bf16", Dev: device.KindCUDA, DType: dtype.BF16}, flashAttnBF16CUDA)
 	registry.Register(registry.Key{Op: "flash_attention_bf16", Dev: device.KindCUDA, DType: dtype.F16}, flashAttnBF16CUDA)
 }
@@ -84,6 +90,9 @@ func flashAttnBF16CUDA(ctx *registry.Context) error {
 		}
 		name, causal = "flash_attn_bf16_d128_prior", int32(prior) // its last argument
 	}
+	if useFlashSM75(out.Device().Ordinal()) {
+		return flashAttnSM75(q, k, v, out, BH, S, Sk, H, seqMajor, scale, ctx.Attrs["causal"].(bool), int32(prior))
+	}
 	hopper := prior == 0 && D == 128 && q.DType() == dtype.BF16 && useFlashHopper(out.Device().Ordinal())
 	if hopper {
 		name = "flash_attn_hopper_d128" // the same 128 rows and threads a block
@@ -144,3 +153,96 @@ func useFlashHopper(ord int) bool {
 	flashHopperGPU.Store(ord, on)
 	return on
 }
+
+var flashSM75GPU sync.Map // device ordinal -> bool: compute capability below 8.0
+
+// useFlashSM75 reports whether flash_attention_bf16 on GPU ord runs the
+// CUDA-core kernels of flash_attn_sm75.cu: compute capability below 8.0
+// (Turing), which has none of the sm_80 features flash_attn_bf16.cu needs.
+// LIGHT_FLASH_SM75=1 sends newer GPUs there too and 0 none (to compare; below
+// 8.0 the tensor-core kernels then refuse).
+func useFlashSM75(ord int) bool {
+	switch os.Getenv("LIGHT_FLASH_SM75") {
+	case "1":
+		return true
+	case "0":
+		return false
+	}
+	if v, ok := flashSM75GPU.Load(ord); ok {
+		return v.(bool)
+	}
+	p, err := cudart.GetDeviceProperties(ord)
+	on := err == nil && p.ComputeMajor < 8
+	flashSM75GPU.Store(ord, on)
+	return on
+}
+
+// flashAttnSM75 launches flash_attn_sm75.cu's kernel for q's dtype and head
+// dim: at head dims 64 and 128 the register-blocked one (64 query rows a
+// block, flash_f32_tile.cuh), at 256 the one where D / 32 threads share a row
+// (256 / (D / 32) rows a block). causal masks key j > query i + prior.
+func flashAttnSM75(q, k, v, out *tensor.Tensor, BH int, S, Sk, H, seqMajor int32, scale float32, causal bool, prior int32) error {
+	D := q.Dim(q.Rank() - 1)
+	kind := "bf16"
+	if q.DType() == dtype.F16 {
+		kind = "f16"
+	}
+	c := int32(0)
+	if causal {
+		c = 1
+	}
+	qPtr, kPtr, vPtr, oPtr := q.Storage().CUDAPtr(), k.Storage().CUDAPtr(), v.Storage().CUDAPtr(), out.Storage().CUDAPtr()
+	if D == 64 || D == 128 {
+		name := fmt.Sprintf("flash_attn_sm75t_%s_d%d", kind, D)
+		fn, err := GetKernel(name)
+		if err != nil {
+			return err
+		}
+		bk := 64
+		if D == 128 {
+			bk = 32
+		}
+		smem := ((64+bk)*(D+4) + 64*(bk+16)) * 4 // flash_f32_tile.cuh
+		if _, ok := flashSM75Attr.Load(name); !ok {
+			if err := flashSmemFits("flash_attention_bf16", smem, out.Device().Ordinal()); err != nil {
+				return err
+			}
+			if err := fn.SetMaxDynamicSharedMemory(smem); err != nil {
+				return err
+			}
+			flashSM75Attr.Store(name, true)
+		}
+		gridX := uint32((int(S) + 63) / 64)
+		if gridX == 0 {
+			return nil
+		}
+		hh, ld := int32(1), int64(D) // (B·H, S, D)
+		if seqMajor != 0 {
+			hh, ld = H, int64(H)*int64(D) // (B, S, H, D)
+		}
+		sl := float32(float64(scale) * math.Log2E)
+		args := []unsafe.Pointer{
+			unsafe.Pointer(&qPtr), unsafe.Pointer(&kPtr), unsafe.Pointer(&vPtr), unsafe.Pointer(&oPtr),
+			unsafe.Pointer(&S), unsafe.Pointer(&Sk), unsafe.Pointer(&hh), unsafe.Pointer(&ld), unsafe.Pointer(&sl),
+			unsafe.Pointer(&c), unsafe.Pointer(&prior),
+		}
+		return cudart.LaunchKernel(fn, gridX, uint32(BH), 1, 256, 1, 1, uint32(smem), 0, args)
+	}
+	fn, err := GetKernel(fmt.Sprintf("flash_attn_sm75_%s_d%d", kind, D))
+	if err != nil {
+		return err
+	}
+	rows := 256 / (D / 32)
+	gridX := uint32((int(S) + rows - 1) / rows)
+	if gridX == 0 {
+		return nil
+	}
+	args := []unsafe.Pointer{
+		unsafe.Pointer(&qPtr), unsafe.Pointer(&kPtr), unsafe.Pointer(&vPtr), unsafe.Pointer(&oPtr),
+		unsafe.Pointer(&S), unsafe.Pointer(&Sk), unsafe.Pointer(&H), unsafe.Pointer(&seqMajor), unsafe.Pointer(&scale),
+		unsafe.Pointer(&c), unsafe.Pointer(&prior),
+	}
+	return cudart.LaunchKernel(fn, gridX, uint32(BH), 1, 256, 1, 1, 0, 0, args)
+}
+
+var flashSM75Attr sync.Map // kernel names whose shared-memory limit is raised
