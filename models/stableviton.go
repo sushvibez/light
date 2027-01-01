@@ -156,6 +156,17 @@ func LoadStableVITON(o StableVITONLoadOptions, dev device.Device) (*StableVITON,
 	if wdt == 0 {
 		wdt = dtype.F32
 	}
+	if wdt != dtype.F32 && wdt != dtype.BF16 {
+		return nil, fmt.Errorf("stableviton: weights in %v: want F32 or BF16", wdt)
+	}
+	// Where the UNet and the encoder are sdMixed's (F32 streams around BF16
+	// convolutions and GEMMs), the warp blocks and their zero convolutions
+	// are too, and cond_first_block, added to conv_in's output, is F32 as
+	// conv_in is. Each is converted before its weights are read.
+	var mix *sdToF32
+	if sdMixed(wdt, dev) {
+		mix = &sdToF32{wdt: wdt, dev: dev}
+	}
 	src, err := openSVSource(o.Path)
 	if err != nil {
 		return nil, fmt.Errorf("stableviton: %w", err)
@@ -207,10 +218,15 @@ func LoadStableVITON(o StableVITONLoadOptions, dev device.Device) (*StableVITON,
 		if err != nil {
 			return nil, err
 		}
+		if mix != nil {
+			if mix.transformers(t); mix.err != nil {
+				return nil, mix.err
+			}
+		}
 		if err := loadTransformer2D(t, uw, p); err != nil {
 			return nil, fmt.Errorf("stableviton warp block %d: %w", i, err)
 		}
-		z, err := svConv(uw, "warp_zero_convs."+strconv.Itoa(i), 0, wdt, dev)
+		z, err := svConv(uw, "warp_zero_convs."+strconv.Itoa(i), 0, wdt, dev, mix, false)
 		if err != nil {
 			return nil, fmt.Errorf("stableviton warp block %d: %w", i, err)
 		}
@@ -236,7 +252,7 @@ func LoadStableVITON(o StableVITONLoadOptions, dev device.Device) (*StableVITON,
 	if m.Control, err = loadSDUNetWeights(ccfg, cw, dev); err != nil {
 		return nil, fmt.Errorf("stableviton control: %w", err)
 	}
-	if m.CondFirst, err = svConv(cw, "cond_first_block.0", 1, wdt, dev); err != nil {
+	if m.CondFirst, err = svConv(cw, "cond_first_block.0", 1, wdt, dev, mix, true); err != nil {
 		return nil, fmt.Errorf("stableviton control: %w", err)
 	}
 
@@ -289,8 +305,9 @@ func LoadStableVITON(o StableVITONLoadOptions, dev device.Device) (*StableVITON,
 	return m, nil
 }
 
-// svConv loads a convolution (k x k from the weight, padding pad).
-func svConv(w map[string]*tensor.Tensor, name string, pad int, wdt dtype.DType, dev device.Device) (*nn.Conv2d, error) {
+// svConv loads a convolution (k x k from the weight, padding pad). With mix
+// (sdMixed) its bias is F32 and its weight BF16, or all of it F32 with f32.
+func svConv(w map[string]*tensor.Tensor, name string, pad int, wdt dtype.DType, dev device.Device, mix *sdToF32, f32 bool) (*nn.Conv2d, error) {
 	wt, ok := w[name+".weight"]
 	if !ok || wt.Rank() != 4 {
 		return nil, fmt.Errorf("missing %s.weight", name)
@@ -298,6 +315,16 @@ func svConv(w map[string]*tensor.Tensor, name string, pad int, wdt dtype.DType, 
 	c, err := nn.NewConv2dUninit(wt.Dim(1), wt.Dim(0), wt.Dim(2), wt.Dim(3), [2]int{1, 1}, [2]int{pad, pad}, true, wdt, dev)
 	if err != nil {
 		return nil, err
+	}
+	if mix != nil {
+		if f32 {
+			mix.conv(c)
+		} else {
+			mix.conv16(c)
+		}
+		if mix.err != nil {
+			return nil, mix.err
+		}
 	}
 	if err := copyExactCast(c.Weight, w, name+".weight"); err != nil {
 		return nil, err

@@ -13,6 +13,9 @@ import (
 func init() {
 	registry.Register(registry.Key{Op: "groupnorm", Dev: device.KindCPU, DType: dtype.F32}, groupnormCPUF32)
 	registry.Register(registry.Key{Op: "groupnorm", Dev: device.KindCPU, DType: dtype.F64}, groupnormCPUF64)
+	// BF16 (SD's UNet with BF16 weights): the statistics in F64 as in F32,
+	// the output rounded to BF16 once.
+	registry.Register(registry.Key{Op: "groupnorm", Dev: device.KindCPU, DType: dtype.BF16}, viaF32(groupnormCPUF32))
 }
 
 // groupnormCPUF32 normalises (N, C, H, W) F32 inputs by groups: for each

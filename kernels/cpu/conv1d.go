@@ -15,6 +15,8 @@ func init() {
 	registry.Register(registry.Key{Op: "conv1d", Dev: device.KindCPU, DType: dtype.F64}, conv1dKernel[float64])
 	registry.Register(registry.Key{Op: "upsample_nearest", Dev: device.KindCPU, DType: dtype.F32}, upsampleNearestKernel[float32])
 	registry.Register(registry.Key{Op: "upsample_nearest", Dev: device.KindCPU, DType: dtype.F64}, upsampleNearestKernel[float64])
+	// BF16: a copy of the 16-bit values.
+	registry.Register(registry.Key{Op: "upsample_nearest", Dev: device.KindCPU, DType: dtype.BF16}, upsampleNearestKernel[uint16])
 }
 
 // conv1dF32 runs convolutions with enough work as one matrix product per

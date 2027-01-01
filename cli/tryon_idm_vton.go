@@ -25,19 +25,20 @@ type idmVTONFlags struct {
 func addIDMVTONFlags(fs *flag.FlagSet) idmVTONFlags {
 	return idmVTONFlags{
 		desc: fs.String("desc", "a garment", "idm-vton: the garment's description (prompts \"model is wearing <desc>\" and \"a photo of <desc>\")"),
-		bf16: fs.Bool("bf16", false, "idm-vton: the two UNets in BF16 (half the memory; F32 by default)"),
+		bf16: fs.Bool("bf16", false, "idm-vton: the two UNets in BF16; stableviton: the UNet, its spatial encoder and warp blocks in BF16 (half the memory; F32 by default)"),
 	}
 }
 
-// check refuses the idm-vton flags for the other models; idm-vton needs
-// -densepose.
-func (f idmVTONFlags) check(fs *flag.FlagSet, on bool, densepose string) error {
+// check refuses the idm-vton flags for the other models (-bf16 is shared
+// with stableviton); idm-vton needs -densepose.
+func (f idmVTONFlags) check(fs *flag.FlagSet, on, stableviton bool, densepose string) error {
 	set := map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
-	for _, n := range []string{"desc", "bf16"} {
-		if set[n] && !on {
-			return fmt.Errorf("-%s is for -model idm-vton", n)
-		}
+	if set["desc"] && !on {
+		return fmt.Errorf("-desc is for -model idm-vton")
+	}
+	if set["bf16"] && !on && !stableviton {
+		return fmt.Errorf("-bf16 is for -model idm-vton and stableviton")
 	}
 	// cmdTryOn refuses the other models' flags (-weights, -ref-once, -clip,
 	// -pose, StableVITON's) for idm-vton.
