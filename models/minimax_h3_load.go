@@ -2,11 +2,15 @@ package models
 
 import (
 	"fmt"
+	"runtime"
+	"sort"
+	"strings"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 )
 
@@ -223,10 +227,30 @@ func LoadMiniMaxH3TransformerOpts(dir string, dev device.Device, o MiniMaxH3Tran
 			slots = 2
 		}
 		m.stream = &h3Stream{first: resident}
+		// The streamed blocks' bytes, read from the files ahead of use
+		// (streamReader; nil: built over the mapped pages).
+		sr, err := newStreamReader(dir, dev, seqFrom(resident, cfg.NumLayers), func(i int, all map[string]safetensors.Extent) []string {
+			return h3BlockTensors(all, i, !o.HostAdaLN)
+		}, slots)
+		if err != nil {
+			return nil, fmt.Errorf("minimax-h3: %w", err)
+		}
+		if sr != nil {
+			m.stream.reader = sr
+			runtime.AddCleanup(m, func(sr *streamReader) { sr.close() }, sr)
+		}
 		if m.stream.cache, err = nn.NewExpertCache(slots, func(i int) (*h3Block, error) {
 			var berr error
 			sb := b
 			sb.drop, sb.err = false, &berr
+			if sr != nil {
+				ts, done, err := sr.take(i)
+				if err != nil {
+					return nil, fmt.Errorf("minimax-h3 block %d: %w", i, err)
+				}
+				defer done()
+				sb.hf = ts
+			}
 			blk := sb.block(fmt.Sprintf("transformer_blocks.%d", i), !o.HostAdaLN)
 			if berr != nil {
 				return nil, fmt.Errorf("minimax-h3 block %d: %w", i, berr)
@@ -247,8 +271,32 @@ func LoadMiniMaxH3TransformerOpts(dir string, dev device.Device, o MiniMaxH3Tran
 
 // h3Stream builds blocks first.. per forward pass.
 type h3Stream struct {
-	first int
-	cache *nn.ExpertCache[*h3Block]
+	first  int
+	cache  *nn.ExpertCache[*h3Block]
+	reader *streamReader // nil: blocks built over the mapped checkpoint
+}
+
+// h3BlockTensors lists block i's tensors in all (its AdaLN projection only
+// when adaln).
+func h3BlockTensors(all map[string]safetensors.Extent, i int, adaln bool) []string {
+	p := h3BlockPrefix(i)
+	var out []string
+	for n := range all {
+		if strings.HasPrefix(n, p) && (adaln || !strings.HasPrefix(n, p+"adaln_proj.")) {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// StreamRead reports how the streamed blocks are read ("" when they are
+// built over the mapped checkpoint: not streamed, or LIGHT_STREAM_READ=off).
+func (m *MiniMaxH3Transformer) StreamRead() string {
+	if m.stream == nil || m.stream.reader == nil {
+		return ""
+	}
+	return m.stream.reader.Mode().String()
 }
 
 // h3HostAdaLN holds the blocks' AdaLN modulation rows, per distinct

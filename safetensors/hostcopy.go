@@ -55,6 +55,16 @@ var hostCopyLoads atomic.Int64
 // HostCopyLoads counts the files LoadFiles has read from host copies.
 func HostCopyLoads() int64 { return hostCopyLoads.Load() }
 
+// HasHostCopy reports whether path has registered bytes (RegisterHostCopy).
+func HasHostCopy(path string) bool {
+	hostCopies.mu.RLock()
+	defer hostCopies.mu.RUnlock()
+	if len(hostCopies.m) == 0 {
+		return false
+	}
+	return hostCopies.m[hostKey(path)] != nil
+}
+
 // hostCopy returns path's registered bytes, or nil.
 func hostCopy(path string) []byte {
 	hostCopies.mu.RLock()
