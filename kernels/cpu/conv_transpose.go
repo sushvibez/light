@@ -302,18 +302,19 @@ func convTranspose1dF32(inS, wS, biasS, outS []float32, N, Cin, W, CoutG, kW, Wo
 	// weight itself (its column loop crawls at power-of-two widths); do it
 	// here in tiles. With AVX2 or NEON the product is the same MatTB
 	// either way (and the Axpy rows it runs for short inputs sum in
-	// MatTB's order).
-	var wt []float32
+	// MatTB's order). The transposes are cached across calls
+	// (convTransposedWeight checks the weight's bits before reuse).
+	var wtAll []float32
 	if W >= transposeRows {
-		wt = make([]float32, CinG*ncol)
+		wtAll = convTransposedWeight(wS, CinG, ncol, groups)
 	}
 	for n := range N {
 		for g := range groups {
 			transposeF32(xt, inS[(n*Cin+g*CinG)*W:][:CinG*W], CinG, W)
 			wg := wS[g*CinG*ncol:][:CinG*ncol]
 			ok := false
-			if wt != nil {
-				transposeF32(wt, wg, CinG, ncol)
+			if wtAll != nil {
+				wt := wtAll[g*CinG*ncol:][:CinG*ncol]
 				ok = matmulF32Fast(xt, 0, []int{CinG, 1}, wt, 0, []int{1, CinG}, cols, W, CinG, ncol)
 			} else {
 				ok = matmulF32Fast(xt, 0, []int{CinG, 1}, wg, 0, []int{ncol, 1}, cols, W, CinG, ncol)

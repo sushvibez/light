@@ -40,10 +40,18 @@ func conv1dF32(ctx *registry.Context) error {
 	// colT[o, ci·k + j] = x[ci, o·stride − pad + j] (0 outside): row o is
 	// the receptive field of output o, so out = W · colTᵀ is the
 	// "x · Wᵀ" layout matmulF32Fast runs with A = W.
-	if N > 1 && Lout < conv1dBatchLen {
+	batched := N > 1 && Lout < conv1dBatchLen
+	tiled := !batched && Lout*K > conv1dTileMin && Cout*K <= conv1dTileMaxW
+	if K < 8 && stride == 1 && simd.Accelerated() {
+		// The paths below would run MatTB's scalar Dot per output (k < 8);
+		// conv1dWindows sums the taps tap-major, the others ci-major.
+		conv1dSmallK(inS, wS, biasS, outS, N, Cin, L, Cout, kL, Lout, pad, tiled && kL > 1)
+		return nil
+	}
+	if batched {
 		return conv1dBatched(inS, wS, biasS, outS, N, Cin, L, Cout, kL, Lout, stride, pad)
 	}
-	if Lout*K > conv1dTileMin && Cout*K <= conv1dTileMaxW {
+	if tiled {
 		conv1dTiled(inS, wS, biasS, outS, N, Cin, L, Cout, kL, Lout, stride, pad)
 		return nil
 	}
@@ -162,6 +170,59 @@ func conv1dWindows(inS, wS, biasS, outS []float32, N, Cin, L, Cout, kL, Lout, pa
 			}
 		})
 	}
+}
+
+// conv1dSmallK is conv1dF32 at stride 1 with K = Cin·kL < 8 on AVX2
+// (Mimi's and EnCodec's first conv: one input channel, 7 taps). MatTB
+// runs such dot products through Dot's scalar tail, one call per output:
+// an FMA chain from +0 over the K terms in order. Here each output row is
+// the same chain along the sequence: the row cleared, then one Axpy (FMA)
+// per term over a zero-padded copy of x shifted by the tap, in blocks of
+// outputs that stay in L1, then the bias. Terms go ci-major (the unfold's
+// order) or tap-major (conv1dWindows'), so every output has the bits of
+// the path conv1dF32 took before.
+func conv1dSmallK(inS, wS, biasS, outS []float32, N, Cin, L, Cout, kL, Lout, pad int, tapMajor bool) {
+	K := Cin * kL
+	Lp := Lout - 1 + kL // padded row length: xp[r] = x[r − pad]
+	xp := make([]float32, N*Cin*Lp)
+	rA, rB := min(pad, Lp), min(pad+L, Lp)
+	if rB > rA {
+		for nc := range N * Cin {
+			copy(xp[nc*Lp+rA:nc*Lp+rB], inS[nc*L+rA-pad:])
+		}
+	}
+	terms := make([]int, 0, K) // ci·kL + j in summation order
+	if tapMajor {
+		for j := range kL {
+			for ci := range Cin {
+				terms = append(terms, ci*kL+j)
+			}
+		}
+	} else {
+		for t := range K {
+			terms = append(terms, t)
+		}
+	}
+	const ob = 2048 // outputs per block
+	blocks := (Lout + ob - 1) / ob
+	parallel.For(N*Cout*blocks, max(1, 16384/(ob*K)), func(lo, hi int) {
+		for q := lo; q < hi; q++ {
+			nco, o0 := q/blocks, q%blocks*ob
+			n, co := nco/Cout, nco%Cout
+			o := outS[nco*Lout+o0 : nco*Lout+min(Lout, o0+ob)]
+			clear(o)
+			for _, t := range terms {
+				ci, j := t/kL, t%kL
+				simd.Axpy(wS[co*K+t], xp[(n*Cin+ci)*Lp+o0+j:][:len(o)], o)
+			}
+			if biasS != nil {
+				b := biasS[co]
+				for i := range o {
+					o[i] += b
+				}
+			}
+		}
+	})
 }
 
 // conv1dUnfold writes the receptive fields of outputs o0 ≤ o < o1 of one
