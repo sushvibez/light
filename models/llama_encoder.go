@@ -3,6 +3,9 @@ package models
 import (
 	"fmt"
 	"regexp"
+	"runtime"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +15,7 @@ import (
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/storage"
 	"github.com/sushvibez/light/tensor"
 )
@@ -172,10 +176,13 @@ func (p encoderPlan) beforeMap(m *Llama, hf map[string]*tensor.Tensor, prefix st
 }
 
 // finish attaches the stream: hf keeps the kept layers' tensors (and the
-// scales of FP8 linears kept at 8 bits) for the per-call builds.
-func (p encoderPlan) finish(m *Llama, hf map[string]*tensor.Tensor, prefix string, fp8 map[string]fp8Scale, dev device.Device) {
+// scales of FP8 linears kept at 8 bits) for the per-call builds. dir, when
+// it is the checkpoint's local folder, lets the layers' bytes be read
+// ahead with large parallel reads (streamReader) rather than faulted in
+// from the mapped files by each upload; "" keeps the mapped pages.
+func (p encoderPlan) finish(m *Llama, hf map[string]*tensor.Tensor, prefix string, fp8 map[string]fp8Scale, dev device.Device, dir string) error {
 	if !p.o.Stream {
-		return
+		return nil
 	}
 	slots := p.o.StreamSlots
 	if slots <= 0 {
@@ -187,6 +194,32 @@ func (p encoderPlan) finish(m *Llama, hf map[string]*tensor.Tensor, prefix strin
 		s.hostBytes, s.hostErr = hostCopyLayers(hf, prefix, p.o.HostAlloc)
 	}
 	m.stream = s
+	if dir == "" || s.hostBytes > 0 {
+		return nil
+	}
+	// Only the tensors the loader left as stored (same name, dtype and
+	// shape in the file): anything it converted is built from hf as before.
+	sr, err := newStreamReader(dir, dev, seqFrom(0, m.Cfg.NumLayers), func(i int, all map[string]safetensors.Extent) []string {
+		lp := prefix + "layers." + strconv.Itoa(i) + "."
+		var out []string
+		for n, e := range all {
+			if !strings.HasPrefix(n, lp) || !(strings.HasSuffix(n, ".weight") || strings.HasSuffix(n, ".bias")) {
+				continue
+			}
+			if t, ok := hf[n]; ok && t.DType() == e.DType && slices.Equal(t.Shape().Dims(), e.Shape) {
+				out = append(out, n)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}, slots)
+	if err != nil || sr == nil {
+		return err
+	}
+	sr.once = true // one pass per call: no read-ahead past the last layer
+	s.reader = sr
+	runtime.AddCleanup(m, func(sr *streamReader) { sr.close() }, sr)
+	return nil
 }
 
 // hostCopyLayers moves the decoder layers' tensors of hf (names under
@@ -282,6 +315,8 @@ type llamaStream struct {
 	// is why not, when HostAlloc failed.
 	hostBytes int64
 	hostErr   error
+	// reader reads the layers' stored tensors ahead (nil: the mapped pages).
+	reader *streamReader
 	// Builds counts layers built (tests).
 	Builds int
 }
@@ -311,6 +346,22 @@ func (s *llamaStream) build(m *Llama, i int) (*llamaBlock, error) {
 	if err != nil {
 		return nil, err
 	}
+	// src is where a tensor comes from: the reader's buffer (the same
+	// bytes, read ahead) or hf.
+	src := func(string) map[string]*tensor.Tensor { return s.hf }
+	if s.reader != nil {
+		ts, done, err := s.reader.take(i)
+		if err != nil {
+			return nil, fmt.Errorf("layer %d: %w", i, err)
+		}
+		defer done() // the weights are copied off the buffer by then
+		src = func(name string) map[string]*tensor.Tensor {
+			if _, ok := ts[name]; ok {
+				return ts
+			}
+			return s.hf
+		}
+	}
 	p := s.prefix + "layers." + strconv.Itoa(i) + "."
 	for mod, l := range map[string]*nn.Linear{
 		"self_attn.q_proj": b.QProj, "self_attn.k_proj": b.KProj, "self_attn.v_proj": b.VProj,
@@ -320,7 +371,7 @@ func (s *llamaStream) build(m *Llama, i int) (*llamaBlock, error) {
 			continue
 		}
 		name := p + mod + ".weight"
-		w, ok := s.hf[name]
+		w, ok := src(name)[name]
 		if !ok {
 			return nil, fmt.Errorf("layer %d: missing tensor %q", i, name)
 		}
@@ -349,7 +400,7 @@ func (s *llamaStream) build(m *Llama, i int) (*llamaBlock, error) {
 			l.Mixed16 = s.mixed && dt != dtype.F32
 		}
 		if l.B != nil {
-			if err := copyExactCastKeep(l.B, s.hf, p+mod+".bias"); err != nil {
+			if err := copyExactCastKeep(l.B, src(p+mod+".bias"), p+mod+".bias"); err != nil {
 				return nil, err
 			}
 		}
@@ -359,7 +410,7 @@ func (s *llamaStream) build(m *Llama, i int) (*llamaBlock, error) {
 		norms["self_attn.q_norm"], norms["self_attn.k_norm"] = b.QNorm, b.KNorm
 	}
 	for name, n := range norms {
-		if err := copyExactCastKeep(n.Weight, s.hf, p+name+".weight"); err != nil {
+		if err := copyExactCastKeep(n.Weight, src(p+name+".weight"), p+name+".weight"); err != nil {
 			return nil, err
 		}
 	}
@@ -377,6 +428,15 @@ func (m *Llama) StreamBuilds() int {
 
 // Streamed reports whether the decoder layers are built per HiddenStates call.
 func (m *Llama) Streamed() bool { return m.stream != nil }
+
+// StreamRead reports how a streamed encoder's layers are read ("": built
+// over the mapped checkpoint, or not streamed).
+func (m *Llama) StreamRead() string {
+	if m.stream == nil || m.stream.reader == nil {
+		return ""
+	}
+	return m.stream.reader.Mode().String()
+}
 
 // KeptLayers is the number of decoder layers loaded (or streamed).
 func (m *Llama) KeptLayers() int { return m.keptLayers() }

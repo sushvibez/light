@@ -1096,6 +1096,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		}
 		pt.mark("load text encoder", nil)
 	}
+	endTrace := spanProfile("encode", p.encDev)
 	embeds, ids, tags, err := p.encodeText(o.Prompt, items)
 	if err != nil {
 		return nil, err
@@ -1107,6 +1108,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 		p.Vision, p.AudioEncoder = nil, nil
 		releaseMemory()
 	}
+	endTrace()
 	pt.mark("encode", embeds)
 	var l *models.MiniMaxH3Layout
 	var ncond, ncondA int
@@ -1310,6 +1312,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	endTrace = spanProfile("decode video", p.Dev) // LIGHT_PROFILE_GPU=1: its kernels
 	vid, err := p.VAE.Decode(z)
 	if err != nil {
 		return nil, err
@@ -1323,6 +1326,7 @@ func (p *MiniMaxH3) Generate(o MiniMaxH3Options) (*MiniMaxH3Result, error) {
 	if res.Video, err = vid.To(device.CPU()); err != nil {
 		return nil, err
 	}
+	endTrace()
 	pt.mark("decode video", nil)
 	if p.opts.Sequential {
 		p.VAE = nil

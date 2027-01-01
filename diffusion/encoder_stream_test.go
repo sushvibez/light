@@ -84,10 +84,24 @@ func TestZImageFlux3EncoderTrimmedAndStreamedBitIdentical(t *testing.T) {
 					depth := e.layers[len(e.layers)-1]
 					full := load(models.CausalLMOptions{})
 					trim := load(models.CausalLMOptions{Layers: depth})
+					t.Setenv("LIGHT_STREAM_READ", "off")
 					stream := load(models.CausalLMOptions{Layers: depth, Stream: true})
 					hosted := load(models.CausalLMOptions{Layers: depth, Stream: true, HostAlloc: func(n int) ([]byte, func(), error) {
 						return make([]byte, n), func() {}, nil
 					}})
+					// The layers read ahead from the files (the range reader).
+					read := map[string]*models.Llama{}
+					for _, mode := range []string{"buffered", "direct"} {
+						t.Setenv("LIGHT_STREAM_READ", mode)
+						m := load(models.CausalLMOptions{Layers: depth, Stream: true})
+						if got := m.StreamRead(); got != mode {
+							t.Fatalf("LIGHT_STREAM_READ=%s: StreamRead %q", mode, got)
+						}
+						read["streamed, "+mode+" reads"] = m
+					}
+					if stream.StreamRead() != "" || hosted.StreamRead() != "" {
+						t.Fatalf("mapped / host copy: StreamRead %q %q", stream.StreamRead(), hosted.StreamRead())
+					}
 					if n, err := hosted.StreamHostCopy(); n == 0 || err != nil {
 						t.Fatalf("host copy: %d bytes, %v", n, err)
 					}
@@ -103,16 +117,22 @@ func TestZImageFlux3EncoderTrimmedAndStreamedBitIdentical(t *testing.T) {
 						}
 					}
 					want := run(full)
-					for name, m := range map[string]*models.Llama{"trimmed": trim, "streamed": stream, "streamed from a host copy": hosted} {
-						got := run(m)
-						for i := range want {
-							if !bytes.Equal(got[i], want[i]) {
-								t.Errorf("%s: layer %d differs from the full encoder's", name, e.layers[i])
+					all := map[string]*models.Llama{"trimmed": trim, "streamed": stream, "streamed from a host copy": hosted}
+					for k, m := range read {
+						all[k] = m
+					}
+					for name, m := range all {
+						for pass := range 2 { // a second call reads the layers again
+							got := run(m)
+							for i := range want {
+								if !bytes.Equal(got[i], want[i]) {
+									t.Errorf("%s, call %d: layer %d differs from the full encoder's", name, pass+1, e.layers[i])
+								}
 							}
 						}
 					}
-					if b := stream.StreamBuilds(); b != depth {
-						t.Errorf("streamed: %d layer builds, want %d", b, depth)
+					if b := stream.StreamBuilds(); b != 2*depth {
+						t.Errorf("streamed: %d layer builds, want %d", b, 2*depth)
 					}
 				})
 			}
