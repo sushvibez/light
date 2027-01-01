@@ -54,10 +54,13 @@ func lightConvTakes(a *lightConvArgs) bool {
 	if a.dt != dtype.F32 && !conv16Device(a.out) {
 		return false
 	}
-	// 1 to 4 output channels: the F32 small-Cout kernel; in 16-bit cuDNN,
-	// faster there (its 16-bit RGB heads ran 1.2 to 1.6x the F32 kernel's
-	// speed on the VAE / upscaler shapes).
-	if smallcTakes(a) && a.dt == dtype.F32 {
+	// 1 to 4 output channels: the small-Cout kernel in F32, and for a
+	// 16-bit input with an F32 output (as fast as cuDNN's 16-bit conv plus
+	// the cast and epilogue passes on TecoGAN's 1080p head, 4.3 ms, and
+	// the output not rounded to 16 bits); 16-bit out on cuDNN, faster there
+	// (its 16-bit RGB heads ran 1.2 to 1.6x the F32 kernel's speed on the
+	// VAE / upscaler shapes).
+	if smallcTakes(a) && (a.dt == dtype.F32 || a.out.DType() == dtype.F32) {
 		return a.N*a.Do <= 65535
 	}
 	// The GEMM tile wants enough output channels to fill a fair part of
@@ -113,10 +116,10 @@ func lightConv(a *lightConvArgs) error {
 	pD, pH, pW := i32(a.p[0]), i32(a.p[1]), i32(a.p[2])
 	act := a.act
 
-	if smallcTakes(a) && a.dt == dtype.F32 {
-		name := "conv_smallc_f32"
+	if smallcTakes(a) && (a.dt == dtype.F32 || a.out.DType() == dtype.F32) {
+		name := "conv_smallc_" + convSuffix(a)
 		if a.kH == 3 && a.kW == 3 {
-			name = "conv_smallc3_f32"
+			name = "conv_smallc3_" + convSuffix(a)
 		}
 		fn, err := GetKernel(name)
 		if err != nil {

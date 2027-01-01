@@ -1429,4 +1429,230 @@ $L__BB3_19:
 	ret;
 
 }
+	// .globl	upsample_bilinear2d_f16
+.visible .entry upsample_bilinear2d_f16(
+	.param .u64 upsample_bilinear2d_f16_param_0,
+	.param .u64 upsample_bilinear2d_f16_param_1,
+	.param .u64 upsample_bilinear2d_f16_param_2,
+	.param .u64 upsample_bilinear2d_f16_param_3,
+	.param .u64 upsample_bilinear2d_f16_param_4,
+	.param .u64 upsample_bilinear2d_f16_param_5,
+	.param .u64 upsample_bilinear2d_f16_param_6,
+	.param .u64 upsample_bilinear2d_f16_param_7,
+	.param .u32 upsample_bilinear2d_f16_param_8
+)
+{
+	.reg .pred 	%p<13>;
+	.reg .b16 	%rs<6>;
+	.reg .f32 	%f<52>;
+	.reg .b32 	%r<16>;
+	.reg .b64 	%rd<75>;
+
+
+	ld.param.u64 	%rd15, [upsample_bilinear2d_f16_param_0];
+	ld.param.u64 	%rd16, [upsample_bilinear2d_f16_param_1];
+	ld.param.u64 	%rd21, [upsample_bilinear2d_f16_param_2];
+	ld.param.u64 	%rd22, [upsample_bilinear2d_f16_param_3];
+	ld.param.u64 	%rd17, [upsample_bilinear2d_f16_param_4];
+	ld.param.u64 	%rd18, [upsample_bilinear2d_f16_param_5];
+	ld.param.u64 	%rd19, [upsample_bilinear2d_f16_param_6];
+	ld.param.u64 	%rd20, [upsample_bilinear2d_f16_param_7];
+	ld.param.u32 	%r1, [upsample_bilinear2d_f16_param_8];
+	mov.u32 	%r2, %ctaid.x;
+	mov.u32 	%r3, %ntid.x;
+	mul.wide.u32 	%rd23, %r2, %r3;
+	mov.u32 	%r4, %tid.x;
+	cvt.u64.u32 	%rd24, %r4;
+	add.s64 	%rd1, %rd23, %rd24;
+	mul.lo.s64 	%rd25, %rd22, %rd21;
+	mul.lo.s64 	%rd26, %rd25, %rd19;
+	mul.lo.s64 	%rd27, %rd26, %rd20;
+	setp.ge.u64 	%p1, %rd1, %rd27;
+	@%p1 bra 	$L__BB4_19;
+
+	or.b64  	%rd28, %rd1, %rd20;
+	and.b64  	%rd29, %rd28, -4294967296;
+	setp.eq.s64 	%p2, %rd29, 0;
+	@%p2 bra 	$L__BB4_3;
+
+	div.u64 	%rd71, %rd1, %rd20;
+	mul.lo.s64 	%rd30, %rd71, %rd20;
+	sub.s64 	%rd72, %rd1, %rd30;
+	bra.uni 	$L__BB4_4;
+
+$L__BB4_3:
+	cvt.u32.u64 	%r5, %rd20;
+	cvt.u32.u64 	%r6, %rd1;
+	div.u32 	%r7, %r6, %r5;
+	mul.lo.s32 	%r8, %r7, %r5;
+	sub.s32 	%r9, %r6, %r8;
+	cvt.u64.u32 	%rd71, %r7;
+	cvt.u64.u32 	%rd72, %r9;
+
+$L__BB4_4:
+	or.b64  	%rd31, %rd71, %rd19;
+	and.b64  	%rd32, %rd31, -4294967296;
+	setp.eq.s64 	%p3, %rd32, 0;
+	@%p3 bra 	$L__BB4_6;
+
+	rem.u64 	%rd73, %rd71, %rd19;
+	bra.uni 	$L__BB4_7;
+
+$L__BB4_6:
+	cvt.u32.u64 	%r10, %rd19;
+	cvt.u32.u64 	%r11, %rd71;
+	rem.u32 	%r12, %r11, %r10;
+	cvt.u64.u32 	%rd73, %r12;
+
+$L__BB4_7:
+	mul.lo.s64 	%rd11, %rd20, %rd19;
+	or.b64  	%rd33, %rd1, %rd11;
+	and.b64  	%rd34, %rd33, -4294967296;
+	setp.eq.s64 	%p4, %rd34, 0;
+	@%p4 bra 	$L__BB4_9;
+
+	div.u64 	%rd74, %rd1, %rd11;
+	bra.uni 	$L__BB4_10;
+
+$L__BB4_9:
+	cvt.u32.u64 	%r13, %rd11;
+	cvt.u32.u64 	%r14, %rd1;
+	div.u32 	%r15, %r14, %r13;
+	cvt.u64.u32 	%rd74, %r15;
+
+$L__BB4_10:
+	setp.eq.s32 	%p5, %r1, 0;
+	@%p5 bra 	$L__BB4_13;
+
+	setp.lt.u64 	%p6, %rd19, 2;
+	mov.f32 	%f50, 0f00000000;
+	@%p6 bra 	$L__BB4_14;
+
+	cvt.rn.f32.u64 	%f8, %rd73;
+	add.s64 	%rd35, %rd17, -1;
+	cvt.rn.f32.u64 	%f9, %rd35;
+	mul.ftz.f32 	%f10, %f8, %f9;
+	add.s64 	%rd36, %rd19, -1;
+	cvt.rn.f32.u64 	%f11, %rd36;
+	div.approx.ftz.f32 	%f50, %f10, %f11;
+	bra.uni 	$L__BB4_14;
+
+$L__BB4_13:
+	cvt.rn.f32.u64 	%f12, %rd73;
+	add.ftz.f32 	%f13, %f12, 0f3F000000;
+	cvt.rn.f32.u64 	%f14, %rd17;
+	mul.ftz.f32 	%f15, %f13, %f14;
+	cvt.rn.f32.u64 	%f16, %rd19;
+	div.approx.ftz.f32 	%f17, %f15, %f16;
+	add.ftz.f32 	%f18, %f17, 0fBF000000;
+	setp.lt.ftz.f32 	%p7, %f18, 0f00000000;
+	selp.f32 	%f50, 0f00000000, %f18, %p7;
+
+$L__BB4_14:
+	@%p5 bra 	$L__BB4_17;
+
+	setp.lt.u64 	%p9, %rd20, 2;
+	mov.f32 	%f51, 0f00000000;
+	@%p9 bra 	$L__BB4_18;
+
+	cvt.rn.f32.u64 	%f20, %rd72;
+	add.s64 	%rd37, %rd18, -1;
+	cvt.rn.f32.u64 	%f21, %rd37;
+	mul.ftz.f32 	%f22, %f20, %f21;
+	add.s64 	%rd38, %rd20, -1;
+	cvt.rn.f32.u64 	%f23, %rd38;
+	div.approx.ftz.f32 	%f51, %f22, %f23;
+	bra.uni 	$L__BB4_18;
+
+$L__BB4_17:
+	cvt.rn.f32.u64 	%f24, %rd72;
+	add.ftz.f32 	%f25, %f24, 0f3F000000;
+	cvt.rn.f32.u64 	%f26, %rd18;
+	mul.ftz.f32 	%f27, %f25, %f26;
+	cvt.rn.f32.u64 	%f28, %rd20;
+	div.approx.ftz.f32 	%f29, %f27, %f28;
+	add.ftz.f32 	%f30, %f29, 0fBF000000;
+	setp.lt.ftz.f32 	%p10, %f30, 0f00000000;
+	selp.f32 	%f51, 0f00000000, %f30, %p10;
+
+$L__BB4_18:
+	cvta.to.global.u64 	%rd39, %rd15;
+	cvt.rmi.ftz.f32.f32 	%f36, %f50;
+	cvt.rzi.ftz.u64.f32 	%rd40, %f36;
+	add.s64 	%rd41, %rd17, -1;
+	min.u64 	%rd42, %rd40, %rd41;
+	add.s64 	%rd43, %rd42, 1;
+	cvt.rn.f32.u64 	%f37, %rd42;
+	sub.ftz.f32 	%f38, %f50, %f37;
+	cvt.rmi.ftz.f32.f32 	%f39, %f51;
+	cvt.rzi.ftz.u64.f32 	%rd44, %f39;
+	add.s64 	%rd45, %rd18, -1;
+	min.u64 	%rd46, %rd44, %rd45;
+	add.s64 	%rd47, %rd46, 1;
+	setp.lt.u64 	%p11, %rd47, %rd18;
+	selp.b64 	%rd48, %rd47, %rd45, %p11;
+	cvt.rn.f32.u64 	%f40, %rd46;
+	sub.ftz.f32 	%f41, %f51, %f40;
+	mul.lo.s64 	%rd49, %rd18, %rd17;
+	mul.lo.s64 	%rd50, %rd49, %rd74;
+	mov.f32 	%f42, 0f3F800000;
+	sub.ftz.f32 	%f43, %f42, %f41;
+	mul.lo.s64 	%rd51, %rd42, %rd18;
+	add.s64 	%rd52, %rd51, %rd50;
+	add.s64 	%rd53, %rd52, %rd46;
+	shl.b64 	%rd54, %rd53, 1;
+	add.s64 	%rd55, %rd39, %rd54;
+	ld.global.u16 	%rs1, [%rd55];
+	// begin inline asm
+	{  cvt.f32.f16 %f31, %rs1;}
+
+	// end inline asm
+	add.s64 	%rd56, %rd52, %rd48;
+	shl.b64 	%rd57, %rd56, 1;
+	add.s64 	%rd58, %rd39, %rd57;
+	ld.global.u16 	%rs2, [%rd58];
+	// begin inline asm
+	{  cvt.f32.f16 %f32, %rs2;}
+
+	// end inline asm
+	mul.ftz.f32 	%f44, %f41, %f32;
+	fma.rn.ftz.f32 	%f45, %f43, %f31, %f44;
+	sub.ftz.f32 	%f46, %f42, %f38;
+	setp.lt.u64 	%p12, %rd43, %rd17;
+	selp.b64 	%rd59, %rd43, %rd41, %p12;
+	mul.lo.s64 	%rd60, %rd59, %rd18;
+	add.s64 	%rd61, %rd60, %rd50;
+	add.s64 	%rd62, %rd61, %rd46;
+	shl.b64 	%rd63, %rd62, 1;
+	add.s64 	%rd64, %rd39, %rd63;
+	ld.global.u16 	%rs3, [%rd64];
+	// begin inline asm
+	{  cvt.f32.f16 %f33, %rs3;}
+
+	// end inline asm
+	add.s64 	%rd65, %rd61, %rd48;
+	shl.b64 	%rd66, %rd65, 1;
+	add.s64 	%rd67, %rd39, %rd66;
+	ld.global.u16 	%rs4, [%rd67];
+	// begin inline asm
+	{  cvt.f32.f16 %f34, %rs4;}
+
+	// end inline asm
+	mul.ftz.f32 	%f47, %f41, %f34;
+	fma.rn.ftz.f32 	%f48, %f43, %f33, %f47;
+	mul.ftz.f32 	%f49, %f38, %f48;
+	fma.rn.ftz.f32 	%f35, %f46, %f45, %f49;
+	// begin inline asm
+	{  cvt.rn.f16.f32 %rs5, %f35;}
+
+	// end inline asm
+	cvta.to.global.u64 	%rd68, %rd16;
+	shl.b64 	%rd69, %rd1, 1;
+	add.s64 	%rd70, %rd68, %rd69;
+	st.global.u16 	[%rd70], %rs5;
+
+$L__BB4_19:
+	ret;
+
+}
 

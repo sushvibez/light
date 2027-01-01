@@ -113,6 +113,7 @@ func TestCUDAConvLight16(t *testing.T) {
 		{1, 51, 20, 30, 64, 3, 3, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true},   // Cin off the K step
 		{1, 64, 41, 61, 256, 2, 2, [2]int{1, 1}, [2]int{0, 0}, [2]int{1, 1}, true},  // subpixel 2x2, 128 tile
 		{1, 64, 50, 70, 3, 3, 3, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true},    // conv_out: small-Cout kernel
+		{1, 6, 21, 37, 2, 3, 3, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true},     // small Cout 3x3, Cin off the 4-channel step
 		{2, 7, 19, 23, 2, 5, 3, [2]int{1, 1}, [2]int{2, 1}, [2]int{1, 1}, false},    // small Cout, odd kernel
 		{1, 96, 17, 29, 96, 3, 3, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true},   // 96 channels
 		{1, 33, 15, 21, 192, 3, 3, [2]int{2, 2}, [2]int{1, 1}, [2]int{1, 1}, true},  // stride 2

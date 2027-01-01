@@ -229,6 +229,23 @@ CONV16_TILES(f16, __half, __half)
 CONV16_TILES(bf16_o32, __nv_bfloat16, float)
 CONV16_TILES(f16_o32, __half, float)
 
+// conv_smallc{,3}_{bf16,f16}_o32: conv_smallc_body (conv_common.cuh) on a
+// 16-bit input and weight with an F32 output, bias and residual (an RGB
+// head between 16-bit features and an F32 image: one kernel instead of a
+// 16-bit convolution, a cast and the epilogue as separate passes).
+#define CONV_SMALLC16(NAME, T, KH, KW)                                                                             \
+  extern "C" __global__ void __launch_bounds__(256)                                                                \
+      NAME(const T *x, const T *w, const float *bias, const float *slope, const float *res, float *out, int Cin,   \
+           int D, int H, int W, int Cout, int kD, int kH, int kW, int Do, int Ho, int Wo, int pD, int pH, int pW,  \
+           int act, float alpha, int slopeShared) {                                                               \
+    conv_smallc_body<T, float, KH, KW>(x, w, bias, slope, res, out, Cin, D, H, W, Cout, kD, kH, kW, Do, Ho, Wo, pD, \
+                                       pH, pW, act, alpha, slopeShared);                                          \
+  }
+CONV_SMALLC16(conv_smallc_bf16_o32, __nv_bfloat16, 0, 0)
+CONV_SMALLC16(conv_smallc3_bf16_o32, __nv_bfloat16, 3, 3)
+CONV_SMALLC16(conv_smallc_f16_o32, __half, 0, 0)
+CONV_SMALLC16(conv_smallc3_f16_o32, __half, 3, 3)
+
 // conv_wt16_transpose: a 16-bit w (Cout, Cin, taps) to wt (taps, Cout,
 // CinP), the channels past Cin zero.
 extern "C" __global__ void conv_wt16_transpose(const unsigned short *w, unsigned short *wt, long long Cout,

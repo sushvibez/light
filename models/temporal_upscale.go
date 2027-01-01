@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/ops"
 	"github.com/sushvibez/light/tensor"
 )
@@ -47,9 +48,70 @@ type TemporalUpscaler struct {
 	convOut        tvConvW
 	cubicH, cubicW *tensor.Tensor // BD: (f, 1, 4, 1) and (f, 1, 1, 4)
 	prevLR, prevHR *tensor.Tensor
+
+	use16 bool        // SetConv16: 16-bit convolutions
+	dt16  dtype.DType // their dtype, BF16 or F16
 }
 
-type tvConvW struct{ w, b *tensor.Tensor }
+// tvConvW is a conv's weight and bias, and with SetConv16 both at 16 bits.
+type tvConvW struct{ w, b, w16, b16 *tensor.Tensor }
+
+// SetConv16 runs every convolution at 16 bits on CUDA (dt F16 or BF16:
+// Light's tensor-core kernels on compute capability 8.0 and newer, F32
+// accumulation and epilogue): the features between convolutions are
+// stored at dt, the network's inputs, FNet's motion, the warp and the
+// output image stay F32 (the last conv adds the base upsample in F32).
+// Any other dt switches back to F32 convolutions, the default.
+func (u *TemporalUpscaler) SetConv16(dt dtype.DType) error {
+	if dt != dtype.F16 && dt != dtype.BF16 {
+		u.use16 = false
+		return nil
+	}
+	if !device.IsCUDA(u.Dev) {
+		return fmt.Errorf("temporal upscaler: 16-bit convolutions run on CUDA only, not %v", u.Dev)
+	}
+	all := []*tvConvW{&u.convIn, &u.convOut}
+	for i := range u.fnet {
+		all = append(all, &u.fnet[i])
+	}
+	for i := range u.res {
+		all = append(all, &u.res[i][0], &u.res[i][1])
+	}
+	for i := range u.up {
+		all = append(all, &u.up[i])
+	}
+	for _, c := range all {
+		var err error
+		if c.w16, err = ops.Cast(c.w, dt); err != nil {
+			return err
+		}
+		if c.b16, err = ops.Cast(c.b, dt); err != nil {
+			return err
+		}
+	}
+	u.use16, u.dt16 = true, dt
+	return nil
+}
+
+// cv16 is conv c of x (F32 or dt16) at dt16 with the fusion f and the
+// given padding: a dt16 output (the residual dt16 too), or with out32 an
+// F32 one (bias and residual F32).
+func (u *TemporalUpscaler) cv16(o *iop, c tvConvW, x *tensor.Tensor, pad [2]int, f ops.ConvFusion, out32 bool) *tensor.Tensor {
+	return o.do(func() (*tensor.Tensor, error) {
+		xh := x
+		if x.DType() != u.dt16 {
+			var err error
+			if xh, err = ops.Cast(x, u.dt16); err != nil {
+				return nil, err
+			}
+		}
+		if out32 {
+			f.OutF32 = true
+			return ops.Conv2dFused(xh, c.w16, c.b, [2]int{1, 1}, pad, f)
+		}
+		return ops.Conv2dFused(xh, c.w16, c.b16, [2]int{1, 1}, pad, f)
+	})
+}
 
 // LoadTemporalUpscaler loads an FRNet state dict (.pth or .safetensors).
 // The degradation comes from the name ("-bi" for bilinear, else BD), the
@@ -84,7 +146,7 @@ func newTemporalUpscaler(name string, sd map[string]*tensor.Tensor, dev device.D
 		if b, err = b.To(dev); err != nil {
 			return tvConvW{}, err
 		}
-		return tvConvW{w, b}, nil
+		return tvConvW{w: w, b: b}, nil
 	}
 	for _, blk := range []string{"encoder1", "encoder2", "encoder3", "decoder1", "decoder2", "decoder3", "flow"} {
 		for _, i := range []int{0, 2} {
@@ -246,6 +308,9 @@ func (u *TemporalUpscaler) upsample(o *iop, x *tensor.Tensor) *tensor.Tensor {
 func (u *TemporalUpscaler) Flow(cur, prev *tensor.Tensor) (*tensor.Tensor, error) {
 	o := &iop{}
 	x := o.cat(1, cur, prev)
+	if u.use16 {
+		return u.flow16(o, x)
+	}
 	for i := range 7 {
 		x = o.convF(u.fnet[2*i], x, tecoLeaky)
 		if i == 6 {
@@ -253,6 +318,33 @@ func (u *TemporalUpscaler) Flow(cur, prev *tensor.Tensor) (*tensor.Tensor, error
 			break
 		}
 		x = o.convF(u.fnet[2*i+1], x, tecoLeaky)
+		if i < 3 {
+			x = o.do(func() (*tensor.Tensor, error) { return ops.MaxPool2d(x, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}) })
+		} else {
+			if o.err != nil {
+				return nil, o.err
+			}
+			x = o.do(func() (*tensor.Tensor, error) { return ops.UpsampleBilinear2d(x, 2*x.Dim(2), 2*x.Dim(3), false) })
+		}
+	}
+	x = o.un(ops.Tanh, x)
+	x = o.affine(x, 24, 0)
+	return x, o.err
+}
+
+// flow16 is Flow's network with SetConv16's convolutions: 16-bit features,
+// each encoder's second conv F32 for the max pool (cast back at a quarter
+// of the pixels), the decoders' bilinear upsamples at 16 bits and the
+// motion conv F32.
+func (u *TemporalUpscaler) flow16(o *iop, x *tensor.Tensor) (*tensor.Tensor, error) {
+	one := [2]int{1, 1}
+	for i := range 7 {
+		x = u.cv16(o, u.fnet[2*i], x, one, tecoLeaky, false)
+		if i == 6 {
+			x = u.cv16(o, u.fnet[2*i+1], x, one, ops.ConvFusion{}, true)
+			break
+		}
+		x = u.cv16(o, u.fnet[2*i+1], x, one, tecoLeaky, i < 3)
 		if i < 3 {
 			x = o.do(func() (*tensor.Tensor, error) { return ops.MaxPool2d(x, [2]int{2, 2}, [2]int{2, 2}, [2]int{0, 0}) })
 		} else {
@@ -294,6 +386,20 @@ func (o *iop) spaceToDepth(x *tensor.Tensor, s int) *tensor.Tensor {
 func (u *TemporalUpscaler) SR(cur, prevWarpS2D *tensor.Tensor) (*tensor.Tensor, error) {
 	o := &iop{}
 	relu := ops.ConvFusion{Act: "relu"}
+	if u.use16 {
+		// 16-bit features (the residual stream too: each block's sum is
+		// rounded once, in the conv's epilogue), the image F32.
+		one := [2]int{1, 1}
+		x := u.cv16(o, u.convIn, o.cat(1, cur, prevWarpS2D), one, relu, false)
+		for _, r := range u.res {
+			x = u.cv16(o, r[1], u.cv16(o, r[0], x, one, relu, false), one, ops.ConvFusion{Residual: x}, false)
+		}
+		for _, c := range u.up {
+			x = u.cv16(o, c, x, [2]int{0, 0}, ops.ConvFusion{PadEnd: [2]int{1, 1}, Act: "relu", Shuffle: 2}, false)
+		}
+		x = u.cv16(o, u.convOut, x, one, ops.ConvFusion{Residual: u.upsample(o, cur)}, true)
+		return x, o.err
+	}
 	x := o.convF(u.convIn, o.cat(1, cur, prevWarpS2D), relu)
 	for _, r := range u.res {
 		x = o.convF(r[1], o.convF(r[0], x, relu), ops.ConvFusion{Residual: x})
@@ -359,7 +465,7 @@ func tecoSubpixel(w, b *tensor.Tensor, dev device.Device) (tvConvW, error) {
 	if bt, err = bt.To(dev); err != nil {
 		return tvConvW{}, err
 	}
-	return tvConvW{wt, bt}, nil
+	return tvConvW{w: wt, b: bt}, nil
 }
 
 // StepFlow is one frame with given motion: hrFlow (N, 2, H·s, W·s) in

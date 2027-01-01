@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/engine"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tensor"
@@ -27,7 +28,17 @@ func isTemporalUpscaler(model string) bool {
 	return ok
 }
 
-func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench int, benchSize string, warmup int) error {
+func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench int, benchSize string, warmup int, conv16 string) error {
+	var dt16 dtype.DType
+	switch conv16 {
+	case "":
+	case "f16":
+		dt16 = dtype.F16
+	case "bf16":
+		dt16 = dtype.BF16
+	default:
+		return fmt.Errorf("-conv16 %q: want f16 or bf16", conv16)
+	}
 	if bench == 0 && fs.NArg() != 2 {
 		fs.Usage()
 		return fmt.Errorf("want a folder of frames and an output folder (or -bench N)")
@@ -47,6 +58,11 @@ func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench 
 	u, err := models.LoadTemporalUpscaler(model, path, d)
 	if err != nil {
 		return err
+	}
+	if dt16 != 0 {
+		if err := u.SetConv16(dt16); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(os.Stderr, "%s: x%d (%s), loaded in %.2f s on %v\n", model, u.Scale, u.Degradation, time.Since(t0).Seconds(), d)
 	if bench > 0 {

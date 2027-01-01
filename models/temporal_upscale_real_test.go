@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 )
@@ -27,7 +28,8 @@ import (
 // rounded to 8 bits, at least 40 dB PSNR (RGB) from the release's output
 // on each frame and 45 dB over all frames. LIGHT_TECOGAN_DEVICE picks cpu
 // (default), cuda or webgpu; LIGHT_TECOGAN_MODELS and LIGHT_TECOGAN_SEQS
-// (comma lists) pick models and sequences. Light's frames go to
+// (comma lists) pick models and sequences; LIGHT_TECOGAN_CONV16=f16 or
+// bf16 runs SetConv16 (CUDA), against the same bars. Light's frames go to
 // <ref>/light/<model>/.
 func TestTemporalUpscalerRealMatchesRelease(t *testing.T) {
 	dir := os.Getenv("LIGHT_TECOGAN_REF")
@@ -65,6 +67,15 @@ func TestTemporalUpscalerRealMatchesRelease(t *testing.T) {
 		}
 		t.Run(m.Name, func(t *testing.T) {
 			u, err := LoadTemporalUpscaler(m.Name, m.Weights, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch os.Getenv("LIGHT_TECOGAN_CONV16") {
+			case "f16":
+				err = u.SetConv16(dtype.F16)
+			case "bf16":
+				err = u.SetConv16(dtype.BF16)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
