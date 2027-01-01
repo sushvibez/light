@@ -77,6 +77,6 @@ jobs:
         env:
           LIGHT_METAL_TRACE: "1"
         run: |
-          go test -timeout 20m -tags nocuda -count=1 -v -run '^(TestDeviceInfo|TestHalf[A-Za-z0-9]*Parity|TestFP8Parity)$' ./kernels/metal
+          go test -timeout 20m -tags nocuda -count=1 -v -run '^(TestDeviceInfo|TestHalf[A-Za-z0-9]*Parity|TestFP8Parity|TestMamba2[A-Za-z0-9]*Parity)$' ./kernels/metal
           go test -timeout 20m -tags nocuda -count=1 -v -run '^(TestMinistralTinyMatchesTransformers|TestMinistralTinyBF16|TestWanTransformerTinyMatchesDiffusers|TestIndicWhisperLayoutMatchesReference|TestVocosMatchesReference|TestNemotronHTinyMatchesReference|TestWanVAETinyMatchesDiffusers)$' ./models
       - run: go test -timeout 30m -tags nocuda ./...

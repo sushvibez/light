@@ -120,9 +120,11 @@ func TestNemotronHTinyMatchesReference(t *testing.T) {
 		// The 16-bit kernels on Metal: against the reference as the CPU,
 		// and against the CPU's BF16 logits within the reference's own
 		// BF16 drift (the same roundings up to F32 summation order).
+		// Every op has a Metal kernel: no CPU fallback.
 		t.Run("metal bf16", func(t *testing.T) {
 			devtest.TraceFallbacks(t, g)
 			got := run(t, g, dtype.BF16, 1.5*ref.DriftBF16)
+			devtest.NoFallbacks(t)
 			if len(cpu16) != len(got) {
 				t.Fatalf("CPU BF16 gave %d logits, Metal %d", len(cpu16), len(got))
 			}

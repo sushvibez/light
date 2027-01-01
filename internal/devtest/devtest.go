@@ -46,6 +46,16 @@ func TraceFallbacks(t testing.TB, dev device.Device) {
 	})
 }
 
+// NoFallbacks fails t when Metal's CPU-fallback tally (since the last
+// TraceFallbacks or reset) is not empty. It leaves the tally for
+// TraceFallbacks's log.
+func NoFallbacks(t testing.TB) {
+	t.Helper()
+	if c := registry.FallbackCounts(device.KindMetal, false); len(c) > 0 {
+		t.Errorf("want every op on Metal, got %s", FallbackSummary(c))
+	}
+}
+
 // FallbackSummary renders a fallback tally, most calls first.
 func FallbackSummary(counts map[string]int) string {
 	if len(counts) == 0 {
