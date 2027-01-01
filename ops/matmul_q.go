@@ -101,16 +101,20 @@ var MatMulQDequantMinRows = 8
 
 // MatMulQTCMinRows is the row count from which CUDA GPUs of compute
 // capability 8.0 and newer run the quantized matmuls on Light's
-// tensor-core kernels (kernels/cuda/src/matmul_q_tc.cu): MatMulQMixed and
-// MatMulInt4 on BF16 activations past its 8-row GEMV at BF16, MatMulQ and
-// F32 MatMulInt4 near F32 (QuantPrefillNearF32, its own row bounds) or at
-// F16 with QuantPrefillF16. The weight decodes tile by
-// tile into shared memory as 16-bit values, so it is never expanded in
-// device memory, and the products accumulate in F32. One row keeps the
-// decode GEMV kernels. On an RTX 5060 Ti a Q4_K 11008 x 4096 weight takes
-// 0.33 ms from 2 to 64 rows (the fused F32 kernels 1.1 to 2 ms, the
-// dequantize + cuBLAS F32 route 1.5 to 1.9 ms) and 3.0 ms at 1024 rows
-// (7.9 ms dequantize + cuBLAS F32, 3.8 ms dequantize + cuBLAS BF16).
+// tensor-core kernels (kernels/cuda/src/matmul_q_tc.cu): MatMulQMixed at
+// BF16 from its 8 rows, MatMulInt4 on BF16 activations at BF16 from
+// Int4BF16TCMinRows, MatMulQ and F32 MatMulInt4 near F32
+// (QuantPrefillNearF32, its own row bounds) or at F16 with
+// QuantPrefillF16. The weight decodes into the tensor cores' operands (in
+// shared memory tiles, or straight into registers on the small-row
+// kernels for 16 rows or fewer), so it is never expanded in device memory,
+// and the products accumulate in F32. One row keeps the decode GEMV
+// kernels. On an RTX 5060 Ti (TestMatMulQRouteBench, 11008 x 4096) Q4_K
+// takes 0.15 ms at 2 rows, 0.17 at 8 and 0.18 to 0.30 at 16 (near F32 or
+// BF16; 0.47 to 0.52 before the small-row kernels, the fused F32 kernels
+// 1.1 to 2 ms, the dequantize + cuBLAS F32 route 1.5 to 1.9 ms) and 3.0 ms
+// at 1024 rows at BF16 (7.9 ms dequantize + cuBLAS F32, 3.8 ms dequantize
+// + cuBLAS BF16).
 var MatMulQTCMinRows = 2
 
 // MatMulQTCMaxRowsBF16 caps the rows MatMulQMixed sends to the BF16
@@ -130,8 +134,11 @@ var MatMulQTCMaxRowsBF16 = 1024
 // (LIGHT_QUANT_TC=1), ahead of QuantPrefillNearF32: the F32 routes agree
 // with the dequantized F32 matmul to 2e-4 and tests hold them to that
 // (TestCUDAMatMulQParity, TestFluxGGUFMatchesDequantized), which F16
-// inputs miss. About 1.8x faster than near-F32 from 256 rows, 1.2 to 1.6x
-// below.
+// inputs miss. About 1.7x faster than near-F32 at 1024 and 4096 rows, 1.3
+// to 1.5x through a Llama-7B-shaped stack from 128 to 1024 tokens; at 16
+// rows or fewer slower, near F32 running there on the
+// small-row kernels and F16 on the tiles (a Llama-7B-shaped 4-layer stack
+// prefills 8 tokens in 4.7 ms at F16, 3.4 near F32).
 var QuantPrefillF16 = os.Getenv("LIGHT_QUANT_TC") == "1"
 
 // QuantPrefillNearF32 lets MatMulQ and MatMulInt4 with F32 activations
@@ -139,19 +146,21 @@ var QuantPrefillF16 = os.Getenv("LIGHT_QUANT_TC") == "1"
 // QuantPrefillNearF32MaxRows rows: the weight's integer codes go to the
 // tensor cores in F16, which holds them exactly, each x value (after the
 // F16 row scale) as two F16 parts carrying about 22 bits, two mma per
-// step, and the weight's scales and mins are applied in F32. The result is
-// the F32 product up to F32 rounding: 3e-7 relative RMS, 5e-7 max over the
-// output's max on random weights (TestCUDAMatMulQTensorCores), where the
-// F32 routes are held to 2e-4. On an RTX 5060 Ti (TestMatMulQNearF32Bench)
+// step (the lo part's with F16 accumulation), and the weight's scales and
+// mins are applied in F32. The result is the F32 product up to F32
+// rounding: 2.3e-7 relative RMS, 3.1e-7 max over the output's max on
+// random weights (TestCUDAMatMulQTensorCores), where the F32 routes are
+// held to 2e-4. On an RTX 5060 Ti (TestMatMulQRouteBench, 11008 x 4096)
 // it is faster than those routes for all six GGUF formats and 4-bit from 2
-// to 4096 rows: Q4_K 11008 x 4096 0.47 ms from 2 to 64 rows (1.1 to 2.0 ms),
-// 5.5 ms at 1024 (7.9), 21.8 at 4096 (27.6); Q6_K and Q8_0 gain least at
-// 4096 rows (4 and 6 %). LIGHT_QUANT_TC=0 turns it off.
+// to 4096 rows: Q4_K 0.15 to 0.20 ms from 2 to 8 rows (1.1 to 2.0 ms),
+// 0.30 at 32, 5.1 ms at 1024 (7.9), 20.1 at 4096 (27.6); Q8_0 21.2 ms at
+// 4096 on its 128-row tile. LIGHT_QUANT_TC=0 turns it off.
 var QuantPrefillNearF32 = os.Getenv("LIGHT_QUANT_TC") != "0"
 
 // QuantPrefillNearF32MinRows and QuantPrefillNearF32MaxRows bound the rows
 // that take the near-F32 kernels (see QuantPrefillNearF32); one row keeps
-// the decode GEMV kernels (0.09 ms for Q4_K 11008 x 4096 against 0.47).
+// the decode GEMV kernels (0.08 ms for Q4_K 11008 x 4096 against 0.15 on
+// the small-row kernel).
 var QuantPrefillNearF32MinRows, QuantPrefillNearF32MaxRows = 2, 1 << 30
 
 func quantPrefillNearF32Rows(M int) bool {
@@ -198,8 +207,8 @@ func matMulQFallback(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 // MatMulMixed does for BF16 weights. A 4- or 8-bit weight carries less
 // than BF16's 8 mantissa bits of its own, so the rounding costs it
 // nothing; the activations take BF16 precision, which is what Mixed16
-// layers accept. Fewer than MatMulQDequantMinRows rows, or another
-// device, run MatMulQ.
+// layers accept. Fewer than MatMulQDequantMinRows rows (near F32 on
+// tensor cores from 2 rows, as fast there), or another device, run MatMulQ.
 func MatMulQMixed(x, w *tensor.Tensor) (*tensor.Tensor, error) {
 	if !device.IsCUDA(x.Device()) || x.Rank() != 2 || x.Dim(0) < MatMulQDequantMinRows {
 		return MatMulQ(x, w)

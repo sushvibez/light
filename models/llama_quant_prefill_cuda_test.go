@@ -73,7 +73,7 @@ func TestLlamaQuantPrefillBench(t *testing.T) {
 			set(b.DownProj, D, I)
 		}
 		set(m.LMHead, cfg.VocabSize, D)
-		for _, T := range []int{128, 512, 1024} {
+		for _, T := range []int{8, 16, 128, 512, 1024} {
 			ids := make([]int64, T)
 			for i := range ids {
 				ids[i] = int64(rng.IntN(cfg.VocabSize))

@@ -5,8 +5,10 @@
 //
 //   out[m, n] = Σ_k x[m, k] · dequant(w)[n, k]     x (M, K) F32 or BF16, w (N, K)
 //
-// A block computes a BM (rows of x) × 128 (weight rows) tile with 8 warps
-// (2 × 4) over K steps of 32. Each step, thread t decodes 16 consecutive
+// A block computes a BM (rows of x: 32, 64 or 128) × 128 (weight rows)
+// tile with 8 warps (2 × 4) over K steps of 32 (split over gridDim.z for
+// few rows, see mmq_split; 16 rows or fewer take the small-row kernels
+// mmq_sr_* further down). Each step, thread t decodes 16 consecutive
 // weights of row t / 2 (half t % 2 of the 32) straight from the packed
 // bytes, rounds them to 16 bits and stores them in shared memory; the x
 // tile is read as float4 and rounded likewise. Both tiles are K-contiguous
@@ -19,15 +21,18 @@
 // F16's 11-bit precision relative to the row's range; the output is scaled
 // back exactly. BF16 needs no scale.
 //
-// Near-F32 compute (mmq_tc_<fmt>_s2_64, F32 x): every format's weight is a
+// Near-F32 compute (mmq_tc_<fmt>_s2_<BM>, F32 x): every format's weight is a
 // small integer code times a scale (minus a min) that is constant over 16
 // or 32 consecutive k, so the B tile holds the codes, exact in F16, and the
 // scales go to shared memory apart. Each scaled x value splits into
 // hi = f16(x) and lo = f16(x − hi) (x to about 22 bits); two mma per k16
-// step (hi · q, lo · q, products exact, F32 accumulation) give the step's
-// partial sums, which are scaled per weight row and added to the F32
-// accumulators; the min term is the row's F32 sum of x over the step times
-// the min. The result is the F32 product up to F32 rounding.
+// step (hi · q with F32 accumulation, products exact; lo · q with F16
+// accumulation, which on GeForce cards runs at twice the rate, its sum of
+// 16 products at most 8192 and F16's 11 bits relative to the lo part being
+// about 2^-22 of the hi part's) give the step's partial sums, which are
+// scaled per weight row and added to the F32 accumulators; the min term is
+// the row's F32 sum of x over the step times the min. The result is the
+// F32 product up to F32 rounding.
 
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
@@ -58,6 +63,15 @@ template <> struct mmq_h<__half> {
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]));
   }
 };
+
+// d = a · b with F16 accumulation from zero (d: two F16 pairs, rows g and
+// g + 8 of the m16n8 tile): the near-F32 kernels' lo part, whose products
+// need only F16's precision relative to the hi part's.
+static __device__ __forceinline__ void mmq_mma_f16acc(unsigned *d, const unsigned *a, const unsigned *b) {
+  asm volatile("mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3,%4,%5}, {%6,%7}, {%8,%8};\n"
+               : "=r"(d[0]), "=r"(d[1])
+               : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]), "r"(0u));
+}
 
 static __device__ __forceinline__ void mmq_ldm4(unsigned *r, const void *p) {
   const unsigned a = (unsigned)__cvta_generic_to_shared(p);
@@ -309,11 +323,33 @@ struct FmtInt4 { // codes U32 (N, K/8), scales / zeros F32 (N, K/G)
   static __device__ __forceinline__ float minv(const Raw &r) { return r.s * r.z; }
 };
 
+// Split K (gridDim.z > 1, the small-row path): block z takes the K steps
+// [z·per, min(iters, (z + 1)·per)), per = ceil(iters / gridDim.z) (the
+// launcher picks gridDim.z so none is empty), and writes its F32 partial
+// tile, already scaled back, to ws[z][M][N]; mmq_splitk_sum_* adds the
+// partials in order and rounds once to the output type.
+static __device__ __forceinline__ void mmq_split(int iters, int &itb, int &ite) {
+  const int per = (iters + (int)gridDim.z - 1) / (int)gridDim.z;
+  itb = (int)blockIdx.z * per;
+  ite = min(iters, itb + per);
+}
+
+// Output element (m, n) of the block's tile: to out, or to the split's
+// partial in ws.
+template <typename O>
+static __device__ __forceinline__ void mmq_out(O *out, float *ws, int M, int N, int m, int n, float v) {
+  if (gridDim.z > 1)
+    ws[((long long)blockIdx.z * M + m) * N + n] = v;
+  else
+    mmq_put(out + (long long)m * N + n, v);
+}
+
 template <class F, typename XT, typename T, typename O, int BM>
 static __device__ __forceinline__ void mmq_tc_body(const XT *__restrict__ x, const unsigned char *__restrict__ w,
                                                    const float *__restrict__ s, const float *__restrict__ z,
-                                                   const float *__restrict__ rs, O *__restrict__ out, int M, int N,
-                                                   int K, int G, long long rowBytes) {
+                                                   const float *__restrict__ rs, O *__restrict__ out,
+                                                   float *__restrict__ ws, int M, int N, int K, int G,
+                                                   long long rowBytes) {
   constexpr int BN = 128, BK = 32, KP = BK + 8; // padded rows: ldmatrix without bank conflicts
   constexpr int WM = BM / 2, WN = BN / 4, MT = WM / 16, NT = WN / 8;
   constexpr int A_PER = BM * BK / 4 / 256; // float4 chunks of the x tile per thread
@@ -340,7 +376,7 @@ static __device__ __forceinline__ void mmq_tc_body(const XT *__restrict__ x, con
   typename F::Raw rb;
   auto loadTile = [&](int c) {
 #pragma unroll
-    for (int j = 0; j < A_PER; j++) ra[j] = mmq_x4(xr[j] + c * BK);
+    for (int j = 0; j < A_PER; j++) ra[j] = mmq_x4(xr[j] + c * BK); // (rows past M read row 0, scaled by 0)
     if (bin) F::load(rb, wrow, c, bh, bn, K, s, z, G);
   };
   auto storeTile = [&](int buf) {
@@ -366,8 +402,9 @@ static __device__ __forceinline__ void mmq_tc_body(const XT *__restrict__ x, con
     *reinterpret_cast<uint4 *>(&Bs[buf][t / 2][16 * bh + 8]) = make_uint4(p[4], p[5], p[6], p[7]);
   };
 
-  const int iters = K / BK;
-  loadTile(0);
+  int itb, ite;
+  mmq_split(K / BK, itb, ite);
+  loadTile(itb);
   storeTile(0);
   __syncthreads();
 
@@ -379,9 +416,9 @@ static __device__ __forceinline__ void mmq_tc_body(const XT *__restrict__ x, con
 #pragma unroll
       for (int k = 0; k < 4; k++) acc[i][j][k] = 0.0f;
 
-  for (int it = 0; it < iters; it++) {
-    const int buf = it & 1;
-    const bool more = it + 1 < iters;
+  for (int it = itb; it < ite; it++) {
+    const int buf = (it - itb) & 1;
+    const bool more = it + 1 < ite;
     if (more) loadTile(it + 1);
 #pragma unroll
     for (int ks = 0; ks < BK; ks += 16) {
@@ -413,26 +450,26 @@ static __device__ __forceinline__ void mmq_tc_body(const XT *__restrict__ x, con
       const int m = m0 + wm * WM + mt * 16 + lane / 4 + i * 4;
       if (m >= M) continue;
       const float inv = rs ? 1.0f / rs[m] : 1.0f;
-      O *orow = out + (long long)m * N;
 #pragma unroll
       for (int nt = 0; nt < NT; nt++)
 #pragma unroll
         for (int j = 0; j < 2; j++) {
           const int n = n0 + wn * WN + nt * 8 + (lane % 4) * 2 + j;
-          if (n < N) mmq_put(orow + n, acc[mt][nt][i + j] * inv);
+          if (n < N) mmq_out(out, ws, M, N, m, n, acc[mt][nt][i + j] * inv);
         }
     }
 }
 
 #define MMQ_TC(NAME, F, XT, T, O, BM)                                                                              \
   extern "C" __global__ void __launch_bounds__(256, 2)                                                             \
-      NAME(const XT *x, const unsigned char *w, const float *s, const float *z, const float *rs, O *out, int M,    \
-           int N, int K, int G, long long rowBytes) {                                                              \
-    mmq_tc_body<F, XT, T, O, BM>(x, w, s, z, rs, out, M, N, K, G, rowBytes);                                       \
+      NAME(const XT *x, const unsigned char *w, const float *s, const float *z, const float *rs, O *out,           \
+           float *ws, int M, int N, int K, int G, long long rowBytes) {                                            \
+    mmq_tc_body<F, XT, T, O, BM>(x, w, s, z, rs, out, ws, M, N, K, G, rowBytes);                                   \
   }
 #define MMQ_TC_TILES(SFX, F, XT, T, O)                                                                             \
   MMQ_TC(mmq_tc_##SFX##_128, F, XT, T, O, 128)                                                                     \
-  MMQ_TC(mmq_tc_##SFX##_64, F, XT, T, O, 64)
+  MMQ_TC(mmq_tc_##SFX##_64, F, XT, T, O, 64)                                                                       \
+  MMQ_TC(mmq_tc_##SFX##_32, F, XT, T, O, 32)
 #define MMQ_TC_FMT(FN, F)                                                                                          \
   MMQ_TC_TILES(FN##_f16, F, float, __half, float)                                                                  \
   MMQ_TC_TILES(FN##_bf16, F, float, __nv_bfloat16, float)
@@ -446,23 +483,36 @@ MMQ_TC_FMT(int4, FmtInt4)
 // BF16 activations and output (MatMulInt4 on BF16 x).
 MMQ_TC_TILES(int4_bf16x, FmtInt4, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16)
 
-// The near-F32 kernel (see the top): F32 x scaled by rs (mmq_row_scale),
-// 64-row tiles only (the hi and lo x tiles, the code tile and the scales
-// take 44.5 KiB of the 48 of static shared memory).
-template <class F>
+// The near-F32 kernel (see the top): F32 x scaled by rs (mmq_row_scale).
+// NTH threads make a BM x NTH / 2 tile, warps (NTH / 128) x 4: 32 x 128
+// and 64 x 128 with 256 threads, 128 x 256 with 512 (each warp 32 x 64).
+// The tiles live in dynamic shared memory (mmq_s2_smem bytes: the hi and
+// lo x tiles, the code tile and the scales; 44.5 KiB at 64 x 128, 87 KiB
+// at 128 x 256, which needs the opt-in past 48 KiB).
+template <int BM, int NTH> struct mmq_s2_smem {
+  static constexpr int BN = NTH / 2, KP = 40;
+  static constexpr int A = 2 * BM * KP * 2, B = 2 * BN * KP * 2, D = 2 * 2 * BN * 4, Mn = 2 * BN * 4, S = 2 * BM * 4;
+  static constexpr int bytes = 2 * A + B + D + Mn + S;
+};
+
+template <class F, int BM, int NTH>
 static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ x, const unsigned char *__restrict__ w,
                                                       const float *__restrict__ s, const float *__restrict__ z,
-                                                      const float *__restrict__ rs, float *__restrict__ out, int M,
-                                                      int N, int K, int G, long long rowBytes) {
-  constexpr int BM = 64, BN = 128, BK = 32, KP = BK + 8;
-  constexpr int WM = BM / 2, WN = BN / 4, MT = WM / 16, NT = WN / 8;
-  constexpr int A_PER = BM * BK / 4 / 256;
-  __shared__ __align__(16) unsigned short Ah[2][BM][KP];
-  __shared__ __align__(16) unsigned short Al[2][BM][KP];
-  __shared__ __align__(16) unsigned short Bs[2][BN][KP];
-  __shared__ __align__(16) float Ds[2][2][BN]; // scale of weight row n for k16 half h: Ds[buf][h][n]
-  __shared__ __align__(16) float Ms[2][BN];    // min of weight row n over the step
-  __shared__ float Sx[2][BM];                  // Σ over the step of row m's scaled x
+                                                      const float *__restrict__ rs, float *__restrict__ out,
+                                                      float *__restrict__ ws, int M, int N, int K, int G,
+                                                      long long rowBytes) {
+  constexpr int BN = NTH / 2, BK = 32, KP = BK + 8;
+  constexpr int WM = BM / (NTH / 128), WN = BN / 4, MT = WM / 16, NT = WN / 8;
+  constexpr int A_PER = BM * BK / 4 / NTH;
+  static_assert(WM % 16 == 0 && A_PER >= 1 && NT % 2 == 0, "tile");
+  using L = mmq_s2_smem<BM, NTH>;
+  extern __shared__ __align__(16) unsigned char mmq_dyn[];
+  auto Ah = reinterpret_cast<unsigned short (*)[BM][KP]>(mmq_dyn);
+  auto Al = reinterpret_cast<unsigned short (*)[BM][KP]>(mmq_dyn + L::A);
+  auto Bs = reinterpret_cast<unsigned short (*)[BN][KP]>(mmq_dyn + 2 * L::A);
+  auto Ds = reinterpret_cast<float (*)[2][BN]>(mmq_dyn + 2 * L::A + L::B); // scale of weight row n for k16 half h: Ds[buf][h][n]
+  auto Ms = reinterpret_cast<float (*)[BN]>(mmq_dyn + 2 * L::A + L::B + L::D); // min of weight row n over the step
+  auto Sx = reinterpret_cast<float (*)[BM]>(mmq_dyn + 2 * L::A + L::B + L::D + L::Mn); // Σ over the step of row m's scaled x
 
   const int t = threadIdx.x, lane = t % 32, warp = t / 32, wm = warp / 4, wn = warp % 4;
   const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
@@ -474,7 +524,7 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
   const float *xr[A_PER];
 #pragma unroll
   for (int j = 0; j < A_PER; j++) {
-    const int e = t + 256 * j, m = m0 + e / 8;
+    const int e = t + NTH * j, m = m0 + e / 8;
     sc[j] = m < M ? rs[m] : 0.0f;
     xr[j] = x + (long long)(m < M ? m : 0) * K + (e % 8) * 4;
   }
@@ -483,13 +533,13 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
   typename F::Raw rb;
   auto loadTile = [&](int c) {
 #pragma unroll
-    for (int j = 0; j < A_PER; j++) ra[j] = mmq_x4(xr[j] + c * BK);
+    for (int j = 0; j < A_PER; j++) ra[j] = mmq_x4(xr[j] + c * BK); // (rows past M read row 0, scaled by 0)
     if (bin) F::load(rb, wrow, c, bh, bn, K, s, z, G);
   };
   auto storeTile = [&](int buf) {
 #pragma unroll
     for (int j = 0; j < A_PER; j++) {
-      const int e = t + 256 * j;
+      const int e = t + NTH * j;
       const float f = sc[j];
       const float4 v = make_float4(ra[j].x * f, ra[j].y * f, ra[j].z * f, ra[j].w * f);
       const __half2 h0 = __floats2half2_rn(v.x, v.y), h1 = __floats2half2_rn(v.z, v.w);
@@ -526,8 +576,9 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
     if (F::kMin && bh == 0) Ms[buf][t / 2] = mn;
   };
 
-  const int iters = K / BK;
-  loadTile(0);
+  int itb, ite;
+  mmq_split(K / BK, itb, ite);
+  loadTile(itb);
   storeTile(0);
   __syncthreads();
 
@@ -542,9 +593,9 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
   // Accumulator i of an m16n8 tile: row lane / 4 (+ 8 for i >= 2), column
   // 2 (lane % 4) + i % 2.
   const int cb = wn * WN + (lane % 4) * 2, rb0 = wm * WM + lane / 4;
-  for (int it = 0; it < iters; it++) {
-    const int buf = it & 1;
-    const bool more = it + 1 < iters;
+  for (int it = itb; it < ite; it++) {
+    const int buf = (it - itb) & 1;
+    const bool more = it + 1 < ite;
     if (more) loadTile(it + 1);
     if (F::kMin) {
 #pragma unroll
@@ -580,12 +631,15 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
 #pragma unroll
         for (int mt = 0; mt < MT; mt++) {
           float p[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-          mmq_h<__half>::mma(p, al[mt], b[nt]);
+          unsigned q[2];
+          mmq_mma_f16acc(q, al[mt], b[nt]);
           mmq_h<__half>::mma(p, ah[mt], b[nt]);
-          acc[mt][nt][0] = fmaf(dv.x, p[0], acc[mt][nt][0]);
-          acc[mt][nt][1] = fmaf(dv.y, p[1], acc[mt][nt][1]);
-          acc[mt][nt][2] = fmaf(dv.x, p[2], acc[mt][nt][2]);
-          acc[mt][nt][3] = fmaf(dv.y, p[3], acc[mt][nt][3]);
+          const float2 l0 = __half22float2(*reinterpret_cast<const __half2 *>(&q[0]));
+          const float2 l1 = __half22float2(*reinterpret_cast<const __half2 *>(&q[1]));
+          acc[mt][nt][0] = fmaf(dv.x, p[0] + l0.x, acc[mt][nt][0]);
+          acc[mt][nt][1] = fmaf(dv.y, p[1] + l0.y, acc[mt][nt][1]);
+          acc[mt][nt][2] = fmaf(dv.x, p[2] + l1.x, acc[mt][nt][2]);
+          acc[mt][nt][3] = fmaf(dv.y, p[3] + l1.y, acc[mt][nt][3]);
         }
       }
     }
@@ -600,23 +654,26 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
       const int m = m0 + rb0 + mt * 16 + i * 4;
       if (m >= M) continue;
       const float inv = 1.0f / rs[m];
-      float *orow = out + (long long)m * N;
 #pragma unroll
       for (int nt = 0; nt < NT; nt++)
 #pragma unroll
         for (int j = 0; j < 2; j++) {
           const int n = n0 + cb + nt * 8 + j;
-          if (n < N) orow[n] = acc[mt][nt][i + j] * inv;
+          if (n < N) mmq_out(out, ws, M, N, m, n, acc[mt][nt][i + j] * inv);
         }
     }
 }
 
-#define MMQ_TC_S2(FN, F)                                                                                           \
-  extern "C" __global__ void __launch_bounds__(256, 2)                                                             \
-      mmq_tc_##FN##_s2_64(const float *x, const unsigned char *w, const float *s, const float *z, const float *rs, \
-                          float *out, int M, int N, int K, int G, long long rowBytes) {                            \
-    mmq_tc_s2_body<F>(x, w, s, z, rs, out, M, N, K, G, rowBytes);                                                  \
+#define MMQ_TC_S2_TILE(FN, F, BM, NTH, MINB)                                                                       \
+  extern "C" __global__ void __launch_bounds__(NTH, MINB)                                                          \
+      mmq_tc_##FN##_s2_##BM(const float *x, const unsigned char *w, const float *s, const float *z,               \
+                            const float *rs, float *out, float *ws, int M, int N, int K, int G, long long rowBytes) { \
+    mmq_tc_s2_body<F, BM, NTH>(x, w, s, z, rs, out, ws, M, N, K, G, rowBytes);                                     \
   }
+#define MMQ_TC_S2(FN, F)                                                                                           \
+  MMQ_TC_S2_TILE(FN, F, 128, 512, 1)                                                                               \
+  MMQ_TC_S2_TILE(FN, F, 64, 256, 2)                                                                                \
+  MMQ_TC_S2_TILE(FN, F, 32, 256, 2)
 MMQ_TC_S2(q4_0, FmtQ4_0)
 MMQ_TC_S2(q5_0, FmtQ5_0)
 MMQ_TC_S2(q8_0, FmtQ8_0)
@@ -624,6 +681,249 @@ MMQ_TC_S2(q4_k, FmtQ4_K)
 MMQ_TC_S2(q5_k, FmtQ5_K)
 MMQ_TC_S2(q6_k, FmtQ6_K)
 MMQ_TC_S2(int4, FmtInt4)
+
+// ---------------------------------------------------------------------------
+// Small-row path (mmq_sr_<fmt>_<bf16|s2>_<NX>, M <= 8 NX rows, K % 64 == 0):
+// the weight is the mma's A operand (16 weight rows) and x the B operand
+// (8 x rows per NX), so a few rows fill the n8 side instead of wasting most
+// of a 32- or 64-row tile. Nothing goes through shared memory in the K
+// loop and no barrier stops it: each lane decodes its weights straight
+// into A fragments and reads its x values straight into B fragments, and
+// the block's 8 warps (and gridDim.z) split K, summed through shared
+// memory at the end.
+//
+// K permutation: a 64-k step is four k16 mma (s = 0..3). Fragment position
+// 2c + j and 2c + 8 + j (j = 0, 1) of lane column c = lane % 4 hold true
+// k = kb + 16s + 4c + j and kb + 16s + 4c + 2 + j, for A and B alike, so
+// mma s covers exactly the 16 k of run s (one weight scale), and a lane's
+// B values are four consecutive x (one float4). (m16n8k16 fragments: A
+// regs 0 / 1 rows g / g + 8 at k 2c, 2c + 1, regs 2 / 3 the same at k + 8;
+// B regs 0 / 1 at k 2c, 2c + 1 and + 8 of column g.) Lane column c decodes run
+// c (16 consecutive weights, the formats' load / decode above) for rows g
+// and g + 8 (g = lane / 4), and a 4 x 4 transpose across the quad's lanes
+// hands each lane its 4 values of every run.
+//
+// MODE 1 (BF16): the decoded weights and x round to BF16, F32 accumulation,
+// as the BF16 tile kernels. MODE 2 (near F32): the codes in F16 (exact), x
+// after the row scale as hi + lo F16 parts; per run, hi · q accumulates in
+// F32 and lo · q (F16's precision is all it needs next to hi's) in F16,
+// their sum scaled by the run's weight scale into F32, minus the min times
+// the run's Σ x (a ones · x mma, the same hi + lo). The result is the F32
+// product up to F32 rounding, as the near-F32 tile kernels.
+
+// The pair of regs of group q (values 4q .. 4q + 3) of a lane's 8 packed regs.
+static __device__ __forceinline__ uint2 mmq_grp(const unsigned *P, int q) {
+  const unsigned x0 = q == 0 ? P[0] : q == 1 ? P[2] : q == 2 ? P[4] : P[6];
+  const unsigned x1 = q == 0 ? P[1] : q == 1 ? P[3] : q == 2 ? P[5] : P[7];
+  return make_uint2(x0, x1);
+}
+
+// T[s] = group c of lane s's P (lanes of one quad, c = lane % 4).
+static __device__ __forceinline__ void mmq_quad_transpose(const unsigned *P, uint2 *T, int c) {
+  const uint2 own = mmq_grp(P, c);
+  T[0] = T[1] = T[2] = T[3] = own;
+#pragma unroll
+  for (int r = 1; r < 4; r++) {
+    const int p = c ^ r;
+    const uint2 snd = mmq_grp(P, p);
+    uint2 rcv;
+    rcv.x = __shfl_xor_sync(0xffffffffu, snd.x, r);
+    rcv.y = __shfl_xor_sync(0xffffffffu, snd.y, r);
+    if (p == 0) T[0] = rcv;
+    if (p == 1) T[1] = rcv;
+    if (p == 2) T[2] = rcv;
+    if (p == 3) T[3] = rcv;
+  }
+}
+
+// Four consecutive x values of row m (x rows past M are zeros) as floats.
+template <typename XT>
+static __device__ __forceinline__ float4 mmq_sr_x(const XT *x, bool in, long long off) {
+  return in ? mmq_x4(x + off) : make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+template <class F, typename XT, int MODE, typename O, int NX>
+static __device__ __forceinline__ void mmq_sr_body(const XT *__restrict__ x, const unsigned char *__restrict__ w,
+                                                   const float *__restrict__ s, const float *__restrict__ z,
+                                                   const float *__restrict__ rs, O *__restrict__ out,
+                                                   float *__restrict__ ws, int M, int N, int K, int G,
+                                                   long long rowBytes) {
+  constexpr int WARPS = 8;
+  __shared__ float red[WARPS][NX][4][32];
+  const int lane = threadIdx.x % 32, warp = threadIdx.x / 32, g = lane / 4, c = lane % 4;
+  const int n0 = blockIdx.x * 16;
+  const int nr[2] = {n0 + g, n0 + g + 8};
+  const bool nin[2] = {nr[0] < N, nr[1] < N};
+  const unsigned char *wr[2] = {w + (long long)(nin[0] ? nr[0] : 0) * rowBytes,
+                                w + (long long)(nin[1] ? nr[1] : 0) * rowBytes};
+  bool xin[NX];
+  float xs[NX];
+  const XT *xr[NX];
+#pragma unroll
+  for (int j = 0; j < NX; j++) {
+    const int m = 8 * j + g;
+    xin[j] = m < M;
+    xs[j] = (MODE == 2 && m < M) ? rs[m] : 1.0f;
+    xr[j] = x + (long long)(m < M ? m : 0) * K + 4 * c;
+  }
+
+  // This warp's 64-k steps.
+  const int steps = K / 64, parts = WARPS * (int)gridDim.z, part = (int)blockIdx.z * WARPS + warp;
+  const int per = (steps + parts - 1) / parts;
+  const int sb = part * per, se = min(steps, sb + per);
+
+  float acc[NX][4];
+#pragma unroll
+  for (int j = 0; j < NX; j++)
+#pragma unroll
+    for (int i = 0; i < 4; i++) acc[j][i] = 0.0f;
+
+  const unsigned ones[4] = {0x3C003C00u, 0x3C003C00u, 0x3C003C00u, 0x3C003C00u}; // F16 1.0 pairs
+  // (Fetching a step ahead in registers measured no faster: the many
+  // resident warps hide the loads' latency.)
+#pragma unroll 1
+  for (int st = sb; st < se; st++) {
+    const int kb = st * 64;
+    typename F::Raw raw[2];
+#pragma unroll
+    for (int r = 0; r < 2; r++)
+      if (nin[r]) F::load(raw[r], wr[r], (kb >> 5) + (c >> 1), c & 1, nr[r], K, s, z, G);
+    float4 xv[NX][4];
+#pragma unroll
+    for (int j = 0; j < NX; j++)
+#pragma unroll
+      for (int q = 0; q < 4; q++) xv[j][q] = mmq_sr_x(xr[j], xin[j], kb + 16 * q);
+
+    // A fragments: T[r][s] = this lane's 4 values of run s for row r.
+    uint2 T[2][4];
+    float d[2], mn[2];
+#pragma unroll
+    for (int r = 0; r < 2; r++) {
+      float v[16];
+      d[r] = 0.0f, mn[r] = 0.0f;
+      if (nin[r]) {
+        if (MODE == 2) {
+          F::codes(raw[r], v);
+          d[r] = F::scale(raw[r]);
+          if (F::kMin) mn[r] = F::minv(raw[r]);
+        } else {
+          F::decode(raw[r], v, 0);
+        }
+      } else {
+#pragma unroll
+        for (int i = 0; i < 16; i++) v[i] = 0.0f;
+      }
+      unsigned P[8];
+#pragma unroll
+      for (int i = 0; i < 8; i++)
+        P[i] = MODE == 2 ? mmq_h<__half>::pack(v[2 * i], v[2 * i + 1]) : mmq_h<__nv_bfloat16>::pack(v[2 * i], v[2 * i + 1]);
+      mmq_quad_transpose(P, T[r], c);
+    }
+
+#pragma unroll
+    for (int q = 0; q < 4; q++) { // run q of the step
+      const unsigned a[4] = {T[0][q].x, T[1][q].x, T[0][q].y, T[1][q].y};
+      float dq[2], mq[2];
+      if (MODE == 2) {
+#pragma unroll
+        for (int r = 0; r < 2; r++) {
+          dq[r] = __shfl_sync(0xffffffffu, d[r], (lane & ~3) | q);
+          mq[r] = F::kMin ? __shfl_sync(0xffffffffu, mn[r], (lane & ~3) | q) : 0.0f;
+        }
+      }
+#pragma unroll
+      for (int j = 0; j < NX; j++) {
+        const float4 v = xv[j][q];
+        if (MODE == 1) { // (BF16 x round trips exactly)
+          const unsigned b[2] = {mmq_h<__nv_bfloat16>::pack(v.x, v.y), mmq_h<__nv_bfloat16>::pack(v.z, v.w)};
+          mmq_h<__nv_bfloat16>::mma(acc[j], a, b);
+        } else {
+          const float f = xs[j];
+          const float4 u = make_float4(v.x * f, v.y * f, v.z * f, v.w * f);
+          const __half2 h0 = __floats2half2_rn(u.x, u.y), h1 = __floats2half2_rn(u.z, u.w);
+          const float2 g0 = __half22float2(h0), g1 = __half22float2(h1);
+          const __half2 l0 = __floats2half2_rn(u.x - g0.x, u.y - g0.y), l1 = __floats2half2_rn(u.z - g1.x, u.w - g1.y);
+          const unsigned bh[2] = {*reinterpret_cast<const unsigned *>(&h0), *reinterpret_cast<const unsigned *>(&h1)};
+          const unsigned bl[2] = {*reinterpret_cast<const unsigned *>(&l0), *reinterpret_cast<const unsigned *>(&l1)};
+          float p[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+          unsigned lq[2];
+          mmq_h<__half>::mma(p, a, bh);
+          mmq_mma_f16acc(lq, a, bl);
+          const float2 e0 = __half22float2(*reinterpret_cast<const __half2 *>(&lq[0]));
+          const float2 e1 = __half22float2(*reinterpret_cast<const __half2 *>(&lq[1]));
+          acc[j][0] = fmaf(dq[0], p[0] + e0.x, acc[j][0]);
+          acc[j][1] = fmaf(dq[0], p[1] + e0.y, acc[j][1]);
+          acc[j][2] = fmaf(dq[1], p[2] + e1.x, acc[j][2]);
+          acc[j][3] = fmaf(dq[1], p[3] + e1.y, acc[j][3]);
+          if (F::kMin) {
+            float sx[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            unsigned sl[2];
+            mmq_h<__half>::mma(sx, ones, bh);
+            mmq_mma_f16acc(sl, ones, bl);
+            const float2 t0 = __half22float2(*reinterpret_cast<const __half2 *>(&sl[0]));
+            acc[j][0] -= mq[0] * (sx[0] + t0.x);
+            acc[j][1] -= mq[0] * (sx[1] + t0.y);
+            acc[j][2] -= mq[1] * (sx[0] + t0.x);
+            acc[j][3] -= mq[1] * (sx[1] + t0.y);
+          }
+        }
+      }
+    }
+  }
+
+  // Sum the warps' K parts; accumulator i: weight row g (+ 8 for i >= 2),
+  // x row 8j + 2c + i % 2.
+#pragma unroll
+  for (int j = 0; j < NX; j++)
+#pragma unroll
+    for (int i = 0; i < 4; i++) red[warp][j][i][lane] = acc[j][i];
+  __syncthreads();
+  for (int e = threadIdx.x; e < NX * 4 * 32; e += WARPS * 32) {
+    const int j = e / 128, i = (e / 32) % 4, l = e % 32;
+    float v = 0.0f;
+#pragma unroll
+    for (int wv = 0; wv < WARPS; wv++) v += red[wv][j][i][l];
+    const int n = n0 + l / 4 + (i >= 2 ? 8 : 0), m = 8 * j + 2 * (l % 4) + (i & 1);
+    if (n < N && m < M) mmq_out(out, ws, M, N, m, n, MODE == 2 ? v / rs[m] : v);
+  }
+}
+
+#define MMQ_SR(NAME, F, XT, MODE, O, NX)                                                                           \
+  extern "C" __global__ void __launch_bounds__(256)                                                                \
+      NAME(const XT *x, const unsigned char *w, const float *s, const float *z, const float *rs, O *out,           \
+           float *ws, int M, int N, int K, int G, long long rowBytes) {                                            \
+    mmq_sr_body<F, XT, MODE, O, NX>(x, w, s, z, rs, out, ws, M, N, K, G, rowBytes);                                \
+  }
+#define MMQ_SR_NX(SFX, F, XT, MODE, O)                                                                             \
+  MMQ_SR(mmq_sr_##SFX##_1, F, XT, MODE, O, 1)                                                                      \
+  MMQ_SR(mmq_sr_##SFX##_2, F, XT, MODE, O, 2)
+#define MMQ_SR_FMT(FN, F)                                                                                          \
+  MMQ_SR_NX(FN##_bf16, F, float, 1, float)                                                                         \
+  MMQ_SR_NX(FN##_s2, F, float, 2, float)
+MMQ_SR_FMT(q4_0, FmtQ4_0)
+MMQ_SR_FMT(q5_0, FmtQ5_0)
+MMQ_SR_FMT(q8_0, FmtQ8_0)
+MMQ_SR_FMT(q4_k, FmtQ4_K)
+MMQ_SR_FMT(q5_k, FmtQ5_K)
+MMQ_SR_FMT(q6_k, FmtQ6_K)
+MMQ_SR_NX(int4_s2, FmtInt4, float, 2, float)
+MMQ_SR_NX(int4_bf16x, FmtInt4, __nv_bfloat16, 1, __nv_bfloat16)
+
+// out[i] = Σ_z ws[z][i] over the S split-K partials (in order), rounded
+// once to the output type.
+template <typename O> static __device__ __forceinline__ void mmq_splitk_sum(const float *ws, O *out, int S, long long MN) {
+  for (long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x; i < MN; i += (long long)gridDim.x * blockDim.x) {
+    float v = ws[i];
+    for (int z = 1; z < S; z++) v += ws[z * MN + i];
+    mmq_put(out + i, v);
+  }
+}
+extern "C" __global__ void mmq_splitk_sum_f32(const float *ws, float *out, int S, long long MN) {
+  mmq_splitk_sum(ws, out, S, MN);
+}
+extern "C" __global__ void mmq_splitk_sum_bf16(const float *ws, __nv_bfloat16 *out, int S, long long MN) {
+  mmq_splitk_sum(ws, out, S, MN);
+}
 
 // rs[m] = 2^e with e chosen so that max_k |x[m, k]| · rs[m] < 2^14 (1 for
 // a zero or non-finite row): the F16 kernels' exact row scale. One block
