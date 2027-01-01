@@ -97,6 +97,14 @@ func TestStableVITONTinyMatchesReference(t *testing.T) {
 // the CPU, whose streams are BF16, is logged only (first eps 5.0 percent,
 // image 0.27: e_u + 3 (e_c - e_u) magnifies the rounding); on CUDA both
 // cases are held to the bars.
+//
+// At the fixture's 64 x 128 the last down block and the mid block run at
+// 2 x 1 latents, where each of the 32 GroupNorm groups of 32 channels
+// normalizes 2 values (group variances down to 2e-7, under the norm's eps):
+// one BF16 rounding of a single activation of the F32 model moves the
+// guidance-3 first noise prediction by up to 14 percent, and other noise
+// seeds put the CPU's own BF16 run 6 to 19 percent off. Case c runs at
+// 128 x 256 (4 x 2 at that level, 8 values per group) with the same bars.
 func TestStableVITONTinyBF16(t *testing.T) {
 	dir, cfg, ref, person, agn, dp, garment, mask := svTinyInputs(t)
 	rounded := svRoundedBF16(t, dir+"model.safetensors")
@@ -136,8 +144,15 @@ func TestStableVITONTinyBF16(t *testing.T) {
 				}
 			}
 		}
-		for _, name := range []string{"a", "b"} {
+		for _, name := range []string{"a", "b", "c"} {
 			c := cfg.Cases[name]
+			W, H, seed := cfg.Width, cfg.Height, uint64(0)
+			var noise []float32
+			if name == "c" {
+				c.Steps, c.Guidance, W, H, seed = 5, 1, 128, 256, 1
+			} else {
+				noise = tensor.MustSlice[float32](ref[name+"_noise"])
+			}
 			t.Run(dev.String()+"/"+name, func(t *testing.T) {
 				type out struct{ eps, latent, image []float32 }
 				host := func(x *tensor.Tensor) []float32 {
@@ -150,8 +165,7 @@ func TestStableVITONTinyBF16(t *testing.T) {
 				run := func(m *StableVITON) out {
 					var o out
 					res, err := m.Generate(StableVITONOptions{Person: person, Agnostic: agn, Mask: mask, DensePose: dp, Garment: garment,
-						Width: cfg.Width, Height: cfg.Height, Steps: c.Steps, Guidance: c.Guidance,
-						Noise: tensor.MustSlice[float32](ref[name+"_noise"]),
+						Width: W, Height: H, Steps: c.Steps, Guidance: c.Guidance, Seed: seed, Noise: noise,
 						OnEps: func(e *tensor.Tensor) { o.eps = host(e) }})
 					if err != nil {
 						t.Fatal(err)
