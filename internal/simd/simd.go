@@ -2,13 +2,15 @@
 // and Axpy (y += α·x) on float32, the MatTB register tiles, and the
 // transcendentals of vmath.go (Exp, ExpSum, Sigmoid, SiLU, Erf, GELUErf,
 // GELUTanh). On amd64 with AVX2 and FMA they run Go assembly (8 lanes); on
-// arm64 Dot, Axpy, MatTB, TBLanes and the polynomial activations run NEON
-// assembly (4 lanes; build tag purego turns it off); elsewhere, or when the
-// CPU lacks them, pure Go. No cgo.
+// arm64 all of them, the polynomial activations and the row helpers run
+// NEON assembly (4 lanes; build tag purego turns it off); elsewhere, or
+// when the CPU lacks them, pure Go. No cgo.
 //
 // arm64's Go compiler fuses s += a*b into one FMA, so the generic loops
 // there already round like NEON's FMLA: the NEON MatTB, TBLanes and Axpy
-// give the generic arm64 bits exactly, and Dot does for len < 32.
+// give the generic arm64 bits exactly, and Dot does for len < 32. The NEON
+// transcendentals repeat the AVX2 kernels' operations, so arm64 and amd64
+// give the same bits there (vmath_model.go).
 package simd
 
 // Dot returns Σ a[i]·b[i] over len(a) elements (b must be at least as long).
@@ -48,7 +50,8 @@ func Axpy(alpha float32, x, y []float32) {
 func Accelerated() bool { return useAVX2 }
 
 // NEON reports whether the arm64 NEON kernels (Dot, Axpy, MatTB, TBLanes,
-// the polynomial activations) are in use.
+// the transcendentals, the polynomial activations, the row helpers) are
+// in use.
 func NEON() bool { return useNEON }
 
 // F16C reports AVX2 plus the F16C half-precision conversions (VCVTPH2PS).

@@ -47,7 +47,7 @@ func TestMulAddMatchesLoop(t *testing.T) {
 		}
 		want := append([]float32(nil), d...)
 		for i := range want {
-			want[i] += a[i] * b[i]
+			want[i] += float32(a[i] * b[i])
 		}
 		MulAdd(d, a, b)
 		for i := range d {

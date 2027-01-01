@@ -31,3 +31,45 @@ func dot4x4NEON(a0, a1, a2, a3, w0, w1, w2, w3 *float32, k int, out *float32)
 //
 //go:noescape
 func actPolyNEON(dst, src *float32, n int, mode int)
+
+// The vector transcendentals (vmath_arm64.s): vmath_amd64.s's kernels on
+// 4 lanes with the same operations, so the AVX2 bits (vmath_model.go); n a
+// multiple of 4 (expSumNEON: of 8), > 0.
+
+//go:noescape
+func expNEON(dst, src *float32, n int)
+
+//go:noescape
+func expSumNEON(dst, src *float32, n int, sub float32) float32
+
+//go:noescape
+func sigmoidNEON(dst, src *float32, n int)
+
+//go:noescape
+func siluNEON(dst, src *float32, n int)
+
+//go:noescape
+func erfNEON(dst, src *float32, n int)
+
+//go:noescape
+func geluErfNEON(dst, src *float32, n int)
+
+//go:noescape
+func geluTanhNEON(dst, src *float32, n int)
+
+// Row helpers and MulAdd (vmath_arm64.s); n a multiple of 4, > 0.
+
+//go:noescape
+func mulScalarNEON(x *float32, n int, s float32)
+
+//go:noescape
+func divScalarNEON(x *float32, n int, s float32)
+
+//go:noescape
+func addToNEON(x, y *float32, n int)
+
+//go:noescape
+func mulAddNEON(dst, a, b *float32, n int)
+
+//go:noescape
+func maxNEON(x *float32, n int) float32
