@@ -22,8 +22,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = idx % half;
     let p = f32(pos[(row % params.y) * 2u]);
     let theta = p * invf[i];
-    let c = cos(theta);
-    let s = sin(theta);
+    let sc = light_sincos(theta); // sincos.wgsl: the builtins drift at large theta
+    let c = sc.y;
+    let s = sc.x;
     var a = row * hd + i;
     var b = a + half;
     if (params.w == 1u) {
