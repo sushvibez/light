@@ -24,15 +24,17 @@ func SDFlashOK(d int, dev device.Device) bool {
 		return false
 	}
 	_, err := registry.Lookup(registry.Key{Op: "sd_flash_attention", Dev: dev.Kind(), DType: dtype.F32})
-	dp := (d + 15) / 16 * 16
-	return err == nil && flashSmemFits(dev, (2*64*(dp+4)+64*80)*4)
+	dp, bk := (d+15)/16*16, 64
+	if d == 128 {
+		bk = 32 // the smallest: sd_flash_f32_d128_k32 where 64-key tiles do not fit
+	}
+	return err == nil && flashSmemFits(dev, ((64+bk)*(dp+4)+64*(bk+16))*4)
 }
 
 // flashSmemFits reports whether a block of an F32 flash kernel may use
 // smem bytes of dynamic shared memory on dev (the sizes mirror
-// kernels/cuda's sdFlashSmem and wanFlashSmem). Turing allows 64 KiB, so
-// head dim 128 takes the cuBLAS attention there. True when the limit
-// cannot be read (the kernel then reports any problem).
+// kernels/cuda's sdFlashSmem). True when the limit cannot be read (the
+// kernel then reports any problem).
 func flashSmemFits(dev device.Device, smem int) bool {
 	ord := dev.Ordinal()
 	v, ok := smemOptin.Load(ord)
