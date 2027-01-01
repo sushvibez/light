@@ -16,23 +16,38 @@ var (
 	srcCache = map[string]string{}
 )
 
-// source returns the MSL of library lib: shaders/common.metal followed by
-// shaders/<lib>.metal (MSL compiled from a string cannot #include files).
+// libDeps are the shader files a library needs between common.metal and
+// its own file. The 16-bit and FP8 kernels live in libraries of their own,
+// so a compile error there cannot take the F32 kernels down with it.
+var libDeps = map[string][]string{
+	"ew16":   {"elementwise", "f16util"},
+	"norm16": {"f16util"},
+	"mmx":    {"f16util"},
+	"conv16": {"f16util"},
+	"fp8":    {"f16util"},
+}
+
+// source returns the MSL of library lib: shaders/common.metal, the files
+// of libDeps[lib], then shaders/<lib>.metal (MSL compiled from a string
+// cannot #include files).
 func source(lib string) string {
 	srcMu.Lock()
 	defer srcMu.Unlock()
 	if s, ok := srcCache[lib]; ok {
 		return s
 	}
-	common, err := shaderFS.ReadFile("shaders/common.metal")
-	if err != nil {
-		panic(fmt.Sprintf("metal: missing embedded shaders/common.metal: %v", err))
+	read := func(name string) string {
+		b, err := shaderFS.ReadFile("shaders/" + name + ".metal")
+		if err != nil {
+			panic(fmt.Sprintf("metal: missing embedded shader %q: %v", name, err))
+		}
+		return "\n#line 1 \"" + name + ".metal\"\n" + string(b)
 	}
-	body, err := shaderFS.ReadFile("shaders/" + lib + ".metal")
-	if err != nil {
-		panic(fmt.Sprintf("metal: missing embedded shader %q: %v", lib, err))
+	s := read("common")
+	for _, dep := range libDeps[lib] {
+		s += read(dep)
 	}
-	s := string(common) + "\n#line 1 \"" + lib + ".metal\"\n" + string(body)
+	s += read(lib)
 	srcCache[lib] = s
 	return s
 }

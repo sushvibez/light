@@ -10,6 +10,8 @@ import (
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/devtest"
 	"github.com/sushvibez/light/nn"
+	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/tensor"
 )
 
 // Tiny-random Ministral 3 from `scripts/verify/ref_ministral.py
@@ -95,6 +97,87 @@ func TestMinistralTinyMatchesTransformers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The tiny Ministral in BF16 (weights and activations): the CPU's BF16
+// run stays near the F32 logits and keeps their greedy tokens, and on
+// Metal the BF16 kernels match the CPU's BF16 run (both round every op's
+// result once to BF16, so they differ only where an F32 value sits on a
+// rounding boundary) with the same greedy tokens.
+func TestMinistralTinyBF16(t *testing.T) {
+	ids := []int64{5, 17, 300, 42, 8, 499, 13, 77, 256, 3, 64, 250, 19, 6, 400, 41, 2, 90}
+	greedyRef := []int64{90, 90}
+	run := func(t *testing.T, dev device.Device, dt dtype.DType) ([]float32, []int64) {
+		t.Helper()
+		m, err := LoadCausalLMFromHF("testdata/ministral/tiny", dev, dt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache := NewKVCache(m.NumLayers())
+		step := lastLogitsAny(t, m, ids, cache, dev)
+		prompt := step
+		var dec []int64
+		for len(dec) < len(greedyRef) {
+			next := int64(top5(step)[0])
+			dec = append(dec, next)
+			step = lastLogitsAny(t, m, []int64{next}, cache, dev)
+		}
+		return prompt, dec
+	}
+	cpu := device.CPU()
+	f32, _ := run(t, cpu, dtype.F32)
+	bf, dec := run(t, cpu, dtype.BF16)
+	d := maxAbsDiff(f32, bf)
+	t.Logf("CPU BF16 vs F32 prompt logits: max diff %.3g", d)
+	if d > 0.02 { // measured 2.3e-3
+		t.Errorf("CPU BF16 vs F32 logits differ by %.3g", d)
+	}
+	if !slices.Equal(dec, greedyRef) {
+		t.Errorf("CPU BF16 greedy %v, want %v", dec, greedyRef)
+	}
+	if g := devtest.Metal(); g != nil {
+		t.Run(g.String(), func(t *testing.T) {
+			devtest.TraceFallbacks(t, g)
+			got, gdec := run(t, g, dtype.BF16)
+			d := maxAbsDiff(bf, got)
+			t.Logf("%v BF16 vs CPU BF16 prompt logits: max diff %.3g", g, d)
+			if d > 0.02 {
+				t.Errorf("%v BF16 vs CPU BF16 logits differ by %.3g", g, d)
+			}
+			if !slices.Equal(gdec, greedyRef) {
+				t.Errorf("%v BF16 greedy %v, want %v", g, gdec, greedyRef)
+			}
+		})
+	}
+}
+
+// lastLogitsAny is lastLogits for logits of any float dtype (widened to
+// F32 on the CPU).
+func lastLogitsAny(t *testing.T, m CausalLM, ids []int64, cache *KVCache, dev device.Device) []float32 {
+	t.Helper()
+	x, err := tensor.New(ids, []int{1, len(ids)}, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logits, err := m.ForwardWithCache(x, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := logits.To(device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DType() != dtype.F32 {
+		if c, err = ops.Cast(c, dtype.F32); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, err = c.Contiguous(); err != nil {
+		t.Fatal(err)
+	}
+	flat := tensor.MustSlice[float32](c)
+	V := m.VocabSize()
+	return flat[(len(ids)-1)*V : len(ids)*V]
 }
 
 // Ministral-3-3B-Instruct-2512 (FP8 checkpoint, dequantized to BF16 at
