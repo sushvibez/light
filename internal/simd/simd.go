@@ -13,6 +13,8 @@
 // give the same bits there (vmath_model.go).
 package simd
 
+import "sync"
+
 // Dot returns Σ a[i]·b[i] over len(a) elements (b must be at least as long).
 func Dot(a, b []float32) float32 {
 	if len(a) == 0 {
@@ -89,6 +91,11 @@ func axpyGo(alpha float32, x, y []float32) {
 // columns with the column repeated, so an output depends on its A and W
 // rows only, not on m, n or the tile. On NEON (matTBNEON) the tiles are
 // 4 × 4 and every output is summed as dotGo sums it.
+//
+// When k &^ 7 exceeds matKBlock (a 4-row A tile past 16 KB, half of a
+// small L1), the whole 4-row tiles run in matKC blocks (matTBBlocked),
+// which keeps the A tile in L1 and the W block in L2 whatever k is; each
+// lane still sums its terms in order, so the bits are the same.
 func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n, k int) {
 	if useNEON {
 		matTBNEON(a, lda, w, ldw, out, ldo, m, n, k)
@@ -102,6 +109,104 @@ func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n,
 		}
 		return
 	}
+	if m4 := m &^ 3; m4 > 0 && k&^7 > matKBlock {
+		matTBBlocked(a, lda, w, ldw, out, ldo, m4, n, k)
+		if m4 == m {
+			return
+		}
+		a, out, m = a[m4*lda:], out[m4*ldo:], m-m4
+	}
+	matTBTiles(a, lda, w, ldw, out, ldo, m, n, k)
+}
+
+// matKC is the k block of matTBBlocked (floats, a multiple of 8) and
+// matMB its row block: per k block the 4-row A tile (4 KB) stays in L1
+// while the W tiles stream from L2, and the matMB rows' A block, the
+// n-row W block and their accumulators stay in L2 across the row tiles.
+// Up to matKBlock the unblocked tiles are as fast or faster (no
+// accumulator round trips).
+const (
+	matKC     = 256
+	matMB     = 32
+	matKBlock = 1024
+)
+
+var accPool sync.Pool
+
+// matTBBlocked is MatTB's AVX2 path for m a multiple of 4 and k &^ 7 >
+// matKBlock (it works for any k ≥ 8): dot4x3AccAVX2 chains the k blocks of every 4 × 3 tile through
+// its eight-lane accumulators, then the k % 8 tail is added as matTBTiles
+// adds it.
+func matTBBlocked(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n, k int) {
+	k8 := k &^ 7
+	nt, ne := n/3, n%3 // full tiles; edge columns, one (repeated) tile each
+	tiles := nt + ne
+	rt := min(m, matMB) / 4 // row tiles per row block
+	need := rt*tiles*96 + tiles*12
+	p, _ := accPool.Get().(*[]float32)
+	if p == nil || cap(*p) < need {
+		s := make([]float32, need)
+		p = &s
+	}
+	buf := (*p)[:need]
+	acc, t := buf[:rt*tiles*96], buf[rt*tiles*96:]
+	_ = a[(m-1)*lda+k-1]
+	_ = w[(n-1)*ldw+k-1]
+	for i0 := 0; i0 < m; i0 += matMB {
+		i1 := min(i0+matMB, m)
+		for kb := 0; kb < k8; kb += matKC {
+			kl := min(matKC, k8-kb)
+			flags := 0
+			if kb == 0 {
+				flags |= 1
+			}
+			if kb+kl == k8 {
+				flags |= 2
+			}
+			for i := i0; i < i1; i += 4 {
+				ac := acc[(i-i0)/4*tiles*96:]
+				if nt > 0 {
+					dot4x3AccAVX2(&a[i*lda+kb], lda, &w[kb], ldw, kl, &ac[0], &t[0], nt, flags)
+				}
+				for e := range ne {
+					j := 3*nt + e
+					dot4x3AccAVX2(&a[i*lda+kb], lda, &w[j*ldw+kb], 0, kl, &ac[(nt+e)*96], &t[(nt+e)*12], 1, flags)
+				}
+				if flags&2 == 0 {
+					continue
+				}
+				for q := range 4 {
+					o := out[(i+q)*ldo : (i+q)*ldo+n]
+					for tt := range nt {
+						o[3*tt], o[3*tt+1], o[3*tt+2] = t[12*tt+3*q], t[12*tt+3*q+1], t[12*tt+3*q+2]
+					}
+					for e := range ne {
+						o[3*nt+e] = t[12*(nt+e)+3*q]
+					}
+					if k8 == k {
+						continue
+					}
+					ar := a[(i+q)*lda+k8 : (i+q)*lda+k]
+					for j := range o {
+						o[j] = tailDot(o[j], ar, w[j*ldw+k8:j*ldw+k])
+					}
+				}
+			}
+		}
+	}
+	accPool.Put(p)
+}
+
+// tailDot adds the k % 8 tail terms Σ ar[p]·wr[p] to s in order.
+func tailDot(s float32, ar, wr []float32) float32 {
+	for p, av := range ar {
+		s += av * wr[p]
+	}
+	return s
+}
+
+// matTBTiles is MatTB's AVX2 path without k blocks (k ≥ 8).
+func matTBTiles(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n, k int) {
 	var t [12]float32
 	k8 := k &^ 7
 	for i := 0; i < m; {
@@ -135,11 +240,7 @@ func MatTB(a []float32, lda int, w []float32, ldw int, out []float32, ldo, m, n,
 				}
 				ar := a[(i+q)*lda+k8 : (i+q)*lda+k]
 				for cc := range o {
-					s, wr := o[cc], w[(j+cc)*ldw+k8:(j+cc)*ldw+k]
-					for p, av := range ar {
-						s += av * wr[p]
-					}
-					o[cc] = s
+					o[cc] = tailDot(o[cc], ar, w[(j+cc)*ldw+k8:(j+cc)*ldw+k])
 				}
 			}
 			j += c

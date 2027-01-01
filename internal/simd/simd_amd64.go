@@ -12,6 +12,9 @@ func axpyAVX2(alpha float32, x, y *float32, n int)
 func dot4x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
 
 //go:noescape
+func dot4x3AccAVX2(a *float32, lda int, w *float32, ldw int, k int, acc, out *float32, tiles, flags int)
+
+//go:noescape
 func dot3x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
 
 //go:noescape
@@ -86,6 +89,9 @@ func divScalarAVX2(x *float32, n int, s float32)
 
 //go:noescape
 func addToAVX2(x, y *float32, n int)
+
+//go:noescape
+func addAVX2(dst, x, y *float32, n int)
 
 //go:noescape
 func maxAVX2(x *float32, n int) float32

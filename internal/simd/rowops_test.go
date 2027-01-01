@@ -9,7 +9,7 @@ import (
 // The row helpers give the plain loops' bits at every length.
 func TestRowOpsMatchLoops(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
-	for n := 1; n < 70; n++ {
+	for n := 1; n < 140; n++ {
 		x, y := make([]float32, n), make([]float32, n)
 		for i := range x {
 			x[i], y[i] = float32(rng.NormFloat64()*3), float32(rng.NormFloat64())
@@ -41,6 +41,16 @@ func TestRowOpsMatchLoops(t *testing.T) {
 		check("AddTo", func(v []float32) { AddTo(v, y) }, func(v []float32) {
 			for i := range v {
 				v[i] += y[i]
+			}
+		})
+		check("Add", func(v []float32) { Add(v, append([]float32(nil), v...), y) }, func(v []float32) {
+			for i := range v {
+				v[i] = v[i] + y[i]
+			}
+		})
+		check("Add into y", func(v []float32) { z := append([]float32(nil), y...); Add(z, v, z); copy(v, z) }, func(v []float32) {
+			for i := range v {
+				v[i] = v[i] + y[i]
 			}
 		})
 		m := x[0]

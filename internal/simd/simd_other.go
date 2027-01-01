@@ -11,6 +11,9 @@ func axpyAVX2(alpha float32, x, y *float32, n int) { panic("unreachable") }
 func dot4x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32) {
 	panic("unreachable")
 }
+func dot4x3AccAVX2(a *float32, lda int, w *float32, ldw int, k int, acc, out *float32, tiles, flags int) {
+	panic("unreachable")
+}
 func dot3x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32) {
 	panic("unreachable")
 }
@@ -31,4 +34,5 @@ func geluTanhAVX2(dst, src *float32, n int)                    { panic("unreacha
 func mulScalarAVX2(x *float32, n int, s float32) { panic("unreachable") }
 func divScalarAVX2(x *float32, n int, s float32) { panic("unreachable") }
 func addToAVX2(x, y *float32, n int)             { panic("unreachable") }
+func addAVX2(dst, x, y *float32, n int)          { panic("unreachable") }
 func maxAVX2(x *float32, n int) float32          { panic("unreachable") }

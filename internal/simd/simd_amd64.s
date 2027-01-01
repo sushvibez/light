@@ -229,6 +229,117 @@ tiledone:
 	VZEROUPPER
 	RET
 
+// func dot4x3AccAVX2(a *float32, lda int, w *float32, ldw int, k int, acc, out *float32, tiles, flags int)
+// dot4x3AVX2 over one k block (k a multiple of 8) for tiles consecutive
+// 4 × 3 tiles: tile q takes W rows 3q..3q+2 (from w + 3q·ldw) and keeps
+// its twelve eight-lane accumulators at acc + 96q. Flag 1: start them at
+// zero (else load them); flag 2: reduce them as dot4x3AVX2 does into
+// out + 12q (else store them back). Each lane sums its terms in order
+// whichever way k is split, so the blocks of one output, chained, give
+// dot4x3AVX2's bits. ldw 0 repeats one W row (MatTB's edge column).
+TEXT ·dot4x3AccAVX2(SB), NOSPLIT, $0-72
+	MOVQ a+0(FP), SI
+	MOVQ lda+8(FP), AX
+	SHLQ $2, AX
+	MOVQ w+16(FP), DI
+	MOVQ ldw+24(FP), DX
+	SHLQ $2, DX
+	MOVQ k+32(FP), CX
+	SHLQ $2, CX
+	LEAQ (SI)(AX*1), R8
+	LEAQ (R8)(AX*1), R9
+	LEAQ (R9)(AX*1), R10
+	MOVQ acc+40(FP), AX
+	MOVQ out+48(FP), BX
+	LEAQ (DX)(DX*2), R15
+	MOVQ CX, R14
+	ANDQ $-64, R14
+acctile:
+	LEAQ (DI)(DX*1), R11
+	LEAQ (R11)(DX*1), R12
+	TESTQ $1, flags+64(FP)
+	JNZ  acczero
+	VMOVUPS 0(AX), Y0
+	VMOVUPS 32(AX), Y1
+	VMOVUPS 64(AX), Y2
+	VMOVUPS 96(AX), Y3
+	VMOVUPS 128(AX), Y4
+	VMOVUPS 160(AX), Y5
+	VMOVUPS 192(AX), Y6
+	VMOVUPS 224(AX), Y7
+	VMOVUPS 256(AX), Y8
+	VMOVUPS 288(AX), Y9
+	VMOVUPS 320(AX), Y10
+	VMOVUPS 352(AX), Y11
+	JMP  accrun
+acczero:
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+	VXORPS Y6, Y6, Y6
+	VXORPS Y7, Y7, Y7
+	VXORPS Y8, Y8, Y8
+	VXORPS Y9, Y9, Y9
+	VXORPS Y10, Y10, Y10
+	VXORPS Y11, Y11, Y11
+accrun:
+	XORQ R13, R13
+	CMPQ R13, R14
+	JGE  acc1
+acc2:
+	W3I(0)
+	ROW3I(SI, 0, Y0, Y1, Y2)
+	ROW3I(R8, 0, Y3, Y4, Y5)
+	ROW3I(R9, 0, Y6, Y7, Y8)
+	ROW3I(R10, 0, Y9, Y10, Y11)
+	W3I(32)
+	ROW3I(SI, 32, Y0, Y1, Y2)
+	ROW3I(R8, 32, Y3, Y4, Y5)
+	ROW3I(R9, 32, Y6, Y7, Y8)
+	ROW3I(R10, 32, Y9, Y10, Y11)
+	ADDQ $64, R13
+	CMPQ R13, R14
+	JLT  acc2
+acc1:
+	CMPQ R13, CX
+	JGE  accend
+	W3I(0)
+	ROW3I(SI, 0, Y0, Y1, Y2)
+	ROW3I(R8, 0, Y3, Y4, Y5)
+	ROW3I(R9, 0, Y6, Y7, Y8)
+	ROW3I(R10, 0, Y9, Y10, Y11)
+accend:
+	TESTQ $2, flags+64(FP)
+	JNZ  accfin
+	VMOVUPS Y0, 0(AX)
+	VMOVUPS Y1, 32(AX)
+	VMOVUPS Y2, 64(AX)
+	VMOVUPS Y3, 96(AX)
+	VMOVUPS Y4, 128(AX)
+	VMOVUPS Y5, 160(AX)
+	VMOVUPS Y6, 192(AX)
+	VMOVUPS Y7, 224(AX)
+	VMOVUPS Y8, 256(AX)
+	VMOVUPS Y9, 288(AX)
+	VMOVUPS Y10, 320(AX)
+	VMOVUPS Y11, 352(AX)
+	JMP  accnext
+accfin:
+	HSUM4(Y0, X0, Y1, X1, Y2, X2, Y3, X3, 0)
+	HSUM4(Y4, X4, Y5, X5, Y6, X6, Y7, X7, 16)
+	HSUM4(Y8, X8, Y9, X9, Y10, X10, Y11, X11, 32)
+accnext:
+	ADDQ $384, AX
+	ADDQ $48, BX
+	ADDQ R15, DI
+	DECQ tiles+56(FP)
+	JNZ  acctile
+	VZEROUPPER
+	RET
+
 // func dot3x3AVX2(a *float32, lda int, w *float32, ldw int, k int, out *float32)
 // Three rows of dot4x3AVX2 (out[3·i + j], i < 3), with the same lane order
 // and reduction: MatTB's 3-row edge, each W vector loaded once for them.

@@ -53,7 +53,7 @@ func BenchmarkDot4096(b *testing.B) {
 // shapes around the tile and k % 8 boundaries, with padded strides.
 func TestMatTB(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
-	for _, sh := range [][3]int{{1, 1, 8}, {4, 3, 8}, {5, 4, 16}, {9, 7, 64}, {8, 6, 13}, {13, 11, 896}, {3, 2, 40}, {8, 6, 23}, {12, 9, 729}, {4, 3, 24}} {
+	for _, sh := range [][3]int{{1, 1, 8}, {4, 3, 8}, {5, 4, 16}, {9, 7, 64}, {8, 6, 13}, {13, 11, 896}, {3, 2, 40}, {8, 6, 23}, {12, 9, 729}, {4, 3, 24}, {37, 8, 1301}, {4, 1, 1040}} {
 		m, n, k := sh[0], sh[1], sh[2]
 		lda, ldw, ldo := k+5, k+3, n+2
 		a, w := make([]float32, m*lda), make([]float32, n*ldw)
@@ -85,7 +85,10 @@ func TestMatTB(t *testing.T) {
 // the whole block, one row, one column, or a row-major w through TBLanes.
 func TestMatTBPositionFree(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 8))
-	for _, sh := range [][3]int{{7, 5, 29}, {9, 8, 64}, {6, 4, 8}, {5, 7, 101}, {3, 2, 5}, {3, 7, 64}, {2, 5, 40}, {7, 4, 19}} {
+	// The k &^ 7 > matKBlock shapes take the k-blocked path for their whole
+	// 4-row tiles (and matMB row blocks for m > 32); a single row never does.
+	for _, sh := range [][3]int{{7, 5, 29}, {9, 8, 64}, {6, 4, 8}, {5, 7, 101}, {3, 2, 5}, {3, 7, 64}, {2, 5, 40}, {7, 4, 19},
+		{4, 3, 1032}, {9, 8, 1100}, {8, 7, 1039}, {38, 10, 1301}, {13, 2, 2050}, {5, 1, 1033}} {
 		m, n, k := sh[0], sh[1], sh[2]
 		a, w := make([]float32, m*k), make([]float32, n*k)
 		for i := range a {
@@ -120,6 +123,45 @@ func TestMatTBPositionFree(t *testing.T) {
 			for j := range n {
 				if one[j] != whole[i*n+j] {
 					t.Fatalf("%v [%d,%d]: TBLanes %g, MatTB %g", sh, i, j, one[j], whole[i*n+j])
+				}
+			}
+		}
+	}
+}
+
+// The k-blocked tiles give the unblocked tiles' bits, with padded strides,
+// edge rows and edge columns.
+func TestMatTBBlockedBits(t *testing.T) {
+	if !useAVX2 {
+		t.Skip("AVX2 path only")
+	}
+	rng := rand.New(rand.NewPCG(9, 10))
+	for _, sh := range [][3]int{{4, 3, 264}, {8, 5, 512}, {36, 7, 1001}, {70, 49, 777}, {12, 1, 300}, {33, 2, 4100}} {
+		m, n, k := sh[0], sh[1], sh[2]
+		lda, ldw, ldo := k+5, k+3, n+2
+		a, w := make([]float32, m*lda), make([]float32, n*ldw)
+		for i := range a {
+			a[i] = float32(rng.NormFloat64())
+		}
+		for i := range w {
+			w[i] = float32(rng.NormFloat64())
+		}
+		got, want := make([]float32, m*ldo), make([]float32, m*ldo)
+		m4 := m &^ 3
+		matTBBlocked(a, lda, w, ldw, got, ldo, m4, n, k)
+		matTBTiles(a, lda, w, ldw, want, ldo, m, n, k)
+		for i := range m4 {
+			for j := range n {
+				if got[i*ldo+j] != want[i*ldo+j] {
+					t.Fatalf("%v [%d,%d]: blocked %g, tiles %g", sh, i, j, got[i*ldo+j], want[i*ldo+j])
+				}
+			}
+		}
+		MatTB(a, lda, w, ldw, got, ldo, m, n, k)
+		for i := range m {
+			for j := range n {
+				if got[i*ldo+j] != want[i*ldo+j] {
+					t.Fatalf("%v [%d,%d]: MatTB %g, tiles %g", sh, i, j, got[i*ldo+j], want[i*ldo+j])
 				}
 			}
 		}

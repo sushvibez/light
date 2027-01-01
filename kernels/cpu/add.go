@@ -5,6 +5,7 @@ import (
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/internal/parallel"
 	"github.com/sushvibez/light/internal/registry"
+	"github.com/sushvibez/light/internal/simd"
 	"github.com/sushvibez/light/shape"
 	"github.com/sushvibez/light/tensor"
 )
@@ -46,7 +47,17 @@ func addKernel[T dtype.Numeric](ctx *registry.Context) error {
 	// Fast path: a and b are same-shape as out and contiguous.
 	aFast := a.IsContiguous() && a.Offset() == 0 && a.Shape().Equal(out.Shape())
 	bFast := b.IsContiguous() && b.Offset() == 0 && b.Shape().Equal(out.Shape())
+	// F32 runs go through simd.Add (AVX2, the same IEEE adds).
+	o32, is32 := any(outS).([]float32)
+	a32, _ := any(aS).([]float32)
+	b32, _ := any(bS).([]float32)
 	if aFast && bFast {
+		if is32 {
+			parallel.For(n, parallel.Grain, func(lo, hi int) {
+				simd.Add(o32[lo:hi], a32[lo:hi], b32[lo:hi])
+			})
+			return nil
+		}
 		parallel.For(n, parallel.Grain, func(lo, hi int) {
 			for i := lo; i < hi; i++ {
 				outS[i] = aS[i] + bS[i]
@@ -62,6 +73,8 @@ func addKernel[T dtype.Numeric](ctx *registry.Context) error {
 		parallel.StridedRuns(d, sa, sb, a.Offset(), b.Offset(), lo, hi, func(i, ao, bo, m int) {
 			o := outS[i : i+m]
 			switch {
+			case ia == 1 && ib == 1 && is32:
+				simd.Add(o32[i:i+m], a32[ao:ao+m], b32[bo:bo+m])
 			case ia == 1 && ib == 1:
 				x, y := aS[ao:ao+m], bS[bo:bo+m]
 				for k := range o {

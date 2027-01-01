@@ -53,6 +53,23 @@ func AddTo(x, y []float32) {
 	}
 }
 
+// Add sets dst[i] = x[i] + y[i] over len(dst) elements (x and y at least
+// as long; dst may be x or y). One IEEE add per element, as the loop.
+func Add(dst, x, y []float32) {
+	if len(dst) == 0 {
+		return
+	}
+	_, _ = x[len(dst)-1], y[len(dst)-1]
+	n8 := 0
+	if useAVX2 && len(dst) >= 8 {
+		n8 = len(dst) &^ 7
+		addAVX2(&dst[0], &x[0], &y[0], n8)
+	}
+	for i := n8; i < len(dst); i++ {
+		dst[i] = x[i] + y[i]
+	}
+}
+
 // Max returns the largest element of a non-empty x without NaN (the value
 // a loop keeping the first strict maximum finds; of equal zeros it may
 // return either sign).
