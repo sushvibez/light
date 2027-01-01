@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 )
@@ -85,5 +86,23 @@ func TestUpscaleTemporalCLI(t *testing.T) {
 		if err := cmdUpscale([]string{"-device", "cpu", "-model", c.model, "-weights", w, "-bench", "2", "-bench-size", "32x24"}); err != nil {
 			t.Fatalf("%s -bench: %v", c.model, err)
 		}
+	}
+}
+
+// -conv16 f16 must switch the 16-bit path on: dtype.F16 is the zero
+// DType, and a check on the dtype alone once left F16 runs in F32.
+func TestParseConv16(t *testing.T) {
+	for _, c := range []struct {
+		in  string
+		dt  dtype.DType
+		use bool
+	}{{"", dtype.F32, false}, {"f16", dtype.F16, true}, {"bf16", dtype.BF16, true}} {
+		dt, use, err := parseConv16(c.in)
+		if err != nil || use != c.use || (use && dt != c.dt) {
+			t.Errorf("parseConv16(%q) = %v, %v, %v; want %v, %v", c.in, dt, use, err, c.dt, c.use)
+		}
+	}
+	if _, _, err := parseConv16("f32"); err == nil {
+		t.Error("parseConv16(\"f32\"): want an error")
 	}
 }

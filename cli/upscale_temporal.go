@@ -28,16 +28,25 @@ func isTemporalUpscaler(model string) bool {
 	return ok
 }
 
-func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench int, benchSize string, warmup int, conv16 string) error {
-	var dt16 dtype.DType
-	switch conv16 {
+// parseConv16 reads -conv16: "" keeps F32 (use16 false), f16 or bf16 the
+// dtype. dtype.F16 is the zero DType, so the dtype alone cannot say
+// whether the flag was given.
+func parseConv16(s string) (dtype.DType, bool, error) {
+	switch s {
 	case "":
+		return dtype.F32, false, nil
 	case "f16":
-		dt16 = dtype.F16
+		return dtype.F16, true, nil
 	case "bf16":
-		dt16 = dtype.BF16
-	default:
-		return fmt.Errorf("-conv16 %q: want f16 or bf16", conv16)
+		return dtype.BF16, true, nil
+	}
+	return dtype.F32, false, fmt.Errorf("-conv16 %q: want f16 or bf16", s)
+}
+
+func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench int, benchSize string, warmup int, conv16 string) error {
+	dt16, use16, err := parseConv16(conv16)
+	if err != nil {
+		return err
 	}
 	if bench == 0 && fs.NArg() != 2 {
 		fs.Usage()
@@ -59,7 +68,7 @@ func runTemporalUpscale(fs *flag.FlagSet, model, weights, devName string, bench 
 	if err != nil {
 		return err
 	}
-	if dt16 != 0 {
+	if use16 {
 		if err := u.SetConv16(dt16); err != nil {
 			return err
 		}
