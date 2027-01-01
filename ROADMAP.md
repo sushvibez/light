@@ -171,7 +171,7 @@ Code done and tiny-verified; a real run against the reference is left.
 - SAM mask prompts, SigLIP 2.
 - JPEG inputs: Go's decoder differs from Pillow's (libjpeg) on about a quarter of the pixels, up to 43 levels (HiDream-O1-Image's assets/IP_2.jpg); a model fed a JPEG photo sees slightly other pixels than its reference code. PNG inputs match.
 - AniGen texture baking, TRELLIS GLB export with baked textures.
-- PrunaAI/P-LTX-2.3-VAED (1.4 GB, LTX-2 licence): a drop-in LTX-2.3 video decoder with up_blocks.1-3 pruned (25-50 % fewer channels, same latents; the card claims 1.7x faster decoding and about half the peak memory, near-original quality). Load it through `light video -vae <folder>` if the decoder reads its channel widths from the config; check it against its own diffusers decode. Opt-in (not lossless).
+- PrunaAI/P-LTX-2.3-VAED (1.4 GB, LTX-2 licence): a drop-in LTX-2.3 video decoder with up_blocks.1-3 pruned (25-50 % fewer channels, same latents; the card claims 1.7x faster decoding and about half the peak memory, near-original quality). Needs a flag to swap the LTX-2.3 decoder (none yet) and a decoder that reads its channel widths from the config; check it against its own diffusers decode. Opt-in (not lossless).
 
 ## 4. Backends
 
