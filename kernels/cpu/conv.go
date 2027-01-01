@@ -14,6 +14,9 @@ func init() {
 	}
 	reg("conv2d", dtype.F32, conv2dF32)
 	reg("conv2d", dtype.F64, conv2dKernel[float64])
+	// BF16: the F32 kernel on widened copies, the sums in F32 and the output
+	// rounded to BF16 once (as cuDNN's BF16 convolution with F32 accumulation).
+	reg("conv2d", dtype.BF16, viaF32(conv2dF32))
 	reg("maxpool2d", dtype.F32, maxPool2dKernel[float32])
 	reg("maxpool2d", dtype.F64, maxPool2dKernel[float64])
 	reg("avgpool2d", dtype.F32, avgPool2dKernel[float32])

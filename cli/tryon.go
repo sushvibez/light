@@ -94,6 +94,7 @@ func cmdTryOn(args []string) error {
 	pose := fs.String("pose", "", "fitdit: the person's DWPose skeleton image (FitDiT's preprocess/dwpose; Light cannot make it; not a DensePose map)")
 	clip := fs.String("clip", models.OOTDImageEncoder, "ootd: the CLIP image encoder (repo or folder)")
 	idm := addIDMVTONFlags(fs)
+	svFlags.bf16 = idm.bf16 // -bf16 is shared
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	out := fs.String("o", "tryon.png", "output PNG (catv2ton: a video, default tryon.mp4)")
 	repo := fs.String("repo", tryonRepo, "FLUX.2 klein pipeline (ootd: the OOTDiffusion repo or folder; fitdit: the FitDiT repo or folder; idm-vton: the IDM-VTON repo or folder)")
@@ -151,7 +152,7 @@ func cmdTryOn(args []string) error {
 		return err
 	}
 	idmVTON := *model == "idm-vton"
-	if err := idm.check(fs, idmVTON, *densepose); err != nil {
+	if err := idm.check(fs, idmVTON, stableviton, *densepose); err != nil {
 		return err
 	}
 	if m, ok := tryonLoRAModels[*model]; ok {

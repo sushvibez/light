@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/engine"
 	"github.com/sushvibez/light/models"
 	"github.com/sushvibez/light/tensor"
@@ -18,6 +19,7 @@ import (
 type stableVITONOpts struct {
 	ckpt, vae *string
 	repaint   *bool
+	bf16      *bool // -bf16, shared with idm-vton (addIDMVTONFlags)
 	sizeSet   bool
 }
 
@@ -93,7 +95,11 @@ func tryOnStableVITON(person, agnostic image.Image, clothes []bool, garmentPath,
 	H := max(64, size/64*64)
 	W := max(64, H*3/4/64*64)
 	t0 := time.Now()
-	m, err := models.LoadStableVITON(models.StableVITONLoadOptions{Path: *o.ckpt, VAE: *o.vae}, d)
+	wdt := dtype.F32
+	if o.bf16 != nil && *o.bf16 {
+		wdt = dtype.BF16
+	}
+	m, err := models.LoadStableVITON(models.StableVITONLoadOptions{Path: *o.ckpt, VAE: *o.vae, DType: wdt}, d)
 	if err != nil {
 		return err
 	}
