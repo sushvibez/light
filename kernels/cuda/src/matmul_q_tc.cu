@@ -1,5 +1,5 @@
-// Prefill matmul on tensor cores for quantized weights: GGUF Q4_0, Q5_0,
-// Q8_0, Q4_K, Q5_K, Q6_K (layouts as matmul_q.cu / dequant.cu) and the
+// Prefill matmul on tensor cores for quantized weights: GGUF Q4_0, Q4_1,
+// Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K (layouts as dequant.cu) and the
 // canonical 4-bit GPTQ / AWQ weight (int4.cu). Ampere and newer only (the
 // m16n8k16 mma): the loader leaves this module out of the compute_75 set.
 //
@@ -295,6 +295,123 @@ struct FmtQ6_K { // 256 / 210 B: [ql[128] | qh[64] | int8 scales[16] | f16 d]
   static __device__ __forceinline__ float minv(const Raw &) { return 0.0f; }
 };
 
+struct FmtQ4_1 { // 32 / 20 B: [f16 d | f16 m | qs[16]], weight d · q + m
+  struct Raw { uint4 q; float d, m; int sh; };
+  static __device__ __forceinline__ void load(Raw &r, const unsigned char *row, int c, int h, int, int, const float *,
+                                              const float *, int) {
+    const unsigned char *blk = row + c * 20; // (4-byte aligned)
+    const unsigned hd = __ldg(reinterpret_cast<const unsigned *>(blk));
+    r.d = mmq_f16((unsigned short)(hd & 0xffffu));
+    r.m = mmq_f16((unsigned short)(hd >> 16));
+    r.q = mmq_ld16_a2(blk + 4);
+    r.sh = 4 * h;
+  }
+  static __device__ __forceinline__ void decode(const Raw &r, float *v, int) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = r.d * (float)((mmq_byte(r.q, i) >> r.sh) & 15u) + r.m;
+  }
+  static constexpr bool kMin = true;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = (float)((mmq_byte(r.q, i) >> r.sh) & 15u);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.d; }
+  static __device__ __forceinline__ float minv(const Raw &r) { return -r.m; }
+};
+
+struct FmtQ5_1 { // 32 / 24 B: [f16 d | f16 m | u32 qh | qs[16]], weight d · q + m
+  struct Raw { uint4 q; float d, m; int sh; unsigned hb; };
+  static __device__ __forceinline__ void load(Raw &r, const unsigned char *row, int c, int h, int, int, const float *,
+                                              const float *, int) {
+    const unsigned char *blk = row + c * 24; // (4-byte aligned)
+    const unsigned hd = __ldg(reinterpret_cast<const unsigned *>(blk));
+    r.d = mmq_f16((unsigned short)(hd & 0xffffu));
+    r.m = mmq_f16((unsigned short)(hd >> 16));
+    r.hb = __ldg(reinterpret_cast<const unsigned short *>(blk + 4) + h); // qh bits 16h .. 16h + 15
+    r.q = mmq_ld16_a2(blk + 8);
+    r.sh = 4 * h;
+  }
+  static __device__ __forceinline__ void decode(const Raw &r, float *v, int) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) {
+      const unsigned q = ((mmq_byte(r.q, i) >> r.sh) & 15u) | (((r.hb >> i) & 1u) << 4);
+      v[i] = r.d * (float)q + r.m;
+    }
+  }
+  static constexpr bool kMin = true;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = (float)(((mmq_byte(r.q, i) >> r.sh) & 15u) | (((r.hb >> i) & 1u) << 4));
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.d; }
+  static __device__ __forceinline__ float minv(const Raw &r) { return -r.m; }
+};
+
+// Q2_K / Q3_K: 256 = 2 halves of 128, each 4 runs j of 32 (2-bit field at
+// shift 2j of qs[32 · half + 16 · sub + l], l < 16), each 2 sub-blocks of 16
+// with their own scale: chunk c of a super-block is half c / 4, run c % 4,
+// and its k16 half h is sub-block 8 · half + 2j + h.
+struct FmtQ2_K { // 256 / 84 B: [scales[16] (scale | min << 4) | qs[64] | f16 d | f16 dmin]
+  struct Raw { uint4 q; float dl, ml; int sh; };
+  static __device__ __forceinline__ void load(Raw &r, const unsigned char *row, int c, int h, int, int, const float *,
+                                              const float *, int) {
+    const int b = c >> 3, half = (c >> 2) & 1, j = c & 3;
+    const unsigned char *blk = row + b * 84; // (4-byte aligned)
+    const unsigned hd = __ldg(reinterpret_cast<const unsigned *>(blk + 80));
+    const unsigned sc = __ldg(blk + half * 8 + 2 * j + h);
+    r.dl = mmq_f16((unsigned short)(hd & 0xffffu)) * (float)(sc & 15u);
+    r.ml = mmq_f16((unsigned short)(hd >> 16)) * (float)(sc >> 4);
+    r.q = mmq_ld16_a2(blk + 16 + half * 32 + 16 * h);
+    r.sh = 2 * j;
+  }
+  static __device__ __forceinline__ void decode(const Raw &r, float *v, int) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = r.dl * (float)((mmq_byte(r.q, i) >> r.sh) & 3u) - r.ml;
+  }
+  static constexpr bool kMin = true; // (the min changes every 16: see mmq_minh)
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = (float)((mmq_byte(r.q, i) >> r.sh) & 3u);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.dl; }
+  static __device__ __forceinline__ float minv(const Raw &r) { return r.ml; }
+};
+
+struct FmtQ3_K { // 256 / 110 B: [hmask[32] | qs[64] | scales[12] (16 x 6 bit) | f16 d]
+  struct Raw { uint4 q, hm; float ds; int sh, hb; };
+  static __device__ __forceinline__ void load(Raw &r, const unsigned char *row, int c, int h, int, int, const float *,
+                                              const float *, int) {
+    const int b = c >> 3, half = (c >> 2) & 1, j = c & 3;
+    const unsigned char *blk = row + b * 110; // (2-byte aligned)
+    // Scale is = 8 · half + 2j + h: low 4 bits from byte (g & 1) · 4 + w
+    // (shifted 4 for g >= 2), high 2 from byte 8 + w at shift 2g, g = is / 4,
+    // w = is % 4 (ggml's Q3_K scale shuffle, as dequant.cu's q3k_scale).
+    const int is = half * 8 + 2 * j + h, g = is >> 2, w = is & 3;
+    const unsigned lo = __ldg(blk + 96 + (g & 1) * 4 + w) >> (4 * (g >> 1));
+    const unsigned hi = __ldg(blk + 104 + w) >> (2 * g);
+    const int sc = (int)((lo & 15u) | ((hi & 3u) << 4)) - 32;
+    r.ds = mmq_f16(__ldg(reinterpret_cast<const unsigned short *>(blk + 108))) * (float)sc;
+    r.q = mmq_ld16_a2(blk + 32 + half * 32 + 16 * h);
+    r.hm = mmq_ld16_a2(blk + 16 * h);
+    r.sh = 2 * j;
+    r.hb = c & 7; // hmask bit: the chunk within the super-block
+  }
+  static __device__ __forceinline__ int code(const Raw &r, int i) {
+    return (int)((mmq_byte(r.q, i) >> r.sh) & 3u) - (((mmq_byte(r.hm, i) >> r.hb) & 1u) ? 0 : 4);
+  }
+  static __device__ __forceinline__ void decode(const Raw &r, float *v, int) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = r.ds * (float)code(r, i);
+  }
+  static constexpr bool kMin = false;
+  static __device__ __forceinline__ void codes(const Raw &r, float *v) {
+#pragma unroll
+    for (int i = 0; i < 16; i++) v[i] = (float)code(r, i);
+  }
+  static __device__ __forceinline__ float scale(const Raw &r) { return r.ds; }
+  static __device__ __forceinline__ float minv(const Raw &) { return 0.0f; }
+};
+
 struct FmtInt4 { // codes U32 (N, K/8), scales / zeros F32 (N, K/G)
   struct Raw { uint2 q; float s, z; };
   static __device__ __forceinline__ void load(Raw &r, const unsigned char *row, int c, int h, int n, int K,
@@ -479,6 +596,10 @@ MMQ_TC_FMT(q8_0, FmtQ8_0)
 MMQ_TC_FMT(q4_k, FmtQ4_K)
 MMQ_TC_FMT(q5_k, FmtQ5_K)
 MMQ_TC_FMT(q6_k, FmtQ6_K)
+MMQ_TC_FMT(q4_1, FmtQ4_1)
+MMQ_TC_FMT(q5_1, FmtQ5_1)
+MMQ_TC_FMT(q2_k, FmtQ2_K)
+MMQ_TC_FMT(q3_k, FmtQ3_K)
 MMQ_TC_FMT(int4, FmtInt4)
 // BF16 activations and output (MatMulInt4 on BF16 x).
 MMQ_TC_TILES(int4_bf16x, FmtInt4, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16)
@@ -489,11 +610,19 @@ MMQ_TC_TILES(int4_bf16x, FmtInt4, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16)
 // The tiles live in dynamic shared memory (mmq_s2_smem bytes: the hi and
 // lo x tiles, the code tile and the scales; 44.5 KiB at 64 x 128, 87 KiB
 // at 128 x 256, which needs the opt-in past 48 KiB).
-template <int BM, int NTH> struct mmq_s2_smem {
+// H is the mins per 32-k step (mmq_minh): 2 keeps the min and Σ x per k16
+// half.
+template <int BM, int NTH, int H = 1> struct mmq_s2_smem {
   static constexpr int BN = NTH / 2, KP = 40;
-  static constexpr int A = 2 * BM * KP * 2, B = 2 * BN * KP * 2, D = 2 * 2 * BN * 4, Mn = 2 * BN * 4, S = 2 * BM * 4;
+  static constexpr int A = 2 * BM * KP * 2, B = 2 * BN * KP * 2, D = 2 * 2 * BN * 4, Mn = 2 * H * BN * 4,
+                       S = 2 * H * BM * 4;
   static constexpr int bytes = 2 * A + B + D + Mn + S;
 };
+
+// The mins a format has per 32 k: 1 (constant over the chunk), or 2 for
+// Q2_K (one per sub-block of 16). mmqS2Smem in matmul_q_tc.go mirrors it.
+template <class F> struct mmq_minh { static constexpr int v = 1; };
+template <> struct mmq_minh<FmtQ2_K> { static constexpr int v = 2; };
 
 template <class F, int BM, int NTH>
 static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ x, const unsigned char *__restrict__ w,
@@ -505,14 +634,17 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
   constexpr int WM = BM / (NTH / 128), WN = BN / 4, MT = WM / 16, NT = WN / 8;
   constexpr int A_PER = BM * BK / 4 / NTH;
   static_assert(WM % 16 == 0 && A_PER >= 1 && NT % 2 == 0, "tile");
-  using L = mmq_s2_smem<BM, NTH>;
+  constexpr int H = mmq_minh<F>::v;
+  using L = mmq_s2_smem<BM, NTH, H>;
   extern __shared__ __align__(16) unsigned char mmq_dyn[];
   auto Ah = reinterpret_cast<unsigned short (*)[BM][KP]>(mmq_dyn);
   auto Al = reinterpret_cast<unsigned short (*)[BM][KP]>(mmq_dyn + L::A);
   auto Bs = reinterpret_cast<unsigned short (*)[BN][KP]>(mmq_dyn + 2 * L::A);
   auto Ds = reinterpret_cast<float (*)[2][BN]>(mmq_dyn + 2 * L::A + L::B); // scale of weight row n for k16 half h: Ds[buf][h][n]
-  auto Ms = reinterpret_cast<float (*)[BN]>(mmq_dyn + 2 * L::A + L::B + L::D); // min of weight row n over the step
-  auto Sx = reinterpret_cast<float (*)[BM]>(mmq_dyn + 2 * L::A + L::B + L::D + L::Mn); // Σ over the step of row m's scaled x
+  // Min of weight row n over the step (over k16 half h when H = 2): Ms[buf][h][n].
+  auto Ms = reinterpret_cast<float (*)[H][BN]>(mmq_dyn + 2 * L::A + L::B + L::D);
+  // Σ over the step (half h) of row m's scaled x: Sx[buf][h][m].
+  auto Sx = reinterpret_cast<float (*)[H][BM]>(mmq_dyn + 2 * L::A + L::B + L::D + L::Mn);
 
   const int t = threadIdx.x, lane = t % 32, warp = t / 32, wm = warp / 4, wn = warp % 4;
   const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
@@ -549,12 +681,16 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
           make_uint2(*reinterpret_cast<const unsigned *>(&h0), *reinterpret_cast<const unsigned *>(&h1));
       *reinterpret_cast<uint2 *>(&Al[buf][e / 8][(e % 8) * 4]) =
           make_uint2(*reinterpret_cast<const unsigned *>(&l0), *reinterpret_cast<const unsigned *>(&l1));
-      if (F::kMin) { // the 8 lanes of a row are lanes 8i .. 8i + 7
+      if (F::kMin) { // the 8 lanes of a row are lanes 8i .. 8i + 7 (4 per k16 half)
         float r = (v.x + v.y) + (v.z + v.w);
         r += __shfl_xor_sync(0xffffffffu, r, 1);
         r += __shfl_xor_sync(0xffffffffu, r, 2);
-        r += __shfl_xor_sync(0xffffffffu, r, 4);
-        if ((t & 7) == 0) Sx[buf][e / 8] = r;
+        if (H == 2) {
+          if ((t & 3) == 0) Sx[buf][(t >> 2) & 1][e / 8] = r;
+        } else {
+          r += __shfl_xor_sync(0xffffffffu, r, 4);
+          if ((t & 7) == 0) Sx[buf][0][e / 8] = r;
+        }
       }
     }
     unsigned p[8];
@@ -573,7 +709,7 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
     *reinterpret_cast<uint4 *>(&Bs[buf][t / 2][16 * bh]) = make_uint4(p[0], p[1], p[2], p[3]);
     *reinterpret_cast<uint4 *>(&Bs[buf][t / 2][16 * bh + 8]) = make_uint4(p[4], p[5], p[6], p[7]);
     Ds[buf][bh][t / 2] = d;
-    if (F::kMin && bh == 0) Ms[buf][t / 2] = mn;
+    if (F::kMin && (H == 2 || bh == 0)) Ms[buf][H == 2 ? bh : 0][t / 2] = mn;
   };
 
   int itb, ite;
@@ -599,17 +735,19 @@ static __device__ __forceinline__ void mmq_tc_s2_body(const float *__restrict__ 
     if (more) loadTile(it + 1);
     if (F::kMin) {
 #pragma unroll
-      for (int mt = 0; mt < MT; mt++) {
-        const float s0 = Sx[buf][rb0 + mt * 16], s1 = Sx[buf][rb0 + mt * 16 + 8];
+      for (int hh = 0; hh < H; hh++)
 #pragma unroll
-        for (int nt = 0; nt < NT; nt++) {
-          const float2 mv = *reinterpret_cast<const float2 *>(&Ms[buf][cb + nt * 8]);
-          acc[mt][nt][0] -= mv.x * s0;
-          acc[mt][nt][1] -= mv.y * s0;
-          acc[mt][nt][2] -= mv.x * s1;
-          acc[mt][nt][3] -= mv.y * s1;
+        for (int mt = 0; mt < MT; mt++) {
+          const float s0 = Sx[buf][hh][rb0 + mt * 16], s1 = Sx[buf][hh][rb0 + mt * 16 + 8];
+#pragma unroll
+          for (int nt = 0; nt < NT; nt++) {
+            const float2 mv = *reinterpret_cast<const float2 *>(&Ms[buf][hh][cb + nt * 8]);
+            acc[mt][nt][0] -= mv.x * s0;
+            acc[mt][nt][1] -= mv.y * s0;
+            acc[mt][nt][2] -= mv.x * s1;
+            acc[mt][nt][3] -= mv.y * s1;
+          }
         }
-      }
     }
 #pragma unroll
     for (int ks = 0; ks < BK; ks += 16) {
@@ -680,6 +818,10 @@ MMQ_TC_S2(q8_0, FmtQ8_0)
 MMQ_TC_S2(q4_k, FmtQ4_K)
 MMQ_TC_S2(q5_k, FmtQ5_K)
 MMQ_TC_S2(q6_k, FmtQ6_K)
+MMQ_TC_S2(q4_1, FmtQ4_1)
+MMQ_TC_S2(q5_1, FmtQ5_1)
+MMQ_TC_S2(q2_k, FmtQ2_K)
+MMQ_TC_S2(q3_k, FmtQ3_K)
 MMQ_TC_S2(int4, FmtInt4)
 
 // ---------------------------------------------------------------------------
@@ -906,6 +1048,10 @@ MMQ_SR_FMT(q8_0, FmtQ8_0)
 MMQ_SR_FMT(q4_k, FmtQ4_K)
 MMQ_SR_FMT(q5_k, FmtQ5_K)
 MMQ_SR_FMT(q6_k, FmtQ6_K)
+MMQ_SR_FMT(q4_1, FmtQ4_1)
+MMQ_SR_FMT(q5_1, FmtQ5_1)
+MMQ_SR_FMT(q2_k, FmtQ2_K)
+MMQ_SR_FMT(q3_k, FmtQ3_K)
 MMQ_SR_NX(int4_s2, FmtInt4, float, 2, float)
 MMQ_SR_NX(int4_bf16x, FmtInt4, __nv_bfloat16, 1, __nv_bfloat16)
 

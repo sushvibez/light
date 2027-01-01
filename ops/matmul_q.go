@@ -22,9 +22,10 @@ import (
 //	     CUDA kernels, and every GGUF type plus FV5 / FV5B fused CPU ones
 //	     (rows decoded to quant.Dequantize's floats); the rest fall back
 //	     to quant.Dequantize + MatMul, which costs a full F32 copy of w.
-//	     From 2 rows those six run on tensor cores near F32 on compute
-//	     capability 8.0+ GPUs (QuantPrefillNearF32), or at F16 with
-//	     QuantPrefillF16 (opt-in, approximate).
+//	     From 2 rows those six plus Q4_1 / Q5_1 / Q2_K / Q3_K run on
+//	     tensor cores near F32 on compute capability 8.0+ GPUs
+//	     (QuantPrefillNearF32), or at F16 with QuantPrefillF16 (opt-in,
+//	     approximate).
 //	returns F32 (M, N)
 //
 // K must be a multiple of the format's block size (32 or 256), which GGUF

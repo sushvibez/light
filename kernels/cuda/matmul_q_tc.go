@@ -29,6 +29,10 @@ var matmulQTCNames = map[dtype.DType]string{
 	dtype.Q4_K: "q4_k",
 	dtype.Q5_K: "q5_k",
 	dtype.Q6_K: "q6_k",
+	dtype.Q4_1: "q4_1",
+	dtype.Q5_1: "q5_1",
+	dtype.Q2_K: "q2_k",
+	dtype.Q3_K: "q3_k",
 }
 
 // MatMulQTCTileM forces the row tile of the tensor-core quantized matmul
@@ -172,7 +176,7 @@ func mmqTC(ctx *registry.Context, name string, x, w, s, z *tensor.Tensor, G int,
 		bn := 128
 		if half == dtype.F32 {
 			bn, threads = mmqS2Cols(bm), uint32(2*mmqS2Cols(bm))
-			smem = uint32(mmqS2Smem(bm))
+			smem = uint32(mmqS2Smem(bm, name))
 			if smem > 48<<10 {
 				if _, done := mmqSmemSet.Load(fn); !done {
 					if err := fn.SetMaxDynamicSharedMemory(int(smem)); err != nil {
@@ -256,13 +260,18 @@ func mmqS2Cols(bm int) int {
 	return 128
 }
 
-// mmqS2Smem is mmq_s2_smem<bm, threads>::bytes in src/matmul_q_tc.cu: the
-// near-F32 kernels' dynamic shared memory for a bm-row tile.
-func mmqS2Smem(bm int) int {
+// mmqS2Smem is mmq_s2_smem<bm, threads, mmq_minh>::bytes in
+// src/matmul_q_tc.cu: the near-F32 kernels' dynamic shared memory for a
+// bm-row tile of format name (Q2_K keeps a min per 16 k, the rest per 32).
+func mmqS2Smem(bm int, name string) int {
 	const kp = 40
+	h := 1
+	if name == "q2_k" {
+		h = 2
+	}
 	bn := mmqS2Cols(bm)
 	a := 2 * bm * kp * 2
-	return 2*a + 2*bn*kp*2 + 2*2*bn*4 + 2*bn*4 + 2*bm*4
+	return 2*a + 2*bn*kp*2 + 2*2*bn*4 + 2*h*bn*4 + 2*h*bm*4
 }
 
 // mmqNearF32Tile128 is the rows from which a format's near-F32 matmul

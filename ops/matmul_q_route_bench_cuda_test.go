@@ -25,13 +25,19 @@ type mmqBenchWeight struct {
 	i4   *quant.Int4
 }
 
-// mmqBenchWeights are the six GGUF formats and 4-bit with groups of 32 and
-// 128 (random blocks), those named in only if it is not empty.
+// mmqTCTypes are the GGUF formats of the tensor-core prefill kernels
+// (kernels/cuda/src/matmul_q_tc.cu), the first six first so the benches'
+// random weights stay those of earlier runs.
+var mmqTCTypes = []dtype.DType{dtype.Q4_0, dtype.Q5_0, dtype.Q8_0, dtype.Q4_K, dtype.Q5_K, dtype.Q6_K,
+	dtype.Q4_1, dtype.Q5_1, dtype.Q2_K, dtype.Q3_K}
+
+// mmqBenchWeights are the GGUF formats (mmqTCTypes) and 4-bit with groups
+// of 32 and 128 (random blocks), those named in only if it is not empty.
 func mmqBenchWeights(t *testing.T, gpu device.Device, N, K int, only string) []mmqBenchWeight {
 	t.Helper()
 	rng := rand.New(rand.NewPCG(5, 6))
 	var ws []mmqBenchWeight
-	for _, dt := range []dtype.DType{dtype.Q4_0, dtype.Q5_0, dtype.Q8_0, dtype.Q4_K, dtype.Q5_K, dtype.Q6_K} {
+	for _, dt := range mmqTCTypes {
 		if only != "" && !strings.Contains(only, dt.String()) {
 			continue
 		}
