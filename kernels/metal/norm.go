@@ -17,9 +17,9 @@ func init() {
 	registry.Register(key("rmsnorm", dtype.F32), rmsnormF32)
 	registry.Register(key("layernorm", dtype.F32), layernormF32)
 	registry.Register(key("groupnorm", dtype.F32), groupnormF32)
-	registry.Register(key("rope", dtype.F32), ropeF32("rope", 0))
-	registry.Register(key("rope_i", dtype.F32), ropeF32("rope_i", 1))
-	registry.Register(key("rope_scaled", dtype.F32), ropeF32("rope_scaled", 0))
+	registry.Register(key("rope", dtype.F32), ropeLauncher("rope", 0))
+	registry.Register(key("rope_i", dtype.F32), ropeLauncher("rope_i", 1))
+	registry.Register(key("rope_scaled", dtype.F32), ropeLauncher("rope_scaled", 0))
 }
 
 // contigAll makes every tensor contiguous (on the device).
@@ -137,10 +137,11 @@ func invFreq(dev *tensor.Tensor, base float64, headDim int) (*tensor.Tensor, err
 	return t, nil
 }
 
-// ropeF32 launches rope (mode 0, rotate-half), rope_i (mode 1,
+// ropeLauncher launches rope (mode 0, rotate-half), rope_i (mode 1,
 // interleaved) and rope_scaled (mode 0, the caller's inverse frequencies
-// as a third input). Positions are I64, one per sequence index.
-func ropeF32(op string, mode uint32) registry.Kernel {
+// as a third input) on F32 (rope.metal) or BF16 / F16 x (rope16 in
+// norm16.metal). Positions are I64, one per sequence index.
+func ropeLauncher(op string, mode uint32) registry.Kernel {
 	return func(ctx *registry.Context) error {
 		ts, err := contigAll(ctx.Inputs[0], ctx.Inputs[1])
 		if err != nil {
@@ -150,7 +151,8 @@ func ropeF32(op string, mode uint32) registry.Kernel {
 		if x.NumElements() == 0 {
 			return nil
 		}
-		if pos.DType() != dtype.I64 || pos.Device().Kind() != x.Device().Kind() {
+		c, ok := dcode(x.DType())
+		if !ok || pos.DType() != dtype.I64 || pos.Device().Kind() != x.Device().Kind() || out.DType() != x.DType() {
 			return onCPU(op, ctx)
 		}
 		hd, seq := x.Dim(-1), x.Dim(-2)
@@ -177,6 +179,10 @@ func ropeF32(op string, mode uint32) registry.Kernel {
 		d, err := dev()
 		if err != nil {
 			return err
+		}
+		if c != 0 {
+			return run1D(d, "norm16", "rope16", []metaldev.Arg{arg(x), arg(pos), arg(invf), arg(out),
+				words(uint32(hd), uint32(seq), uint32(rows), mode, c, 0, 0, 0)}, rows*hd/2)
 		}
 		return run1D(d, "rope", "rope", []metaldev.Arg{arg(x), arg(pos), arg(invf), arg(out),
 			words(uint32(hd), uint32(seq), uint32(rows), mode)}, rows*hd/2)

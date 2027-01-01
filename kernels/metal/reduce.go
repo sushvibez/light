@@ -61,6 +61,13 @@ func makeReduce(op string, code uint32) registry.Kernel {
 		if err != nil {
 			return err
 		}
+		if c, ok := dcode(a.DType()); ok && c != 0 && out.DType() == a.DType() && out.IsContiguous() {
+			return runRows(d, "norm16", "rowreduce16",
+				[]metaldev.Arg{arg(a), arg(out), words(code, uint32(rows), uint32(cols), c)}, rows)
+		}
+		if a.DType() != dtype.F32 || out.DType() != dtype.F32 {
+			return onCPU(op, ctx)
+		}
 		return runRows(d, "reduce", "rowreduce",
 			[]metaldev.Arg{arg(a), arg(out), words(code, uint32(rows), uint32(cols), 0)}, rows)
 	}
@@ -152,7 +159,7 @@ func softmaxLauncher(op string, mode uint32) registry.Kernel {
 		if err != nil {
 			return err
 		}
-		tmp, err := tensor.Empty(dtype.F32, pC.Shape().Dims(), a.Device())
+		tmp, err := tensor.Empty(a.DType(), pC.Shape().Dims(), a.Device())
 		if err != nil {
 			return err
 		}
@@ -183,6 +190,10 @@ func rowSoftmax(src, out *tensor.Tensor, mode uint32) error {
 	d, err := dev()
 	if err != nil {
 		return err
+	}
+	if c, _ := dcode(src.DType()); c != 0 {
+		return runRows(d, "norm16", "softmax16",
+			[]metaldev.Arg{arg(src), arg(out), words(mode, uint32(rows), uint32(cols), c)}, rows)
 	}
 	return runRows(d, "reduce", "softmax",
 		[]metaldev.Arg{arg(src), arg(out), words(mode, uint32(rows), uint32(cols), 0)}, rows)
