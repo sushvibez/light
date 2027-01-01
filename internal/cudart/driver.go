@@ -39,6 +39,7 @@ static CUresult lightLaunchDependent(CUfunction f, unsigned gx, unsigned gy, uns
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -130,10 +131,31 @@ func ModuleLoadData(ptxText []byte) (*Module, error) {
 	}
 	var mod C.CUmodule
 	rc := C.cuModuleLoadDataEx(&mod, unsafe.Pointer(&buf[0]), 0, nil, nil)
+	if rc == C.CUDA_ERROR_UNSUPPORTED_PTX_VERSION {
+		return nil, fmt.Errorf("%w: %w", ErrPTXTooNew, driverError(rc, "cuModuleLoadDataEx"))
+	}
 	if rc != C.CUDA_SUCCESS {
 		return nil, driverError(rc, "cuModuleLoadDataEx")
 	}
 	return &Module{handle: mod}, nil
+}
+
+// ErrPTXTooNew is ModuleLoadData's error when the driver cannot JIT the
+// PTX's ISA version (CUDA_ERROR_UNSUPPORTED_PTX_VERSION): the driver is
+// older than the CUDA toolkit that wrote the PTX.
+var ErrPTXTooNew = errors.New("PTX ISA version newer than this driver supports")
+
+// DriverVersion is the CUDA version the installed driver supports, as
+// cuDriverGetVersion reports it (1000 * major + 10 * minor: 13000 for 13.0).
+func DriverVersion() (int, error) {
+	if err := EnsureDriver(); err != nil {
+		return 0, err
+	}
+	var v C.int
+	if rc := C.cuDriverGetVersion(&v); rc != C.CUDA_SUCCESS {
+		return 0, driverError(rc, "cuDriverGetVersion")
+	}
+	return int(v), nil
 }
 
 // Unload releases the module's device resources.

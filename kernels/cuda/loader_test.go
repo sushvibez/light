@@ -4,10 +4,13 @@ package cuda
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/sushvibez/light/device"
+	"github.com/sushvibez/light/internal/cudart"
 )
 
 // Every module has a compute_75 build for Turing GPUs (T4) or is listed as
@@ -60,6 +63,43 @@ func TestModulePTXByComputeCapability(t *testing.T) {
 		}
 	}
 	t.Logf("%d modules: %d with a compute_75 build, sm_80 only: %v", len(all), len(sm75PTX), sm75Only8)
+}
+
+// A module whose PTX ISA is newer than the driver takes fails with an
+// error naming the CUDA version it needs and the one the driver supports.
+func TestPTXTooNewNamesDriver(t *testing.T) {
+	isa90 := []byte("//\n.version 9.0\n.target sm_75\n")
+	if h := ptxDriverHint(isa90, 12040); !strings.Contains(h, "CUDA 13.0 or newer (R580+)") || !strings.Contains(h, "supports CUDA 12.4") {
+		t.Errorf("hint for ISA 9.0 on a CUDA 12.4 driver: %q", h)
+	}
+	if h := ptxDriverHint([]byte(".version 8.8\n"), 0); !strings.Contains(h, "ISA 8.8") || !strings.Contains(h, "an older CUDA") {
+		t.Errorf("hint for ISA 8.8, driver unknown: %q", h)
+	}
+	if _, err := device.CUDA(0); err != nil {
+		t.Skip("no CUDA device")
+	}
+	sm75Once.Do(loadSM75)
+	if sm75Err != nil {
+		t.Fatal(sm75Err)
+	}
+	good := sm75PTX["gated"]
+	if !bytes.Contains(good, []byte("\n.version 9.0\n")) {
+		t.Fatalf("gated compute_75 PTX is not ISA 9.0")
+	}
+	v, err := cudart.DriverVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v >= 13090 {
+		t.Skipf("the driver supports CUDA %d.%d, so it takes ISA 9.9", v/1000, v%1000/10)
+	}
+	lm := &lazyModule{name: "gated_isa99", data: bytes.Replace(good, []byte("\n.version 9.0\n"), []byte("\n.version 9.9\n"), 1)}
+	_, err = lm.load()
+	if !errors.Is(err, cudart.ErrPTXTooNew) || !strings.Contains(err.Error(), "CUDA 13.9 or newer") ||
+		!strings.Contains(err.Error(), fmt.Sprintf("supports CUDA %d.%d", v/1000, v%1000/10)) {
+		t.Errorf("ISA 9.9 on a CUDA %d driver: %v", v, err)
+	}
+	t.Logf("%v", err)
 }
 
 // On a GPU below compute capability 8.0 a kernel of an sm_80-only module

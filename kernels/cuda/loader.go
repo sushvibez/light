@@ -6,8 +6,10 @@ import (
 	"archive/zip"
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,6 +127,10 @@ func (lm *lazyModule) load() (*cudart.Module, error) {
 			return nil, fmt.Errorf("module %s: %w (rebind: %v)", lm.name, err, bindErr)
 		}
 		if mod, err = cudart.ModuleLoadData(data); err != nil {
+			if errors.Is(err, cudart.ErrPTXTooNew) {
+				v, _ := cudart.DriverVersion()
+				return nil, fmt.Errorf("module %s: %w; %s", lm.name, err, ptxDriverHint(data, v))
+			}
 			return nil, fmt.Errorf("module %s: %w", lm.name, err)
 		}
 	}
@@ -246,6 +252,29 @@ func ptxTargetCC(data []byte) int {
 		return 1 << 30
 	}
 	return cc
+}
+
+var ptxVersion = regexp.MustCompile(`(?m)^\.version (\d+)\.(\d+)`)
+
+// ptxDriverHint says which driver a PTX module the driver refused as too
+// new needs: its ISA version, the CUDA version that wrote it (ISA 9.x is
+// CUDA 13.x, whose drivers are R580 and newer) and the CUDA version the
+// installed driver supports (driver as cuDriverGetVersion gives it, 0 when
+// unknown).
+func ptxDriverHint(data []byte, driver int) string {
+	have := "an older CUDA"
+	if driver > 0 {
+		have = fmt.Sprintf("CUDA %d.%d", driver/1000, driver%1000/10)
+	}
+	m := ptxVersion.FindSubmatch(data)
+	if m == nil {
+		return "update the NVIDIA driver (this one supports " + have + ")"
+	}
+	isa := string(m[1]) + "." + string(m[2])
+	if string(m[1]) == "9" {
+		return fmt.Sprintf("Light's kernels are PTX ISA %s (CUDA 13.%s): they need an NVIDIA driver for CUDA 13.%s or newer (R580+), this one supports %s", isa, m[2], m[2], have)
+	}
+	return fmt.Sprintf("Light's kernels are PTX ISA %s: update the NVIDIA driver (this one supports %s)", isa, have)
 }
 
 var modules = []*lazyModule{

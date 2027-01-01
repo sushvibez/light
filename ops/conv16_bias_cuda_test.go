@@ -26,7 +26,7 @@ import (
 // 16 bits, and within the 16-bit bar of the F32 result.
 func TestCUDAConv16BiasF32(t *testing.T) {
 	gpu := gpuOrSkip(t)
-	cc80OrSkip(t)
+	cc80OrSkip(t, "Light's 16-bit convolutions")
 	rng := rand.New(rand.NewPCG(23, 29))
 	cases := []conv2dCase{
 		{1, 64, 27, 48, 64, 3, 3, [2]int{1, 1}, [2]int{1, 1}, [2]int{1, 1}, true},  // TecoGAN block, 64 tile
