@@ -11,8 +11,9 @@ import (
 )
 
 // SDPAFusedOK reports whether SDPAFused applies: F32 (B, NH, Sq, D) q and
-// (B, NH, Sk, D) k, v on the CPU with the AVX2 kernels, D and Sk at least
-// 8 (where it gives the bits of the materialised path, see SDPAFused).
+// (B, NH, Sk, D) k, v on the CPU with the AVX2 or NEON kernels, D and Sk
+// at least 8 (where it gives the bits of the materialised path, see
+// SDPAFused).
 func SDPAFusedOK(q, k, v *tensor.Tensor) bool {
 	if q.Rank() != 4 || k.Rank() != 4 || !k.Shape().Equal(v.Shape()) {
 		return false
@@ -20,7 +21,7 @@ func SDPAFusedOK(q, k, v *tensor.Tensor) bool {
 	if q.Device().Kind() != device.KindCPU || !q.Device().SameAs(k.Device()) || !q.Device().SameAs(v.Device()) {
 		return false
 	}
-	if q.DType() != dtype.F32 || k.DType() != dtype.F32 || v.DType() != dtype.F32 || !simd.Accelerated() {
+	if q.DType() != dtype.F32 || k.DType() != dtype.F32 || v.DType() != dtype.F32 || !(simd.Accelerated() || simd.NEON()) {
 		return false
 	}
 	if q.Dim(0) != k.Dim(0) || q.Dim(1) != k.Dim(1) || q.Dim(3) != k.Dim(3) || q.Dim(3) < 8 || k.Dim(2) < 8 {
@@ -38,7 +39,7 @@ func SDPAFusedOK(q, k, v *tensor.Tensor) bool {
 // Inference only (no autograd).
 func SDPAFused(q, k, v, mask *tensor.Tensor, scale float32, mul bool) (*tensor.Tensor, error) {
 	if !SDPAFusedOK(q, k, v) {
-		return nil, fmt.Errorf("SDPAFused: want F32 (B, NH, S, D >= 8) CPU q, k, v with AVX2, got %v %v %v", q.Shape(), k.Shape(), v.Shape())
+		return nil, fmt.Errorf("SDPAFused: want F32 (B, NH, S, D >= 8) CPU q, k, v with AVX2 or NEON, got %v %v %v", q.Shape(), k.Shape(), v.Shape())
 	}
 	B, NH, Sq, D, Sk := q.Dim(0), q.Dim(1), q.Dim(2), q.Dim(3), k.Dim(2)
 	flat := func(t *tensor.Tensor, S int) (*tensor.Tensor, error) {

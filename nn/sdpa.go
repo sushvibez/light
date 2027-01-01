@@ -73,8 +73,9 @@ func SDPAScaled(q, k, v, addMask *tensor.Tensor, scale float64) (*tensor.Tensor,
 		}
 		return ops.FlashAttention(q, k, v, false)
 	}
-	// F32 inference on an AVX2 CPU: the fused kernel scores query blocks in
-	// cache (no score tensor) with the bits of the materialised path below.
+	// F32 inference on an AVX2 or NEON CPU: the fused kernel scores query
+	// blocks in cache (no score tensor) with the bits of the materialised
+	// path below.
 	if SDPAFusedCPU && !q.RequiresGrad() && !k.RequiresGrad() && !v.RequiresGrad() &&
 		(addMask == nil || !addMask.RequiresGrad()) && ops.SDPAFusedOK(q, k, v) {
 		s, mul := float32(scale), scale != 1
