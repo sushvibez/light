@@ -114,7 +114,9 @@ const NativeFPMinRows = 64
 // NativeFPOK reports whether x (M, K) @ w (N, K)ᵀ can run on dev's FP8
 // (nvfp4 false) or NVFP4 tensor cores: FP8 on Ada, Hopper and Blackwell
 // (compute capability 8.9+), NVFP4 on Blackwell (10.0+), with cuBLASLt's
-// alignments. The CPU has reference kernels for both.
+// alignments. The CPU has reference kernels for both; Metal has FP8 ones
+// (no FP8 units there: the codes are widened in the shader and summed in
+// F32, the same rounding as on CUDA without its speed).
 func NativeFPOK(dev device.Device, nvfp4 bool, M, N, K int) bool {
 	align, need := 16, 89
 	if nvfp4 {
@@ -128,6 +130,8 @@ func NativeFPOK(dev device.Device, nvfp4 bool, M, N, K int) bool {
 		return true
 	case device.KindCUDA:
 		return cudaCapability(dev.Ordinal()) >= need
+	case device.KindMetal:
+		return !nvfp4
 	}
 	return false
 }

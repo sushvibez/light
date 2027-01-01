@@ -21,7 +21,8 @@ func init() { nativeFP.Store(os.Getenv("LIGHT_NATIVE_FP") == "1") }
 // one of them rounds its input to the same format and multiplies on those
 // tensor cores (ops.QuantAct) instead of widening the weight to BF16. It is
 // faster and less exact. Layers marked KeepWide, inputs of fewer than
-// ops.NativeFPMinRows rows and devices without the cores are not affected.
+// ops.NativeFPMinRows rows and devices without native kernels are not
+// affected (ops.NativeFPOK; Metal has FP8 ones, without FP8 speed).
 // Set it before a model loads: the loaders size their buffers by it.
 func SetNativeFP(on bool) { nativeFP.Store(on) }
 

@@ -1,6 +1,7 @@
 // F8E4M3 kernels: the block-scaled dequantize (ops.DequantizeF8Block), the
 // FP8-weight matmul / decode GEMV (ops.MatMulF8W: matmul_w8 and
-// fp8_block_gemv) and the F8E4M3 -> F32 / BF16 / F16 cast. A weight value
+// fp8_block_gemv), the GEMM of FP8 activations and weight (matmul_f8_act)
+// and the F8E4M3 -> F32 / BF16 / F16 cast. A weight value
 // is f8(code) · scale[n / bR, k / bC] formed in f32, exactly as the CPU's
 // f8Row and fp8_block_dequant.wgsl form it. Library fp8 is common.metal +
 // f16util.metal + this file; dtype codes as there.
@@ -106,6 +107,45 @@ kernel void gemv8(device const uchar* x [[buffer(0)]],
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     if (tid < M) { stx(y, ulong(tid) * N + n, sh[tid * WG], p.cc); }
+}
+
+struct MM8AParams {
+    uint M;
+    uint N;
+    uint K;
+    float ws; // the weight's scale
+};
+
+// matmul_f8_act (ops.QuantAct.MatMulF8Into), as the CPU's matmulF8ActCPU:
+// y (M, N) f32 = (xs[0] · ws) · f8(x) (M, K) @ f8(w) (N, K)ᵀ, both operands
+// E4M3 codes widened exactly to f32 and summed in f32 (Apple GPUs have no
+// FP8 units). Tiled as mm8.
+kernel void mm8a(device const uchar* x [[buffer(0)]],
+                 device const float* xs [[buffer(1)]],
+                 device const uchar* w [[buffer(2)]],
+                 device float* y [[buffer(3)]],
+                 constant MM8AParams& p [[buffer(4)]],
+                 uint3 g [[threadgroup_position_in_grid]],
+                 uint3 l [[thread_position_in_threadgroup]]) {
+    threadgroup float ta[TILE * TS];
+    threadgroup float tb[TILE * TS];
+    uint M = p.M;
+    uint N = p.N;
+    uint K = p.K;
+    uint lx = l.x;
+    uint ly = l.y;
+    uint row = g.y * TILE + ly;
+    uint col = g.x * TILE + lx;
+    uint n2 = g.x * TILE + ly;
+    float acc = 0.0f;
+    for (uint k0 = 0; k0 < K; k0 += TILE) {
+        ta[ly * TS + lx] = (row < M && k0 + lx < K) ? f8_to_f32(uint(x[ulong(row) * K + k0 + lx])) : 0.0f;
+        tb[lx * TS + ly] = (n2 < N && k0 + lx < K) ? f8_to_f32(uint(w[ulong(n2) * K + k0 + lx])) : 0.0f;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint k = 0; k < TILE; k++) { acc += ta[ly * TS + k] * tb[k * TS + lx]; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (row < M && col < N) { y[ulong(row) * N + col] = acc * (xs[0] * p.ws); }
 }
 
 struct CastF8Params {
