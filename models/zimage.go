@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/dtype"
 	"github.com/sushvibez/light/nn"
 	"github.com/sushvibez/light/ops"
+	"github.com/sushvibez/light/safetensors"
 	"github.com/sushvibez/light/tensor"
 )
 
@@ -69,6 +73,7 @@ type ZImageTransformer struct {
 	ones, zeros  *tensor.Tensor
 	onesDim      *tensor.Tensor // (Dim,) ones for the final LayerNorm, built on first use
 	rope         *zImageRoPE    // the last shape's RoPE tables (the same every step)
+	noFused      bool           // run the unfused block (tests)
 }
 
 // zImageRoPE caches the RoPE tables for one token layout: building them is
@@ -200,6 +205,11 @@ func (m *ZImageTransformer) block(b *zImageBlock, x, adaln, cos, sin *tensor.Ten
 		}
 		if gateM, err = ops.Tanh(mod[3]); err != nil {
 			return nil, err
+		}
+	}
+	if m.fusedOK(b, x) {
+		if y, ok, err := m.blockFused(b, x, scaleA, gateA, scaleM, gateM, cos, sin); err != nil || ok {
+			return y, err
 		}
 	}
 	n, err := normScaled(b.AttnNorm1, x, scaleA)
@@ -592,14 +602,17 @@ func LoadZImageTransformerOpts(dir string, dev device.Device, o ZImageTransforme
 		return nil, err
 	}
 	var lerr error
+	// src is the map the tensors are read from: hf, or one group's tensors
+	// from the range reader.
+	src := hf
 	cp := func(dst *tensor.Tensor, name string) {
 		if lerr == nil {
-			lerr = copyExactCast(dst, hf, name)
+			lerr = copyExactCast(dst, src, name)
 		}
 	}
 	lin := func(l *nn.Linear, name string) {
 		if lerr == nil && l.W == nil {
-			lerr = loadLinearKeepFP8(l, hf, name, dev)
+			lerr = loadLinearKeepFP8(l, src, name, dev)
 			return
 		}
 		cp(l.W, name+".weight")
@@ -607,7 +620,63 @@ func LoadZImageTransformerOpts(dir string, dev device.Device, o ZImageTransforme
 			cp(l.B, name+".bias")
 		}
 	}
+	// Group 0 is the tensors outside the blocks, group 1 + i block i in
+	// load order (noise refiner, context refiner, layers).
+	var prefixes []string
+	for _, g := range []struct {
+		name string
+		n    int
+	}{{"noise_refiner", len(m.NoiseRefiner)}, {"context_refiner", len(m.CtxRefiner)}, {"layers", len(m.Layers)}} {
+		for i := range g.n {
+			prefixes = append(prefixes, fmt.Sprintf("%s.%d.", g.name, i))
+		}
+	}
+	sr, err := zImageLoadReader(dir, dev, hf, keep, prefixes)
+	if err != nil {
+		return nil, err
+	}
+	if sr != nil {
+		defer sr.close()
+	}
+	// group runs f with src the tensors of group i (hf when mapped).
+	group := func(i int, f func()) {
+		if lerr != nil {
+			return
+		}
+		if sr == nil {
+			f()
+			return
+		}
+		ts, done, err := sr.take(i)
+		if err != nil {
+			lerr = err
+			return
+		}
+		src = ts
+		f()
+		src = hf
+		done()
+	}
 	key := fmt.Sprintf("%d-%d", cfg.patch(), cfg.FPatchSizes[0])
+	group(0, func() {
+		zImageLoadGlobals(m, cfg, key, lin, cp)
+	})
+	blocks := func(bs []*zImageBlock, prefix string, first int) {
+		for i, b := range bs {
+			group(first+i, func() { zImageLoadBlock(b, fmt.Sprintf("%s.%d.", prefix, i), lin, cp) })
+		}
+	}
+	blocks(m.NoiseRefiner, "noise_refiner", 1)
+	blocks(m.CtxRefiner, "context_refiner", 1+len(m.NoiseRefiner))
+	blocks(m.Layers, "layers", 1+len(m.NoiseRefiner)+len(m.CtxRefiner))
+	if lerr != nil {
+		return nil, fmt.Errorf("LoadZImageTransformer: %w", lerr)
+	}
+	return m, nil
+}
+
+// zImageLoadGlobals loads the tensors outside the blocks.
+func zImageLoadGlobals(m *ZImageTransformer, cfg ZImageConfig, key string, lin func(*nn.Linear, string), cp func(*tensor.Tensor, string)) {
 	lin(m.XEmbed, "all_x_embedder."+key)
 	lin(m.FinalLinear, "all_final_layer."+key+".linear")
 	lin(m.FinalMod, "all_final_layer."+key+".adaLN_modulation.1")
@@ -619,32 +688,73 @@ func LoadZImageTransformerOpts(dir string, dev device.Device, o ZImageTransforme
 		cp(m.XPad, "x_pad_token")
 		cp(m.CapPad, "cap_pad_token")
 	}
-	blocks := func(bs []*zImageBlock, prefix string) {
-		for i, b := range bs {
-			p := fmt.Sprintf("%s.%d.", prefix, i)
-			lin(b.Attn.Q, p+"attention.to_q")
-			lin(b.Attn.K, p+"attention.to_k")
-			lin(b.Attn.V, p+"attention.to_v")
-			cp(b.Attn.NormQ.Weight, p+"attention.norm_q.weight")
-			cp(b.Attn.NormK.Weight, p+"attention.norm_k.weight")
-			lin(b.Out, p+"attention.to_out.0")
-			lin(b.W1, p+"feed_forward.w1")
-			lin(b.W2, p+"feed_forward.w2")
-			lin(b.W3, p+"feed_forward.w3")
-			cp(b.AttnNorm1.Weight, p+"attention_norm1.weight")
-			cp(b.AttnNorm2.Weight, p+"attention_norm2.weight")
-			cp(b.FFNNorm1.Weight, p+"ffn_norm1.weight")
-			cp(b.FFNNorm2.Weight, p+"ffn_norm2.weight")
-			if b.Mod != nil {
-				lin(b.Mod, p+"adaLN_modulation.0")
+}
+
+// zImageLoadBlock loads block b's tensors (names under p).
+func zImageLoadBlock(b *zImageBlock, p string, lin func(*nn.Linear, string), cp func(*tensor.Tensor, string)) {
+	lin(b.Attn.Q, p+"attention.to_q")
+	lin(b.Attn.K, p+"attention.to_k")
+	lin(b.Attn.V, p+"attention.to_v")
+	cp(b.Attn.NormQ.Weight, p+"attention.norm_q.weight")
+	cp(b.Attn.NormK.Weight, p+"attention.norm_k.weight")
+	lin(b.Out, p+"attention.to_out.0")
+	lin(b.W1, p+"feed_forward.w1")
+	lin(b.W2, p+"feed_forward.w2")
+	lin(b.W3, p+"feed_forward.w3")
+	cp(b.AttnNorm1.Weight, p+"attention_norm1.weight")
+	cp(b.AttnNorm2.Weight, p+"attention_norm2.weight")
+	cp(b.FFNNorm1.Weight, p+"ffn_norm1.weight")
+	cp(b.FFNNorm2.Weight, p+"ffn_norm2.weight")
+	if b.Mod != nil {
+		lin(b.Mod, p+"adaLN_modulation.0")
+	}
+}
+
+// zImageLoadReader returns the range reader (models/stream_read.go) that
+// feeds the loader group by group: large parallel reads into pinned
+// buffers, the next groups read while the current one is cast and
+// uploaded, instead of faulting in the mapped pages tensor by tensor (the
+// released F32 transformer is 23 GB). Group 0 is the tensors under none of
+// prefixes, group 1 + i those under prefixes[i]. nil (the mapped tensors
+// are used) when hf is not the files as stored (an FP8 checkpoint
+// dequantized at load, or kept), on the CPU, and where newStreamReader
+// keeps the mapped pages (LIGHT_STREAM_READ=off, host copies).
+func zImageLoadReader(dir string, dev device.Device, hf map[string]*tensor.Tensor, keep bool, prefixes []string) (*streamReader, error) {
+	if keep || checkpointIsFP8(hf) {
+		return nil, nil
+	}
+	stored := true // every tensor of the files is in hf as stored
+	sr, err := newStreamReader(dir, dev, seqFrom(0, len(prefixes)+1), func(i int, all map[string]safetensors.Extent) []string {
+		if i == 0 {
+			stored = len(all) == len(hf)
+			for n, e := range all {
+				t, ok := hf[n]
+				stored = stored && ok && t.DType() == e.DType && slices.Equal(t.Shape().Dims(), e.Shape) && e.DType != dtype.F8E4M3
 			}
 		}
+		var out []string
+		for n := range all {
+			in := -1
+			for k, p := range prefixes {
+				if strings.HasPrefix(n, p) {
+					in = k
+					break
+				}
+			}
+			if in+1 == i {
+				out = append(out, n)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}, 1)
+	if err != nil || sr == nil {
+		return nil, err
 	}
-	blocks(m.NoiseRefiner, "noise_refiner")
-	blocks(m.CtxRefiner, "context_refiner")
-	blocks(m.Layers, "layers")
-	if lerr != nil {
-		return nil, fmt.Errorf("LoadZImageTransformer: %w", lerr)
+	if !stored {
+		sr.close()
+		return nil, nil
 	}
-	return m, nil
+	sr.once = true
+	return sr, nil
 }

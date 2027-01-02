@@ -397,7 +397,9 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 	if z, err = ops.Add(z, sh); err != nil {
 		return nil, err
 	}
+	endTrace := spanProfile("vae decode", p.Dev) // LIGHT_PROFILE_GPU=1: its kernels
 	img, err := decodeVAE(p.VAE.Decoder.Decode, z, p.vaeScale, p.offload)
+	endTrace()
 	if err != nil {
 		return nil, err
 	}
