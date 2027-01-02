@@ -317,8 +317,9 @@ func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids
 		}
 	}
 	if count := r.Draft[stage]; r.Drafter != nil && count > 0 {
-		return lm.sampleStageDraft(stage, all, remaining, count, cache, &aceStageSampler{s: s, allowed: allowed, history: &history, rng: rng}, emit, r)
+		return lm.sampleStageDraft(stage, all, remaining, count, cache, &aceStageSampler{s: s, allowed: aceAllowedMask(allowed, lm.Cfg.VocabSize), history: &history, rng: rng}, emit, r)
 	}
+	mask := aceAllowedMask(allowed, lm.Cfg.VocabSize)
 	tm := newAceStageTimer(stage, len(all))
 	defer tm.print()
 	logits, err := lm.lastLogits(all, cache)
@@ -326,21 +327,57 @@ func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids
 		return -1, err
 	}
 	tm.mark(&tm.prefill)
+	step := func(t int32) ([]float32, error) { return lm.lastLogits([]int64{int64(t)}, cache) }
+	if g, err := lm.newStageGraph(cache, len(all)+remaining); err != nil {
+		graphNote("ace music lm: decoding eagerly", err)
+	} else if g != nil {
+		defer g.Close()
+		step = func(t int32) ([]float32, error) { return lm.graphLogits(g, t) }
+	}
 	for n := 0; n < remaining; n++ {
-		t := acePick(aceStageProbs(logits, allowed, s, history), rng)
+		t := acePick(aceStageProbsMask(logits, mask, s, history), rng)
 		tm.mark(&tm.sample)
 		tm.tokens++
 		if emit(t) {
 			return t, nil
 		}
 		if n+1 < remaining {
-			if logits, err = lm.lastLogits([]int64{int64(t)}, cache); err != nil {
+			if logits, err = step(t); err != nil {
 				return -1, err
 			}
 			tm.mark(&tm.forward)
 		}
 	}
 	return -1, nil
+}
+
+// newStageGraph captures the looped LM's decode step over a prefilled cache
+// as a CUDA graph (DecodeGraph), reserved for reserve positions: every token
+// is then one launch, the same kernels as the eager step. It returns nil
+// off CUDA or with LIGHT_CUDA_GRAPHS=0, and an error when the step does not
+// capture (the stage then decodes eagerly).
+func (lm *AceMusicLM) newStageGraph(cache *KVCache, reserve int) (*DecodeGraph, error) {
+	dev := lm.TokenEmb.Weight.Device()
+	if !device.IsCUDA(dev) || decodeGraphsOff() {
+		return nil, nil
+	}
+	lm.lastOnly = true
+	defer func() { lm.lastOnly = false }()
+	return NewDecodeGraph(lm, cache, dev, reserve)
+}
+
+// graphLogits is lastLogits for one token through the captured step.
+func (lm *AceMusicLM) graphLogits(g *DecodeGraph, t int32) ([]float32, error) {
+	lm.lastOnly = true // as lastLogits runs the step, should it capture again
+	out, err := g.Step(int64(t))
+	lm.lastOnly = false
+	if err != nil {
+		return nil, err
+	}
+	if out, err = out.To(device.CPU()); err != nil {
+		return nil, err
+	}
+	return append([]float32(nil), tensor.MustSlice[float32](out)...), nil
 }
 
 // aceStageTimer prints a stage's prefill, decode forwards and host sampling
@@ -421,7 +458,7 @@ func (lm *AceMusicLM) sampleStageDraft(stage string, all []int64, remaining, cou
 // the target's own distribution.
 type aceStageSampler struct {
 	s       AceMusicSampling
-	allowed func(int) bool
+	allowed []bool
 	history *[]int32
 	rng     *rand.Rand
 }
@@ -431,7 +468,7 @@ func (a *aceStageSampler) probs(scores []float32, before []int64) []float32 {
 	if len(before) > 0 {
 		h = append(append([]int32(nil), h...), aceIDs32(before)...)
 	}
-	return aceStageProbs(scores, a.allowed, a.s, h)
+	return aceStageProbsMask(scores, a.allowed, a.s, h)
 }
 
 func (a *aceStageSampler) pick(p []float32) int64 { return int64(acePick(p, a.rng)) }

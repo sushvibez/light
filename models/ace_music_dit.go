@@ -392,11 +392,17 @@ func (d *AceMusicDiT) refinerLayer(m *Qwen35, blk *qwen35Block, ref *aceRefiner,
 		return nil, err
 	}
 	var mixed, q *tensor.Tensor // q: (1, heads, T, width)
+	// The mixer's own query, as it computed it (aceReprojectQuery: again).
+	reuse := !aceReprojectQuery
+	m.keepQuery, m.keptQuery = reuse, nil
+	defer func() { m.keepQuery, m.keptQuery = false, nil }()
 	if !blk.linear {
 		if mixed, err = m.attention(blk, n, 1, T, pos, d.dev, nil, layer, nil, false); err != nil {
 			return nil, err
 		}
-		if q, err = d.attentionQuery(m, blk, n, pos); err != nil {
+		if reuse && m.keptQuery != nil {
+			q = m.keptQuery
+		} else if q, err = d.attentionQuery(m, blk, n, pos); err != nil {
 			return nil, err
 		}
 	} else {
@@ -409,7 +415,15 @@ func (d *AceMusicDiT) refinerLayer(m *Qwen35, blk *qwen35Block, ref *aceRefiner,
 		if mixed, err = m.deltaNet(blk, scan, 1, T, nil, layer); err != nil {
 			return nil, err
 		}
-		if q, err = d.deltaQuery(m, blk, scan); err != nil {
+		if reuse && m.keptQuery != nil {
+			kd := m.Cfg.LinearKHeads * m.Cfg.LinearKDim
+			if q, err = narrowContig(m.keptQuery, 2, 0, kd); err == nil {
+				q, err = headsForward(q, 1, T, m.Cfg.LinearKHeads, m.Cfg.LinearKDim)
+			}
+		} else {
+			q, err = d.deltaQuery(m, blk, scan)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if reverse {
@@ -862,3 +876,8 @@ func (d *AceMusicDiT) Sample(w *AceMusicWindow, o AceMusicSampleOptions) ([]floa
 	}
 	return out, nil
 }
+
+// aceReprojectQuery makes the refiner layers project their queries again
+// (attentionQuery, deltaQuery) instead of taking the mixer's (tests: the two
+// are the same values).
+var aceReprojectQuery = false

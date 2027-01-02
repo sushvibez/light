@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/sushvibez/light/internal/testfix"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/sushvibez/light/device"
@@ -99,4 +100,60 @@ func TestAceMusicDiTTinyMatchesReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("window", got, aceNpy(t, "result"), 1e-4)
+}
+
+// The refiner layers take the mixer's own query instead of projecting it
+// again: the velocity is the same bit for bit (F32 on the CPU; F32 and
+// BF16 on CUDA when present).
+func TestAceMusicDiTRefinerQueryReuseExact(t *testing.T) {
+	testfix.Need(t)
+	type run struct {
+		dev device.Device
+		act dtype.DType
+	}
+	runs := []run{{device.CPU(), dtype.F32}}
+	if device.CUDAAvailable() {
+		if gpu, err := device.CUDA(0); err == nil {
+			runs = append(runs, run{gpu, dtype.F32}, run{gpu, dtype.BF16})
+		}
+	}
+	for _, r := range runs {
+		t.Run(r.dev.String()+"-"+r.act.String(), func(t *testing.T) {
+			d, err := LoadAceMusicDiT(testfix.Path("testdata/ace-music-tiny/dit"), r.dev, r.act)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt, err := d.EncodePrompt(aceInts(t, "prompt_ids"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lyric, err := d.EncodeLyrics(aceInts(t, "lyric_ids"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			music := aceInts(t, "music")
+			mask := make([]int64, len(music))
+			for i := range mask {
+				mask[i] = 1
+			}
+			w, err := d.PrepareWindow(d.SilenceSource(len(music)), mask, music, prompt, lyric)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := tensor.MustSlice[float32](aceNpy(t, "forward_in"))
+			velocity := func(reproject bool) []float32 {
+				aceReprojectQuery = reproject
+				defer func() { aceReprojectQuery = false }()
+				v, err := d.Velocity(w, in, 0.6)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			want, got := velocity(true), velocity(false)
+			if !slices.Equal(got, want) {
+				t.Fatalf("the velocity with the mixer's queries differs (max error %.3g of the largest value)", aceRelMax(t, got, want))
+			}
+		})
+	}
 }

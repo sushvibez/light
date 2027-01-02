@@ -160,7 +160,7 @@ func (m *Qwen35) specForward(tokens, pos *tensor.Tensor, cache *KVCache) (hidden
 	}
 	for i, blk := range m.Blocks {
 		if m.beforeBlock != nil {
-			if h, err = m.beforeBlock(i, h, cache.Len); err != nil {
+			if h, err = m.beforeBlock(i, h, cache.Len, pos); err != nil {
 				return nil, nil, nil, fmt.Errorf("layer %d: %w", i, err)
 			}
 		}

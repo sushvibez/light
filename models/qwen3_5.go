@@ -65,6 +65,9 @@ type Qwen35Config struct {
 	// fp8Block is the weight_block_size of a fine-grained FP8 checkpoint
 	// (zero otherwise).
 	fp8Block [2]int
+	// fp8Channel: a compressed-tensors float-quantized checkpoint (e.g.
+	// ACE Music's lm-fp8): F8E4M3 weights with a per-row weight_scale.
+	fp8Channel bool
 	// nvfp4: a Model Optimizer checkpoint; its NVFP4 linears are recognised
 	// by their weight_scale_2 (see qwen3_5_nvfp4.go).
 	nvfp4 bool
@@ -155,16 +158,25 @@ type Qwen35 struct {
 	q4ForceDevice bool
 
 	// beforeBlock, when set, rewrites the hidden states in front of layer i
-	// of a forward whose first token sits at position prior (ACE Music's
-	// looped LM injects there). It turns the fused decode step off.
-	beforeBlock func(i int, h *tensor.Tensor, prior int) (*tensor.Tensor, error)
+	// of a forward whose first token sits at position prior, at the positions
+	// pos (T,) on the device (ACE Music's looped LM injects there). It turns
+	// the fused decode step off, and the decode graph unless hooksGraphSafe.
+	beforeBlock func(i int, h *tensor.Tensor, prior int, pos *tensor.Tensor) (*tensor.Tensor, error)
 	// afterBlock, when set, sees the hidden states (B, T, D) after layer i
 	// (ACE Music's DSpark drafter reads them).
 	afterBlock func(i int, h *tensor.Tensor) error
+	// hooksGraphSafe: beforeBlock reads the position on the device and
+	// uploads nothing in a single-token step (DecodeGraphOK).
+	hooksGraphSafe bool
 
 	// bidirectional: full attention without the causal mask (ACE Music's
 	// DiT backbone); only for cache-less forwards.
 	bidirectional bool
+	// keepQuery: attention and deltaNet leave their query in keptQuery
+	// (the rotated query; DeltaNet's q, k, v after the conv), which ACE
+	// Music's refiner layers read instead of projecting again.
+	keepQuery bool
+	keptQuery *tensor.Tensor
 
 	eagerSteps int  // single-token steps run eagerly on CUDA (LIGHT_PROFILE_DECODE)
 	hcUnfused  bool // Qwen4: the hyper-connections as separate ops (tests)
@@ -527,7 +539,7 @@ func (m *Qwen35) forwardHidden(h *tensor.Tensor, B, T, prior int, dev device.Dev
 	}
 	for i, blk := range m.Blocks {
 		if m.beforeBlock != nil {
-			if h, err = m.beforeBlock(i, h, prior); err != nil {
+			if h, err = m.beforeBlock(i, h, prior, pos); err != nil {
 				return nil, fmt.Errorf("layer %d: %w", i, err)
 			}
 		}
@@ -761,6 +773,9 @@ func (m *Qwen35) attention(blk *qwen35Block, h *tensor.Tensor, B, T int, pos *te
 	if q, err = m.rope(q, pos); err != nil {
 		return nil, err
 	}
+	if m.keepQuery {
+		m.keptQuery = q // the normalized, rotated query (ACE Music's refiner reads it)
+	}
 	if k, err = m.rope(k, pos); err != nil {
 		return nil, err
 	}
@@ -923,6 +938,9 @@ func (m *Qwen35) deltaNet(blk *qwen35Block, h *tensor.Tensor, B, T int, cache *K
 	if qkv, err = transposeContig(qkv, 1, 2); err != nil {
 		return nil, err
 	}
+	if m.keepQuery {
+		m.keptQuery = qkv // q, k, v after the short conv, F32 (ACE Music's refiner reads q)
+	}
 	// The gates from their raw projections: beta = σ(b),
 	// g = −exp(A_log) · softplus(a + dt_bias) ≤ 0, computed inside the rule.
 	if bProj == nil {
@@ -1046,7 +1064,7 @@ func (m *Qwen35) DecodeGraphOK() error {
 	if m.mrope != nil {
 		return fmt.Errorf("multimodal rope tables in use")
 	}
-	if m.beforeBlock != nil || m.afterBlock != nil {
+	if m.beforeBlock != nil && !m.hooksGraphSafe || m.afterBlock != nil {
 		return fmt.Errorf("a hook between layers reads host state")
 	}
 	if m.Cfg.Qwen4 != nil {
