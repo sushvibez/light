@@ -307,6 +307,8 @@ type Flux2Options struct {
 	// OnStep, when set, sees the packed latents after each step and the
 	// velocity the step used (after guidance), as FluxOptions.OnStep.
 	OnStep func(step int, x, v *tensor.Tensor)
+	// Last: no image follows this one (a one-shot run), as ZImageOptions.Last.
+	Last bool
 }
 
 // Flux2Result is a generated image and what produced it.
@@ -623,6 +625,9 @@ func (p *Flux2) Generate(o Flux2Options) (*Flux2Result, error) {
 	}
 	if u, err = u.Reshape(1, C, 2*h, 2*w); err != nil {
 		return nil, err
+	}
+	if o.Last && freeForDecode(u, p.vaeScale, p.offload) {
+		pt.mark("free for decode", nil)
 	}
 	img, err := decodeVAE(p.VAE.Decoder.Decode, u, p.vaeScale, p.offload)
 	if err != nil {

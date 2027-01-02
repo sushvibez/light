@@ -5,6 +5,7 @@ import (
 	"github.com/sushvibez/light/internal/testfix"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -184,6 +185,107 @@ func TestFP8Flux2TransformerAndEncoder(t *testing.T) {
 	}
 	if _, _, ok := Match(testfix.Path(td+"zimage-tiny-pipe"), Transformer, []Found{{Path: anon.Path, Component: Transformer}}); ok {
 		t.Error("a FLUX.2 transformer matched Z-Image by config")
+	}
+}
+
+// The text encoders of FLUX.2, FLUX 3 and Z-Image are written only as deep
+// as the pipeline reads (make_flux2_encoder_fp8_real.py's rule): the tiny
+// Z-Image's first 2 of 3 layers, bit for bit as the untrimmed conversion's,
+// config.json still saying 3 plus light_kept_layers; Options.Layers -1
+// writes all of them and N the first N; decoder layer names under every
+// prefix the loaders read, never a vision tower's.
+func TestFP8EncoderTrimmedToPipelineDepth(t *testing.T) {
+	for _, c := range []struct {
+		class string
+		n     int
+		want  int
+	}{{"Flux2KleinPipeline", 36, 27}, {"Flux2KleinPipeline", 4, 0}, {"Flux2Pipeline", 40, 30}, {"Flux3ModularPipeline", 36, 32},
+		{"ZImagePipeline", 36, 35}, {"ZImagePipeline", 0, 0}, {"QwenImage21Pipeline", 36, 0}, {"", 36, 0}} {
+		if got := pipelineDepth(c.class, c.n); got != c.want {
+			t.Errorf("pipelineDepth(%q, %d) = %d, want %d", c.class, c.n, got, c.want)
+		}
+	}
+	s := &source{layers: 2}
+	for name, keep := range map[string]bool{
+		"model.layers.1.mlp.up_proj.weight": true, "model.layers.2.mlp.up_proj.weight": false, "layers.3.attn.weight": false,
+		"model.language_model.layers.2.self_attn.q_proj.weight": false, "language_model.model.layers.5.mlp.down_proj.weight": false,
+		"language_model.layers.7.x.weight": false, "text.language_model.layers.9.x.weight": false, "model.language_model.layers.0.x.weight": true,
+		"vision_tower.transformer.layers.5.attention.q_proj.weight": true, "model.visual.blocks.5.attn.qkv.weight": true,
+		"model.embed_tokens.weight": true, "model.norm.weight": true, "lm_head.weight": false, "language_model.lm_head.weight": false,
+	} {
+		if s.keeps(name) != keep {
+			t.Errorf("keeps(%s) = %v, want %v", name, !keep, keep)
+		}
+	}
+
+	testfix.Need(t)
+	src := testfix.Path(td + "zimage-tiny-pipe")
+	dir := testtmp.Dir(t)
+	conv := func(name string, layers int) (*Result, map[string]*tensor.Tensor) {
+		t.Helper()
+		res, err := FP8(Options{Source: src, Component: TextEncoder, Out: filepath.Join(dir, name), Layers: layers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Pipeline != "ZImagePipeline" {
+			t.Errorf("%s: pipeline %q", name, res.Pipeline)
+		}
+		return res, loadDir(t, filepath.Join(dir, name))
+	}
+	deepest := func(m map[string]*tensor.Tensor) int {
+		d := -1
+		for k := range m {
+			if ms := trimmedLayer.FindStringSubmatch(k); ms != nil {
+				i, _ := strconv.Atoi(ms[1] + ms[2])
+				d = max(d, i)
+			}
+		}
+		return d + 1
+	}
+	res, trim := conv("trim", 0)
+	full, all := conv("all", -1)
+	one, first := conv("one", 1)
+	if res.Layers != 2 || deepest(trim) != 2 || full.Layers != 0 || deepest(all) != 3 || one.Layers != 1 || deepest(first) != 1 {
+		t.Fatalf("layers: default %d (%d written), -1 %d (%d), 1 %d (%d); want 2, all 3, 1",
+			res.Layers, deepest(trim), full.Layers, deepest(all), one.Layers, deepest(first))
+	}
+	if res.OutBytes >= full.OutBytes {
+		t.Errorf("trimmed %d bytes, untrimmed %d", res.OutBytes, full.OutBytes)
+	}
+	for k, g := range trim {
+		w, ok := all[k]
+		if !ok {
+			t.Fatalf("%s: not in the untrimmed conversion", k)
+		}
+		if g.DType() != w.DType() || !bytes.Equal(raw(t, g), raw(t, w)) {
+			t.Errorf("%s differs from the untrimmed conversion", k)
+		}
+	}
+	cfg, err := os.ReadFile(filepath.Join(dir, "trim", "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := configLayers(filepath.Join(dir, "trim")); n != 3 || !strings.Contains(string(cfg), `"light_kept_layers": 2`) {
+		t.Errorf("trimmed config: num_hidden_layers %d, want 3 and light_kept_layers 2:\n%s", n, cfg)
+	}
+	if cfg, _ := os.ReadFile(filepath.Join(dir, "all", "config.json")); strings.Contains(string(cfg), "light_kept_layers") {
+		t.Error("untrimmed config has light_kept_layers")
+	}
+	if _, err := FP8(Options{Source: src, Component: TextEncoder, Out: filepath.Join(dir, "deep"), Layers: 4}); err == nil || !strings.Contains(err.Error(), "has 3") {
+		t.Errorf("4 of 3 layers: %v", err)
+	}
+	if _, err := FP8(Options{Source: src, Out: filepath.Join(dir, "tr"), Layers: 2}); err == nil {
+		t.Error("Layers on a transformer: no error")
+	}
+
+	// FLUX 3 names its pipeline in modular_model_index.json; its 3 tiny
+	// layers are fewer than the 32 it reads, so all are written.
+	f3, err := FP8(Options{Source: testfix.Path(td + "flux3-tiny-pipe"), Component: TextEncoder, Out: filepath.Join(dir, "f3")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f3.Pipeline != "Flux3ModularPipeline" || f3.Layers != 0 {
+		t.Errorf("FLUX 3: pipeline %q, %d layers kept", f3.Pipeline, f3.Layers)
 	}
 }
 

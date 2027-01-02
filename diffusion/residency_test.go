@@ -221,3 +221,59 @@ func TestTiledDecodeAssembly(t *testing.T) {
 		}
 	}
 }
+
+// freeForDecode frees the resident models before a decode only when the
+// untiled CUDA decode would not fit the free memory and freeing them makes
+// room; never off CUDA or with LIGHT_VAE_TILED set.
+func TestFreeForDecode(t *testing.T) {
+	lat := make([]float32, 4*16*16)
+	cpuZ, err := tensor.New(lat, []int{1, 4, 16, 16}, device.CPU())
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	offload := func() bool { calls++; return true }
+	if freeForDecode(cpuZ, 8, offload) || calls != 0 {
+		t.Fatalf("CPU latents: freed (%d calls)", calls)
+	}
+	if !device.CUDAAvailable() {
+		t.Skip("the rest needs CUDA")
+	}
+	g, err := device.CUDA(0)
+	if err != nil {
+		t.Skip(err)
+	}
+	z, err := cpuZ.To(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func() int64) { deviceFree = f }(deviceFree)
+	free := int64(0)
+	deviceFree = func() int64 { return free }
+	need := vaeDecodeNeed(16*8, 16*8)
+	for _, c := range []struct {
+		name    string
+		free    int64 // before the offload
+		after   int64 // after it
+		freed   bool  // what offload returns
+		tiled   string
+		want    bool
+		offload int // calls
+	}{
+		{"fits", need, need, true, "", false, 0},
+		{"short, freeing helps", need - 1, need, true, "", true, 1},
+		{"short, nothing to free", need - 1, need - 1, false, "", false, 1},
+		{"LIGHT_VAE_TILED=1", 0, need, true, "1", false, 0},
+		{"LIGHT_VAE_TILED=0", 0, need, true, "0", false, 0},
+	} {
+		t.Setenv("LIGHT_VAE_TILED", c.tiled)
+		free, calls = c.free, 0
+		off := func() bool { calls++; free = c.after; return c.freed }
+		if got := freeForDecode(z, 8, off); got != c.want || calls != c.offload {
+			t.Errorf("%s: freed %v with %d offload calls, want %v and %d", c.name, got, calls, c.want, c.offload)
+		}
+		if got := freeForDecode(z, 0, off); got {
+			t.Errorf("%s: scale 0 (no tiles): freed", c.name)
+		}
+	}
+}
