@@ -103,8 +103,18 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 			return flag.ErrHelp
 		}
 	}
-	// -h and a flag error print the grouped help (cli/help.go).
+	// -h and a flag error print the grouped help (cli/help.go): asked-for
+	// help on stdout, so it pipes, and after an error on stderr.
 	fs.Usage = func() { writeFlagsHelp(os.Stderr, fs) }
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "-h" || a == "-help" || a == "--help" || a == "--h" {
+			fs.Usage = func() { writeFlagsHelp(os.Stdout, fs) }
+			break
+		}
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
