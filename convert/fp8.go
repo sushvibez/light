@@ -87,6 +87,14 @@ type Options struct {
 	DeleteSource bool
 	// ShardBytes caps one output file (default 4 GB).
 	ShardBytes int64
+	// Layers is how many decoder layers of a text encoder are written, with
+	// no LM head: 0 (the default) the ones the pipeline runs for the hidden
+	// states Light reads (FLUX.2 klein 27, dev 30, FLUX 3 32, Z-Image all
+	// but the last, MiniMax-H3 50; other pipelines all of them), -1 all of
+	// them, N the first N. config.json keeps the real num_hidden_layers and
+	// records the kept count as light_kept_layers; loading the folder for a
+	// deeper layer is an error.
+	Layers int
 	// Progress reports source bytes converted so far; Download a file
 	// being fetched from the Hub.
 	Progress func(done, total int64)
@@ -171,8 +179,13 @@ type source struct {
 	total  int64  // bytes of the files (0: not known ahead)
 }
 
-// trimmedLayer is the number of a text encoder's decoder layer.
-var trimmedLayer = regexp.MustCompile(`(?:^|\.)language_model\.layers\.(\d+)\.`)
+// trimmedLayer is the number of a text encoder's decoder layer: under the
+// prefixes the Go loaders read (a causal LM's model.layers, a bare base
+// model's layers, a VLM's language_model.model.layers or
+// model.language_model.layers: models.decoderLayerKey), or MiniMax-H3's
+// language_model.layers anywhere in the name. A vision tower's layers
+// (vision_tower.transformer.layers) are not decoder layers.
+var trimmedLayer = regexp.MustCompile(`^(?:model\.|language_model\.|language_model\.model\.|model\.language_model\.)?layers\.(\d+)\.|(?:^|\.)language_model\.layers\.(\d+)\.`)
 
 // keeps reports whether a tensor is converted: with layers, the decoder
 // layers from there on and the LM head are not.
@@ -183,20 +196,101 @@ func (s *source) keeps(name string) bool {
 	if s.layers == 0 {
 		return true
 	}
-	if strings.HasPrefix(name, "lm_head.") {
+	if strings.HasPrefix(name, "lm_head.") || strings.HasPrefix(name, "language_model.lm_head.") {
 		return false
 	}
 	m := trimmedLayer.FindStringSubmatch(name)
 	if m == nil {
 		return true
 	}
-	i, _ := strconv.Atoi(m[1])
+	n := m[1]
+	if n == "" {
+		n = m[2]
+	}
+	i, _ := strconv.Atoi(n)
 	return i < s.layers
+}
+
+// pipelineDepth is how many decoder layers of its n a pipeline's text
+// encoder runs for the hidden states Light reads by default (0: all, or not
+// known): FLUX.2 klein the first 27 (states 9, 18, 27), FLUX.2 dev 30,
+// FLUX 3 Image Klein 32 (4, 8, ..., 32), Z-Image all but the last (the
+// second-to-last state), as make_flux2_encoder_fp8_real.py trims them.
+func pipelineDepth(class string, n int) int {
+	d := 0
+	switch {
+	case class == "Flux2KleinPipeline":
+		d = 27
+	case class == "Flux2Pipeline":
+		d = 30
+	case class == "Flux3ModularPipeline":
+		d = 32
+	case class == "ZImagePipeline":
+		d = n - 1
+	}
+	if d <= 0 || d >= n {
+		return 0
+	}
+	return d
+}
+
+// configLayers is a text encoder's num_hidden_layers (a VLM's text_config's;
+// 0 when its config does not say).
+func configLayers(dir string) int {
+	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return 0
+	}
+	var c struct {
+		N    int `json:"num_hidden_layers"`
+		Text struct {
+			N int `json:"num_hidden_layers"`
+		} `json:"text_config"`
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return 0
+	}
+	if c.N > 0 {
+		return c.N
+	}
+	return c.Text.N
+}
+
+// trim settles how many decoder layers of a text encoder are written once
+// its config is at hand: Options.Layers, else the pipeline's (readPipeline:
+// MiniMax-H3; pipelineDepth: FLUX.2, FLUX 3, Z-Image); all of them when
+// that is every layer.
+func (s *source) trim(o Options) error {
+	if o.Component != TextEncoder || s.ming {
+		if o.Layers != 0 {
+			return errors.New("convert: Layers is for the text encoders of FLUX.2, FLUX 3, Z-Image and MiniMax-H3")
+		}
+		return nil
+	}
+	n := configLayers(s.dir)
+	if s.layers == 0 {
+		s.layers = pipelineDepth(s.class, n)
+	}
+	switch {
+	case o.Layers < 0:
+		s.layers = 0
+	case o.Layers > 0:
+		if n > 0 && o.Layers > n {
+			return fmt.Errorf("convert: %d layers: the text encoder has %d", o.Layers, n)
+		}
+		s.layers = o.Layers
+	}
+	if n > 0 && s.layers >= n {
+		s.layers = 0
+	}
+	return nil
 }
 
 // readPipeline sets the pipeline's class and what it reads of its text
 // encoder from model_index.json: MiniMax-H3 and MiniMax-H3-Image condition
-// on the hidden state after layer 50 of 64.
+// on the hidden state after layer 50 of 64. A FLUX 3 modular_model_index.json
+// names Flux3ModularPipeline (as diffusion's promptClass does), when no
+// model_index.json named a class.
 func (s *source) readPipeline(index, component string) {
 	b, err := os.ReadFile(index)
 	if err != nil {
@@ -208,6 +302,12 @@ func (s *source) readPipeline(index, component string) {
 	}
 	if json.Unmarshal(b, &c) != nil {
 		return
+	}
+	if filepath.Base(index) == "modular_model_index.json" {
+		if s.class != "" || !strings.HasPrefix(c.Class, "Flux3") {
+			return
+		}
+		c.Class, c.Layer = "Flux3ModularPipeline", 0
 	}
 	s.class = c.Class
 	if component == TextEncoder && strings.HasPrefix(c.Class, "MiniMaxH3") {
@@ -235,6 +335,7 @@ func openSource(o Options) (*source, error) {
 			index = filepath.Join(filepath.Dir(filepath.Clean(o.Source)), "model_index.json")
 		}
 		s.readPipeline(index, o.Component)
+		s.readPipeline(filepath.Join(filepath.Dir(index), "modular_model_index.json"), o.Component)
 		shards, err := filepath.Glob(filepath.Join(s.dir, "*.safetensors"))
 		if err != nil || len(shards) == 0 {
 			return nil, fmt.Errorf("convert: no .safetensors files in %s", s.dir)
@@ -242,6 +343,9 @@ func openSource(o Options) (*source, error) {
 		sort.Strings(shards)
 		s.files = [][]string{shards}
 		s.ming = o.Component == TextEncoder && configClass(s.dir) == mingClass
+		if err := s.trim(o); err != nil {
+			return nil, err
+		}
 		return s, nil
 	}
 	if strings.Count(o.Source, "/") != 1 || strings.HasPrefix(o.Source, ".") || strings.HasPrefix(o.Source, "/") {
@@ -277,7 +381,7 @@ func openSource(o Options) (*source, error) {
 	var weights []string
 	size := map[string]int64{}
 	for _, f := range files {
-		if f.Name == "model_index.json" {
+		if f.Name == "model_index.json" || f.Name == "modular_model_index.json" && o.Component == TextEncoder {
 			p, err := s.fetch(f.Name)
 			if err != nil {
 				return nil, err
@@ -304,6 +408,9 @@ func openSource(o Options) (*source, error) {
 	}
 	sort.Strings(weights)
 	s.ming = o.Component == TextEncoder && s.dir != "" && configClass(s.dir) == mingClass
+	if err := s.trim(o); err != nil {
+		return nil, err
+	}
 	if s.layers == 0 && !s.ming && !o.DeleteSource {
 		// All of them in one batch, as a folder's.
 		for i, w := range weights {
