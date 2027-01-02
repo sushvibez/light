@@ -33,6 +33,9 @@ type imageReq struct {
 	// image-to-image pipelines, the init image (images[0]) at strength.
 	images   []image.Image
 	strength float64
+	// mask is a -batch row's inpainting mask in place of -mask (nil: the
+	// flag's, if any).
+	mask image.Image
 	// initMode: FLUX.2 and Qwen-Image 2.1 use images[0] as the init image at strength (a
 	// -strength / /strength was given), not as a reference.
 	initMode bool
@@ -42,6 +45,9 @@ type imageReq struct {
 type imageCaps struct {
 	refs bool // reference images (FLUX.2, FLUX 3, Qwen-Image 2.1, MiniMax-H3-Image)
 	init bool // an init image at a strength (image-to-image; FLUX.2 and Qwen-Image 2.1 with /strength)
+	// maskStrength is the strength an inpainting mask defaults to (SD 1.5 /
+	// SDXL, FLUX.1); 0: the pipeline takes no mask.
+	maskStrength float64
 	// setLoras swaps the transformer's LoRAs in place (FLUX.1 / FLUX.2 /
 	// FLUX 3 / Z-Image / Qwen-Image 2.1;
 	// nil: the pipeline takes none).
@@ -130,9 +136,11 @@ type imageSession struct {
 	// randomSeed: each image draws a new seed (printed); else req.seed is
 	// used for every image until /seed changes it.
 	randomSeed bool
-	loras      []sessionLoRA // the active LoRAs, in order
-	imageSrc   []string      // where req.images came from (/show)
-	last       string        // the last image written ("" none yet)
+	// strengthSet: -strength was given (a -batch row's mask then keeps it).
+	strengthSet bool
+	loras       []sessionLoRA // the active LoRAs, in order
+	imageSrc    []string      // where req.images came from (/show)
+	last        string        // the last image written ("" none yet)
 	// memory describes how the models are held (/show); nil: not known.
 	memory func() string
 	msg    io.Writer

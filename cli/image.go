@@ -73,7 +73,7 @@ func cmdImage(args []string) error {
 	ipEncoder := fs.String("ip-encoder", "", "the IP-Adapter's CLIP vision encoder: a folder or org/repo/path (default: the image_encoder folder beside the adapter; h94's models/image_encoder for the *_vit-h SDXL files; openai/clip-vit-large-patch14 for XLabs' FLUX.1 files)")
 	rewrite := fs.String("rewrite", "", "expand each prompt with this chat model first (a `light list` name, Hub repo or folder; e.g. Qwen/Qwen3-1.7B), with the pipeline's official rewriter instruction (FLUX.2 upsampling, Qwen-Image polishing, Z-Image's enhancer; a generic one elsewhere), greedily; the rewrite is printed. Sessions: /rewrite on|off|MODEL")
 	rewriteDev := fs.String("rewrite-device", "", "the -rewrite chat model's device (default: as light run: CUDA when present, else cpu)")
-	batch := fs.String("batch", "", "make an image for every row of this CSV file with one model load (give the repo only). With a header row, the columns o (the image's file), seed, width, height, steps and guidance set those (left out or empty: the flags' values) and every other column is a part of the prompt: the parts are joined in column order with -batch-sep, so `subject,style,lighting` columns make one prompt. Without a header row all columns are parts of the prompt. Images without an o are numbered from -o: image_001.png, ...")
+	batch := fs.String("batch", "", "make an image for every row of this CSV file with one model load (give the repo only). With a header row, the columns o (the image's file), seed, width, height, steps, guidance, image, mask and strength set those (left out or empty: the flags' values) and every other column is a part of the prompt: the parts are joined in column order with -batch-sep, so `subject,style,lighting` columns make one prompt. Without a header row all columns are parts of the prompt. Images without an o are numbered from -o: image_001.png, ... The image column is the row's -image files, several separated by ; (a reference image, or the init image, as -image is for the pipeline), mask its -mask and strength its -strength (FLUX.2 and Qwen-Image 2.1: the image is then the init image); files are relative to the working directory, and every row is checked against the pipeline before it loads")
 	batchSep := fs.String("batch-sep", ", ", "with -batch: what joins a row's prompt columns")
 	rewriteKeep := fs.Bool("rewrite-keep", false, "keep the -rewrite chat model loaded between prompts (default: loaded for each rewrite and freed before the text encoder runs)")
 	noT5 := fs.Bool("no-t5", false, "SD3 / SD3.5: run without the T5-XXL text encoder (zeros instead; saves ~9.5 GB of weights and their download, at some prompt adherence)")
@@ -282,6 +282,12 @@ func cmdImage(args []string) error {
 			return err
 		}
 		imgs = append(imgs, im)
+	}
+	// The batch rows' images, masks and strengths, before anything loads.
+	if rows != nil {
+		if err := checkBatchImages(mi.Class, rows, len(imgs), strengthSet); err != nil {
+			return fmt.Errorf("-batch %s: %w", *batch, err)
+		}
 	}
 	// oneImage checks the single-image pipelines' -image count.
 	oneImage := func() error {
@@ -547,7 +553,7 @@ func cmdImage(args []string) error {
 			return loadErr(err, interactive)
 		}
 		pipe = p
-		caps = imageCaps{init: true, setLoras: p.SetLoras}
+		caps = imageCaps{init: true, maskStrength: 1, setLoras: p.SetLoras}
 		var fctl []diffusion.FluxControl
 		for k, cr := range controlNets {
 			net, err := diffusion.LoadFluxControlNet(cr, d, s16)
@@ -576,8 +582,11 @@ func cmdImage(args []string) error {
 		}
 		tcfg, neg := float32(*trueCFG), *negative
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
-			i2i := r.img2img()
-			if maskImg != nil && i2i.Image == nil {
+			i2i, m := r.img2img(), maskImg
+			if r.mask != nil {
+				m = r.mask
+			}
+			if m != nil && i2i.Image == nil {
 				return diffusion.Image{}, errors.New("-mask needs an image to inpaint (/image)")
 			}
 			if i2i.Image != nil && r.width == 0 && r.height == 0 {
@@ -586,7 +595,7 @@ func cmdImage(args []string) error {
 				r.width, r.height = b.Dx()/16*16, b.Dy()/16*16
 			}
 			res, err := p.Generate(diffusion.FluxOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
-				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i, Mask: maskImg, Controls: fctl,
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: i2i, Mask: m, Controls: fctl,
 				TrueCFG: tcfg, NegativePrompt: neg, IPAdapter: ipA, IPImage: ipImg, IPScale: ipSc, Garment: garmentImg})
 			if err != nil {
 				return diffusion.Image{}, err
@@ -1016,11 +1025,17 @@ func cmdImage(args []string) error {
 			}
 			base.IPScale = float32(*ipScale)
 		}
-		caps.init = true
+		caps.init, caps.maskStrength = true, 1
+		if xl {
+			caps.maskStrength = 0.9999
+		}
 		gen = func(r imageReq, _ stepFunc) (diffusion.Image, error) {
 			o := base
 			i2i := r.img2img()
-			if maskImg != nil && i2i.Image == nil {
+			if r.mask != nil {
+				o.Mask = r.mask
+			}
+			if o.Mask != nil && i2i.Image == nil {
 				return diffusion.Image{}, errors.New("-mask needs an image to inpaint (/image)")
 			}
 			o.InitImage, o.Strength = i2i.Image, i2i.Strength
@@ -1065,7 +1080,7 @@ func cmdImage(args []string) error {
 	req := imageReq{prompt: prompt, width: *width, height: *height, steps: *steps, guidance: *guidance, seed: *seed,
 		images: imgs, strength: initStrength, initMode: strengthSet && caps.refs}
 	if interactive {
-		s := &imageSession{gen: gen, req: req, base: *out, usesGuidance: usesGuidance, caps: caps, randomSeed: !seedSet, msg: msg, rewriter: rw}
+		s := &imageSession{gen: gen, req: req, base: *out, usesGuidance: usesGuidance, caps: caps, randomSeed: !seedSet, strengthSet: strengthSet, msg: msg, rewriter: rw}
 		s.imageSrc = append([]string(nil), refs...)
 		for i, l := range loras {
 			s.loras = append(s.loras, sessionLoRA{src: loraSpecs[i], lora: l})

@@ -5,12 +5,16 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"image"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sushvibez/light/diffusion"
+	"github.com/sushvibez/light/engine"
 )
 
 // batchRow is one row of light image -batch: a prompt and the settings
@@ -19,12 +23,31 @@ type batchRow struct {
 	prompt, out          string
 	seed                 *uint64
 	width, height, steps *int
-	guidance             *float64
+	guidance, strength   *float64
+	// images are the row's -image files (nil: the flags'), mask its -mask
+	// file ("": the flag's).
+	images []string
+	mask   string
 }
 
 // batchSettings are light image -batch's columns that set something; every
 // other column is part of the prompt.
-var batchSettings = []string{"o", "seed", "width", "height", "steps", "guidance"}
+var batchSettings = []string{"o", "seed", "width", "height", "steps", "guidance", "image", "mask", "strength"}
+
+// batchAliases are other names of light image -batch's setting columns.
+var batchAliases = map[string]string{"images": "image", "mask-image": "mask", "mask_image": "mask"}
+
+// splitPaths splits a batch cell holding several files (light image's
+// image, light video's ref) at its semicolons.
+func splitPaths(cell string) []string {
+	var out []string
+	for _, p := range strings.Split(cell, ";") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // csvRow is one row of a -batch file: the prompt and the row's settings by
 // column name (only the non-empty cells).
@@ -142,27 +165,100 @@ func csvNum[T int | uint64 | float64](path string, row csvRow, name string) (*T,
 	return &out, nil
 }
 
-// readBatchCSV reads light image -batch's rows (see readCSVRows).
+// readBatchCSV reads light image -batch's rows (see readCSVRows). The
+// image cell holds one or more files separated by semicolons; files are
+// relative to the working directory, as the flags' are (and light video
+// -batch's), and must exist.
 func readBatchCSV(path, sep string) ([]batchRow, []string, error) {
-	raw, parts, err := readCSVRows(path, sep, batchSettings, nil)
+	raw, parts, err := readCSVRows(path, sep, batchSettings, batchAliases)
 	if err != nil {
 		return nil, nil, err
 	}
 	rows := make([]batchRow, len(raw))
 	for i, c := range raw {
-		row := batchRow{prompt: c.prompt, out: c.set["o"]}
-		var e [5]error
+		row := batchRow{prompt: c.prompt, out: c.set["o"], images: splitPaths(c.set["image"]), mask: c.set["mask"]}
+		var e [6]error
 		row.seed, e[0] = csvNum[uint64](path, c, "seed")
 		row.width, e[1] = csvNum[int](path, c, "width")
 		row.height, e[2] = csvNum[int](path, c, "height")
 		row.steps, e[3] = csvNum[int](path, c, "steps")
 		row.guidance, e[4] = csvNum[float64](path, c, "guidance")
+		row.strength, e[5] = csvNum[float64](path, c, "strength")
 		if err := errors.Join(e[:]...); err != nil {
 			return nil, nil, err
+		}
+		if s := row.strength; s != nil && (*s <= 0 || *s > 1) {
+			return nil, nil, fmt.Errorf("%s: strength %g of prompt %q: want 0 < strength <= 1", path, *s, row.prompt)
+		}
+		for _, p := range append(slices.Clone(row.images), row.mask) {
+			if p != "" && !isFile(p) {
+				return nil, nil, fmt.Errorf("%s: prompt %q: no image file %s", path, row.prompt, p)
+			}
 		}
 		rows[i] = row
 	}
 	return rows, parts, nil
+}
+
+// batchImageUse is what a pipeline class does with an image: its reference
+// images (refs, at most maxImages, at least minImages), an init image at a
+// strength (init), a -mask (mask).
+type batchImageUse struct {
+	refs, init, mask     bool
+	minImages, maxImages int // 0: no limit
+}
+
+// batchImageUses are the classes that take an -image; the others take none.
+var batchImageUses = map[string]batchImageUse{
+	"Flux2KleinPipeline":          {refs: true, init: true},
+	"Flux2Pipeline":               {refs: true, init: true},
+	"QwenImage21Pipeline":         {refs: true, init: true},
+	"Flux3ModularPipeline":        {refs: true},
+	diffusion.MiniMaxH3ImageClass: {refs: true},
+	diffusion.GLMImageClass:       {refs: true},
+	"QwenImageEditPlusPipeline":   {refs: true, minImages: 1, maxImages: 3},
+	"ZImagePipeline":              {init: true, maxImages: 1},
+	"StableDiffusion3Pipeline":    {init: true, maxImages: 1},
+	"FluxPipeline":                {init: true, mask: true, maxImages: 1},
+	"FluxFillPipeline":            {init: true, mask: true, maxImages: 1},
+}
+
+// checkBatchImages checks every row's image, mask and strength cells
+// against what the pipeline class takes, before it loads: flagImages is
+// the number of -image files, strengthSet whether -strength was given.
+func checkBatchImages(class string, rows []batchRow, flagImages int, strengthSet bool) error {
+	use, ok := batchImageUses[class]
+	if strings.HasPrefix(class, "StableDiffusion") && class != "StableDiffusion3Pipeline" {
+		use, ok = batchImageUse{init: true, mask: true, maxImages: 1}, true
+	}
+	for i, r := range rows {
+		bad := func(format string, a ...any) error {
+			return fmt.Errorf("row %d (%q): %s", i+1, r.prompt, fmt.Sprintf(format, a...))
+		}
+		n := flagImages
+		if r.images != nil {
+			n = len(r.images)
+		}
+		switch {
+		case !ok && (r.images != nil || r.mask != "" || r.strength != nil):
+			return bad("%s takes no image, mask or strength", class)
+		case !ok:
+			continue
+		case r.mask != "" && !use.mask:
+			return bad("%s takes no mask (SD 1.5 / SDXL and FLUX.1 inpaint)", class)
+		case r.strength != nil && !use.init:
+			return bad("%s takes no strength (its images are references)", class)
+		case (r.strength != nil || r.mask != "") && n == 0:
+			return bad("a strength or mask needs an image")
+		case use.refs && use.init && (r.strength != nil || strengthSet) && n > 1:
+			return bad("image-to-image (a strength) takes one image (the init image), not %d", n)
+		case use.maxImages > 0 && n > use.maxImages:
+			return bad("%s takes at most %d image(s), not %d", class, use.maxImages, n)
+		case n < use.minImages:
+			return bad("%s needs %d to %d images (the image column or -image)", class, use.minImages, use.maxImages)
+		}
+	}
+	return nil
 }
 
 // numbered is the next free <stem>_NNN<ext> after *n, for outputs a batch
@@ -194,11 +290,16 @@ func (s *imageSession) batch(rows []batchRow) error {
 			os.Exit(130)
 		}
 	}()
-	req, base, random := s.req, s.base, s.randomSeed
+	req, base, random, src := s.req, s.base, s.randomSeed, s.imageSrc
 	failed := 0
 	for i, row := range rows {
 		fmt.Fprintf(s.msg, "[%d/%d] %s\n", i+1, len(rows), row.prompt)
-		s.req, s.base, s.randomSeed, s.exact = req, base, random, false
+		s.req, s.base, s.randomSeed, s.exact, s.imageSrc = req, base, random, false, src
+		if err := s.rowImages(row); err != nil {
+			fmt.Fprintln(s.msg, "error:", err)
+			failed++
+			continue
+		}
 		if row.out != "" {
 			s.base, s.exact = row.out, true
 		}
@@ -225,9 +326,43 @@ func (s *imageSession) batch(rows []batchRow) error {
 			s.last = before
 		}
 	}
-	s.req, s.base, s.randomSeed = req, base, random
+	s.req, s.base, s.randomSeed, s.imageSrc = req, base, random, src
 	if failed > 0 {
 		return fmt.Errorf("%d of %d images failed", failed, len(rows))
+	}
+	return nil
+}
+
+// rowImages sets the next image's images, mask and strength from a batch
+// row, as the -image, -mask and -strength flags would: a strength makes
+// FLUX.2's and Qwen-Image 2.1's image the init image, and a mask without a
+// strength (in the row or the flags) takes the inpainting pipeline's
+// default strength. The files are read for every row, so each row's images
+// are encoded for that row.
+func (s *imageSession) rowImages(row batchRow) error {
+	if row.images != nil {
+		s.req.images = make([]image.Image, len(row.images))
+		for k, p := range row.images {
+			im, err := engine.LoadImageUpright(p)
+			if err != nil {
+				return err
+			}
+			s.req.images[k] = im
+		}
+		s.imageSrc = row.images
+	}
+	if row.mask != "" {
+		im, err := engine.LoadImageUpright(row.mask)
+		if err != nil {
+			return err
+		}
+		s.req.mask = im
+		if row.strength == nil && !s.strengthSet && s.caps.maskStrength != 0 {
+			s.req.strength = s.caps.maskStrength
+		}
+	}
+	if row.strength != nil {
+		s.req.strength, s.req.initMode = *row.strength, s.caps.refs
 	}
 	return nil
 }

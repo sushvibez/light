@@ -71,7 +71,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 		te:        fs.String("text-encoder", "", "folder, or org/repo/folder on the Hub, replacing the pipeline's text_encoder/, whose 66.7 GB are then not downloaded: an FP8 folder (light convert -component text-encoder MiniMaxAI/MiniMax-H3, about 27 GB) stays at 8 bits, with -stream-encoder too"),
 		nvfp4:     fs.Bool("nvfp4", false, "use this pipeline's transformer converted to NVFP4 (light convert -format nvfp4), about half the FP8 one, and its FP8 text encoder; the 4-bit weights are widened to BF16 unless -native-fp"),
 		nativeFP:  nativeFPFlag(fs),
-		attn8:     fs.Bool("attn8", false, "CUDA with -bf16: the DiT's self-attention in 8 bits, SageAttention-style (INT8 q·kᵀ, F32 softmax, P·V in FP8 on RTX 40, Hopper and Blackwell, F16 on older GPUs) instead of BF16; not yet compared with BF16 attention on a real clip"),
+		attn8:     fs.Bool("attn8", false, "CUDA with -bf16: the DiT's self-attention in 8 bits, SageAttention-style (INT8 q·kᵀ, F32 softmax, P·V in FP8 on RTX 40, Hopper and Blackwell, F16 on older GPUs) instead of BF16. Opt-in: faster attention (about 1.2x on an RTX 50), and the clip differs slightly from the BF16-attention one (25.5 dB PSNR on a real clip; FP8 against BF16 weights is 21.2 dB), so good for drafts and previews"),
 		fp8:       fs.Bool("fp8", false, "use this pipeline's converted FP8 text encoder and transformer where the converted folders have them (light convert -list); -text-encoder and -transformer still win"),
 		resident:  fs.Int("stream", -1, "stream the DiT blocks per step, keeping this many resident (-1: on CUDA as many as fit, all of them if they do; elsewhere all)"),
 		slots:     fs.Int("stream-slots", 2, "with -stream: blocks in flight (one running, the next uploading)"),
@@ -377,17 +377,6 @@ func cmdVideoMiniMaxH3(args []string) error {
 	return nil
 }
 
-// splitH3Refs splits a row's ref cell at its semicolons.
-func splitH3Refs(cell string) []string {
-	var out []string
-	for _, p := range strings.Split(cell, ";") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func isWAV(path string) bool { return strings.EqualFold(filepath.Ext(path), ".wav") }
 
 // checkH3BatchRefs gives the rows without references the -ref flags' and
@@ -563,7 +552,7 @@ func readH3Batch(path, sep string, frames int, seconds float64) ([]h3Clip, error
 	}
 	rows := make([]h3Clip, len(raw))
 	for i, r := range raw {
-		c := h3Clip{prompt: r.prompt, out: r.set["o"], image: r.set["image"], lastImage: r.set["last-image"], refFiles: splitH3Refs(r.set["ref"])}
+		c := h3Clip{prompt: r.prompt, out: r.set["o"], image: r.set["image"], lastImage: r.set["last-image"], refFiles: splitPaths(r.set["ref"])}
 		seed, e0 := csvNum[uint64](path, r, "seed")
 		w, e1 := csvNum[int](path, r, "width")
 		h, e2 := csvNum[int](path, r, "height")
