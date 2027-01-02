@@ -223,8 +223,9 @@ func init() {
 		section: "tools",
 		summary: "cast a pipeline's weights to FP8 / NVFP4 / GGUF",
 		desc:    "Cast a pipeline's transformer / text encoder to FP8 weights (half the 16-bit size), NVFP4 or a\nGGUF encoder, for light image -fp8 and light video.",
-		groups:  []flagGroup{{"conversion", "component format scale gguf force delete-source"}},
+		groups:  []flagGroup{{"conversion", "component format scale gguf force delete-source"}, {"text encoder", "layers no-trim"}},
 		short: map[string]string{
+			"layers":        "text encoder: keep only its first N layers (default: the ones the pipeline reads, no LM head)",
 			"component":     "what to convert: transformer, text-encoder, transformer-ref (MiniMax-H3) or all",
 			"delete-source": "Hub repos: convert file by file, deleting each source file from the Hub cache once done",
 			"format":        "fp8 (1 byte a weight) or nvfp4 (0.56 bytes a weight: MiniMax-H3 and Wan transformers)",
