@@ -3,9 +3,11 @@ package models
 import (
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/tensor"
@@ -317,12 +319,17 @@ func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids
 	if count := r.Draft[stage]; r.Drafter != nil && count > 0 {
 		return lm.sampleStageDraft(stage, all, remaining, count, cache, &aceStageSampler{s: s, allowed: allowed, history: &history, rng: rng}, emit, r)
 	}
+	tm := newAceStageTimer(stage, len(all))
+	defer tm.print()
 	logits, err := lm.lastLogits(all, cache)
 	if err != nil {
 		return -1, err
 	}
+	tm.mark(&tm.prefill)
 	for n := 0; n < remaining; n++ {
 		t := acePick(aceStageProbs(logits, allowed, s, history), rng)
+		tm.mark(&tm.sample)
+		tm.tokens++
 		if emit(t) {
 			return t, nil
 		}
@@ -330,9 +337,44 @@ func (lm *AceMusicLM) sampleStage(v *aceVocab, stage string, prefix []int64, ids
 			if logits, err = lm.lastLogits([]int64{int64(t)}, cache); err != nil {
 				return -1, err
 			}
+			tm.mark(&tm.forward)
 		}
 	}
 	return -1, nil
+}
+
+// aceStageTimer prints a stage's prefill, decode forwards and host sampling
+// times to stderr when LIGHT_TIMINGS is set (a profiling aid).
+type aceStageTimer struct {
+	on                       bool
+	stage                    string
+	prompt, tokens           int
+	t0, t                    time.Time
+	prefill, forward, sample time.Duration
+}
+
+func newAceStageTimer(stage string, prompt int) *aceStageTimer {
+	now := time.Now()
+	return &aceStageTimer{on: os.Getenv("LIGHT_TIMINGS") != "", stage: stage, prompt: prompt, t0: now, t: now}
+}
+
+func (a *aceStageTimer) mark(d *time.Duration) {
+	if !a.on {
+		return
+	}
+	now := time.Now()
+	*d += now.Sub(a.t)
+	a.t = now
+}
+
+func (a *aceStageTimer) print() {
+	if !a.on {
+		return
+	}
+	total := time.Since(a.t0)
+	fmt.Fprintf(os.Stderr, "\ntimings: %s: prompt %d tokens, prefill %.0f ms; %d tokens in %.2f s (%.1f tokens/s): forwards %.2f s (%.1f ms each), sampling %.2f s (%.1f ms each)\n",
+		a.stage, a.prompt, a.prefill.Seconds()*1e3, a.tokens, total.Seconds(), float64(a.tokens)/total.Seconds(),
+		a.forward.Seconds(), a.forward.Seconds()*1e3/float64(max(1, a.tokens-1)), a.sample.Seconds(), a.sample.Seconds()*1e3/float64(max(1, a.tokens)))
 }
 
 // sampleStageDraft is sampleStage's loop in speculative rounds: the first

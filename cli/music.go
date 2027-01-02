@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -95,6 +97,7 @@ func cmdMusic(args []string) error {
 		act = dtype.F32
 	}
 	started := time.Now()
+	phase := musicPhaseTimer()
 
 	lmDir, err := aceMusicFolder(*model, "lm")
 	if err != nil {
@@ -105,6 +108,7 @@ func cmdMusic(args []string) error {
 	if err != nil {
 		return err
 	}
+	phase("load the language model")
 	lmTok, err := tokenizer.Load(filepath.Join(lmDir, "tokenizer.json"))
 	if err != nil {
 		return err
@@ -135,6 +139,7 @@ func cmdMusic(args []string) error {
 	if err != nil {
 		return err
 	}
+	phase("language model")
 	if *verbose {
 		fmt.Fprintln(os.Stderr, song.PlanText)
 		if song.Score != "" {
@@ -157,6 +162,7 @@ func cmdMusic(args []string) error {
 	if err != nil {
 		return err
 	}
+	phase("load the DiT")
 	ditTok, err := tokenizer.Load(filepath.Join(ditDir, "tokenizer", "tokenizer.json"))
 	if err != nil {
 		return err
@@ -165,6 +171,7 @@ func cmdMusic(args []string) error {
 	if err != nil {
 		return err
 	}
+	phase("DiT text encoders")
 	var latent []float32
 	var windows []models.AceMusicStreamWindow
 	if *whole {
@@ -176,11 +183,13 @@ func cmdMusic(args []string) error {
 		windows, _, err = dit.GenerateStream(song.MusicTokens, prompt, lyric, models.AceMusicStreamOptions{Steps: *steps, Seed: *seed},
 			func(w models.AceMusicSpan) {
 				fmt.Fprintf(os.Stderr, "DiT window %.2f-%.2f s\n", float64(w.Start)/models.AceMusicFrameRate, float64(w.End)/models.AceMusicFrameRate)
+				phase(fmt.Sprintf("DiT up to frame %d", w.Start+w.Overlap)) // the window before this one
 			})
 		if err != nil {
 			return err
 		}
 	}
+	phase("DiT")
 	dit = nil
 	runtime.GC()
 
@@ -193,6 +202,7 @@ func cmdMusic(args []string) error {
 	if err != nil {
 		return err
 	}
+	phase("load the decoder")
 	var pcm []float32
 	if *whole {
 		pcm, err = dec.Decode(latent, len(song.MusicTokens))
@@ -201,6 +211,15 @@ func cmdMusic(args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+	phase("decoder")
+	if os.Getenv("LIGHT_TIMINGS") != "" {
+		lat := latent
+		if !*whole {
+			lat = windows[len(windows)-1].Latent
+		}
+		fmt.Fprintf(os.Stderr, "timings: hashes: music tokens %016x, last latents %016x, audio %016x\n",
+			musicHash(song.MusicTokens), musicHash(lat), musicHash(pcm))
 	}
 	left, right := make([]float32, len(pcm)/2), make([]float32, len(pcm)/2)
 	for i := range left {
@@ -220,6 +239,27 @@ func cmdMusic(args []string) error {
 	fmt.Fprintf(os.Stderr, "wrote %s: %.1f s of audio in %s (seed %d)\n", *out,
 		float64(len(left))/models.AceMusicSampleRate, time.Since(started).Round(time.Second), *seed)
 	return nil
+}
+
+// musicPhaseTimer returns a function that, when LIGHT_TIMINGS is set,
+// prints the time since its last call under a name (a profiling aid).
+func musicPhaseTimer() func(string) {
+	if os.Getenv("LIGHT_TIMINGS") == "" {
+		return func(string) {}
+	}
+	last := time.Now()
+	return func(name string) {
+		now := time.Now()
+		fmt.Fprintf(os.Stderr, "timings: %s: %.2f s\n", name, now.Sub(last).Seconds())
+		last = now
+	}
+}
+
+// musicHash is an FNV-1a hash of a slice's bytes, to tell runs apart.
+func musicHash[T int64 | float32](v []T) uint64 {
+	h := fnv.New64a()
+	_ = binary.Write(h, binary.LittleEndian, v)
+	return h.Sum64()
 }
 
 func orNA(s string) string {

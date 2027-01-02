@@ -67,6 +67,7 @@ type AceMusicDecoder struct {
 	preSplit         *aceBlock
 	stream           []*aceBlock
 	outConv          aceConv
+	traced           int // decoded chunks, for LIGHT_PROFILE_GPU
 }
 
 type aceSnake struct{ a, inv *tensor.Tensor }
@@ -405,6 +406,7 @@ func (m *AceMusicDecoder) Spectra(x *tensor.Tensor) (left, right *tensor.Tensor,
 // decodeChunk decodes latents (frames × 128, frame-major) into
 // frames × samples_per_latent stereo samples, interleaved L, R.
 func (m *AceMusicDecoder) decodeChunk(latent []float32, frames int) ([]float32, error) {
+	defer aceGPUTrace(fmt.Sprintf("decoder chunk (%d frames)", frames), &m.traced, m.dev)()
 	D := m.Cfg.LatentChannels
 	// (frames, 128) → (1, 128, frames).
 	feat := make([]float32, D*frames)

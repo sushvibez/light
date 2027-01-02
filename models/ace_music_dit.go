@@ -41,6 +41,7 @@ type AceMusicDiT struct {
 	nullToken                            *tensor.Tensor // (1, 1, H)
 	silence                              []float32      // rows × 128
 	hidden                               int
+	traced                               int // Velocity calls, for LIGHT_PROFILE_GPU
 }
 
 type aceTextEncoder struct {
@@ -644,6 +645,7 @@ func timestepFeatures(t float64) []float32 {
 // Velocity runs the network at ODE time t on value (frames × 128) and
 // returns the predicted velocity (frames × 128).
 func (d *AceMusicDiT) Velocity(w *AceMusicWindow, value []float32, t float64) ([]float32, error) {
+	defer aceGPUTrace(fmt.Sprintf("DiT velocity (%d frames)", w.frames), &d.traced, d.dev)()
 	L := w.frames
 	x, err := tensor.New(value, []int{1, L, 128}, d.dev)
 	if err != nil {
