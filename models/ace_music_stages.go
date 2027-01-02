@@ -5,10 +5,12 @@ import (
 	"math"
 	"math/rand/v2"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ACE Music's language-model stages (acemusic/lm/contract.py, lm/stages.py,
@@ -134,6 +136,49 @@ func acePenalize(logits []float32, history []int32, penalty float64, window int)
 	}
 }
 
+// aceSortedPositive returns the positive values of probs in ascending
+// order, by an LSD radix sort of their bits (a positive float32 orders as
+// its bits do): about 20x faster than slices.Sort on a 280k vocabulary.
+// ok is false when a value is negative or NaN (the caller sorts instead).
+func aceSortedPositive(probs []float32) (vals []float32, ok bool) {
+	keys := make([]uint32, 0, len(probs))
+	for _, p := range probs {
+		switch {
+		case p > 0:
+			keys = append(keys, math.Float32bits(p))
+		case !(p == 0): // negative or NaN
+			return nil, false
+		}
+	}
+	if len(keys) == 0 {
+		return nil, true
+	}
+	tmp := make([]uint32, len(keys))
+	for shift := 0; shift < 32; shift += 8 {
+		var count [257]int
+		for _, k := range keys {
+			count[(k>>shift&0xff)+1]++
+		}
+		if count[(keys[0]>>shift&0xff)+1] == len(keys) {
+			continue // one bucket: the pass would not move anything
+		}
+		for i := 1; i < 257; i++ {
+			count[i] += count[i-1]
+		}
+		for _, k := range keys {
+			b := k >> shift & 0xff
+			tmp[count[b]] = k
+			count[b]++
+		}
+		keys, tmp = tmp, keys
+	}
+	vals = make([]float32, len(keys))
+	for i, k := range keys {
+		vals[i] = math.Float32frombits(k)
+	}
+	return vals, true
+}
+
 // aceTruncate is top-k (ties by lowest id), renormalized, then top-p
 // (keeping the token that crosses the threshold and always the first), in
 // place on probabilities.
@@ -152,12 +197,24 @@ func aceTruncate(probs []float32, topP float64, topK int) {
 		// Only the top limit tokens can be kept: select them (ties by lowest
 		// id) instead of sorting the whole vocabulary. The total is the same
 		// sum over the values in descending order.
-		vals := slices.Clone(probs)
-		slices.Sort(vals)
-		for i := n - 1; i >= 0; i-- {
-			total += vals[i]
+		var thr float32
+		if vals, ok := aceSortedPositive(probs); ok {
+			// Zeros add nothing to the sum and sort below every positive value:
+			// the same total and cut as sorting the whole vocabulary.
+			for i := len(vals) - 1; i >= 0; i-- {
+				total += vals[i]
+			}
+			if len(vals) >= limit {
+				thr = vals[len(vals)-limit]
+			}
+		} else {
+			vals := slices.Clone(probs)
+			slices.Sort(vals)
+			for i := n - 1; i >= 0; i-- {
+				total += vals[i]
+			}
+			thr = vals[n-limit]
 		}
-		thr := vals[n-limit]
 		order = make([]int, 0, limit)
 		for i, p := range probs {
 			if p > thr {
@@ -214,9 +271,26 @@ func aceTruncate(probs []float32, topP float64, topK int) {
 // aceStageProbs is the distribution a stage samples from (pick before the
 // multinomial draw): mask, penalty, temperature, softmax, truncation.
 func aceStageProbs(logits []float32, allowed func(int) bool, s AceMusicSampling, history []int32) []float32 {
+	return aceStageProbsMask(logits, aceAllowedMask(allowed, len(logits)), s, history)
+}
+
+// aceAllowedMask is allowed over a vocabulary of n tokens, looked up once a
+// stage instead of once a token.
+func aceAllowedMask(allowed func(int) bool, n int) []bool {
+	mask := make([]bool, n)
+	for i := range mask {
+		mask[i] = allowed(i)
+	}
+	return mask
+}
+
+// aceStageProbsMask is aceStageProbs with the allowed tokens as a mask. The
+// exponentials are computed in parallel chunks; every value and the sum
+// (in index order) are the same as computed one by one.
+func aceStageProbsMask(logits []float32, allowed []bool, s AceMusicSampling, history []int32) []float32 {
 	l := slices.Clone(logits)
 	for i := range l {
-		if !allowed(i) {
+		if !allowed[i] {
 			l[i] = float32(math.Inf(-1))
 		}
 	}
@@ -227,18 +301,49 @@ func aceStageProbs(logits []float32, allowed func(int) bool, s AceMusicSampling,
 		l[i] /= t
 		peak = max(peak, l[i])
 	}
-	var sum float64
 	p := make([]float32, len(l))
-	for i, v := range l {
-		e := math.Exp(float64(v - peak))
-		p[i] = float32(e)
-		sum += e
+	e := make([]float64, len(l))
+	aceParallel(len(l), func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			v := math.Exp(float64(l[i] - peak))
+			e[i], p[i] = v, float32(v)
+		}
+	})
+	var sum float64
+	for _, v := range e {
+		sum += v
 	}
-	for i := range p {
-		p[i] = float32(float64(p[i]) / sum)
-	}
+	aceParallel(len(p), func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			p[i] = float32(float64(p[i]) / sum)
+		}
+	})
 	aceTruncate(p, s.TopP, s.TopK)
 	return p
+}
+
+// aceWorkers is how many goroutines aceParallel may use (tests raise it).
+var aceWorkers = func() int { return runtime.GOMAXPROCS(0) }
+
+// aceParallel runs f over [0, n) in chunks on up to aceWorkers goroutines
+// (inline for small n).
+func aceParallel(n int, f func(lo, hi int)) {
+	const chunk = 1 << 15
+	workers := min(aceWorkers(), (n+chunk-1)/chunk)
+	if workers <= 1 {
+		f(0, n)
+		return
+	}
+	var wg sync.WaitGroup
+	per := (n + workers - 1) / workers
+	for lo := 0; lo < n; lo += per {
+		wg.Add(1)
+		go func(lo, hi int) {
+			defer wg.Done()
+			f(lo, hi)
+		}(lo, min(n, lo+per))
+	}
+	wg.Wait()
 }
 
 // acePick draws one token from a stage distribution.

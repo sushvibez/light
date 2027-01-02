@@ -166,6 +166,7 @@ func parseQwen35Config(raw []byte) (Qwen35Config, error) {
 	if err != nil {
 		return Qwen35Config{}, fmt.Errorf("qwen3.5: %w", err)
 	}
+	fp8Channel := false
 	if len(top.QuantizationConfig) > 0 && mlxQ == nil && !modelopt {
 		var q struct {
 			QuantMethod     string `json:"quant_method"`
@@ -174,10 +175,17 @@ func parseQwen35Config(raw []byte) (Qwen35Config, error) {
 		if err := json.Unmarshal(top.QuantizationConfig, &q); err != nil {
 			return Qwen35Config{}, fmt.Errorf("qwen3.5 quantization_config: %w", err)
 		}
-		if q.QuantMethod != "fp8" || len(q.WeightBlockSize) != 2 {
+		if q.QuantMethod == "compressed-tensors" {
+			if err := checkCompressedFP8Channel(top.QuantizationConfig); err != nil {
+				return Qwen35Config{}, fmt.Errorf("qwen3.5: %w", err)
+			}
+			fp8Channel = true
+		} else if q.QuantMethod != "fp8" || len(q.WeightBlockSize) != 2 {
 			return Qwen35Config{}, fmt.Errorf("qwen3.5: quantization %q (block %v) not supported; fp8 with a 2-D weight_block_size, or MLX affine, is", q.QuantMethod, q.WeightBlockSize)
 		}
-		fp8Block = [2]int{q.WeightBlockSize[0], q.WeightBlockSize[1]}
+		if !fp8Channel {
+			fp8Block = [2]int{q.WeightBlockSize[0], q.WeightBlockSize[1]}
+		}
 	}
 	inter := hf.IntermediateSize
 	if hf.NumExperts > 0 {
@@ -197,7 +205,7 @@ func parseQwen35Config(raw []byte) (Qwen35Config, error) {
 		LinearKHeads: hf.LinearNumKeyHeads, LinearVHeads: hf.LinearNumValueHeads,
 		LinearKDim: hf.LinearKeyHeadDim, LinearVDim: hf.LinearValueHeadDim, ConvKernel: conv,
 		RmsEps: eps, MaxPosition: hf.MaxPositionEmbedding, TieEmbed: tie,
-		fp8Block: fp8Block, nvfp4: modelopt, MRoPESection: mropeSection, ImageTokenID: top.ImageTokenID,
+		fp8Block: fp8Block, fp8Channel: fp8Channel, nvfp4: modelopt, MRoPESection: mropeSection, ImageTokenID: top.ImageTokenID,
 		MTPLayers: hf.MTPNumHiddenLayers, mtpOwnEmbedding: hf.MTPUseDedicatedEmbeddings,
 	}, nil
 }
@@ -431,6 +439,34 @@ func (r *qwen35Reader) setLinear(l *nn.Linear, mod string) error {
 			err = l.SetWeight(w)
 		}
 		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		return nil
+	}
+	if sName := name + "_scale"; r.cfg.fp8Channel && r.hf[sName] != nil {
+		// compressed-tensors FP8: the codes stay F8E4M3, widened inside the
+		// matmul with their per-row (or per-tensor) scale; the checkpoint's
+		// dynamic per-token activation scales are not applied (activations
+		// stay at the activation dtype).
+		src := r.hf[name]
+		if src == nil || src.DType() != dtype.F8E4M3 || src.Rank() != 2 {
+			return fmt.Errorf("LoadQwen35FromHF: %s has a weight_scale but is not a 2-D F8E4M3 weight", name)
+		}
+		if src.Dim(1) != l.InFeatures() || src.Dim(0) != l.OutFeatures() {
+			return fmt.Errorf("LoadQwen35FromHF: %s is %v, want (%d, %d)", name, src.Shape(), l.OutFeatures(), l.InFeatures())
+		}
+		sc, err := readFP8Scale(r.hf, name, src.Dim(0), false)
+		if err != nil {
+			return err
+		}
+		w, err := r.toDev(name, dtype.F8E4M3)
+		if err != nil {
+			return err
+		}
+		if err := l.SetWeight(w); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if err := sc.set(l, r.dev); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		return nil
@@ -842,6 +878,53 @@ func applyQwen35LoRA(m *Qwen35, repo string, dev device.Device) error {
 			if b.MoE != nil {
 				b.MoE.TopK = ad.TopK
 			}
+		}
+	}
+	return nil
+}
+
+// checkCompressedFP8Channel accepts a compressed-tensors quantization_config
+// whose every group is float-quantized 8-bit float weights with a scale per
+// output channel (or per tensor), static and symmetric, as ACE Music's
+// lm-fp8 folder is. Dynamic activation quantization is allowed and not
+// applied: the weights are widened inside the matmul.
+func checkCompressedFP8Channel(raw []byte) error {
+	var q struct {
+		Format string `json:"format"`
+		Groups map[string]struct {
+			Format  string `json:"format"`
+			Weights *struct {
+				NumBits   int    `json:"num_bits"`
+				Type      string `json:"type"`
+				Strategy  string `json:"strategy"`
+				Symmetric bool   `json:"symmetric"`
+				Dynamic   bool   `json:"dynamic"`
+			} `json:"weights"`
+			Input *struct {
+				NumBits int    `json:"num_bits"`
+				Type    string `json:"type"`
+				Dynamic bool   `json:"dynamic"`
+			} `json:"input_activations"`
+		} `json:"config_groups"`
+	}
+	if err := json.Unmarshal(raw, &q); err != nil {
+		return fmt.Errorf("compressed-tensors quantization_config: %w", err)
+	}
+	if len(q.Groups) == 0 {
+		return fmt.Errorf("compressed-tensors: no config groups")
+	}
+	for name, g := range q.Groups {
+		format := g.Format
+		if format == "" {
+			format = q.Format
+		}
+		w := g.Weights
+		if format != "float-quantized" || w == nil || w.NumBits != 8 || w.Type != "float" || !w.Symmetric || w.Dynamic ||
+			(w.Strategy != "channel" && w.Strategy != "tensor") {
+			return fmt.Errorf("compressed-tensors group %s: only float-quantized static FP8 weights per channel or tensor are supported", name)
+		}
+		if a := g.Input; a != nil && !(a.NumBits == 8 && a.Type == "float" && a.Dynamic) {
+			return fmt.Errorf("compressed-tensors group %s: static or non-FP8 activation quantization is not supported", name)
 		}
 	}
 	return nil

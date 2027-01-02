@@ -4,6 +4,7 @@ package cuda
 
 import (
 	"fmt"
+	"os"
 	"unsafe"
 
 	"github.com/sushvibez/light/device"
@@ -592,11 +593,28 @@ func convTranspose2dLauncher(name string) registry.Kernel {
 		if err := cudart.SetDevice(out.Device().Ordinal()); err != nil {
 			return err
 		}
+		inPtr, wPtr, outPtr := in.Storage().CUDAPtr(), w.Storage().CUDAPtr(), out.Storage().CUDAPtr()
+		if name == "conv_transpose2d_f32" && groups == 1 && dH == 1 && dW == 1 && !convTransposeNaive &&
+			N*Cin*H*W < 1<<31 && N*Cout*Hout*Wout < 1<<31 && Cin*Cout*kH*kW < 1<<31 && N*uint64(sH*sW) < 65536 {
+			// The tiled kernel: the same arithmetic per output, shared loads.
+			if fn, err := GetKernel("conv_transpose2d_tiled_f32"); err == nil {
+				const tile = 128
+				ph, pw := (Hout+uint64(sH)-1)/uint64(sH), (Wout+uint64(sW)-1)/uint64(sW)
+				ci, hh, ww, co, kh, kw, ho, wo := int32(Cin), int32(H), int32(W), int32(Cout), int32(kH), int32(kW), int32(Hout), int32(Wout)
+				args := []unsafe.Pointer{
+					unsafe.Pointer(&inPtr), unsafe.Pointer(&wPtr), unsafe.Pointer(&biasPtr), unsafe.Pointer(&outPtr),
+					unsafe.Pointer(&ci), unsafe.Pointer(&hh), unsafe.Pointer(&ww), unsafe.Pointer(&co),
+					unsafe.Pointer(&kh), unsafe.Pointer(&kw), unsafe.Pointer(&ho), unsafe.Pointer(&wo),
+					unsafe.Pointer(&sH), unsafe.Pointer(&sW), unsafe.Pointer(&pH), unsafe.Pointer(&pW), unsafe.Pointer(&hasBias),
+				}
+				gx, gy, gz := uint32((ph*pw+tile-1)/tile), uint32((Cout+tile-1)/tile), uint32(N*uint64(sH*sW))
+				return cudart.LaunchKernel(fn, gx, gy, gz, 256, 1, 1, 0, 0, args)
+			}
+		}
 		fn, err := GetKernel(name)
 		if err != nil {
 			return err
 		}
-		inPtr, wPtr, outPtr := in.Storage().CUDAPtr(), w.Storage().CUDAPtr(), out.Storage().CUDAPtr()
 		args := []unsafe.Pointer{
 			unsafe.Pointer(&inPtr), unsafe.Pointer(&wPtr), unsafe.Pointer(&biasPtr), unsafe.Pointer(&outPtr),
 			unsafe.Pointer(&N), unsafe.Pointer(&Cin), unsafe.Pointer(&H), unsafe.Pointer(&W),
@@ -641,3 +659,11 @@ func upsampleBilinear2dLauncher(name string) registry.Kernel {
 		return nil
 	}
 }
+
+// convTransposeNaive sends F32 transposed convolutions to the one-thread-per-
+// output kernel instead of the tiled one (LIGHT_CONV_TRANSPOSE_NAIVE=1;
+// tests compare the two, which give the same bits).
+var convTransposeNaive = os.Getenv("LIGHT_CONV_TRANSPOSE_NAIVE") == "1"
+
+// SetConvTransposeNaive sets convTransposeNaive (tests in other packages).
+func SetConvTransposeNaive(on bool) { convTransposeNaive = on }

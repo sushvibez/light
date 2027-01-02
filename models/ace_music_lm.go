@@ -45,6 +45,46 @@ type AceMusicLM struct {
 	table        *aceLoopTable
 	write        *tensor.Tensor
 	act          dtype.DType
+
+	// tableDev is the table's first rows at the activation dtype, on the
+	// model's device (grown tableChunk rows at a time); eps is ortho_eps
+	// there, (1,) F32. A decode step reads both without an upload.
+	tableDev *tensor.Tensor
+	eps      *tensor.Tensor
+}
+
+// tableChunk is how many rows the device table grows by.
+const tableChunk = 2048
+
+// tableRowsFor is the device table's size that covers positions [0, n).
+func tableRowsFor(n int) int {
+	return min(aceLoopContext, (n+tableChunk-1)/tableChunk*tableChunk)
+}
+
+// tableCovers makes the device table hold rows [0, n), at dt on dev: the
+// host table's float32 rows cast on the host as the single rows were, so
+// the values are the same.
+func (lm *AceMusicLM) tableCovers(n int, dt dtype.DType, dev device.Device) error {
+	if n > aceLoopContext {
+		return fmt.Errorf("ace music lm: position %d past the loop table (%d)", n, aceLoopContext)
+	}
+	if t := lm.tableDev; t != nil && t.Dim(0) >= n && t.DType() == dt && t.Device().SameAs(dev) {
+		return nil
+	}
+	rows := tableRowsFor(n)
+	host, err := tensor.New(lm.table.slice(0, rows), []int{rows, lm.Cfg.HiddenSize}, device.CPU())
+	if err != nil {
+		return err
+	}
+	if host, err = ops.Cast(host, dt); err != nil { // (rows already made never change)
+		return err
+	}
+	t, err := host.To(dev)
+	if err != nil {
+		return err
+	}
+	lm.tableDev = t
+	return nil
 }
 
 type aceLoopConfig struct {
@@ -165,12 +205,12 @@ func LoadAceMusicLM(dir string, dev device.Device, weightDT dtype.DType, depth i
 	logical = append(logical, phys[aceLoopCoreEnd:]...)
 	linear = append(linear, m.Cfg.LinearLayers[aceLoopCoreEnd:]...)
 	m.Blocks, m.Cfg.LinearLayers, m.Cfg.NumLayers = logical, linear, len(logical)
-	m.beforeBlock = lm.boundary
+	m.beforeBlock, m.hooksGraphSafe = lm.boundary, true
 	return lm, nil
 }
 
 // boundary is the loop's injection in front of each core visit.
-func (lm *AceMusicLM) boundary(i int, h *tensor.Tensor, prior int) (*tensor.Tensor, error) {
+func (lm *AceMusicLM) boundary(i int, h *tensor.Tensor, prior int, pos *tensor.Tensor) (*tensor.Tensor, error) {
 	if i < aceLoopCoreStart || (i-aceLoopCoreStart)%(aceLoopCoreEnd-aceLoopCoreStart) != 0 || i >= aceLoopCoreStart+lm.Depth*(aceLoopCoreEnd-aceLoopCoreStart) {
 		return h, nil
 	}
@@ -190,14 +230,18 @@ func (lm *AceMusicLM) boundary(i int, h *tensor.Tensor, prior int) (*tensor.Tens
 		if lm.write, err = ops.Mul(lm.write, lm.scale); err != nil {
 			return nil, err
 		}
-		rows := append([]float32(nil), lm.table.slice(prior, T)...)
-		if state, err = tensor.New(rows, []int{1, T, lm.Cfg.HiddenSize}, device.CPU()); err != nil {
+		// The rows at the positions, gathered from the table on the device:
+		// a single-token step reads its position there and uploads nothing.
+		if err := lm.tableCovers(prior+T, h.DType(), h.Device()); err != nil {
 			return nil, err
 		}
-		if state, err = ops.Cast(state, h.DType()); err != nil {
+		if pos == nil || pos.Rank() != 1 || pos.NumElements() != T {
+			return nil, fmt.Errorf("ace music lm: the positions of %d tokens are not a (T,) tensor", T)
+		}
+		if state, err = ops.IndexSelect(lm.tableDev, pos); err != nil {
 			return nil, err
 		}
-		if state, err = state.To(h.Device()); err != nil {
+		if state, err = state.Reshape(1, T, lm.Cfg.HiddenSize); err != nil {
 			return nil, err
 		}
 	} else {
@@ -235,11 +279,12 @@ func (lm *AceMusicLM) boundary(i int, h *tensor.Tensor, prior int) (*tensor.Tens
 		if err != nil {
 			return nil, err
 		}
-		eps, err := tensor.New([]float32{float32(lm.orthoEps)}, []int{1}, den.Device())
-		if err != nil {
-			return nil, err
+		if lm.eps == nil || !lm.eps.Device().SameAs(den.Device()) {
+			if lm.eps, err = tensor.New([]float32{float32(lm.orthoEps)}, []int{1}, den.Device()); err != nil {
+				return nil, err
+			}
 		}
-		if den, err = ops.Add(den, eps); err != nil {
+		if den, err = ops.Add(den, lm.eps); err != nil {
 			return nil, err
 		}
 		coef, err := ops.Div(num, den)
@@ -258,4 +303,19 @@ func (lm *AceMusicLM) boundary(i int, h *tensor.Tensor, prior int) (*tensor.Tens
 		}
 	}
 	return ops.Add(retained, lm.write)
+}
+
+// decodeGraphPrepare grows the device table, outside the capture, to cover
+// the step at cache.Len (decode_graph.go's graphStepState).
+func (lm *AceMusicLM) decodeGraphPrepare(cache *KVCache, tok int64) error {
+	if err := lm.tableCovers(cache.Len+1, lm.act, lm.device()); err != nil {
+		return err
+	}
+	return lm.Qwen35.decodeGraphPrepare(cache, tok)
+}
+
+// decodeGraphKey changes when a step needs a bigger device table, whose new
+// buffer the graph must be captured over again.
+func (lm *AceMusicLM) decodeGraphKey(cache *KVCache) int {
+	return 2*tableRowsFor(cache.Len+1) + lm.Qwen35.decodeGraphKey(cache)
 }
