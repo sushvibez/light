@@ -25,6 +25,7 @@ const aceMusicRepo = "ACE-Music/ACE-Music-V1-Flash"
 // aceMusicFiles are the release files `light music` reads, by folder.
 var aceMusicFiles = map[string][]string{
 	"lm":      {"config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "loop/config.json", "loop/weights.safetensors"},
+	"lm-fp8":  {"config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "loop/config.json", "loop/weights.safetensors"},
 	"dit":     {"config.json", "weights.safetensors", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json"},
 	"decoder": {"config.json", "weights.safetensors"},
 	"drafter": {"config.json", "model.safetensors"},
@@ -72,6 +73,7 @@ func cmdMusic(args []string) error {
 	verbose := fs.Bool("v", false, "print the plan and the score")
 	whole := fs.Bool("whole", false, "denoise the whole song in one pass instead of streaming windows")
 	draft := fs.Bool("draft", false, "decode the plan and the score with the release's DSpark drafter (7 drafts a round)")
+	lmVariant := fs.String("lm", "bf16", "language model weights: bf16 (lm/) or fp8 (the release's lm-fp8/: FP8 E4M3 weights with a scale a row, widened inside each matmul; about half the memory)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -99,7 +101,11 @@ func cmdMusic(args []string) error {
 	started := time.Now()
 	phase := musicPhaseTimer()
 
-	lmDir, err := aceMusicFolder(*model, "lm")
+	lmPart := map[string]string{"bf16": "lm", "fp8": "lm-fp8"}[*lmVariant]
+	if lmPart == "" {
+		return fmt.Errorf("light music: -lm %q (bf16 or fp8)", *lmVariant)
+	}
+	lmDir, err := aceMusicFolder(*model, lmPart)
 	if err != nil {
 		return err
 	}
