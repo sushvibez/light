@@ -34,10 +34,7 @@ func cmdMeshFM(args []string) error {
 	seed := fs.Uint64("seed", 0, "surface sampling seed (Light's generator: not upstream's torch draws)")
 	fp16 := fs.Bool("fp16", false, "store the features as float16 (half the file)")
 	pca := fs.String("pca", "", "also write a .ply coloured by a 3-component PCA of the features (a mesh for -mode vertex, else points)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light meshfm -weights meshfm.pth [flags] <mesh.obj|.ply|points.xyz>\n\nPer-point 1536-dim shape features from MeshFM: the input is centred and scaled into the unit sphere, sampled over its surface (or subsampled, for a point cloud), encoded to a feature triplane in one forward pass, and read at the vertices, face centroids, sampled points or given points. Writes an .npy and, with -pca, a coloured .ply.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light meshfm -weights meshfm.pth [flags] <mesh.obj|.ply|points.xyz>\n\nPer-point 1536-dim shape features from MeshFM: the input is centred and scaled into the unit sphere, sampled over its surface (or subsampled, for a point cloud), encoded to a feature triplane in one forward pass, and read at the vertices, face centroids, sampled points or given points. Writes an .npy and, with -pca, a coloured .ply.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

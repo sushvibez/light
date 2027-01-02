@@ -41,10 +41,7 @@ func cmdDiMOO(args []string) error {
 	genLen := fs.Int("max-tokens", 256, "-ask: answer canvas length (a multiple of -block)")
 	block := fs.Int("block", 64, "-ask: semi-autoregressive block length")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light dimoo [flags] <prompt>\n\nLumina-DiMOO, a discrete diffusion model over text and image tokens (8B LLaDA + a VQ image tokenizer):\n  light dimoo \"a red fox in the snow\"                  text to image\n  light dimoo -image in.png \"make the sky purple\"     edit an image\n  light dimoo -image in.png -paint inpainting \"a cat\" redraw a centred band\n  light dimoo -image in.png -ask \"what is shown?\"      a text answer\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light dimoo [flags] <prompt>\n\nLumina-DiMOO, a discrete diffusion model over text and image tokens (8B LLaDA + a VQ image tokenizer):\n  light dimoo \"a red fox in the snow\"                  text to image\n  light dimoo -image in.png \"make the sky purple\"     edit an image\n  light dimoo -image in.png -paint inpainting \"a cat\" redraw a centred band\n  light dimoo -image in.png -ask \"what is shown?\"      a text answer\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

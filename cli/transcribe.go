@@ -79,10 +79,7 @@ func cmdTranscribe(args []string) error {
 	dt := fs.String("dtype", "", "Cohere Transcribe 2, Canary-Qwen, Qwen3-ASR: f32 for F32 weights (default: the checkpoint's 16 bits); Kyutai STT: f32 or q8")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
 	asJSON := fs.Bool("json", false, "write one JSON object per file (text, timings)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, transcribeUsage)
-		fs.PrintDefaults()
-	}
+	setUsage(fs, transcribeUsage)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

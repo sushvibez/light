@@ -38,10 +38,7 @@ func cmdTranslate(args []string) error {
 	lp := fs.Float64("length-penalty", 0, "beam score / length^p (0: the generation config's)")
 	asJSON := fs.Bool("json", false, "write one JSON object per sentence")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, translateUsage)
-		fs.PrintDefaults()
-	}
+	setUsage(fs, translateUsage)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

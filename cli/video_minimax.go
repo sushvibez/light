@@ -91,10 +91,7 @@ func newMiniMaxH3Flags() *minimaxH3Flags {
 	f.seconds = fs.Float64("seconds", 0, "clip length in seconds, 5 to 15, in place of -frames: the nearest frame count the model takes (5 gives 124 frames, 10 gives 243, 15 gives 345)")
 	f.batch = fs.String("batch", "", "make a clip for every row of this CSV file with one command (give the pipeline only). With a header row, the columns o (the clip's file), seed, width, height, frames, seconds, image, last-image and ref set those (left out or empty: the flags' values) and every other column is a part of the prompt, joined in column order with -batch-sep. Without a header row all columns are parts of the prompt. Clips without an o are numbered from -o: video_001.mp4, .... A row's ref holds its reference files separated by ; in the order the model reads them, in place of the -ref flags; every row of a file has references or none does")
 	f.batchSep = fs.String("batch-sep", ", ", "with -batch: what joins a row's prompt columns")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> [prompt]\n       light video -batch clips.csv [flags] <MiniMaxAI/MiniMax-H3 or folder>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). Without a prompt, loads the pipeline once and reads\nprompts from stdin (an interactive session; /help lists its commands).\nMiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "minimax-h3", "usage: light video [flags] <MiniMaxAI/MiniMax-H3 or folder> [prompt]\n       light video -batch clips.csv [flags] <MiniMaxAI/MiniMax-H3 or folder>\n\nText (and first / last keyframe) to video with a stereo soundtrack with\nMiniMax-H3 (t2va / fl2va; ref2va from image and audio references with\n-ref; video references and the hosted Context-IR / Regenerate-2K stages\nare not supported). Without a prompt, loads the pipeline once and reads\nprompts from stdin (an interactive session; /help lists its commands).\nMiniMax H3 Community\nLicense: not licensed for use in the EU, UK, South Korea or the US.\n\nflags:")
 	return f
 }
 

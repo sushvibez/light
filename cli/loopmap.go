@@ -26,10 +26,7 @@ func cmdLoopMap(args []string) error {
 	cutoff := fs.Float64("cutoff", 0.2, "stop once the latent change falls below this (0: run every pass)")
 	stride := fs.Int("stride", 1, "write every n-th pixel per axis to points.ply")
 	stretch := fs.Bool("stretch", false, "allow images whose aspect ratio differs from the first (stretched to its size)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light loopmap [flags] <image> <image> [image ...]\n\nStructure from motion with LoopMap: camera poses, intrinsics and a coloured point cloud for\nviews of one scene, refined by running the model's aggregator again until its state settles.\nCameras are camera-to-world in OpenCV axes (x right, y down, z forward) relative to the first\nimage, intrinsics at the size the model sees.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light loopmap [flags] <image> <image> [image ...]\n\nStructure from motion with LoopMap: camera poses, intrinsics and a coloured point cloud for\nviews of one scene, refined by running the model's aggregator again until its state settles.\nCameras are camera-to-world in OpenCV axes (x right, y down, z forward) relative to the first\nimage, intrinsics at the size the model sees.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

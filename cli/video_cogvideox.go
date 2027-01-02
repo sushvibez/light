@@ -44,10 +44,7 @@ func newCogVideoXFlags() *cogVideoXFlags {
 		tiling:   fs.String("vae-tiling", "auto", "VAE decode in diffusers' overlapping tiles: on, off, or auto (tiles when the whole decode would not fit in free memory)"),
 		bf16:     fs.Bool("bf16", true, "on a GPU, keep T5 and the transformer 16-bit as the checkpoint stores them (BF16, FP16 for the 2B; 16-bit matmuls), as diffusers runs them; false: F32"),
 	}
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <zai-org/CogVideoX-5b or folder> <prompt>\n       light video -image <file> [flags] zai-org/CogVideoX-5b-I2V <prompt>\n\nText to video with CogVideoX-5B, -2B or 1.5-5B (CogVideoX licence): an\nexpert transformer with full 3D attention, conditioned on T5-XXL, and its\n3D VAE; image to video with CogVideoX-5B-I2V or 1.5-5B-I2V from a first\nframe.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "cogvideox", "usage: light video [flags] <zai-org/CogVideoX-5b or folder> <prompt>\n       light video -image <file> [flags] zai-org/CogVideoX-5b-I2V <prompt>\n\nText to video with CogVideoX-5B, -2B or 1.5-5B (CogVideoX licence): an\nexpert transformer with full 3D attention, conditioned on T5-XXL, and its\n3D VAE; image to video with CogVideoX-5B-I2V or 1.5-5B-I2V from a first\nframe.\n\nflags:")
 	return f
 }
 

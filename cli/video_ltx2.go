@@ -170,10 +170,7 @@ func newLTX2Flags() *ltx2Flags {
 	f.toneMap = fs.Float64("tone-map", 0, "with -upscale / -temporal-upscale: tone-map compression of the upsampled latents, 0-1 (0: off)")
 	f.batch = fs.String("batch", "", "make several clips with one model load: a JSON-lines file, one clip a line: prompt, o and optionally image, seed, frames, width, height, negative (left out: the flags' values); with -keep-loaded nothing reloads between clips")
 	f.maxSeq = fs.Int("max-sequence-length", 1024, "text sequence length (a multiple of the connectors' 128 registers)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n       light video -batch clips.jsonl [flags] <LTX-2 repo or folder>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline) and LTX-2.3 (diffusers/LTX-2.3-Distilled-Diffusers):\n768 x 512 x 121 at 24 fps by default; the DiT at BF16 (FP8 folders kept\nat 8 bits), blocks streamed when it does not fit; distilled checkpoints\n(rootonchair/LTX-2-19b-distilled, its transformer as -transformer, LTX-2.3\nDistilled) run the 8-step distilled schedule. LTX-2.5 (Gemma 4 Unified\ntext encoder) picks the clip length from the prompt (-frames 0), decodes\nwith its diffusion decoder and takes -keyframe images and -motion-speed.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "ltx2", "usage: light video [flags] <LTX-2 repo or folder> <prompt>\n       light video -batch clips.jsonl [flags] <LTX-2 repo or folder>\n\nText-to-video with sound (image-to-video with -image), Lightricks/LTX-2\n(LTX2Pipeline) and LTX-2.3 (diffusers/LTX-2.3-Distilled-Diffusers):\n768 x 512 x 121 at 24 fps by default; the DiT at BF16 (FP8 folders kept\nat 8 bits), blocks streamed when it does not fit; distilled checkpoints\n(rootonchair/LTX-2-19b-distilled, its transformer as -transformer, LTX-2.3\nDistilled) run the 8-step distilled schedule. LTX-2.5 (Gemma 4 Unified\ntext encoder) picks the clip length from the prompt (-frames 0), decodes\nwith its diffusion decoder and takes -keyframe images and -motion-speed.\n\nflags:")
 	return f
 }
 

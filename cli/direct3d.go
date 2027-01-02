@@ -30,10 +30,7 @@ func cmdDirect3D(args []string) error {
 	seed := fs.Uint64("seed", 2026, "noise seed (Light's generator: not the release's torch noise)")
 	views := fs.Int("views", 4, "also render this many turntable views into <name>_views.png (0: none)")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light direct3d -coarse <mesh.obj> [flags] <image>\n\nRefine a coarse mesh into a detailed one (Direct3D-V3: latent-free SDF diffusion on the voxels near the surface, 512³ then 1024³ (then 1536³), each conditioned on DINOv3 features of the image). The release recommends a surface normal map or a white clay render of the object as the image, aligned with the coarse mesh.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light direct3d -coarse <mesh.obj> [flags] <image>\n\nRefine a coarse mesh into a detailed one (Direct3D-V3: latent-free SDF diffusion on the voxels near the surface, 512³ then 1024³ (then 1536³), each conditioned on DINOv3 features of the image). The release recommends a surface normal map or a white clay render of the object as the image, aligned with the coarse mesh.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

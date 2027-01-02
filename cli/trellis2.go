@@ -36,10 +36,7 @@ func cmdTrellis2(args []string) error {
 	pre := fs.Bool("preprocessed", false, "the image is already the square composited crop (skip the alpha crop)")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
 	matte := fs.String("matte", "speridlabs/idol", "BiRefNet weights for images without a transparent background: a repo or folder with birefnet.safetensors or model.safetensors, or a .safetensors file (empty refuses such images; TRELLIS.2 uses briaai/RMBG-2.0)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light trellis2 [flags] <image>\n\nOne image of an object to a triangle mesh with PBR attributes per vertex (base colour, metallic, roughness, alpha, sampled from TRELLIS.2's PBR voxels); the file keeps the base colour as vertex colours. TRELLIS.2's own GLB export (remeshing, UV unwrap, baked textures) is not ported.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light trellis2 [flags] <image>\n\nOne image of an object to a triangle mesh with PBR attributes per vertex (base colour, metallic, roughness, alpha, sampled from TRELLIS.2's PBR voxels); the file keeps the base colour as vertex colours. TRELLIS.2's own GLB export (remeshing, UV unwrap, baked textures) is not ported.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

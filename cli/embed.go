@@ -27,10 +27,7 @@ func cmdEmbed(args []string) error {
 	dim := fs.Int("dim", 0, "keep the first N dimensions and re-normalise (Matryoshka models such as Qwen3-Embedding and Nemotron Embed)")
 	asJSON := fs.Bool("json", false, "print an OpenAI-style JSON list instead of one vector per line")
 	sim := fs.Bool("sim", false, "print the cosine-similarity matrix of the texts instead of the vectors")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light embed [flags] <text> [text ...]\n\nSentence embeddings, one L2-normalised vector per text (BERT, RoBERTa, ModernBERT, Qwen3-Embedding,\nNemotron 3.5 Embed, EmbeddingGemma 2). Without texts, one text per line is read from stdin.\nVectors print one per line (space-separated), or with -json, or as a similarity matrix with -sim.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light embed [flags] <text> [text ...]\n\nSentence embeddings, one L2-normalised vector per text (BERT, RoBERTa, ModernBERT, Qwen3-Embedding,\nNemotron 3.5 Embed, EmbeddingGemma 2). Without texts, one text per line is read from stdin.\nVectors print one per line (space-separated), or with -json, or as a similarity matrix with -sim.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

@@ -43,10 +43,7 @@ func cmdAniGen(args []string) error {
 	noFill := fs.Bool("no-fill-holes", false, "leave small boundary loops open (default: close loops of up to 32 edges)")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
 	matte := fs.String("matte", "ZhengPeng7/BiRefNet", "BiRefNet weights for images without a transparent background (AniGen uses rembg's birefnet-general): a repo or folder with model.safetensors or birefnet.safetensors, or a .safetensors file (empty refuses such images)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light anigen [flags] <image>\n\nOne image of a character or object to a rigged mesh: a GLB (y up) with vertex colours, a skeleton (joint nodes, inverse bind matrices) and per-vertex skin weights (JOINTS_0 / WEIGHTS_0), as AniGen's convert_to_glb_from_data writes it. An image with a transparent background is cropped by its alpha; any other has its background removed by BiRefNet first (-matte). Not ported: AniGen's mesh decimation / hole filling and texture baking (the mesh keeps its full FlexiCubes resolution and vertex colours).\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light anigen [flags] <image>\n\nOne image of a character or object to a rigged mesh: a GLB (y up) with vertex colours, a skeleton (joint nodes, inverse bind matrices) and per-vertex skin weights (JOINTS_0 / WEIGHTS_0), as AniGen's convert_to_glb_from_data writes it. An image with a transparent background is cropped by its alpha; any other has its background removed by BiRefNet first (-matte). Not ported: AniGen's mesh decimation / hole filling and texture baking (the mesh keeps its full FlexiCubes resolution and vertex colours).\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

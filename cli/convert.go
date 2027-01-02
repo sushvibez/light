@@ -33,10 +33,7 @@ func cmdConvert(args []string) error {
 	del := fs.Bool("delete-source", false, "Hub repos: fetch and convert the component's weight files one at a time and DELETE each from the Hub cache once converted, the ones that were already there included, so the disk needs the result plus one file. An interrupted conversion goes on where it stopped (run the same command again)")
 	ggufQ := fs.String("gguf", "", "text-encoder only: write a quantized GGUF encoder instead of FP8: q8_0, q5_0, q4_0 (or f32); -o names the file (default <library>/converted/<org>--<name>-text-encoder-<q>.gguf); `light image -text-encoder <file>` loads it")
 	list := fs.Bool("list", false, "list the converted weights in the converted folders ($LIGHT_CONVERTED_DIRS, else the library's converted/ and checkpoints/ and ~/ck) and stop")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light convert [flags] <org/repo or folder>\n       light convert -list\n\nCasts a diffusers pipeline's transformer and / or text encoder to weight-only\nFP8 (float8_e4m3fn linear weights, the rest as stored): half the 16-bit size.\nOnly the component's files are downloaded. `light image -fp8 <repo> ...` uses\nthe result.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light convert [flags] <org/repo or folder>\n       light convert -list\n\nCasts a diffusers pipeline's transformer and / or text encoder to weight-only\nFP8 (float8_e4m3fn linear weights, the rest as stored): half the 16-bit size.\nOnly the component's files are downloaded. `light image -fp8 <repo> ...` uses\nthe result.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

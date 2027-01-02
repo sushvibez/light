@@ -41,10 +41,7 @@ func cmdGround(args []string) error {
 	fs.Float64Var(&lo.rep, "repetition-penalty", 1.1, "LocateAnything: repetition penalty (the release's 1.1)")
 	fs.Uint64Var(&lo.seed, "seed", 0, "LocateAnything: sampling seed (with -temp)")
 	fs.IntVar(&lo.limit, "token-limit", models.LocateAnythingTokenLimit, "LocateAnything: largest image in 14 px patches before downscaling (the release's in_token_limit)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light ground [flags] <model> <image>\n\nWeVisOne-VL (tencent/WeVisOne-VL-2B / -4B, a Qwen3-VL with coordinate tokens and a pixel decoder):\nopen-vocabulary detection, referring, pointing, counting and OCR as boxes / points, and for\n-task segmentation or matting one alpha matte per instance. Prints JSON: the reply, the\nparsed boxes / points in pixels and each matte's box and area.\n\nLocateAnything (nvidia/LocateAnything-3B, NVIDIA License: non-commercial research and evaluation\nonly): detection, referring, pointing, scene text and GUI elements with Parallel Box Decoding\n(-mode, -top-p, -repetition-penalty, -seed, -token-limit).\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light ground [flags] <model> <image>\n\nWeVisOne-VL (tencent/WeVisOne-VL-2B / -4B, a Qwen3-VL with coordinate tokens and a pixel decoder):\nopen-vocabulary detection, referring, pointing, counting and OCR as boxes / points, and for\n-task segmentation or matting one alpha matte per instance. Prints JSON: the reply, the\nparsed boxes / points in pixels and each matte's box and area.\n\nLocateAnything (nvidia/LocateAnything-3B, NVIDIA License: non-commercial research and evaluation\nonly): detection, referring, pointing, scene text and GUI elements with Parallel Box Decoding\n(-mode, -top-p, -repetition-penalty, -seed, -token-limit).\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

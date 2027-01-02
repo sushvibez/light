@@ -28,10 +28,7 @@ func cmdNeDO(args []string) error {
 	ground := fs.Float64("ground", math.NaN(), "height of the ground plane (default: 0.25 below the lowest vertex)")
 	noGround := fs.Bool("no-ground", false, "no ground plane")
 	res := fs.Int("sheet", 31, "vertices per side of the built-in 1 m sheet (for the input sheet)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light nedo -weights <nedo.pt> [flags] <cloth.obj | sheet>\n\nDrops a cloth mesh (its rest shape is the mesh as given; y is up) under gravity onto a\nground plane, stepping it with NeDO, and writes frames to a folder. `sheet` is a\nbuilt-in 1 m square sheet, flat at y = 0.5. Self-collision is not simulated yet.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light nedo -weights <nedo.pt> [flags] <cloth.obj | sheet>\n\nDrops a cloth mesh (its rest shape is the mesh as given; y is up) under gravity onto a\nground plane, stepping it with NeDO, and writes frames to a folder. `sheet` is a\nbuilt-in 1 m square sheet, flat at y = 0.5. Self-collision is not simulated yet.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

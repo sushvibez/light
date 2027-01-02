@@ -66,10 +66,7 @@ func newSkyReelsFlags() *skyReelsFlags {
 		latentHistory: fs.Bool("latent-history", false, "extend as diffusers does (the history's latents as they are) instead of as the Skywork release does (the history decoded and encoded again); diffusers' way breaks up into noise after the first window with the 1.3B model"),
 		keep:          fs.Bool("keep-loaded", false, "hold the text encoder, DiT and VAE together (default: load the encoder and DiT in turn)"),
 	}
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <skyreels-v2 | skyreels-v2-14b | SkyReels-V2 repo or folder> <prompt>\n\nSkyReels-V2 (Skywork Community licence) on Wan2.1 with diffusion forcing:\none noise level per latent frame, long videos extended window by window\n(-frames past -base-frames, -overlap), image-to-video with -image.\nskyreels-v2 is Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers, skyreels-v2-14b\nthe DF-14B-540P; the plain T2V repos (SkyReels-V2-T2V-14B-*) also run.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "skyreels-v2", "usage: light video [flags] <skyreels-v2 | skyreels-v2-14b | SkyReels-V2 repo or folder> <prompt>\n\nSkyReels-V2 (Skywork Community licence) on Wan2.1 with diffusion forcing:\none noise level per latent frame, long videos extended window by window\n(-frames past -base-frames, -overlap), image-to-video with -image.\nskyreels-v2 is Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers, skyreels-v2-14b\nthe DF-14B-540P; the plain T2V repos (SkyReels-V2-T2V-14B-*) also run.\n\nflags:")
 	return f
 }
 

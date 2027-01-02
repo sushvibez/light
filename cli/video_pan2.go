@@ -41,10 +41,7 @@ func newPAN2Flags() *pan2Flags {
 		seed:     fs.Int64("seed", 0, "noise seed"),
 		bf16:     fs.Bool("bf16", true, "on a GPU, keep the transformer in BF16 with BF16 matmuls (as diffusers runs it); false: F32"),
 	}
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <IFM/PAN2 or folder> <prompt>\n\nText (or first frame, -image) to video with PAN 2 (Apache 2.0): a 29B\njoint-attention transformer (about 67 GB) conditioned on Qwen3.5-9B,\nWan 2.2's VAE. The prompt can be plain text or PAN 2's structured JSON\ncaption. The release's guardrail is not ported.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "pan2", "usage: light video [flags] <IFM/PAN2 or folder> <prompt>\n\nText (or first frame, -image) to video with PAN 2 (Apache 2.0): a 29B\njoint-attention transformer (about 67 GB) conditioned on Qwen3.5-9B,\nWan 2.2's VAE. The prompt can be plain text or PAN 2's structured JSON\ncaption. The release's guardrail is not ported.\n\nflags:")
 	return f
 }
 

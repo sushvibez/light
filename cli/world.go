@@ -36,8 +36,7 @@ func cmdWorld(args []string) error {
 	seed := fs.Uint64("seed", 0, "noise seed")
 	f32 := fs.Bool("f32", false, "F32 weights (default BF16)")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, `usage: light world [flags] <actions.txt | -control lowpoly.mp4> [out.mp4]
+	setUsage(fs, `usage: light world [flags] <actions.txt | -control lowpoly.mp4> [out.mp4]
 
 Renders a game with Matrix-Game 4.0 (Skywork, Apache 2.0): a causal
 Wan2.2-Fun-5B-Control re-rendering low-poly game frames as a realistic
@@ -54,8 +53,6 @@ engine turns them into low-poly frames. Give the engine's recording with
 keys: w a s d (move), left right (turn), up down (look), space (jump), idle.
 
 flags:`)
-		fs.PrintDefaults()
-	}
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

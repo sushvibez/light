@@ -40,10 +40,7 @@ func cmdPixal3D(args []string) error {
 	pre := fs.Bool("preprocessed", false, "the image is already the square composited crop (skip the alpha crop)")
 	f32 := fs.Bool("f32", false, "keep F32 weights (default: 16-bit weight storage, F32 compute)")
 	matte := fs.String("matte", "speridlabs/idol", "BiRefNet weights for images without a transparent background: a repo or folder with birefnet.safetensors or model.safetensors, or a .safetensors file (empty refuses such images; Pixal3D uses briaai/RMBG-2.0)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light pixal3d [flags] <image>\n\nOne image of an object to a triangle mesh with PBR attributes per vertex (Pixal3D: TRELLIS.2's networks conditioned on image features projected to each voxel through the camera); the file keeps the base colour as vertex colours. The remeshing, UV unwrap and texture baking of Pixal3D's GLB export are not ported.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light pixal3d [flags] <image>\n\nOne image of an object to a triangle mesh with PBR attributes per vertex (Pixal3D: TRELLIS.2's networks conditioned on image features projected to each voxel through the camera); the file keeps the base colour as vertex colours. The remeshing, UV unwrap and texture baking of Pixal3D's GLB export are not ported.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

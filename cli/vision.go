@@ -68,10 +68,7 @@ func cmdClassify(args []string) error {
 	list := fs.Bool("list", false, "list the torchvision architectures and weights presets, then exit")
 	nFrames := fs.Int("frames", 16, "frames of the clip for a -model video classifier (r3d_18, s3d, swin3d_t, ...; see -list)")
 	fps := fs.Float64("fps", 15, "frame rate the clip is sampled at for a video classifier (0: the source's frames)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light classify -labels cat,dog,car [flags] <model> <image>\n       light classify -model resnet50 -weights resnet50-11ad3fa6.pth [flags] <image>\n\nZero-shot image classification with a CLIP (e.g. openai/clip-vit-base-patch32) or SigLIP\n(google/siglip-base-patch16-224) model: a Hub repo or a folder. Prints each label's\nprobability (CLIP: softmax over the labels; SigLIP: an independent sigmoid) and logit.\n\nWith -model, an ImageNet classifier from torchvision's catalogue (ResNet, VGG, DenseNet,\nMobileNet, EfficientNet, RegNet, ConvNeXt, ViT, Swin, MaxViT, ...) and its state_dict as\ndownloaded from download.pytorch.org: the preset (resize, crop, mean / std) is the one of\nthe weights enum the file name matches. Prints the top -k classes.\n\nWith a video -model (r3d_18, s3d, swin3d_t, ...; see -list) the input is a video file\n(decoded with ffmpeg): its first -frames frames at -fps go through VideoClassification's preset and\nthe top -k of the 400 Kinetics classes are printed.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light classify -labels cat,dog,car [flags] <model> <image>\n       light classify -model resnet50 -weights resnet50-11ad3fa6.pth [flags] <image>\n\nZero-shot image classification with a CLIP (e.g. openai/clip-vit-base-patch32) or SigLIP\n(google/siglip-base-patch16-224) model: a Hub repo or a folder. Prints each label's\nprobability (CLIP: softmax over the labels; SigLIP: an independent sigmoid) and logit.\n\nWith -model, an ImageNet classifier from torchvision's catalogue (ResNet, VGG, DenseNet,\nMobileNet, EfficientNet, RegNet, ConvNeXt, ViT, Swin, MaxViT, ...) and its state_dict as\ndownloaded from download.pytorch.org: the preset (resize, crop, mean / std) is the one of\nthe weights enum the file name matches. Prints the top -k classes.\n\nWith a video -model (r3d_18, s3d, swin3d_t, ...; see -list) the input is a video file\n(decoded with ffmpeg): its first -frames frames at -fps go through VideoClassification's preset and\nthe top -k of the 400 Kinetics classes are printed.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -209,10 +206,7 @@ func cmdDepth(args []string) error {
 	out := fs.String("o", "", "output PNG (default: <image name>_depth.png)")
 	model := fs.String("model", "depth-anything/Depth-Anything-V2-Small-hf", "a DepthAnythingForDepthEstimation repo or folder")
 	deep := fs.Bool("16bit", false, "write a 16-bit PNG spanning min..max (default: 8-bit, depth·255/max as the HF pipeline)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light depth [flags] <image>\n\nRelative depth (brighter is nearer) with Depth-Anything V2 (transformers layout) into a grayscale PNG\nat the image's size.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light depth [flags] <image>\n\nRelative depth (brighter is nearer) with Depth-Anything V2 (transformers layout) into a grayscale PNG\nat the image's size.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -315,10 +309,7 @@ func cmdSegment(args []string) error {
 	box := fs.String("box", "", "a box x1,y1,x2,y2 in image pixels")
 	single := fs.Bool("single", false, "one mask (multimask_output=False) instead of the best of three by predicted IoU")
 	weights := fs.String("weights", "", "torchvision semantic segmentation: the state_dict for -model "+strings.Join(models.TVSegArchs(), ", "))
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light segment -point x,y [-neg x,y] [-box x1,y1,x2,y2] [flags] <image>\n       light segment -model deeplabv3_resnet50 -weights deeplabv3_resnet50_coco-cd0a2569.pth [-o out.json] <image>\n\nPromptable segmentation with SAM (transformers SamModel, e.g. facebook/sam-vit-base): writes the\nmask as a black-and-white PNG and an overlay on the image.\n\nWith -weights, semantic segmentation with torchvision's FCN, DeepLab v3 or LRASPP (Pascal VOC\nclasses): a colour class map PNG, a mask PNG per class present and JSON with each class's share\nof the pixels.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light segment -point x,y [-neg x,y] [-box x1,y1,x2,y2] [flags] <image>\n       light segment -model deeplabv3_resnet50 -weights deeplabv3_resnet50_coco-cd0a2569.pth [-o out.json] <image>\n\nPromptable segmentation with SAM (transformers SamModel, e.g. facebook/sam-vit-base): writes the\nmask as a black-and-white PNG and an overlay on the image.\n\nWith -weights, semantic segmentation with torchvision's FCN, DeepLab v3 or LRASPP (Pascal VOC\nclasses): a colour class map PNG, a mask PNG per class present and JSON with each class's share\nof the pixels.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

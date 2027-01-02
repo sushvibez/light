@@ -36,10 +36,7 @@ func cmdTrellis(args []string) error {
 	matte := fs.String("matte", "speridlabs/idol", "BiRefNet weights for images without a transparent background: a repo or folder with birefnet.safetensors or model.safetensors, or a .safetensors file (empty refuses such images; TRELLIS itself uses rembg's u2net)")
 	meshOut := fs.String("mesh", "", "also decode a triangle mesh (TRELLIS's mesh decoder, FlexiCubes) and write it here: .obj, .ply or .glb (vertex colours); y up as TRELLIS's GLB")
 	views := fs.Int("views", 4, "also render this many turntable views into <name>_views.png (0: none)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light trellis [flags] <image>\n\nOne image of an object to a 3D Gaussian splat (.ply, the 3DGS layout TRELLIS's save_ply writes, y up) and, with -mesh, a vertex-coloured triangle mesh. An image with a transparent background is cropped by its alpha; any other has its background removed by BiRefNet first (-matte; TRELLIS uses rembg's u2net there, so the cut-out can differ).\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light trellis [flags] <image>\n\nOne image of an object to a 3D Gaussian splat (.ply, the 3DGS layout TRELLIS's save_ply writes, y up) and, with -mesh, a vertex-coloured triangle mesh. An image with a transparent background is cropped by its alpha; any other has its background removed by BiRefNet first (-matte; TRELLIS uses rembg's u2net there, so the cut-out can differ).\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

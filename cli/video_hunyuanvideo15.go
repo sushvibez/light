@@ -61,10 +61,7 @@ func newHV15Flags() *hv15Flags {
 		rewriteDev:  fs.String("rewrite-device", "", "the -rewrite chat model's device (default: as light run: CUDA when present, else cpu)"),
 		rewriteOnly: fs.Bool("rewrite-only", false, "print the -rewrite result and stop (no video)"),
 	}
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <"+hv15Name+" | hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-<variant> | folder> <prompt>\n\nText (or first frame, -image) to video with HunyuanVideo 1.5 (Tencent, 8.3B;\nTencent Hunyuan Community licence, which does not cover the EU, the UK or\nSouth Korea). Quoted text in the prompt is drawn with the ByT5 glyph encoder.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "hunyuanvideo-1.5", "usage: light video [flags] <"+hv15Name+" | hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-<variant> | folder> <prompt>\n\nText (or first frame, -image) to video with HunyuanVideo 1.5 (Tencent, 8.3B;\nTencent Hunyuan Community licence, which does not cover the EU, the UK or\nSouth Korea). Quoted text in the prompt is drawn with the ByT5 glyph encoder.\n\nflags:")
 	return f
 }
 

@@ -24,10 +24,7 @@ func cmdEnergraft(args []string) error {
 	n := fs.Int("max-tokens", 64, "tokens to generate")
 	steps := fs.Int("steps", 0, "energy updates per token (0: the release's, 2)")
 	seed := fs.Uint64("seed", 1234, "candidate noise seed")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light energraft [flags] <prompt>\n\nA base (not chat) energy-based LM: it continues the prompt text.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light energraft [flags] <prompt>\n\nA base (not chat) energy-based LM: it continues the prompt text.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

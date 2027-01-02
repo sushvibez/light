@@ -59,10 +59,7 @@ func cmdForecast(args []string) error {
 	noCQ := fs.Bool("no-continuous-quantiles", false, "2.5: take quantiles from the point head instead of the continuous quantile head")
 	noFix := fs.Bool("no-fix-crossing", false, "2.5: leave crossing quantiles as they are")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, forecastUsage)
-		fs.PrintDefaults()
-	}
+	setUsage(fs, forecastUsage)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

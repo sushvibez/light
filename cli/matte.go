@@ -26,10 +26,7 @@ func cmdMatte(args []string) error {
 	crop := fs.Float64("crop", -1, "crop to the object (alpha above one half) with this margin, a fraction of its larger side (e.g. 0.05; default: keep the image's size)")
 	square := fs.Bool("square", false, "with -crop: pad the crop to a square, the object centred")
 	mask := fs.Bool("mask", false, "also write the matte itself as a grayscale <name>_mask.png")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light matte [flags] <image> [image ...]\n\nCuts the main object out of each image with BiRefNet or RMBG-2.0 (-matte briaai/RMBG-2.0), 1024 x 1024 input:\nan RGBA PNG with the background transparent, or filled with -bg. The model loads once for all images.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light matte [flags] <image> [image ...]\n\nCuts the main object out of each image with BiRefNet or RMBG-2.0 (-matte briaai/RMBG-2.0), 1024 x 1024 input:\nan RGBA PNG with the background transparent, or filled with -bg. The model loads once for all images.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

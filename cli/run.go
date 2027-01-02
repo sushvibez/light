@@ -75,10 +75,7 @@ func cmdRun(args []string) error {
 	speak := fs.String("speak", "", "also speak the reply into this WAV file (Qwen2.5-Omni and Qwen3-Omni, 24 kHz; Kimi-Audio)")
 	speakFirst := fs.Bool("speak-first", false, "Haru: the model opens the conversation")
 	speaker := fs.String("speaker", "", "voice for -speak (Qwen2.5-Omni: Chelsie, Ethan; Qwen3-Omni: ethan, chelsie, aiden; default the first; Haru: a WAV of the voice, 3 s to 3 min of one speaker)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light run [flags] <model> [prompt]\n\nWith a prompt argument or piped stdin, prints one reply and exits;\notherwise starts an interactive chat.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

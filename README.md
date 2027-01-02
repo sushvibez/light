@@ -98,6 +98,11 @@ light run qwen2.5-0.5b-instruct "Why is the sky blue?"
 light serve -addr :8129                # OpenAI-compatible API
 curl localhost:8129/v1/models
 
+light help                             # every command, one line each
+light image -h                         # a command's usage and flags, by group
+light help image models                # a topic page: pipelines, batch, fp8, memory, ...
+light image -help-all                  # everything at once, every flag in full
+
 ```
 
 Models are pulled from the Hugging Face Hub into the standard

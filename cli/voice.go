@@ -356,10 +356,7 @@ func cmdVoice(args []string) error {
 	outDir := fs.String("o", "voice", "folder for the replies: reply_NNN_KK.wav per sentence and reply_NNN.wav per turn")
 	play := fs.Bool("play", false, "play each sentence as it is ready (ffplay, paplay, aplay, afplay, sox play; PowerShell on Windows)")
 	record := fs.String("record", "", "command that records one turn into {out} (an empty line at the prompt runs it), e.g.\n  Linux:   arecord -q -f S16_LE -r 16000 -c 1 -d 5 {out}\n  sox:     sox -d -r 16000 -c 1 -b 16 {out} trim 0 5\n  ffmpeg:  ffmpeg -loglevel quiet -f alsa -i default -t 5 -ac 1 -ar 16000 {out}   (avfoundation on macOS, dshow on Windows)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light voice -chat <model> [flags] [turn ...]\n\nA spoken conversation: each turn is a WAV file (transcribed with -stt) or\ntyped text; the chat model's reply streams to the terminal and is spoken\nsentence by sentence (-tts) while it is still being written, into numbered\nWAVs (and to the speakers with -play). Arguments are turns; without them it\nreads one turn per line from stdin. Light has no microphone input of its\nown: -record runs a recorder (arecord / sox / ffmpeg) for each turn.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light voice -chat <model> [flags] [turn ...]\n\nA spoken conversation: each turn is a WAV file (transcribed with -stt) or\ntyped text; the chat model's reply streams to the terminal and is spoken\nsentence by sentence (-tts) while it is still being written, into numbered\nWAVs (and to the speakers with -play). Arguments are turns; without them it\nreads one turn per line from stdin. Light has no microphone input of its\nown: -record runs a recorder (arecord / sox / ffmpeg) for each turn.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

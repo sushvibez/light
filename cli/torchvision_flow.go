@@ -26,10 +26,7 @@ func cmdFlow(args []string) error {
 	npyOut := fs.String("npy", "", "also write the raw flow (2, H, W) float32 as .npy (x then y displacement, pixels)")
 	floOut := fs.String("flo", "", "also write the raw flow as a Middlebury .flo file")
 	list := fs.Bool("list", false, "list the architectures and their weights files, then exit")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light flow -model raft_large -weights raft_large_C_T_SKHT_V2-ff5fadd5.pth [flags] <frame1> <frame2>\n\nOptical flow from frame1 to frame2 with torchvision's RAFT (raft_large, raft_small) and the\nstate_dict download.pytorch.org serves (OpticalFlow preset: pixels to [-1, 1]). Sizes that are\nnot multiples of 8 are replicate-padded evenly and the flow cropped back; frames must be at\nleast 128 pixels on each side. Writes the flow as a colour image (hue: direction, saturation:\nmagnitude), optionally the raw flow as .npy or .flo.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light flow -model raft_large -weights raft_large_C_T_SKHT_V2-ff5fadd5.pth [flags] <frame1> <frame2>\n\nOptical flow from frame1 to frame2 with torchvision's RAFT (raft_large, raft_small) and the\nstate_dict download.pytorch.org serves (OpticalFlow preset: pixels to [-1, 1]). Sizes that are\nnot multiples of 8 are replicate-padded evenly and the flow cropped back; frames must be at\nleast 128 pixels on each side. Writes the flow as a colour image (hue: direction, saturation:\nmagnitude), optionally the raw flow as .npy or .flo.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

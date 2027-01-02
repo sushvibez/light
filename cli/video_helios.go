@@ -61,10 +61,7 @@ func newHeliosFlags() *heliosFlags {
 		inputNoise:  fs.Float64("input-noise", 0, "noise mixed into -image or -video (default 0.111 to 0.135; more gives more motion, less follows the input closer)"),
 		skipFirst:   fs.Bool("skip-first-chunk", false, "remember the first frame of the second 33 frames instead of the input's, when -image or -video starts too still"),
 	}
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <Helios repo or folder> <prompt>\n\nLong videos, 33 frames at a time, with Helios (14B, on Wan2.1, Apache 2.0):\nBestWishYsh/Helios-Base (best quality), BestWishYsh/Helios-Mid or\nBestWishYsh/Helios-Distilled (2 steps per stage, the fastest). From text, a\npicture (-image) or the end of a video (-video).\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "helios", "usage: light video [flags] <Helios repo or folder> <prompt>\n\nLong videos, 33 frames at a time, with Helios (14B, on Wan2.1, Apache 2.0):\nBestWishYsh/Helios-Base (best quality), BestWishYsh/Helios-Mid or\nBestWishYsh/Helios-Distilled (2 steps per stage, the fastest). From text, a\npicture (-image) or the end of a video (-video).\n\nflags:")
 	return f
 }
 

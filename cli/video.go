@@ -86,10 +86,7 @@ func cmdVideo(args []string) error {
 	loraScale := fs.Float64("lora-scale", 1, "strength of -lora / -lora2")
 	eulerShift := fs.Float64("euler-shift", 0, "sample with flow-match Euler on Wan2.2-Lightning's schedule at this shift instead of the pipeline's UniPC (-lightning: 5)")
 	separate := fs.Bool("separate-cfg", false, "run the conditional and unconditional DiT passes one after the other (default: one batch of two)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers,\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image),\nWan-AI/Wan2.2-T2V-A14B-Diffusers; image-to-video with\nWan-AI/Wan2.2-I2V-A14B-Diffusers -image <file>. FastWan in 3 steps\n(a WanDMDPipeline): FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "wan", "usage: light video [flags] <org/repo or folder> <prompt>\n\nText-to-video with a WanPipeline: Wan-AI/Wan2.1-T2V-1.3B-Diffusers,\nWan-AI/Wan2.2-TI2V-5B-Diffusers (also image-to-video with -image),\nWan-AI/Wan2.2-T2V-A14B-Diffusers; image-to-video with\nWan-AI/Wan2.2-I2V-A14B-Diffusers -image <file>. FastWan in 3 steps\n(a WanDMDPipeline): FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers.\n\nflags:")
 	if describing != nil { // every pipeline's flags, by variant
 		return describeVariants(flagVariant{"wan", fs}, flagVariant{"ltx2", newLTX2Flags().fs}, flagVariant{"minimax-h3", newMiniMaxH3Flags().fs}, flagVariant{"kandinsky6", newKandinsky6Flags().fs}, flagVariant{"pan2", newPAN2Flags().fs}, flagVariant{"vidu-s3", newViduS3Flags().fs}, flagVariant{"helios", newHeliosFlags().fs}, flagVariant{"hunyuanvideo-1.5", newHV15Flags().fs}, flagVariant{"skyreels-v2", newSkyReelsFlags().fs})
 	}

@@ -35,10 +35,7 @@ func cmdFLiTo(args []string) error {
 	meshOut := fs.String("mesh", "", "also write the tokenizer's FlexiCubes mesh (the release demo's SDF mesh), coloured from the Gaussians: .glb, .obj or .ply")
 	meshCells := fs.String("mesh-cells", "finetuned", "the mesh's cells: finetuned (lito_new_ft_voxel.ckpt's voxel decoder, fine-tuned on mesh occupancy, as the demo; 1.1 GB) or original (the Gaussians' cells)")
 	meshVoxel := fs.String("mesh-voxel", "", "checkpoint with the fine-tuned voxel decoder (default lito_new_ft_voxel.ckpt in the repo)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light flito [flags] <image>\n\nOne image of an object to 3D Gaussians with Apple's FLiTo (research licence, non-commercial): a .ply in the release's 3DGS layout (degree-3 colours, quaternions in x, y, z, w order, the model's own frame) and, with -mesh, a vertex-coloured triangle mesh in the same frame (z up; a GLB stores linear colours, as the release's). An image without transparency has its background removed by RMBG-2.0 first, as the release does.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light flito [flags] <image>\n\nOne image of an object to 3D Gaussians with Apple's FLiTo (research licence, non-commercial): a .ply in the release's 3DGS layout (degree-3 colours, quaternions in x, y, z, w order, the model's own frame) and, with -mesh, a vertex-coloured triangle mesh in the same frame (z up; a GLB stores linear colours, as the release's). An image without transparency has its background removed by RMBG-2.0 first, as the release does.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

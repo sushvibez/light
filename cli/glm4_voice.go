@@ -144,10 +144,7 @@ func cmdGLM4Voice(args []string) error {
 	temp := fs.Float64("temp", 0.2, "sampling temperature (0: greedy)")
 	topP := fs.Float64("top-p", 0.8, "nucleus sampling")
 	seed := fs.Uint64("seed", 0, "sampling and decoder seed (0: random)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light glm4-voice [flags] <question.wav | typed question> ... | -text <question>\n\nSpoken chat with GLM-4-Voice (Chinese and English), one turn per argument: a WAV\nfile (resampled to 16 kHz) becomes 12.5 Hz speech tokens, other arguments are\ntyped turns. The 9B LM replies with interleaved text and speech tokens; the text\nis printed and the speech decoded into a WAV as it comes, in growing chunks\n(25, 50, 100, 150, 200 tokens) as GLM-4-Voice's web demo does. Later turns see\nthe earlier ones. Weights: zai-org/glm-4-voice-9b (glm-4-voice licence: academic\nuse free, commercial use after registration), -tokenizer, -decoder.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light glm4-voice [flags] <question.wav | typed question> ... | -text <question>\n\nSpoken chat with GLM-4-Voice (Chinese and English), one turn per argument: a WAV\nfile (resampled to 16 kHz) becomes 12.5 Hz speech tokens, other arguments are\ntyped turns. The 9B LM replies with interleaved text and speech tokens; the text\nis printed and the speech decoded into a WAV as it comes, in growing chunks\n(25, 50, 100, 150, 200 tokens) as GLM-4-Voice's web demo does. Later turns see\nthe earlier ones. Weights: zai-org/glm-4-voice-9b (glm-4-voice licence: academic\nuse free, commercial use after registration), -tokenizer, -decoder.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

@@ -59,10 +59,7 @@ func cmdRestyleVideo(args []string) error {
 	seed := fs.Uint64("seed", 0, "noise seed")
 	bench := fs.Int("bench", 0, "time this many 4-frame chunks after the first (the input loops) and report ms per chunk and per output frame; no output written")
 	dev := fs.String("device", "", "cpu, webgpu or gpu (default: CUDA when present, else cpu)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light restyle -model streamdiffusionv2 [flags] <in video> [out video]\n\nRestyles a video 4 frames at a time with StreamDiffusionV2 (causal Wan2.1, Apache 2.0), e.g.\n  light restyle -model streamdiffusionv2 -prompt \"a watercolor painting\" in.mp4 out.mp4\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "streamdiffusionv2", "usage: light restyle -model streamdiffusionv2 [flags] <in video> [out video]\n\nRestyles a video 4 frames at a time with StreamDiffusionV2 (causal Wan2.1, Apache 2.0), e.g.\n  light restyle -model streamdiffusionv2 -prompt \"a watercolor painting\" in.mp4 out.mp4\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

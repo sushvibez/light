@@ -36,10 +36,7 @@ func cmdVision(args []string) error {
 	asJSON := fs.Bool("json", false, "print the result as JSON (detection, OCR regions and polygons always are)")
 	raw := fs.Bool("raw", false, "also print the decoded answer with its location tokens")
 	mf := mirageFlags(fs)
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light vision [flags] <image>\n\nRuns a Florence-2 task on an image (beam search with the checkpoint's 3 beams; -beams 1 is greedy):\na caption, objects with boxes (JSON, pixels x0, y0, x1, y1), text, phrases of a caption\nlocated, a region described, segmentation polygons.\n\nWith -model moondream (vikhyatk/moondream2): -task caption (-length), query (-text the\nquestion), detect / point (-text the object; JSON in [0, 1] and pixels).\n\nWith -model mirage (Cactus-Compute/mirage): scene, objects with boxes and masks, regions,\ntext lines read by its OCR head, relations and events as JSON, or a filled -form.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light vision [flags] <image>\n\nRuns a Florence-2 task on an image (beam search with the checkpoint's 3 beams; -beams 1 is greedy):\na caption, objects with boxes (JSON, pixels x0, y0, x1, y1), text, phrases of a caption\nlocated, a region described, segmentation polygons.\n\nWith -model moondream (vikhyatk/moondream2): -task caption (-length), query (-text the\nquestion), detect / point (-text the object; JSON in [0, 1] and pixels).\n\nWith -model mirage (Cactus-Compute/mirage): scene, objects with boxes and masks, regions,\ntext lines read by its OCR head, relations and events as JSON, or a filled -form.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

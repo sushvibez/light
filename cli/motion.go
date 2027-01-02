@@ -55,10 +55,7 @@ func cmdMotion(args []string) error {
 	only := fs.Bool("only", false, "write only the generated frames")
 	fps := fs.Float64("fps", 120, "frame rate of a G1 CSV (the file does not store it)")
 	out := fs.String("o", "", "output .bvh (SOMA) or .csv (G1) (default: <input>-motion.<ext>)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, motionUsage)
-		fs.PrintDefaults()
-	}
+	setUsage(fs, motionUsage)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

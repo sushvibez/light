@@ -53,10 +53,7 @@ func newViduS3Flags() *viduS3Flags {
 		keepLoaded:  fs.Bool("keep-loaded", false, "hold the text encoder, backbone and refiner together (default: one at a time)"),
 	}
 	fs.Var(&f.refs, "ref", "reference image, <Image1> in the prompt; repeat for <Image2> (at most two)")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <GensPI/Vidu-S3 or folder> <edit prompt>\n       light video -image portrait.png -audio voice.wav [flags] <GensPI/Vidu-S3 or folder> <caption>\n\nVideo editing with Vidu S3 Editing Mini (12.8B backbone + 6.5B refiner,\nVidu S3 Community License: not for use in the EU, UK, US or South Korea):\nchange outfits, props or the background of -video (or -image) from a text\nprompt and up to two -ref images. The edit prompt is a caption of the\nedited video; Vidu's prompt-writing guide is .agents/skills/s3-editing-\nprompt-writing in github.com/shengshu-ai/Vidu-S3.\n\nWith -audio, Vidu S3 Avatar Mini: the -image portrait speaks the voice\ntrack (lip sync, expression and motion from the audio and the caption),\nat twice the -resolution, 24 fps, with the voice muxed in. Its prompt guide\nis .agents/skills/s3-avatar-prompt-writing.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "vidu-s3", "usage: light video [flags] <GensPI/Vidu-S3 or folder> <edit prompt>\n       light video -image portrait.png -audio voice.wav [flags] <GensPI/Vidu-S3 or folder> <caption>\n\nVideo editing with Vidu S3 Editing Mini (12.8B backbone + 6.5B refiner,\nVidu S3 Community License: not for use in the EU, UK, US or South Korea):\nchange outfits, props or the background of -video (or -image) from a text\nprompt and up to two -ref images. The edit prompt is a caption of the\nedited video; Vidu's prompt-writing guide is .agents/skills/s3-editing-\nprompt-writing in github.com/shengshu-ai/Vidu-S3.\n\nWith -audio, Vidu S3 Avatar Mini: the -image portrait speaks the voice\ntrack (lip sync, expression and motion from the audio and the caption),\nat twice the -resolution, 24 fps, with the voice muxed in. Its prompt guide\nis .agents/skills/s3-avatar-prompt-writing.\n\nflags:")
 	return f
 }
 

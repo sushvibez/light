@@ -35,6 +35,9 @@ type FlagInfo struct {
 	Type    string `json:"type"`
 	Default string `json:"default"`
 	Help    string `json:"help"`
+	// Short is Help in one line, when Help is longer (what `light
+	// <command> -h` shows).
+	Short string `json:"short,omitempty"`
 	// Hint narrows a string or list flag for a form: "device" (cpu, gpu,
 	// webgpu), "image" (an image file to read), "file" (a file or folder
 	// to read), "out" (a file to write), "choice" (one of Choices).
@@ -90,6 +93,18 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		})
 		return errDescribed
 	}
+	if capturing != nil { // light help <command>: cli/help.go
+		capturing(fs)
+		return errDescribed
+	}
+	if wantsHelpAll(args) {
+		if c, ok := commandByName(fs.Name()); ok {
+			writeHelpAll(os.Stdout, c, fs)
+			return flag.ErrHelp
+		}
+	}
+	// -h and a flag error print the grouped help (cli/help.go).
+	fs.Usage = func() { writeFlagsHelp(os.Stderr, fs) }
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -134,6 +149,7 @@ func describeVariants(vs ...flagVariant) error {
 		seen := map[any]string{}
 		v.fs.VisitAll(func(f *flag.Flag) {
 			fi := flagInfo(v.fs.Name(), f)
+			fi.Short = shortHelp(v.fs.Name(), v.name, f.Name)
 			if k := valueKey(f.Value); k != nil {
 				if first, ok := seen[k]; ok {
 					fi.AliasOf = first
@@ -166,7 +182,7 @@ func valueKey(v flag.Value) any {
 }
 
 func flagInfo(cmd string, f *flag.Flag) FlagInfo {
-	fi := FlagInfo{Name: f.Name, Default: f.DefValue, Help: f.Usage}
+	fi := FlagInfo{Name: f.Name, Default: f.DefValue, Help: f.Usage, Short: shortHelp(cmd, "", f.Name)}
 	switch t := fmt.Sprintf("%T", f.Value); {
 	case t == "*flag.boolValue":
 		fi.Type = "bool"
@@ -243,7 +259,7 @@ func Describe() []CommandInfo {
 func cmdCommands(args []string) error {
 	fs := flag.NewFlagSet("commands", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print the commands as JSON")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	cmds := Describe()

@@ -54,10 +54,7 @@ func cmdRestyle(args []string) error {
 	dt := fs.String("dtype", "", "f32, bf16 or f16 (CUDA): the type of the convolutions and matrix products (default: f16 on CUDA, f32 on the CPU)")
 	tinyVAE := fs.Bool("tiny-vae", false, "encode and decode the frames with the tiny autoencoder (TAESD / TAESDXL, 10 MB): much faster, a little less detail")
 	tinyRepo := fs.String("tiny-vae-repo", "", "another AutoencoderTiny repo or folder for -tiny-vae")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light restyle [flags] <in.png> [out.png]\n\nRestyles a frame (or, with -bench, times N frames) through few-step image-to-image\nwith live style LoRAs, e.g.\n  light restyle -model stabilityai/sdxl-turbo -lora neon.safetensors=0.8 -lora night.safetensors=0.2 -depth depth.png -strength 0.5 in.png out.png\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light restyle [flags] <in.png> [out.png]\n\nRestyles a frame (or, with -bench, times N frames) through few-step image-to-image\nwith live style LoRAs, e.g.\n  light restyle -model stabilityai/sdxl-turbo -lora neon.safetensors=0.8 -lora night.safetensors=0.2 -depth depth.png -strength 0.5 in.png out.png\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

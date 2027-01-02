@@ -25,6 +25,8 @@
 package cli
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -94,14 +96,6 @@ func init() {
 	}
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: light                      interactive shell (/help inside)\n       light <command> [arguments]\n\ncommands:")
-	for _, c := range commands {
-		fmt.Fprintf(os.Stderr, "  %-6s %-30s %s\n", c.name, c.args, c.help)
-	}
-	fmt.Fprintln(os.Stderr, "\nRun `light <command> -h` for a command's flags.")
-}
-
 // Main runs the command line args (without the program name) and returns
 // the process exit code.
 func Main(args []string) int {
@@ -122,16 +116,22 @@ func Main(args []string) int {
 			return 0
 		}
 	}
-	if len(args) < 1 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if len(args) < 1 {
 		usage()
-		if len(args) < 1 {
-			return 2
-		}
+		return 2
+	}
+	if args[0] == "-h" || args[0] == "-help" || args[0] == "--help" {
+		writeUsageTo(os.Stdout)
 		return 0
+	}
+	if args[0] == "help" { // light help [command [topic]]: cli/help.go
+		return cmdHelpCommand(args[1:])
 	}
 	for _, c := range commands {
 		if c.name == args[0] {
-			if err := c.run(expandHomeArgs(args[1:])); err != nil {
+			if err := c.run(expandHomeArgs(args[1:])); errors.Is(err, flag.ErrHelp) {
+				return 0 // -h / -help-all: the help is printed
+			} else if err != nil {
 				fmt.Fprintln(os.Stderr, "light "+c.name+":", err)
 				return 1
 			}

@@ -54,10 +54,7 @@ func cmdDetect(args []string) error {
 	minSize := fs.Int("min-size", 0, "the transform's min_size (0: the model's, 800; 320 for the 320 models; SSD ignores it)")
 	maxSize := fs.Int("max-size", 0, "the transform's max_size (0: the model's, 1333)")
 	list := fs.Bool("list", false, "list the architectures and their weights files, then exit")
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light detect -model maskrcnn_resnet50_fpn -weights maskrcnn_resnet50_fpn_coco-bf2d0c1e.pth [flags] <image>\n\nObject detection with torchvision's COCO detectors (Faster R-CNN on ResNet-50 FPN v1 / v2 and\nMobileNet v3 FPN / 320 FPN, Mask R-CNN v1 / v2, Keypoint R-CNN, RetinaNet v1 / v2, FCOS, SSD300\nVGG16, SSDlite320 MobileNet v3) from the state_dict download.pytorch.org serves. Writes JSON:\neach detection's label, COCO name, score and box (x1, y1, x2, y2 in image pixels), and Keypoint\nR-CNN's 17 keypoints; Mask R-CNN's masks go next to it as black-and-white PNGs.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setUsage(fs, "usage: light detect -model maskrcnn_resnet50_fpn -weights maskrcnn_resnet50_fpn_coco-bf2d0c1e.pth [flags] <image>\n\nObject detection with torchvision's COCO detectors (Faster R-CNN on ResNet-50 FPN v1 / v2 and\nMobileNet v3 FPN / 320 FPN, Mask R-CNN v1 / v2, Keypoint R-CNN, RetinaNet v1 / v2, FCOS, SSD300\nVGG16, SSDlite320 MobileNet v3) from the state_dict download.pytorch.org serves. Writes JSON:\neach detection's label, COCO name, score and box (x1, y1, x2, y2 in image pixels), and Keypoint\nR-CNN's 17 keypoints; Mask R-CNN's masks go next to it as black-and-white PNGs.\n\nflags:")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

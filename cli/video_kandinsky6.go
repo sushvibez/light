@@ -46,10 +46,7 @@ func newKandinsky6Flags() *kandinsky6Flags {
 		bf16:     fs.Bool("bf16", true, "keep the transformer and text encoder in BF16 (the released weights; F32 compute)"),
 		noAudio:  fs.Bool("no-audio", false, "video only (the transformer still runs its video branch)"),
 	}
-	fs.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: light video [flags] <kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers or folder> <prompt>\n\nText (or first frame, -image) to video with a soundtrack with Kandinsky 6.0\n(MIT): Pro distilled (29B transformer, about 60 GB in BF16) or Lite\ndistilled, 10 PiFlow steps. Put speech between <S> and <E> and sound\ndescriptions between <AUDCAP> and <ENDAUDCAP> in the prompt.\n\nflags:")
-		fs.PrintDefaults()
-	}
+	setVariantUsage(fs, "kandinsky6", "usage: light video [flags] <kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers or folder> <prompt>\n\nText (or first frame, -image) to video with a soundtrack with Kandinsky 6.0\n(MIT): Pro distilled (29B transformer, about 60 GB in BF16) or Lite\ndistilled, 10 PiFlow steps. Put speech between <S> and <E> and sound\ndescriptions between <AUDCAP> and <ENDAUDCAP> in the prompt.\n\nflags:")
 	return f
 }
 
