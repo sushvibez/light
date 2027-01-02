@@ -1,6 +1,7 @@
 # Comment lines start with # and must not contain double quotes.
 # light image -batch examples/batch/image.csv -width 832 -height 1216 -o out/img.png Tongyi-MAI/Z-Image-Turbo
-# Setting columns: o, seed, width, height, steps, guidance (empty cell: the flag's value).
+# Setting columns: o, seed, width, height, steps, guidance, image, mask, strength (empty cell: the flag's value).
+# image: the row's -image files, several separated by ; (reference images for FLUX.2 / FLUX 3 / Qwen-Image / GLM-Image / MiniMax-H3-Image, the init image for Z-Image and the others); files are relative to the working directory.
 # Every other column is a part of the prompt, joined in column order with a comma and a space (see -batch-sep).
 subject,setting,style,seed,width,height,steps,guidance,o
 a woman in her thirties with freckles and auburn hair,by a rain-streaked window,"85mm portrait, soft overcast light, shallow depth of field",7,,,,,
