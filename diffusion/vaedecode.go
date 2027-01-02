@@ -52,6 +52,30 @@ func isOOMError(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "out of memory")
 }
 
+// freeForDecode frees a pipeline's resident models (offload) before a VAE
+// decode of latents z (1, C, h, w) that would otherwise tile for want of
+// device memory, for an image after which they are not needed (a one-shot
+// run): the exact decode, which loading in turn gives, instead of tiles
+// (with the transformer kept for the streamed encoder, a 1024² Z-Image-Turbo
+// decode tiled on a 16 GB card). It reports whether it freed them; never
+// with LIGHT_VAE_TILED set, off CUDA or for a VAE tiledDecode does not fit
+// (scale 0).
+func freeForDecode(z *tensor.Tensor, scale int, offload func() bool) bool {
+	if offload == nil || scale <= 0 || !device.IsCUDA(z.Device()) || os.Getenv("LIGHT_VAE_TILED") != "" {
+		return false
+	}
+	need := vaeDecodeNeed(z.Dim(3)*scale, z.Dim(2)*scale)
+	if deviceFree() >= need {
+		return false
+	}
+	releaseMemory()
+	if deviceFree() >= need || !offload() {
+		return false
+	}
+	releaseMemory()
+	return true
+}
+
 // decodeVAE decodes latents z (1, C, h, w) with decode, whose output is
 // scale times larger (0: never tile, for a VAE tiledDecode does not fit).
 // offload, when set, frees resident models and reports

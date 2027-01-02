@@ -234,6 +234,8 @@ type Flux3Options struct {
 	// OnStep, when set, sees the latents after each step and the velocity
 	// the transformer predicted, as FluxOptions.OnStep.
 	OnStep func(step int, x, v *tensor.Tensor)
+	// Last: no image follows this one (a one-shot run), as ZImageOptions.Last.
+	Last bool
 }
 
 // Flux3Result is a generated image and what produced it.
@@ -423,7 +425,7 @@ func (p *Flux3) Generate(o Flux3Options) (*Flux3Result, error) {
 		p.Transformer = nil
 		releaseMemory()
 	}
-	img, err := p.decode(x, C4, h, w)
+	img, err := p.decode(x, C4, h, w, o.Last)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +454,8 @@ func transposeTokens(x *tensor.Tensor) (*tensor.Tensor, error) {
 
 // decode unpacks the tokens (1, h·w, C4), undoes the batch norm,
 // unpatchifies 2 x 2 and runs the VAE decoder; the image is in [0, 1].
-func (p *Flux3) decode(x *tensor.Tensor, C4, h, w int) (*tensor.Tensor, error) {
+// last: Flux3Options.Last.
+func (p *Flux3) decode(x *tensor.Tensor, C4, h, w int, last bool) (*tensor.Tensor, error) {
 	u, err := transposeTokens(x)
 	if err != nil {
 		return nil, err
@@ -486,6 +489,9 @@ func (p *Flux3) decode(x *tensor.Tensor, C4, h, w int) (*tensor.Tensor, error) {
 	}
 	if u, err = u.Reshape(1, C, 2*h, 2*w); err != nil {
 		return nil, err
+	}
+	if last {
+		freeForDecode(u, p.vaeScale, p.offload)
 	}
 	img, err := decodeVAE(p.VAE.Decoder.Decode, u, p.vaeScale, p.offload)
 	if err != nil {

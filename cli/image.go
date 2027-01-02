@@ -459,7 +459,7 @@ func cmdImage(args []string) error {
 		caps = imageCaps{refs: true, init: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			o := diffusion.Flux2Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
-				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Images: r.images}
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Images: r.images, Last: !interactive}
 			if r.initMode {
 				if len(r.images) > 1 {
 					return diffusion.Image{}, errors.New("image-to-image (a strength) takes one image (the init image)")
@@ -495,7 +495,7 @@ func cmdImage(args []string) error {
 		caps = imageCaps{init: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
 			res, err := p.Generate(diffusion.ZImageOptions{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height,
-				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: r.img2img()})
+				Steps: r.steps, Guidance: float32(r.guidance), Seed: r.seed, Img2Img: r.img2img(), Last: !interactive})
 			if err != nil {
 				return diffusion.Image{}, err
 			}
@@ -615,7 +615,7 @@ func cmdImage(args []string) error {
 		pipe = p
 		caps = imageCaps{refs: true, setLoras: p.SetLoras}
 		gen = func(r imageReq, onStep stepFunc) (diffusion.Image, error) {
-			res, err := p.Generate(diffusion.Flux3Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Images: r.images})
+			res, err := p.Generate(diffusion.Flux3Options{OnStep: onStep, Prompt: r.prompt, Width: r.width, Height: r.height, Steps: r.steps, Seed: r.seed, Images: r.images, Last: !interactive})
 			if err != nil {
 				return diffusion.Image{}, err
 			}

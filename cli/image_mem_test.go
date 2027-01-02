@@ -181,6 +181,19 @@ func TestDegradeChainStreamedEncoder(t *testing.T) {
 	}
 }
 
+// LIGHT_DEVICE_FREE_GB stands in for the device's free memory, on any
+// device; without it the CPU reports none.
+func TestDeviceFreeBytesEnv(t *testing.T) {
+	t.Setenv("LIGHT_DEVICE_FREE_GB", "24.5")
+	if b, ok := deviceFreeBytes(device.CPU()); !ok || b != int64(24.5*(1<<30)) {
+		t.Errorf("LIGHT_DEVICE_FREE_GB=24.5: %d, %v", b, ok)
+	}
+	t.Setenv("LIGHT_DEVICE_FREE_GB", "")
+	if b, ok := deviceFreeBytes(device.CPU()); ok {
+		t.Errorf("CPU without the variable: %d, %v", b, ok)
+	}
+}
+
 // pickResidency: both resident when they fit with the margin, else the
 // transformer resident with the encoder streamed when that fits, else
 // resident (the out-of-memory fallback takes over). klein-9B at FP8 on a

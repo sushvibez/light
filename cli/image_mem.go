@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strconv"
 
 	"github.com/sushvibez/light/device"
 	"github.com/sushvibez/light/diffusion"
@@ -160,8 +162,13 @@ func streamedText(p residencyPipe) string {
 }
 
 // deviceFreeBytes reports the device's free memory, when it can tell
-// (CUDA); tests inject limits.
+// (CUDA); tests inject limits. LIGHT_DEVICE_FREE_GB stands in for it (any
+// device), so a session can be made to start with both models resident on
+// a card they do not fit and take the out-of-memory fallback.
 var deviceFreeBytes = func(d device.Device) (int64, bool) {
+	if gb, err := strconv.ParseFloat(os.Getenv("LIGHT_DEVICE_FREE_GB"), 64); err == nil && gb > 0 {
+		return int64(gb * (1 << 30)), true
+	}
 	if !device.IsCUDA(d) {
 		return 0, false
 	}

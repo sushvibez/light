@@ -226,6 +226,11 @@ type ZImageOptions struct {
 	// model's prediction the step used (the negated velocity, after
 	// guidance). step counts from 0, or from the start step for img2img.
 	OnStep func(step int, x, v *tensor.Tensor)
+	// Last: no image follows this one (a one-shot run), so models still
+	// resident after the steps (the streamed encoder's transformer) are
+	// freed before a VAE decode that would otherwise tile for memory; the
+	// image is then the one loading in turn makes.
+	Last bool
 }
 
 // ZImageResult is a generated image and what produced it.
@@ -396,6 +401,9 @@ func (p *ZImage) Generate(o ZImageOptions) (*ZImageResult, error) {
 	sh, _ := scalar(p.VAE.ShiftFactor)
 	if z, err = ops.Add(z, sh); err != nil {
 		return nil, err
+	}
+	if o.Last && freeForDecode(z, p.vaeScale, p.offload) {
+		pt.mark("free for decode", nil)
 	}
 	endTrace := spanProfile("vae decode", p.Dev) // LIGHT_PROFILE_GPU=1: its kernels
 	img, err := decodeVAE(p.VAE.Decoder.Decode, z, p.vaeScale, p.offload)
