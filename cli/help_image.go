@@ -15,7 +15,7 @@ func init() {
 			{"prompt rewrite", "rewrite rewrite-device rewrite-keep"},
 		},
 		short: map[string]string{
-			"batch":             "a CSV of prompts: one image a row on one model load (light help image batch)",
+			"batch":             "a CSV: one image a row, one model load; per-row image, mask, strength (light help image batch)",
 			"control":           "ControlNet conditioning image, one per -controlnet (SD 1.5 / SDXL / FLUX.1; repeatable)",
 			"controlnet":        "ControlNet repo (SD 1.5 / SDXL ControlNetModel, FLUX.1 FluxControlNetModel; repeatable)",
 			"encoder-device":    "text encoder device (default: cpu with webgpu, else -device)",
@@ -111,7 +111,9 @@ const imageEditingHelp = `-image + -strength is image-to-image (SDEdit) everywhe
 MiniMax-H3-Image / GLM-Image, where -image alone is a reference image; -image + -mask inpaints.`
 
 const imageBatchHelp = `light image -batch prompts.csv [flags] <org/repo> makes an image for every row of the CSV file
-with one model load (give the repo only, no prompt). The flags' help below lists the columns.`
+with one model load (give the repo only, no prompt). Columns o, seed, width, height, steps, guidance,
+image, mask and strength set those for the row (so each shot can have its own reference or init
+images); every other column is a part of the prompt. The flags' help below has the details.`
 
 const imageMemoryHelp = `By default the text encoder and the transformer load in turn (half the peak memory of holding
 both). -keep-loaded holds both; -host-cache keeps both in host memory and uploads each for its phase;

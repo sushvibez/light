@@ -72,7 +72,7 @@ func init() {
 			"ltx2/upscale":            "two stages: half -width x -height, 2x latent upsampler, then a 3-step refine at full size",
 			"ltx2/vae-decoder":        "LTX-2.5: decode with the VAE's convolutional decoder instead of the diffusion decoder",
 			// MiniMax-H3
-			"minimax-h3/attn8":          "E4M3 8-bit attention: faster, less exact",
+			"minimax-h3/attn8":          "CUDA, -bf16: 8-bit DiT self-attention, ~1.2x faster, slightly different clip: drafts, previews",
 			"minimax-h3/batch":          "a CSV of clips, one a row, on one load (columns: light help video flags)",
 			"minimax-h3/ff-rows":        "rows the DiT feed-forward runs at a time: less memory, same result (0: auto; -1: never)",
 			"minimax-h3/fp8":            "use the converted FP8 text encoder and transformer (light convert -list)",
@@ -129,7 +129,9 @@ const videoPrecisionHelp = `Weights and compute, per pipeline (light help video 
   -fp8         MiniMax-H3: the converted FP8 text encoder and transformer (light convert -list)
   -nvfp4       MiniMax-H3: the NVFP4 transformer (light convert -format nvfp4), about half the FP8 one
   -native-fp   CUDA: FP8 / NVFP4 weights on the FP8 / FP4 tensor cores instead of widening to BF16
-  -attn8       MiniMax-H3, CUDA with -bf16: the DiT's self-attention in 8 bits
+  -attn8       MiniMax-H3, CUDA with -bf16: the DiT's self-attention in 8 bits (SageAttention-style:
+               INT8 q.k, FP8 P.V on RTX 40 / Hopper / Blackwell); about 1.2x faster attention on an
+               RTX 50, the clip differs slightly (25.5 dB PSNR against BF16 attention): for drafts
   -vae         Wan: VAE convolutions in f32, bf16 or auto
 
 light help video flags shows every flag of every pipeline in full.`
